@@ -1,0 +1,12 @@
+/* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+@layer components {
+  .card {
+    background-color: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-medium);
+    box-shadow: var(--shadow-small);
+    padding: var(--space-6);
+  }
+}
