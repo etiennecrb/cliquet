@@ -264,10 +264,12 @@ def create_app(
     clock: Callable[[], datetime] | None = None,
     limits: Limits | None = None,
     oidc_transport: httpx.AsyncBaseTransport | None = None,
+    first_try: bool = False,
 ) -> Starlette:
     """The server as an ASGI app. `limits`, made from the settings by default, says what one
-    caller can make it do, and `oidc_transport`, the network by default, reaches the sign-in
-    provider."""
+    caller can make it do, `oidc_transport`, the network by default, reaches the sign-in
+    provider, and `first_try` says that `cliquet-server start` serves it, which
+    `cliquet-server mcp` reaches and starts."""
     database = open_database(settings.data_dir, settings.database_url)
     made_executor = executor is None
     used = make_executor(settings, database) if executor is None else executor
@@ -348,7 +350,7 @@ def create_app(
         Mount("/builder", app=builder_gone),
         Mount("/.well-known/oauth-protected-resource/builder", app=builder_gone),
     ]
-    routes += web_routes(apps, registry, settings, web_auth, builder, accounts)
+    routes += web_routes(apps, registry, settings, web_auth, builder, accounts, first_try)
 
     app = Starlette(
         routes=routes,

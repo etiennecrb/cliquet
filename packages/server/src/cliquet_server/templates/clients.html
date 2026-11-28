@@ -1,26 +1,21 @@
 {# How to add the person's own address to an agent. On the server's own machine, under the
-   development login, with local_agents: a coding agent there sends the development token, and
-   an assistant in the cloud can't reach the address. Else to Claude, ChatGPT or another agent,
-   from anywhere: the server is reached over the internet, and the assistant signs in to
-   Cliquet. Needs me_address. #}
+   development login, with local_agents: a coding agent there connects with the development
+   token, through `cliquet-server mcp` on a server that `start` serves, and an assistant in the
+   cloud can't reach the server. Else to Claude, ChatGPT or another agent, from anywhere: the
+   server is reached over the internet, and the assistant signs in to Cliquet. Needs
+   me_address. #}
 {% if local_agents %}
 <div class="tabs tabs-border clients" role="group" aria-label="How to connect a coding agent">
-  <input type="radio" name="clients" class="tab" aria-label="Claude Code" checked>
+  {% for agent, (how, command) in local_agents.items() %}
+  <input type="radio" name="clients" class="tab" aria-label="{{ agent }}"{% if loop.first %} checked{% endif %}>
   <div class="tab-content">
-    <p>Run this command in a terminal:</p>
+    <p>{{ how }}</p>
     <div class="join snippet">
-      <pre class="join-item" id="local-claude-code">{{ local_agents["Claude Code"] }}</pre>
-      <button class="btn join-item" type="button" data-copy="{{ local_agents["Claude Code"] }}" aria-controls="local-claude-code">Copy</button>
+      <pre class="join-item" id="local-{{ loop.index }}">{{ command }}</pre>
+      <button class="btn join-item" type="button" data-copy="{{ command }}" aria-controls="local-{{ loop.index }}">Copy</button>
     </div>
   </div>
-  <input type="radio" name="clients" class="tab" aria-label="Codex">
-  <div class="tab-content">
-    <p>Add these lines to <code>~/.codex/config.toml</code>:</p>
-    <div class="join snippet">
-      <pre class="join-item" id="local-codex">{{ local_agents["Codex"] }}</pre>
-      <button class="btn join-item" type="button" data-copy="{{ local_agents["Codex"] }}" aria-controls="local-codex">Copy</button>
-    </div>
-  </div>
+  {% endfor %}
 </div>
 <p class="text-base-content/60"><small>The address works on this machine only: an assistant in the cloud,
   such as claude.ai or ChatGPT, can't reach it.</small></p>

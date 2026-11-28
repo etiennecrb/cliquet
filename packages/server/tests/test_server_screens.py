@@ -7,9 +7,13 @@ from starlette.testclient import TestClient
 from cliquet import views
 from cliquet.host import host_page
 from cliquet.mcp_server import AppServer
+from cliquet_server.app import create_app
 from cliquet_server.db import PersonInfo
+from cliquet_server.executor import LocalExecutor
+from cliquet_server.settings import Settings
 
 from .server_helpers import (
+    APPS,
     ERROR_ID,
     NOW,
     a_shop_member,
@@ -255,12 +259,16 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     assert "Not connected yet? Add Cliquet to your assistant" in text
     assert f'data-copy="{address}"' in text
     # On the server's own machine, under the development login, a coding agent there connects
-    # with the development token: an assistant in the cloud can't reach the address.
+    # with the development token: an assistant in the cloud can't reach the address. This
+    # server isn't one that `start` serves, which `cliquet-server mcp` would reach.
+    assert "Run this command in a terminal:" in text
     assert (
         f"claude mcp add --transport http cliquet-local {address} "
         "--header &#34;Authorization: Bearer dev&#34;"
     ) in text
+    assert "Add these lines to ~/.codex/config.toml:" in text
     assert f"[mcp_servers.cliquet-local]\nurl = &#34;{address}&#34;\n" in text
+    assert "cliquet-server mcp" not in text
     assert "an assistant in the cloud" in text
     assert 'href="https://claude.ai/customize/connectors"' not in text
     assert "type /mcp in a session to sign in" not in text
@@ -276,6 +284,26 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # The owner may switch role, and manage the app.
     assert 'href="/apps/etienne/shop/staff"' in owner
     assert 'href="/manage/etienne/shop"' in owner
+
+
+def test_a_server_that_start_serves_connects_coding_agents_through_the_bridge(
+    settings: Settings, executor: LocalExecutor
+) -> None:
+    server = create_app(settings, executor=executor, clock=lambda: NOW, first_try=True)
+    server.state.apps.import_folder(APPS / "stock", "etienne", "shop", email="etienne@example.com")
+    with signed_in(server) as client:
+        pages = [client.get("/apps/etienne/shop/owner").text, client.get("/assistants").text]
+    bridge = (
+        "-- uvx --from &#34;git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server"
+        "&#34; cliquet-server mcp"
+    )
+    for text in pages:
+        # `cliquet-server mcp` reaches this server, and starts it when it doesn't run.
+        assert "Run this command in a terminal:" in text
+        assert f"claude mcp add cliquet-local {bridge}" in text
+        assert f"codex mcp add cliquet-local {bridge}" in text
+        assert "--port" not in text
+        assert "Bearer dev" not in text and "config.toml" not in text
 
 
 def test_the_hosted_screen_ignores_driver(server) -> None:
