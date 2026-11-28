@@ -57,7 +57,7 @@ def add_item(
     """Add an item to the list."""
     rows = [*_items(), Item(name=name.strip(), note=note)]
     with open(ITEMS, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["name", "note"])
+        writer = csv.DictWriter(f, fieldnames=["name", "note"], lineterminator="\\n")
         writer.writeheader()
         writer.writerows(row.model_dump() for row in rows)
 

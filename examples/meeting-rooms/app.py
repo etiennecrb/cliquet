@@ -136,7 +136,7 @@ def _append(file: str, row: list[object]) -> None:
     """Append a row, writing the header first if the file is new."""
     new = not Path(file).exists()
     with open(file, "a", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         if new:
             writer.writerow(COLUMNS[file])
         writer.writerow(row)
@@ -144,7 +144,7 @@ def _append(file: str, row: list[object]) -> None:
 
 def _write(file: str, rows: list[dict[str, str]]) -> None:
     with open(file, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS[file])
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[file], lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
