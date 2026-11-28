@@ -236,6 +236,12 @@ def test_an_app_with_a_dot_file_is_refused(tmp_path: Path) -> None:
     assert "'.git/config' can't be a data file" in result.stderr
 
 
+def test_preview_refuses_a_time_it_can_t_read() -> None:
+    result = cliquet("preview", "app", "--now", "Monday")
+    assert result.returncode == 2
+    assert "'Monday' isn't a time: give one such as 2026-11-23T09:00+01:00" in result.stderr
+
+
 def test_serve_needs_a_role_when_the_app_has_several(tmp_path: Path) -> None:
     app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
     result = cliquet("serve", str(app))

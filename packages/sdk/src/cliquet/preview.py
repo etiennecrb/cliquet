@@ -7,8 +7,9 @@ calls to the app through the same `AppServer` an assistant would use.
 import socket
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -20,6 +21,15 @@ from cliquet.host import answer_rpc, host_page
 from cliquet.limits import MAX_BODY, read_body
 from cliquet.mcp_server import AppServer
 from cliquet.screenshot import Theme
+
+
+def running_from(
+    start: datetime, ticks: Callable[[], float] = time.monotonic
+) -> Callable[[], datetime]:
+    """A clock that reads `start` now and runs on from there, so that later calls read later
+    times. `ticks` counts seconds, as `time.monotonic` does."""
+    began = ticks()
+    return lambda: start + timedelta(seconds=ticks() - began)
 
 
 def preview_app(

@@ -38,6 +38,7 @@ uv run cliquet test examples/meeting-rooms   # run one example's tests
 uv run cliquet check examples/meeting-rooms  # check an app's definition, data and views
 uv run cliquet preview examples/ledger --role owner  # see an app's views in a browser
 uv run cliquet preview examples/ledger --role owner --screenshot /tmp/shots  # or as pictures
+uv run cliquet preview examples/meeting-rooms --role member --now 2026-11-23T09:00+01:00  # at the week of the example's bookings
 uv run cliquet new /tmp/rooms --from examples/meeting-rooms  # copy an example into its own repository
 uv run zensical build --strict --config-file website/zensical.toml  # build the docs site
 uv run zensical serve --config-file website/zensical.toml  # or read it at localhost:8000/docs/

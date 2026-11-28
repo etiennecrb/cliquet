@@ -19,6 +19,7 @@ from cliquet import Caller
 from cliquet import transactions as tx
 from cliquet.errors import AppError, AppFailed, Denied, Refused
 from cliquet.manifest import load_app
+from cliquet.preview import running_from
 from cliquet.runtime import (
     CHANGED,
     EVERYONE,
@@ -2554,6 +2555,18 @@ def test_an_app_with_no_timezone_gets_utc(tmp_path: Path) -> None:
     assert rt.query_json(OWNER, "now", {}) == "2026-11-10T23:30:00+00:00"
     assert isinstance(rt.call(OWNER, "stamp", {}), Committed)
     assert data(rt, "days.txt") == "2026-11-10\n"
+
+
+def test_a_preview_s_clock_starts_at_its_time_and_runs_on(tmp_path: Path) -> None:
+    seconds = [1000.0]
+    start = datetime(2026, 11, 23, 9, 0, tzinfo=ZoneInfo("Europe/Paris"))
+    clock = running_from(start, ticks=lambda: seconds[0])
+    source = CLOCK_APP.format(zone=", timezone='Europe/Paris'")
+    rt = make_app(tmp_path / "clock", source, {"days.txt": ""}, clock=clock)
+
+    assert rt.query_json(OWNER, "now", {}) == "2026-11-23T09:00:00+01:00"
+    seconds[0] += 90
+    assert rt.query_json(OWNER, "now", {}) == "2026-11-23T09:01:30+01:00"
 
 
 def test_an_unknown_timezone_is_refused_when_the_app_loads(tmp_path: Path) -> None:

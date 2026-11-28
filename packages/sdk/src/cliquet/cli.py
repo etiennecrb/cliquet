@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from cliquet.context import Caller
@@ -103,6 +104,12 @@ def main(argv: list[str] | None = None) -> int:
         help="where --script writes screen.png and result.json",
     )
     preview.add_argument(
+        "--now",
+        type=_moment,
+        metavar="TIME",
+        help="start the preview's clock at this time, such as 2026-11-23T09:00+01:00",
+    )
+    preview.add_argument(
         "--theme",
         choices=THEMES,
         default="light",
@@ -161,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.browser,
                     args.browser_no_sandbox,
                     args.theme,
+                    args.now,
                     argv,
                 )
             case "sandbox":
@@ -292,6 +300,17 @@ def _serve(
     return 0
 
 
+def _moment(text: str) -> datetime:
+    """A time given on the command line, in this machine's time zone when it names none."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} isn't a time: give one such as 2026-11-23T09:00+01:00"
+        ) from None
+    return moment if moment.tzinfo is not None else moment.astimezone()
+
+
 def _preview(
     app_dir: Path,
     role: str | None,
@@ -305,6 +324,7 @@ def _preview(
     browser: str | None,
     no_sandbox: bool,
     theme: Theme,
+    now: datetime | None,
     argv: list[str],
 ) -> int:
     """Serve the app's views to a browser, on a copy of its data that is thrown away.
@@ -313,12 +333,13 @@ def _preview(
     With `data`, use the files in that folder instead of the app's own data.
     With `script`, run the steps in that JSON file on one view, and write the result.
     With `browser`, take the pictures with the browser at that path, and with `no_sandbox`,
-    without its own sandbox. The views are drawn in `theme`.
+    without its own sandbox. The views are drawn in `theme`. With `now`, the preview's clock
+    starts at that time and runs on from there; without it, it is the real clock.
     """
     _in_app_env(app_dir, argv)
     from cliquet.manifest import build_manifest
     from cliquet.mcp_server import AppServer
-    from cliquet.preview import preview_server, screenshot_preview, serve_preview
+    from cliquet.preview import preview_server, running_from, screenshot_preview, serve_preview
     from cliquet.runtime import EVERYONE, Runtime
     from cliquet.script import check_steps, run_script
 
@@ -368,8 +389,10 @@ def _preview(
         # A preview shows the app to the person developing it: they are its owner.
         runtime = Runtime(
             _app_py(app_dir),
-            data_dir=scratch_repository(Path(scratch), files),
+            # Dated `now`, so that the history's times agree with the preview's clock.
+            data_dir=scratch_repository(Path(scratch), files, when=now),
             owner=EVERYONE,
+            clock=running_from(now) if now is not None else None,
         )
         try:
             server = AppServer(runtime, caller)
