@@ -29,6 +29,7 @@ from cliquet.scaffold import local_sdk, sdk_code_hash, sdk_files
 from cliquet.screenshot import Theme
 from cliquet.wheels import Locked, WheelError, Wheels, WheelUnavailable, default_cache
 from cliquet_server.db import LOGIN, AccountDeleted, Database, SandboxInfo
+from cliquet_server.sdk import server_sdk
 from cliquet_server.settings import Settings
 
 _BUILD_TIMEOUT = 600
@@ -535,9 +536,12 @@ class Executor(Protocol):
 class LocalExecutor:
     """One sandbox for every owner, run as a child process on this machine."""
 
-    def __init__(self, root: Path, wheels: Wheels | None = None) -> None:
+    def __init__(
+        self, root: Path, wheels: Wheels | None = None, sdk_root: Path | None = None
+    ) -> None:
         self.root = Path(root).resolve()
-        self.wheels = wheels or Wheels(default_cache())
+        self.wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
+        self.sdk_root = sdk_root
         self._lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
         self._client: SandboxClient | None = None
@@ -570,7 +574,7 @@ class LocalExecutor:
                     ],
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    env=sandbox_environment(token),
+                    env=sandbox_environment(token, self.sdk_root),
                 )
             finally:
                 log.close()
@@ -654,19 +658,23 @@ def save_or_destroy(
         raise SandboxFault(DELETED) from error
 
 
-def sandbox_environment(token: str) -> dict[str, str]:
-    """The local sandbox's environment: its token, and only what it needs of the server's."""
+def sandbox_environment(token: str, sdk_root: Path | None = None) -> dict[str, str]:
+    """The local sandbox's environment: its token, the SDK's folder when given, and only what
+    it needs of the server's."""
     kept = {name: os.environ[name] for name in _SANDBOX_VARIABLES if name in os.environ}
+    if sdk_root is not None:
+        kept["CLIQUET_SDK_PATH"] = str(sdk_root)
     return {**kept, "CLIQUET_SANDBOX_TOKEN": token}
 
 
 def make_executor(settings: Settings, database: Database) -> Executor:
-    """The executor the settings ask for."""
+    """The executor the settings ask for, building apps against the SDK's folder `server_sdk`
+    finds."""
+    sdk = server_sdk(settings.data_dir)
+    wheels = Wheels(settings.data_dir / "wheels", sdk=sdk)
     match settings.executor:
         case "local":
-            return LocalExecutor(
-                settings.data_dir / "sandbox", Wheels(settings.data_dir / "wheels")
-            )
+            return LocalExecutor(settings.data_dir / "sandbox", wheels, sdk)
         case "sprites":
             from cliquet_server.sprites import SpritesApi, SpritesExecutor
 
@@ -677,7 +685,8 @@ def make_executor(settings: Settings, database: Database) -> Executor:
                 database,
                 token,
                 prefix=settings.sprites_prefix,
-                wheels=Wheels(settings.data_dir / "wheels"),
+                sdk_root=sdk,
+                wheels=wheels,
             )
         case "docker":
             from cliquet_server.docker import DockerApi, DockerExecutor
@@ -692,7 +701,8 @@ def make_executor(settings: Settings, database: Database) -> Executor:
                 prefix=settings.sandbox_prefix,
                 idle_seconds=settings.sandbox_idle_seconds,
                 memory_mb=settings.sandbox_memory_mb,
-                wheels=Wheels(settings.data_dir / "wheels"),
+                sdk_root=sdk,
+                wheels=wheels,
             )
 
 
