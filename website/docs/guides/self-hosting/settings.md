@@ -13,7 +13,7 @@ The server reads each setting from an environment variable, once, when it starts
 
 | Setting | Default | Secret | What it does | See |
 | --- | --- | --- | --- | --- |
-| `CLIQUET_DATA_DIR` | `cliquet-data` | | The folder for the server's data: its database and each app's repository. The image sets it to `/data` | [Deploy on Fly](fly.md) |
+| `CLIQUET_DATA_DIR` | `cliquet-data` | | The folder for the server's data: its database and each app's repository. The image sets it to `/data`, and `cliquet-server start` to [a folder in your home](start.md#where-the-data-lives) | [Deploy on Fly](fly.md) |
 | `CLIQUET_BASE_URL` | `http://127.0.0.1:8800` | | The address people and assistants reach the server at, with no trailing slash | [Deploy on Fly](fly.md) |
 | `CLIQUET_WEBSITE_URL` | Same as `CLIQUET_BASE_URL` | | The website each MCP server names to its clients | [Access to the server](operations.md#access-to-the-server) |
 | `CLIQUET_DATABASE_URL` | `sqlite:///<CLIQUET_DATA_DIR>/server.db` | | The server's database, as a SQLAlchemy address. The image includes SQLite's driver only | |

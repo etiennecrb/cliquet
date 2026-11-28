@@ -33,6 +33,10 @@ The guides also run commands, such as `cliquet-server grant`, on the server's ma
 
 <div class="grid cards" markdown>
 
+-   :lucide-laptop: **[Try it on your machine](start.md)**
+
+    Start a server with one command, a dev preview for your own coding agent.
+
 -   :lucide-cloud-upload: **[Deploy on Fly](fly.md)**
 
     Deploy the server on Fly, and run its commands there.
