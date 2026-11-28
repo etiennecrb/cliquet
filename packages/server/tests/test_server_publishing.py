@@ -14,9 +14,17 @@ from cliquet_server.apps import left_behind
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.publishing import manifest_changes
-from cliquet_server.executor import BuildProblems, SandboxError
+from cliquet_server.executor import SandboxError
 
-from .server_helpers import STAFF, Watched, draft_files, me_server
+from .server_helpers import (
+    STAFF,
+    Watched,
+    blocked_build,
+    draft_files,
+    failing_build,
+    me_server,
+    published_before_manifests_were_kept,
+)
 
 pytestmark = pytest.mark.slow
 
@@ -518,25 +526,44 @@ def test_publish_checks_the_live_data_as_it_is(shop, builder: Builder) -> None:
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 9
 
 
-def test_a_new_version_says_what_changes(builder: Builder) -> None:
-    builder.create_app("etienne", "tasks")
-    builder.publish_app("etienne", "tasks", "First version")
-    source = builder.read_file("etienne", "tasks", "app.py")["text"]
-    source += '''
+COUNT = '''
 
 @tasks.query
 def count(ctx: QueryContext) -> int:
     """How many items."""
     return len(_items())
 '''
-    builder.write_file("etienne", "tasks", "app.py", source)
 
-    assert "New query count, for everyone." in builder.check_app("etienne", "tasks")["changes"]
+# What adding COUNT changes.
+COUNTED = ["New query count, for everyone."]
+
+
+def published_tasks(builder: Builder) -> None:
+    """Publish etienne/tasks, stop serving it, and add a query to its draft."""
+    builder.create_app("etienne", "tasks")
+    builder.publish_app("etienne", "tasks", "First version")
+    builder.apps.forget("etienne", "tasks")
+    source = builder.read_file("etienne", "tasks", "app.py")["text"]
+    builder.write_file("etienne", "tasks", "app.py", source + COUNT)
+
+
+def counts(builder: Builder) -> bool:
+    """Whether the live version of etienne/tasks is the one with the query COUNT adds."""
+    live = builder.apps.current("etienne", "tasks")
+    return live is not None and "count" in {one["name"] for one in live.runtime.manifest["queries"]}
+
+
+def test_a_new_version_says_what_changes(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.publish_app("etienne", "tasks", "First version")
+    source = builder.read_file("etienne", "tasks", "app.py")["text"]
+    builder.write_file("etienne", "tasks", "app.py", source + COUNT)
+
+    assert builder.check_app("etienne", "tasks")["changes"] == COUNTED
     result = builder.publish_app("etienne", "tasks", "Add a count")
     assert result["published"] is True
-    assert "New query count, for everyone." in result["changes"]
-    live = builder.apps.live("etienne", "tasks")
-    assert "count" in {query["name"] for query in live.runtime.manifest["queries"]}
+    assert result["changes"] == COUNTED
+    assert counts(builder)
 
 
 def test_a_publish_ends_open_transactions(builder: Builder) -> None:
@@ -616,20 +643,133 @@ def test_publish_over_mcp(builder: Builder) -> None:
     anyio.run(main)
 
 
-def test_a_live_version_that_can_t_load_is_not_the_draft_s_fault(
-    shop, builder: Builder, monkeypatch
+def test_the_live_manifest_is_kept_at_publish_and_start(builder: Builder) -> None:
+    database = builder.apps.database
+    builder.create_app("etienne", "tasks")
+    assert database.kept_manifest("etienne", "tasks") is None
+    builder.publish_app("etienne", "tasks", "First version")
+    live = builder.apps.live("etienne", "tasks")
+    assert database.kept_manifest("etienne", "tasks") == live.runtime.manifest
+    published_before_manifests_were_kept(database, "etienne", "tasks")
+    builder.apps.forget("etienne", "tasks")
+
+    started = builder.apps.live("etienne", "tasks")
+
+    assert database.kept_manifest("etienne", "tasks") == started.runtime.manifest
+
+
+def test_a_live_version_that_can_t_load_is_fixed_by_publishing(
+    builder: Builder, monkeypatch
 ) -> None:
-    def broken(login: str, name: str, *, again: bool = True):
-        raise BuildProblems(["the live version doesn't build"])
+    published_tasks(builder)
+    # The live version no longer loads, as after an SDK that refuses it.
+    with failing_build(builder.apps, "tasks", monkeypatch, only_starts=True) as failed:
+        with pytest.raises(SandboxError):
+            builder.apps.live("etienne", "tasks")
+        assert len(failed) == 1
 
-    monkeypatch.setattr(builder.apps, "live", broken)
+        checked = builder.check_app("etienne", "tasks")
+        published = builder.publish_app("etienne", "tasks", "Add a count")
 
-    checked = builder.check_app("etienne", "shop")
+    # What changes is known from the kept manifest, and the broken version isn't started again.
+    assert checked["ok"] is True, checked["problems"]
+    assert checked["changes"] == COUNTED
+    assert published["published"] is True
+    assert published["changes"] == COUNTED
+    assert len(failed) == 1
+    assert counts(builder)
+
+
+def test_a_live_version_still_starting_doesn_t_hold_a_publish(
+    builder: Builder, monkeypatch
+) -> None:
+    published_tasks(builder)
+    real = builder.apps.publish
+    with blocked_build(builder.apps, "tasks", monkeypatch, only_starts=True) as blocked:
+        # A slow start of the live version, as after an SDK change, holds the app's lock.
+        builder.apps.start("etienne", "tasks")
+        assert blocked.building.wait(timeout=30)
+
+        checked = builder.check_app("etienne", "tasks")
+
+        def publish(*args, **kwargs):
+            # The checks are done, with the start still held: let it end, and go live.
+            assert blocked.running == 1
+            blocked.release()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(builder.apps, "publish", publish)
+        published = builder.publish_app("etienne", "tasks", "Add a count")
 
     assert checked["ok"] is True, checked["problems"]
-    assert "definition" in checked
+    assert checked["changes"] == COUNTED
+    assert published["published"] is True
+    assert published["changes"] == COUNTED
+    # Only the start the test began.
+    assert blocked.builds == 1
+    assert counts(builder)
+
+
+def test_a_start_of_the_version_before_doesn_t_keep_its_manifest(
+    builder: Builder, monkeypatch
+) -> None:
+    published_tasks(builder)
+    with blocked_build(builder.apps, "tasks", monkeypatch, only_starts=True) as blocked:
+        # A start of the first version, begun before the publish, ends after it.
+        start = builder.apps.start("etienne", "tasks")
+        assert blocked.building.wait(timeout=30)
+
+        def replace(*args, **kwargs):
+            # The new version's own start fails: only the publish kept its manifest.
+            blocked.release()
+            start.exception(timeout=60)
+            raise SandboxError("the sandbox is away")
+
+        monkeypatch.setattr(builder.apps, "_replace", replace)
+        with pytest.raises(SandboxError):
+            builder.publish_app("etienne", "tasks", "Add a count")
+
+    kept = builder.apps.database.kept_manifest("etienne", "tasks")
+    assert kept is not None and "count" in {one["name"] for one in kept["queries"]}
+
+
+def test_changes_not_kept_are_read_from_the_running_live_version(builder: Builder) -> None:
+    published_tasks(builder)
+    builder.apps.live("etienne", "tasks")
+    published_before_manifests_were_kept(builder.apps.database, "etienne", "tasks")
+
+    checked = builder.check_app("etienne", "tasks")
+
+    assert checked["changes"] == COUNTED
+    assert builder.publish_app("etienne", "tasks", "Add a count")["changes"] == COUNTED
+
+
+def test_changes_not_kept_aren_t_known_while_the_live_version_isn_t_running(
+    builder: Builder, monkeypatch
+) -> None:
+    published_tasks(builder)
+    published_before_manifests_were_kept(builder.apps.database, "etienne", "tasks")
+    unknown = (
+        "What changes isn't known: the live version of tasks was published before Cliquet "
+        "kept what it declares, and it isn't running. Publishing keeps it."
+    )
+
+    with blocked_build(builder.apps, "tasks", monkeypatch, only_starts=True) as blocked:
+        checked = builder.check_app("etienne", "tasks")
+        published = builder.publish_app("etienne", "tasks", "Add a count")
+
+    # Not the draft's fault: it passes, and goes live.
+    assert checked["ok"] is True, checked["problems"]
     assert checked["changes"] is None
-    assert "live version of shop can't be loaded" in checked["changes_unknown"]
+    assert checked["changes_unknown"] == unknown
+    assert published["published"] is True
+    assert published["changes"] == [unknown]
+    assert blocked.builds == 0
+    assert counts(builder)
+    # The publish kept the manifest: the next check knows what changes.
+    assert builder.check_app("etienne", "tasks")["changes"] == [
+        "No change to the tools, the rules, the roles or the data files."
+    ]
 
 
 def test_a_delete_during_a_publish_waits_for_it(builder: Builder, monkeypatch) -> None:
@@ -656,39 +796,3 @@ def test_a_delete_during_a_publish_waits_for_it(builder: Builder, monkeypatch) -
     # The publish ended before the delete, which left no draft behind.
     assert builder.apps.database.app("etienne", "tasks") is None
     assert not builder.drafts.exists("etienne", "tasks")
-
-
-def test_a_live_version_that_can_t_load_is_fixed_by_publishing(
-    builder: Builder, monkeypatch
-) -> None:
-    builder.create_app("etienne", "tasks")
-    builder.publish_app("etienne", "tasks", "First version")
-    builder.apps.forget("etienne", "tasks")
-    client = builder.apps.executor.sandbox("etienne")
-    real = type(client).put_version
-    broken: set[str] = set()
-    starts: list[str] = []
-
-    def put_version(self, login: str, app: str, version: str, files: dict[str, bytes]):
-        # The live version no longer loads, as after an SDK that refuses it.
-        if threading.current_thread().name == "start etienne/tasks":
-            starts.append(version)
-            broken.add(starts[0])
-            if version in broken:
-                raise SandboxError("the live version doesn't load")
-        return real(self, login, app, version, files)
-
-    monkeypatch.setattr(type(client), "put_version", put_version)
-
-    checked = builder.check_app("etienne", "tasks")
-    # Its start began with the call, and isn't started again once it failed.
-    assert len(starts) == 1
-    assert "the live version of tasks can't be loaded" in checked["changes_unknown"]
-    builder.write_file("etienne", "tasks", "instructions.md", "Fixed.\n")
-    published = builder.publish_app("etienne", "tasks", "Fixed")
-
-    assert published["published"] is True
-    assert published["changes"] == [
-        "What changes isn't known: the live version of tasks can't be loaded "
-        "(the live version doesn't load)."
-    ]

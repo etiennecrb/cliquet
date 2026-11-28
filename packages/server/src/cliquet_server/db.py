@@ -32,6 +32,7 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
     DeclarativeBase,
+    InstrumentedAttribute,
     Mapped,
     Session,
     aliased,
@@ -430,13 +431,23 @@ class _TokenLimit(Base):
 
 
 class _AppRoles(Base):
-    """The roles an app's live version declares, in its order, kept at each publish: so a list
-    of the owner's apps, who holds them all, needs no start."""
+    """The roles an app's live version declares, in its order, as kept before its whole manifest
+    was: read only, for an app not published or started since."""
 
     __tablename__ = "app_roles"
 
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"), primary_key=True)
     roles: Mapped[str] = mapped_column(Text)
+
+
+class _AppManifest(Base):
+    """The whole manifest of an app's live version, as JSON, kept at each publish and start: so
+    the builder says what a new version changes with the live one not running."""
+
+    __tablename__ = "app_manifests"
+
+    app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"), primary_key=True)
+    manifest: Mapped[str] = mapped_column(Text)
 
 
 class _Invitation(Base):
@@ -560,19 +571,20 @@ class Database:
         with self._sessions.begin() as session:
             return [_info(row, owner) for row, owner in session.execute(query)]
 
-    def keep_roles(self, login: str, name: str, roles: list[str]) -> None:
-        """Keep the roles the app's live version declares, if there is such an app."""
+    def keep_manifest(self, login: str, name: str, manifest: dict[str, Any]) -> None:
+        """Keep the manifest of the app's live version, if there is such an app."""
+        whole = json.dumps(manifest)
         for attempt in range(2):
             try:
                 with self._sessions.begin() as session:
                     app = _app_row(session, login, name)
                     if app is None:
                         return
-                    row = session.get(_AppRoles, app.id)
-                    if row is None:
-                        session.add(_AppRoles(app_id=app.id, roles=json.dumps(roles)))
+                    kept = session.get(_AppManifest, app.id)
+                    if kept is None:
+                        session.add(_AppManifest(app_id=app.id, manifest=whole))
                     else:
-                        row.roles = json.dumps(roles)
+                        kept.manifest = whole
                 return
             except IntegrityError:
                 # Another start or publish added the row meanwhile: replace it.
@@ -580,11 +592,25 @@ class Database:
                     raise
 
     def kept_roles(self, login: str, name: str) -> list[str] | None:
-        """The roles kept for the app, or None for one published before they were kept."""
+        """The roles of the app's kept manifest, else those kept before manifests were, or None
+        for one published before either was kept."""
+        manifest = self.kept_manifest(login, name)
+        if manifest is not None:
+            return list(manifest["roles"])
+        return self._kept(_AppRoles.roles, login, name)
+
+    def kept_manifest(self, login: str, name: str) -> dict[str, Any] | None:
+        """The manifest kept for the app, or None for one published before it was kept."""
+        return self._kept(_AppManifest.manifest, login, name)
+
+    def _kept(self, column: InstrumentedAttribute[str], login: str, name: str) -> Any:
+        """The JSON kept in `column` for the app, or None if there is none."""
         with self._sessions.begin() as session:
             app = _app_row(session, login, name)
-            kept = session.get(_AppRoles, app.id) if app is not None else None
-            return json.loads(kept.roles) if kept is not None else None
+            if app is None:
+                return None
+            kept = session.scalar(select(column).filter_by(app_id=app.id))
+            return json.loads(kept) if kept is not None else None
 
     def mark_published(
         self,
@@ -636,6 +662,7 @@ class Database:
                 session.execute(delete(_TokenLimit).where(_TokenLimit.app_id == row.id))
                 session.execute(delete(_AppError).where(_AppError.app_id == row.id))
                 session.execute(delete(_AppRoles).where(_AppRoles.app_id == row.id))
+                session.execute(delete(_AppManifest).where(_AppManifest.app_id == row.id))
                 session.delete(row)
 
     def person_for(

@@ -46,15 +46,16 @@ DRAFT_CHANGED = (
 )
 
 
-class _LiveUnloaded(BuilderError):
-    """The live version can't be loaded, so what a new one changes isn't known."""
+class _ChangesUnknown(BuilderError):
+    """What a new version changes isn't known: the live version's manifest isn't kept, and it
+    isn't running."""
 
-    def __init__(self, app: str, error: Exception) -> None:
-        """Say why, for check_app, which can be called again, and for publish_app, which goes on."""
-        self.unknown = (
-            f"What changes isn't known: the live version of {app} can't be loaded ({error})."
+    def __init__(self, app: str) -> None:
+        """Say why, for check_app, and for publish_app, which goes on and keeps it."""
+        super().__init__(
+            f"What changes isn't known: the live version of {app} was published before "
+            "Cliquet kept what it declares, and it isn't running. Publishing keeps it."
         )
-        super().__init__(f"{self.unknown} Try again in a minute.")
 
 
 @dataclass(frozen=True)
@@ -145,7 +146,6 @@ class Publishing:
         preview builds the draft again at its next follow, even when its code didn't build.
         """
         self.previews.forget_failure(login, app)
-        self._begin_live(login, app)
         try:
             build = self.workshop.build(login, app)
             info = self.workshop.find(login, app)
@@ -186,7 +186,7 @@ class Publishing:
         }
         try:
             answer["changes"] = manifest_changes(self._live_manifest(login, app, info), manifest)
-        except BuilderError as error:
+        except _ChangesUnknown as error:
             # A live-side problem: the draft is not to blame.
             answer["changes_unknown"] = str(error)
         if build.migration is not None:
@@ -396,31 +396,23 @@ class Publishing:
         new = None if migrated is None else migrated.data
         return self._data_problems(login, app, build, info, new), data, migrated
 
-    def _begin_live(self, login: str, app: str) -> None:
-        """Begin the live version's start, if there is one, for `_live_manifest` to wait for
-        later: it runs during the build and the tests, which use up the call's deadline."""
-        if self.workshop.find(login, app).published_at is not None:
-            self.apps.begin(login, app)
-
     def _live_manifest(self, login: str, app: str, info: AppInfo) -> dict[str, Any] | None:
-        """The live version's manifest, or None before the first publish.
+        """The live version's manifest, as `Apps.kept_manifest` gives it without starting the
+        live version, which may not load, or None before the first publish.
 
-        A live version that can't be loaded raises a BuilderError that says so: it is never
-        the draft's problem.
+        One that isn't known raises `_ChangesUnknown`: it is never the draft's problem.
         """
         if info.published_at is None:
             return None
-        try:
-            # `_begin_live` began its start: one that failed since isn't tried again.
-            return self.apps.live(login, app, again=False).runtime.manifest
-        except (UnknownApp, SandboxError) as error:
-            raise _LiveUnloaded(app, error) from error
+        manifest = self.apps.kept_manifest(login, app)
+        if manifest is None:
+            raise _ChangesUnknown(app)
+        return manifest
 
     def _checks(self, login: str, app: str) -> _Checked:
         """The build, the tests, the migration, and the data and views, as publish runs them."""
         # Read before the code: a change to it since ends the restore, and is no part of it.
         restores = self.drafts.restoring(login, app)
-        self._begin_live(login, app)
         try:
             build = self.workshop.build(login, app)
         except BuildProblems as error:
@@ -456,10 +448,9 @@ class Publishing:
         checks.append({"check": "The data and the screens pass", "ok": True, "detail": ""})
         try:
             changes = manifest_changes(self._live_manifest(login, app, info), build.manifest)
-        except _LiveUnloaded as error:
-            # A live version that can't load, as after an SDK that refuses it, is fixed only
-            # by publishing: what changes can't be known then.
-            changes = [error.unknown]
+        except _ChangesUnknown as error:
+            # Publishing keeps the manifest, so the next version's changes are known.
+            changes = [str(error)]
         return _Checked(checks, build, changes, data, migrated, restores)
 
     def _addresses(self, login: str, app: str, roles: list[str]) -> dict[str, Any]:

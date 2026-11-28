@@ -515,7 +515,7 @@ def test_a_builder_tool_doesn_t_wait_long_for_a_slow_sandbox(
 
 
 def test_one_builder_call_waits_for_its_starts_within_one_deadline(
-    shop, apps: Apps, settings: Settings, monkeypatch
+    shop, apps: Apps, monkeypatch
 ) -> None:
     apps.forget("etienne", "shop")
     # The call's clock: the owner's sandbox takes almost all of the call's 45 s on it.
@@ -530,41 +530,27 @@ def test_one_builder_call_waits_for_its_starts_within_one_deadline(
             ticks[0] += apps.builder_wait - 0.2
         return sandbox_of(login)
 
-    monkeypatch.setattr(apps.executor, "sandbox", slow)
     # The live app's start is slow too: its build waits until the test lets it go.
-    client = sandbox_of("etienne")
-    real = type(client).put_version
-    starting = threading.Event()
-    released = threading.Event()
-    starts: list[str] = []
-
-    def put_version(self, login: str, app: str, version: str, files: dict[str, bytes]):
-        if threading.current_thread().name == "start etienne/shop":
-            starts.append(version)
-            starting.set()
-            assert released.wait(timeout=60), "the test never let the app start"
-        return real(self, login, app, version, files)
-
-    monkeypatch.setattr(type(client), "put_version", put_version)
-    try:
-        began = time.monotonic()
-        answer = builder_answer(apps, settings, "check_app", {"app": "shop"})
-        took = time.monotonic() - began
+    with blocked_build(apps, "shop", monkeypatch, only_starts=True) as blocked:
+        monkeypatch.setattr(apps.executor, "sandbox", slow)
+        with apps.builder_call():
+            with apps.sandbox("etienne"):
+                pass
+            began = time.monotonic()
+            with pytest.raises(AppStarting):
+                apps.live("etienne", "shop")
+            took = time.monotonic() - began
         # The app's start goes on meanwhile.
-        assert starting.wait(timeout=30)
-    finally:
-        released.set()
-    again = builder_answer(apps, settings, "check_app", {"app": "shop"})
+        assert blocked.building.wait(timeout=30)
+        blocked.release()
+        with apps.builder_call():
+            again = apps.live("etienne", "shop")
 
     assert sandbox_waited == ["etienne"]
-    assert answer == (
-        "The app is still starting, which can take a few minutes after a deploy. "
-        "Call the same tool again in a minute: the start goes on meanwhile."
-    )
     # The wait for the app had what the sandbox left of the call's deadline, not 45 s more.
     assert took < apps.builder_wait / 2
-    assert again == "done"
-    assert len(starts) == 1
+    assert again.info.name == "shop"
+    assert blocked.builds == 1
 
 
 def test_a_sandbox_that_is_up_isn_t_starting_past_the_deadline(shop, apps: Apps) -> None:
@@ -780,28 +766,17 @@ def test_a_start_during_a_delete_finds_no_app(shop, apps: Apps, monkeypatch) -> 
 
 
 @pytest.mark.parametrize("tool", ["check_app", "publish_app"])
-def test_a_builder_check_starts_the_live_app_while_it_builds(
+def test_a_builder_check_doesn_t_start_the_live_app(
     shop, apps: Apps, settings: Settings, monkeypatch, tool: str
 ) -> None:
     apps.forget("etienne", "shop")
-    client = apps.executor.sandbox("etienne")
-    real = type(client).put_version
-    started = threading.Event()
-    began_first: list[bool] = []
-
-    def put_version(self, login: str, app: str, version: str, files: dict[str, bytes]):
-        if threading.current_thread().name == "start etienne/shop":
-            started.set()
-        elif not began_first:
-            # The draft's build: the live app's start is already on its way.
-            began_first.append(started.wait(timeout=30))
-        return real(self, login, app, version, files)
-
-    monkeypatch.setattr(type(client), "put_version", put_version)
     arguments = {"app": "shop"} | ({"remark": "Again"} if tool == "publish_app" else {})
-    builder_answer(apps, settings, tool, arguments)
+    with blocked_build(apps, "shop", monkeypatch, only_starts=True) as blocked:
+        answer = builder_answer(apps, settings, tool, arguments)
 
-    assert began_first == [True]
+    # What the draft changes is read from the manifest kept at the live version's publish.
+    assert answer == "done"
+    assert blocked.builds == 0
 
 
 def test_a_sandbox_set_up_cut_off_by_a_close_is_not_unexpected(

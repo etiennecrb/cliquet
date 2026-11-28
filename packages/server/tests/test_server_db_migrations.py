@@ -9,13 +9,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine
 
 from cliquet_server.db import Base, Database, Right, TokenLimit
-from cliquet_server.migrations import BASELINE, SCRIPTS, DatabaseRefused, migrate
+from cliquet_server.migrations import (
+    BASELINE,
+    SCRIPTS,
+    DatabaseRefused,
+    _config,
+    migrate,
+    migration_engine,
+)
 from cliquet_server.settings import Settings
 
 from .server_helpers import NOW
@@ -107,11 +115,11 @@ def _revision(url: str) -> str | None:
 
 
 def _with_an_app(url: str) -> None:
-    """Open the database, and keep an app and its roles in it."""
+    """Open the database, and keep an app and its manifest in it."""
     database = Database(url)
     try:
         database.create_app("sam", "shop", NOW, email="sam@example.com")
-        database.keep_roles("sam", "shop", ["owner"])
+        database.keep_manifest("sam", "shop", {"roles": ["owner"]})
     finally:
         database.close()
 
@@ -155,11 +163,12 @@ def test_a_database_from_before_the_migrations_gains_the_tables_it_lacks(url: st
     _with_an_app(url)
     _sql(url, "drop table alembic_version")
     _sql(url, "drop table app_roles")
+    _sql(url, "drop table app_manifests")
     _before_the_rights(url)
     database = Database(url)
     try:
         assert database.kept_roles("sam", "shop") is None
-        database.keep_roles("sam", "shop", ["owner"])
+        database.keep_manifest("sam", "shop", {"roles": ["owner"]})
     finally:
         database.close()
     _has_the_app(url)
@@ -173,8 +182,8 @@ def test_a_new_revision_keeps_every_row(url: str, tmp_path: Path) -> None:
     assert _sql(url, "select login, nickname from people") == [("sam", None)]
     assert _sql(url, "select count(*) from badges") == [(1,)]
     # This server doesn't know the revision: the rows are read as they are.
-    assert _sql(url, "select name, roles from apps join app_roles on app_id = apps.id") == [
-        ("shop", '["owner"]')
+    assert _sql(url, "select name, manifest from apps join app_manifests on app_id = apps.id") == [
+        ("shop", '{"roles": ["owner"]}')
     ]
 
 
@@ -249,6 +258,35 @@ def test_nobody_is_deleted_when_deletions_are_first_kept(url: str) -> None:
         database.close()
     _has_the_app(url)
     assert _revision(url) == HEAD
+
+
+def test_no_app_has_a_manifest_when_manifests_are_first_kept(url: str) -> None:
+    _with_an_app(url)
+    # Back to before the live manifests were kept.
+    _sql(url, "drop table app_manifests")
+    _sql(url, "update alembic_version set version_num = 'd4a1c7e93b20'")
+    database = Database(url)
+    try:
+        # Its next start or publish keeps it: until then, the builder reads the running app's.
+        assert database.kept_manifest("sam", "shop") is None
+    finally:
+        database.close()
+
+
+def test_going_back_before_manifests_were_kept_keeps_their_roles(url: str) -> None:
+    _with_an_app(url)
+    # Its roles changed since `app_roles` was last written, by the code before.
+    _sql(url, "insert into app_roles (app_id, roles) select id, '[]' from apps")
+    engine = migration_engine(url)
+    try:
+        with engine.begin() as connection:
+            command.downgrade(_config(SCRIPTS, connection), "d4a1c7e93b20")
+    finally:
+        engine.dispose()
+
+    # The code before reads the roles the kept manifest had.
+    assert _sql(url, "select roles from app_roles") == [('["owner"]',)]
+    assert _revision(url) == "d4a1c7e93b20"
 
 
 def test_a_failing_revision_changes_nothing(url: str, tmp_path: Path) -> None:
