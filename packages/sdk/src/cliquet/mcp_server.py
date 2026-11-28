@@ -38,7 +38,6 @@ from cliquet.errors import (
 )
 from cliquet.inputs import Claim, Inputs
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
-from cliquet.manifest import result_is_wrapped
 from cliquet.runtime import (
     Committed,
     InvalidArguments,
@@ -694,7 +693,7 @@ def _object_schema(schema: dict[str, Any] | None) -> tuple[dict[str, Any] | None
     version = {DATA_VERSION: tools.DATA_VERSION_SCHEMA}
     if schema is None:
         return None, False
-    if not result_is_wrapped(schema):
+    if not tools.result_is_wrapped(schema):
         return {**schema, "properties": {**schema.get("properties", {}), **version}}, False
     inner = dict(schema)
     defs = inner.pop("$defs", None)

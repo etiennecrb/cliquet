@@ -496,11 +496,6 @@ def _where(fn: Callable[..., Any], file: str) -> str:
     return f"{file}{line} {_name(fn)}"
 
 
-def result_is_wrapped(output_schema: dict[str, Any] | None) -> bool:
-    """MCP results are objects: a query returning anything else is served as {"result": ...}."""
-    return output_schema is not None and output_schema.get("type") != "object"
-
-
 _RETURN_ADAPTERS: weakref.WeakKeyDictionary[Callable[..., Any], TypeAdapter[Any]] = (
     weakref.WeakKeyDictionary()
 )

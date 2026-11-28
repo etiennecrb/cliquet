@@ -93,6 +93,49 @@ def change_schema(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def result_is_wrapped(output_schema: dict[str, Any] | None) -> bool:
+    """MCP results are objects: a query returning anything else is served as {"result": ...}."""
+    return output_schema is not None and output_schema.get("type") != "object"
+
+
+# What a screen's data-then-result names for an action's whole result, when it isn't an object.
+WHOLE_RESULT = "result"
+
+
+def result_fields(output_schema: object) -> tuple[set[str], bool] | None:
+    """The fields of an action's result a screen may set its view's arguments from, and whether
+    the one field, `WHOLE_RESULT`, is the whole value: None if it returns nothing.
+
+    An object offers its properties, and so does an optional model (`-> Booking | None`). Any
+    other value offers only `WHOLE_RESULT`. The schema comes from a sandbox: read defensively.
+    """
+    if output_schema is None:
+        return None
+    if not isinstance(output_schema, dict):
+        return {WHOLE_RESULT}, True
+    model = _model_of(output_schema, output_schema)
+    if model is None:
+        branches = output_schema.get("anyOf")
+        if isinstance(branches, list) and {"type": "null"} in branches:
+            others = [branch for branch in branches if branch != {"type": "null"}]
+            model = _model_of(others[0], output_schema) if len(others) == 1 else None
+    if model is None:
+        return {WHOLE_RESULT}, True
+    properties = model.get("properties")
+    return {str(name) for name in properties} if isinstance(properties, dict) else set(), False
+
+
+def _model_of(schema: object, root: dict[str, Any]) -> dict[str, Any] | None:
+    """The object schema `schema` is, or refers to within `root`'s `$defs`, or None."""
+    if isinstance(schema, dict) and isinstance(ref := schema.get("$ref"), str):
+        defs = root.get("$defs")
+        name = ref.removeprefix("#/$defs/")
+        schema = defs.get(name) if isinstance(defs, dict) and name != ref else None
+    if isinstance(schema, dict) and schema.get("type") == "object":
+        return schema
+    return None
+
+
 TRANSACTION_SCHEMA: dict[str, Any] = {
     "type": "string",
     "description": (
