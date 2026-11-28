@@ -1973,6 +1973,37 @@ def test_a_grid_writes_its_numbers_in_the_digits_their_format_gives(
     assert spaced == "1 295 870 €"
 
 
+def test_a_grid_signs_its_gains_when_its_digits_start_with_a_plus(
+    browser: Browser, host: str
+) -> None:
+    grid = {
+        "columns": [
+            {"field": "line"},
+            {"field": "gain", "format": "currency:EUR:+1.0-0", "total": "sum"},
+            {"field": "change", "format": "percent:+1.1-1"},
+        ],
+        "rows": [
+            {"line": "Shares", "gain": 1295870.4, "change": 0.124},
+            {"line": "Bonds", "gain": -3.6, "change": -0.05},
+            {"line": "Cash", "gain": 0.2, "change": 0},
+        ],
+    }
+    show(
+        browser,
+        host,
+        {"board": screen("board", [["div", {"data-grid": json.dumps(grid)}]])},
+        "board",
+    )
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # A value that rounds to zero takes no sign.
+    assert browser.evaluate(GRID_ROWS) == [
+        ["Shares", "+€1,295,870", "+12.4%"],
+        ["Bonds", "-€4", "-5.0%"],
+        ["Cash", "€0", "0.0%"],
+    ]
+    assert browser.evaluate(GRID_TOTALS) == ["Total", "+€1,295,867", ""]
+
+
 # A CSS colour as [red, green, blue], whatever notation it is in.
 AS_RGB = """((value) => {
   const probe = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
@@ -2512,7 +2543,12 @@ def test_a_chart_writes_its_numbers_in_the_digits_their_format_gives(
 
 @pytest.mark.parametrize(
     ("form", "centre"),
-    [("currency:EUR:1.0-0", "€2,204,622"), ("currency:EUR", "€2,204,621.53"), ("integer", "3")],
+    [
+        ("currency:EUR:1.0-0", "€2,204,622"),
+        ("currency:EUR", "€2,204,621.53"),
+        ("integer", "3"),
+        ("number:+1.0-0", "+3"),
+    ],
 )
 def test_a_donut_writes_its_total_in_its_format_without_a_float_s_noise(
     browser: Browser, host: str, form: str, centre: str
