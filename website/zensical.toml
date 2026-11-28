@@ -21,6 +21,7 @@ nav = [
     { "MCP tools" = "guides/mcp-tools.md" },
     { "Self hosting" = [
       "guides/self-hosting/index.md",
+      { "Try it on your machine" = "guides/self-hosting/start.md" },
       { "Settings" = "guides/self-hosting/settings.md" },
       { "Deploy on Fly" = "guides/self-hosting/fly.md" },
       { "Run with Docker Compose" = "guides/self-hosting/compose.md" },

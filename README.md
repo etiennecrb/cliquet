@@ -76,7 +76,15 @@ An agent calls `book` over MCP, or a person from the app's screen once it has on
 
 **On the hosted service:** sign up at [app.cliquet.dev](https://app.cliquet.dev/signup), free within a monthly limit on sandbox time, then connect your assistant, as the [quickstart](https://cliquet.dev/docs/) shows.
 
-**On your own machine,** with Docker Engine 26 or later and Compose:
+**On your own machine,** for a first try with Claude Code or Codex there, with [uv](https://docs.astral.sh/uv/) and git, on macOS or Linux:
+
+```bash
+uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server start
+```
+
+It opens the console in your browser and prints the commands that connect Claude Code and Codex. It is a dev preview, not for production: app code runs as you, with your files and network. See [Try it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/).
+
+**In a sandbox on your own machine,** with Docker Engine 26 or later and Compose:
 
 ```bash
 cd docker
@@ -88,7 +96,7 @@ docker compose up -d
 Open `http://127.0.0.1:8800/`, signed in as `sam`, and connect your assistant to your own endpoint. In Claude Code:
 
 ```bash
-claude mcp add --transport http cliquet http://127.0.0.1:8800/me/mcp \
+claude mcp add --transport http cliquet-local http://127.0.0.1:8800/me/mcp \
   --header "Authorization: Bearer dev"
 ```
 
