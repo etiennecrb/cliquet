@@ -910,10 +910,9 @@ DAY = """
     <a class="btn btn-sm join-item" aria-label="Next day" data-view
        data-args='{{ {"day": next} | tojson }}'><span data-icon="chevron-right"></span></a>
   </div>
-  <form class="join" data-view>
-    <input class="input input-sm join-item" type="date" name="day" value="{{ day }}"
-           aria-label="Day" required>
-    <button class="btn btn-sm join-item">Go</button>
+  <form data-view>
+    <input class="input input-sm" type="date" name="day" value="{{ day }}" aria-label="Day"
+           required>
   </form>
 </div>
 {% if not schedule %}
