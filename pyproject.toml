@@ -54,7 +54,7 @@ markers = [
 [tool.ty.src]
 # Each example, and each app the SDK's tests run, has its own dependencies:
 # scripts/check-examples.sh checks them.
-exclude = ["examples/", "packages/sdk/tests/apps/"]
+exclude = ["packages/server/src/cliquet_server/builder/examples/", "packages/sdk/tests/apps/"]
 
 # Commit messages, checked by `cz check` at commit time and in CI. AGENTS.md says what
 # each type and scope covers. The pattern also wants a first line of at most 72 characters,

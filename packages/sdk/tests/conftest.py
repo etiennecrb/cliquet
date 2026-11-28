@@ -12,8 +12,8 @@ import pytest
 # Whole apps the tests run, each with its own tests: those run in the app's environment.
 collect_ignore = ["apps"]
 APPS = Path(__file__).parent / "apps"
-# The examples agents read, at the repository's top.
-EXAMPLES = Path(__file__).parents[3] / "examples"
+# The examples agents read, which ship in the server's package.
+EXAMPLES = Path(__file__).parents[2] / "server" / "src" / "cliquet_server" / "builder" / "examples"
 
 HEADER = """\
 # /// script

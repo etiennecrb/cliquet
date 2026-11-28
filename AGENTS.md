@@ -14,9 +14,9 @@ Cliquet is an app builder for the agent era. An app is one short Python file, wr
 | `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md` | The licences, which the README's Licences section maps to each part, how to report a vulnerability, and why pull requests are closed for now |
 | `packages/sdk/` | The SDK, runner, test harness and the CLI for developing Cliquet: package `cliquet-sdk`, imported as `cliquet`, with its tests in `packages/sdk/tests/` |
 | `packages/server/` | The Cliquet server: package `cliquet-server`, with its tests in `packages/server/tests/` |
-| `examples/` | Example apps, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |
 | `packages/sdk/tests/apps/` | Whole apps the tests run, such as a tea shop's `stock`: test fixtures, not examples |
 | `packages/server/src/cliquet_server/builder/guides/` | The builder's guides: the only guide to writing an app |
+| `packages/server/src/cliquet_server/builder/examples/` | The example apps, which `read_example` serves, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |
 | `docker/` | The server's image, `server.Dockerfile`, the sandbox image the Docker executor runs each owner's apps in, `sandbox.Dockerfile`, and `compose.yaml`, which runs both with Docker Compose, locally or in public behind Caddy |
 | `website/`, `wrangler.jsonc` | The website: its static files in `public/`, its legal and privacy notices, and its Cloudflare configuration, which says how it is deployed |
 | `website/docs/` | The docs at cliquet.dev/docs, built by Zensical: the only documentation for people, from the quickstart to self-hosting |
@@ -34,12 +34,13 @@ uv run ty check              # type check
 scripts/check-examples.sh    # type-check and test each example, and each test app, in its own environment
 uv run python scripts/vendor-screens.py /tmp/vendor  # upgrade daisyUI or Chart.js everywhere: see the script
 uv run python scripts/vendor-icons.py /tmp/vendor    # upgrade Lucide's icons: see the script
-uv run cliquet test examples/meeting-rooms   # run one example's tests
-uv run cliquet check examples/meeting-rooms  # check an app's definition, data and views
-uv run cliquet preview examples/ledger --role owner  # see an app's views in a browser
-uv run cliquet preview examples/ledger --role owner --screenshot /tmp/shots  # or as pictures
-uv run cliquet preview examples/meeting-rooms --role member --now 2026-11-23T09:00+01:00  # at the week of the example's bookings
-uv run cliquet new /tmp/rooms --from examples/meeting-rooms  # copy an example into its own repository
+examples=packages/server/src/cliquet_server/builder/examples
+uv run cliquet test $examples/meeting-rooms   # run one example's tests
+uv run cliquet check $examples/meeting-rooms  # check an app's definition, data and views
+uv run cliquet preview $examples/ledger --role owner  # see an app's views in a browser
+uv run cliquet preview $examples/ledger --role owner --screenshot /tmp/shots  # or as pictures
+uv run cliquet preview $examples/meeting-rooms --role member --now 2026-11-23T09:00+01:00  # at the week of the example's bookings
+uv run cliquet new /tmp/rooms --from $examples/meeting-rooms  # copy an example into its own repository
 uv run zensical build --strict --config-file website/zensical.toml  # build the docs site
 uv run zensical serve --config-file website/zensical.toml  # or read it at localhost:8000/docs/
 uv run python scripts/docs-diagrams.py  # draw the docs' diagrams again
@@ -76,7 +77,7 @@ uv run pytest -n 0         # one process, for debugging shared state
 - The server's tests are a package: `packages/server/tests/` has an `__init__.py`, its files are named `test_server_<topic>.py`, and shared helpers go in `server_helpers.py`. Don't add an `__init__.py` to `packages/sdk/tests/`.
 - No sleeping in tests. Wait for a port, a file or a condition, with a deadline.
 - A real Fly Sprite costs money, so the tests against one run only by hand, from `.github/workflows/sprites.yml`. A Sprite made for a test is named `cliquet-test-…`, and deleted when the test ends, even when it fails.
-- The examples in `examples/` are apps built with the builder, one for each kind of app the builder's guides teach from. A change to the SDK keeps them passing.
+- The examples in `builder/examples/` are apps built with the builder, one for each kind of app the builder's guides teach from. A change to the SDK keeps them passing.
 
 ### The app-facing SDK
 
@@ -141,7 +142,7 @@ The docs in `website/docs/` are for people: most don't write code, and some host
 - **A page** opens with a sentence or two saying what it covers, which the theme shows as its lead. Front matter gives it a `description` and a Lucide `icon` for the menu.
 - **Headings** are short nouns or imperatives in sentence case, never numbered and never a question.
 - **Words.** Second person, active voice, present tense, sentences under 25 words. Define a term where it first matters, then use only that term: an *assistant* is what a person talks to, an *agent* any AI that uses an app, a *routine* an agent that runs on its own, the *console* the website at app.cliquet.dev. Name buttons and pages exactly as the console shows them, in bold.
-- **Examples** follow the made-up office of `examples/meeting-rooms`, with its real rooms, roles and screens.
+- **Examples** follow the made-up office of the `meeting-rooms` example, with its real rooms, roles and screens.
 - **Procedures** are numbered steps in a `<div class="steps" markdown>`, each step a bold action and a line or two. Alternatives, such as one per assistant, go in content tabs, and nothing links into a tab, which strict mode refuses.
 - **Callouts** are rare, and titled by their subject: `!!! warning "Your login is permanent"`.
 - **Pictures.** Screenshots of the console, in `assets/screens/`, come in a light and a dark version, shown with `#only-light` and `#only-dark` and the class `cq-shot`, with made-up data and `app.cliquet.dev` addresses. Diagrams come from `scripts/docs-diagrams.py`.

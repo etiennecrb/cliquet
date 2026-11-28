@@ -58,7 +58,7 @@ from cliquet_server.settings import Settings
 
 # Whole apps the tests run, and the examples agents read.
 APPS = Path(__file__).parents[2] / "sdk" / "tests" / "apps"
-EXAMPLES = Path(__file__).parents[3] / "examples"
+EXAMPLES = Path(__file__).parents[1] / "src" / "cliquet_server" / "builder" / "examples"
 SDK = Path(__file__).parents[3] / "packages" / "sdk"
 
 

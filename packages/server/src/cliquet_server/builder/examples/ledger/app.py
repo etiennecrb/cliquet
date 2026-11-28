@@ -3,7 +3,7 @@
 # dependencies = ["cliquet-sdk>=0.0.1,<0.1", "beancount>=3.2,<4", "beanquery>=0.2,<0.3"]
 #
 # [tool.uv.sources]
-# cliquet-sdk = { path = "../../packages/sdk", editable = true }
+# cliquet-sdk = { path = "../../../../../../sdk", editable = true }
 # ///
 """A household's Beancount ledger, kept by agents from bank statements: its budget, net worth
 and the return of each asset."""
