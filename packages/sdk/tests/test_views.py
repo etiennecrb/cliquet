@@ -193,9 +193,9 @@ def test_a_screen_carries_the_app_s_accent(tmp_path: Path) -> None:
     plain.close()
 
 
-# The hue of each tone's colour in OKLCH: daisyUI's status colours, the same in both themes.
+# The hue of each tone's colour in OKLCH, the same in both themes, as Cliquet's tokens set it.
 # The neutral grey has none.
-TONE_HUES = {"success": 163.223, "warning": 84.429, "error": 13.428, "info": 232.661}
+TONE_HUES = {"success": 163, "warning": 84, "error": 13, "info": 233}
 # A colour reads as a tone when its hue is this close to the tone's, in degrees, and it has
 # at least this chroma: a grey reads as none. The renderer's palette keeps clear of every tone
 # by this rule, so a category never reads as a tone.
@@ -253,19 +253,13 @@ RENDERER = Path(cliquet.__file__).parent / "renderer"
 
 def test_no_colour_of_the_renderer_s_palette_reads_as_a_tone() -> None:
     # So a series without a tone keeps its colour in every chart: none has a colour to avoid.
-    styles = (RENDERER / "cliquet.css").read_text()
-    themes = re.findall(r'\[data-theme="(?:light|dark)"\] \{(.*?)\}', styles, re.S)
-    assert len(themes) == 2
-    for theme in themes:
-        palette = re.findall(r"--s-chart-(\d): (#[0-9a-f]{6})", theme)
-        assert [slot for slot, _ in palette] == [str(slot) for slot in range(1, 8)]
-        for slot, colour in palette:
-            assert close_tones(colour) == [], (slot, colour)
-    # The tones' hues are daisyUI's, the same in both its themes.
-    daisy = next(RENDERER.glob("daisyui-*.css")).read_text()
-    for tone in ("success", "warning", "error", "info"):
-        hues = set(re.findall(rf"--color-{tone}:oklch\([\d.%]+ [\d.]+ ([\d.]+)\)", daisy))
-        assert len(hues) == 1 and TONE_HUES[tone] == float(hues.pop())
+    for theme in views.token_themes():
+        palette = [theme[f"--cq-chart-{slot}"] for slot in range(1, 8)]
+        for slot, colour in enumerate(palette, 1):
+            assert re.fullmatch("#[0-9a-f]{6}", colour) and close_tones(colour) == [], slot
+        # The tones' hues are the same in both themes.
+        for tone, hue in TONE_HUES.items():
+            assert re.fullmatch(rf"oklch\([\d.]+% [\d.]+ {hue}\)", theme[f"--cq-{tone}"]), tone
 
 
 def test_the_renderer_knows_the_tones_the_check_accepts() -> None:

@@ -2,75 +2,67 @@
    element defaults go in its `base` layer, under its components. The rules outside a layer
    are meant to win over daisyUI's. */
 
-/* The theme: the website's, so the console and cliquet.dev look like one product. These
-   values are the website's own, in `website/public/styles.css`, and a test keeps them equal.
-   An app's own pages keep daisyUI's theme, as the screens they frame do, with the app's
-   accent. */
-body:not(.app-page) {
-  color-scheme: light;
-  --color-base-100: oklch(97.5% 0.008 85);
-  --color-base-200: oklch(94.5% 0.012 85);
-  --color-base-300: oklch(90% 0.015 85);
-  --color-base-content: oklch(23% 0.02 285);
-  --color-primary: oklch(50% 0.2 285);
-  --color-primary-content: oklch(98% 0.01 285);
-  --color-secondary: oklch(70% 0.16 55);
-  --color-secondary-content: oklch(22% 0.04 55);
-  --color-accent: oklch(72% 0.14 175);
-  --color-accent-content: oklch(20% 0.04 175);
-  --color-neutral: oklch(25% 0.02 285);
-  --color-neutral-content: oklch(96% 0.01 285);
-  --color-info: oklch(62% 0.15 240);
-  --color-info-content: oklch(98% 0.01 240);
-  --color-success: oklch(58% 0.14 155);
-  --color-success-content: oklch(98% 0.02 155);
-  --color-warning: oklch(76% 0.15 75);
-  --color-warning-content: oklch(25% 0.05 75);
-  --color-error: oklch(58% 0.2 25);
-  --color-error-content: oklch(98% 0.01 25);
-  --radius-selector: 0.5rem;
-  --radius-field: 0.6rem;
-  --radius-box: 1rem;
+/* The theme: Cliquet's design tokens, in the SDK's tokens.css and served as
+   /static/tokens.css, as daisyUI's variables. Every page shares the accent, the tones and the
+   radii with the screens and the website. The console wears the site's surface, as the
+   website does, and a test keeps these two blocks equal to the website's; an app's own pages
+   wear the screen's surface, as the screens they frame do. */
+body {
+  --color-primary: var(--cq-accent);
+  --color-primary-content: var(--cq-on-accent);
+  --color-neutral: var(--cq-neutral);
+  --color-neutral-content: var(--cq-on-neutral);
+  --color-info: var(--cq-info);
+  --color-info-content: var(--cq-on-info);
+  --color-success: var(--cq-success);
+  --color-success-content: var(--cq-on-success);
+  --color-warning: var(--cq-warning);
+  --color-warning-content: var(--cq-on-warning);
+  --color-error: var(--cq-error);
+  --color-error-content: var(--cq-on-error);
+  --radius-selector: var(--cq-radius-small);
+  --radius-field: var(--cq-radius-medium);
+  --radius-box: var(--cq-radius-large);
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
-  --depth: 0;
-  --noise: 0;
-  --surface: oklch(99.5% 0.004 85);
-  --line: oklch(88% 0.015 85);
-  --muted: oklch(48% 0.02 285);
 }
 
-@media (prefers-color-scheme: dark) {
-  body:not(.app-page) {
-    color-scheme: dark;
-    --color-base-100: oklch(17% 0.015 285);
-    --color-base-200: oklch(21% 0.018 285);
-    --color-base-300: oklch(27% 0.02 285);
-    --color-base-content: oklch(93% 0.01 285);
-    --color-primary: oklch(72% 0.15 285);
-    --color-primary-content: oklch(18% 0.04 285);
-    --color-secondary: oklch(78% 0.13 60);
-    --color-secondary-content: oklch(20% 0.04 60);
-    --color-neutral: oklch(30% 0.02 285);
-    --color-neutral-content: oklch(94% 0.01 285);
-    --color-success: oklch(72% 0.14 155);
-    --color-success-content: oklch(18% 0.04 155);
-    --color-warning: oklch(80% 0.14 75);
-    --color-error: oklch(70% 0.17 25);
-    --color-error-content: oklch(18% 0.04 25);
-    --surface: oklch(20% 0.017 285);
-    --line: oklch(30% 0.02 285);
-    --muted: oklch(70% 0.02 285);
-  }
+body:not(.app-page) {
+  --color-base-100: var(--cq-site-bg);
+  --color-base-200: var(--cq-site-bg-2);
+  --color-base-300: var(--cq-site-bg-3);
+  --color-base-content: var(--cq-site-ink);
+  --color-secondary: var(--cq-site-secondary);
+  --color-secondary-content: var(--cq-site-on-secondary);
+  --color-accent: var(--cq-site-highlight);
+  --color-accent-content: var(--cq-site-on-highlight);
+  --depth: 0;
+  --noise: 0;
+  --surface: var(--cq-site-surface);
+  --line: var(--cq-site-line);
+  --muted: var(--cq-site-muted);
+}
+
+/* An app's own pages: the screen's accent, surface, hairline and secondary text, so a page and
+   the screen it frames look like one. */
+.app-page {
+  --color-primary: var(--cq-screen-accent);
+  --color-primary-content: var(--cq-screen-on-accent);
+  --color-base-100: var(--cq-screen-bg);
+  --color-base-200: var(--cq-screen-bg-2);
+  --color-base-300: var(--cq-screen-bg-3);
+  --color-base-content: var(--cq-screen-ink);
+  --surface: var(--cq-screen-bg);
+  --line: var(--cq-screen-line);
+  --muted: var(--cq-screen-muted);
 }
 
 @layer base {
   *, ::before, ::after { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; background-color: var(--color-base-100);
          color: var(--color-base-content); line-height: 1.5; overflow-wrap: break-word;
-         font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
-           Arial, sans-serif;
+         font-family: var(--cq-font);
          -webkit-font-smoothing: antialiased; }
   h1, h2, h3, p, ol, ul, dl, dd, pre { margin: 0; }
   ol, ul { padding: 0; list-style: none; }
@@ -79,16 +71,11 @@ body:not(.app-page) {
   a { color: inherit; text-decoration: none; }
   a:focus-visible, summary:focus-visible { outline: 2px solid currentColor;
                                            outline-offset: 2px; }
-  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  code, pre { font-family: var(--cq-font-mono);
               font-size: 0.875em; }
   button, input, select { font: inherit; color: inherit; }
   small { font-size: 0.875em; }
 }
-
-/* A hairline and secondary text, in the theme's own colour, on an app's own pages. */
-.app-page { --line: color-mix(in oklab, var(--color-base-content) 10%, transparent);
-            --muted: color-mix(in oklab, var(--color-base-content) 60%, transparent);
-            --surface: var(--color-base-100); }
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
            overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -275,7 +262,7 @@ form .input, form .select, form .file-input { width: 100%; }
 .address, .snippet > pre { flex: 1; min-width: 0; display: flex; align-items: center;
                            padding: 0.5rem 0.75rem; background: var(--color-base-200);
                            border-color: color-mix(in oklab, var(--color-base-content) 20%, #0000);
-                           font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                           font-family: var(--cq-font-mono);
                            font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
 .address { min-height: 2.5rem; user-select: all; }
 /* An address in a line of text: one click selects it whole. */

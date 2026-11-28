@@ -2,6 +2,32 @@
    Element defaults go in daisyUI's own `base` layer, so that its components override them.
    The few rules outside a layer are meant to win over daisyUI. */
 
+/* The theme: Cliquet's design tokens, in tokens.css, as daisyUI's variables. A screen wears
+   the screen's surface and its default accent, or the app's, with the tones and the radii it
+   shares with the console and the website. Outside a layer, so that it wins over daisyUI's
+   own themes. */
+:root {
+  --color-base-100: var(--cq-screen-bg);
+  --color-base-200: var(--cq-screen-bg-2);
+  --color-base-300: var(--cq-screen-bg-3);
+  --color-base-content: var(--cq-screen-ink);
+  --color-primary: var(--cq-screen-accent);
+  --color-primary-content: var(--cq-screen-on-accent);
+  --color-neutral: var(--cq-neutral);
+  --color-neutral-content: var(--cq-on-neutral);
+  --color-info: var(--cq-info);
+  --color-info-content: var(--cq-on-info);
+  --color-success: var(--cq-success);
+  --color-success-content: var(--cq-on-success);
+  --color-warning: var(--cq-warning);
+  --color-warning-content: var(--cq-on-warning);
+  --color-error: var(--cq-error);
+  --color-error-content: var(--cq-on-error);
+  --radius-selector: var(--cq-radius-small);
+  --radius-field: var(--cq-radius-medium);
+  --radius-box: var(--cq-radius-large);
+}
+
 @layer base {
   /* The screen: a column of its parts. */
   .s-screen {
@@ -9,7 +35,7 @@
     flex-direction: column;
     gap: 1rem;
     padding: 1rem;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--cq-font);
     font-size: 1rem;
     line-height: 1.5;
     color: var(--color-base-content);
@@ -47,7 +73,7 @@
   .s-screen :is(.tabs-box, .tabs-lift) > .tab-content { padding: .75rem; }
 
   .s-screen :is(code, kbd, pre) {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--cq-font-mono);
     font-size: .875em;
   }
   .s-screen pre { overflow-x: auto; white-space: pre-wrap; }
@@ -69,40 +95,6 @@
 @media (pointer: coarse) {
   :root, [data-theme] { --size-field: .275rem; }
   .input, .select, .textarea { font-size: 1rem; }
-}
-
-/* The chart colours, which a series takes by its name: brown, orange, teal, indigo, violet,
-   orchid and plum. Each hue is clear of every tone's, as a test of the SDK checks, so a
-   category reads as no tone and keeps its colour in every chart. The app's accent isn't one:
-   it may look like one of them, or like a tone. The dark theme's are the same hues, lighter. */
-:root, [data-theme="light"] {
-  --s-chart-1: #91461c;
-  --s-chart-2: #d66900;
-  --s-chart-3: #0099a1;
-  --s-chart-4: #6675f5;
-  --s-chart-5: #773fc1;
-  --s-chart-6: #b858c6;
-  --s-chart-7: #a52484;
-}
-[data-theme="dark"] {
-  --s-chart-1: #ab5d34;
-  --s-chart-2: #eb7c27;
-  --s-chart-3: #00b2ba;
-  --s-chart-4: #7c8eff;
-  --s-chart-5: #8d58dc;
-  --s-chart-6: #d171e0;
-  --s-chart-7: #c0409c;
-}
-
-/* The colours of a series' tone: daisyUI's status colours, the same in both themes, and a
-   grey halfway between the text and the page, since daisyUI's neutral is near black in both
-   and would vanish on the dark page. */
-:root {
-  --s-tone-success: var(--color-success);
-  --s-tone-error: var(--color-error);
-  --s-tone-warning: var(--color-warning);
-  --s-tone-info: var(--color-info);
-  --s-tone-neutral: color-mix(in oklab, var(--color-base-content) 50%, var(--color-base-100));
 }
 
 /* The room the script makes for a chart's canvas: Chart.js fills it. */

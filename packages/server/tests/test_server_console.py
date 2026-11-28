@@ -236,7 +236,9 @@ def test_an_app_s_page_takes_its_accent(server) -> None:
 
     # The app's page is in the app's colour, as its screens are; the console keeps its own.
     assert '<html lang="en" class="s-accent" style="--s-accent: #0f766e">' in page
-    assert views.ACCENT_CSS in page
+    # Cliquet's tokens make it the accent, by the rule the screens follow too.
+    assert '<link rel="stylesheet" href="/static/tokens.css">' in page
+    assert ".s-accent {\n  --cq-accent: var(--s-accent);" in views.tokens_css()
     assert "--s-accent" not in console
     # The accent comes from the sandbox's manifest and goes into a style: only #rrggbb passes.
     assert accent({"accent": "#0F766E"}) == "#0f766e"

@@ -5,6 +5,7 @@ Each area is in its own module: `console`, `data_files`, `app_pages`, `build` an
 with what they share in `common`. This module puts their routes together.
 """
 
+import hashlib
 from collections.abc import Awaitable, Callable
 from functools import partial
 
@@ -13,6 +14,7 @@ from starlette.responses import FileResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from cliquet import views
 from cliquet_server.accounts import Accounts
 from cliquet_server.app_icon import HOME_ICONS, ICON
 from cliquet_server.apps import Apps
@@ -29,7 +31,7 @@ from .common import Site
 from .console import Console
 from .data_files import DataFiles
 from .download import Download
-from .icon import AppIcon
+from .icon import AppIcon, send_validated
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
 
 __all__ = ["FILE_UPLOAD_PATH", "MAX_FILE_UPLOAD", "TOO_LARGE", "UPLOAD_PATH", "web_routes"]
@@ -46,6 +48,14 @@ def _mark(file: MarkFile) -> Route:
         return FileResponse(path, media_type=file.media_type)
 
     return Route(f"/{file.name}", answer, methods=["GET"])
+
+
+async def _tokens(request: Request) -> Response:
+    """Cliquet's design tokens, as the SDK has them: the server's pages share them with the
+    screens and the website. A browser keeps them, and asks again by their validator."""
+    css = views.tokens_css()
+    etag = f'"{hashlib.sha256(css.encode()).hexdigest()[:16]}"'
+    return send_validated(request, css, "text/css", etag)
 
 
 def _page(apps: Apps, path: str, endpoint: _Endpoint, *, json: bool = False) -> Route:
@@ -168,5 +178,6 @@ def web_routes(
         page("/apps/{login}/{app}/{role}/screen", pages.screen),
         Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
         *(_mark(file) for file in FILES),
+        Route("/static/tokens.css", _tokens, methods=["GET"]),
         Mount("/static", StaticFiles(directory=STATIC), name="static"),
     ]

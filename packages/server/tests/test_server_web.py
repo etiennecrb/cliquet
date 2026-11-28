@@ -1,3 +1,4 @@
+import base64
 import math
 import re
 from html import unescape
@@ -12,6 +13,7 @@ from starlette.routing import Mount
 from starlette.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
+from cliquet import screenshot, views
 from cliquet.app import RESERVED_ROLES
 from cliquet.limits import MAX_BODY
 from cliquet_server.app import BodyLimit, LocalHosts, create_app
@@ -159,26 +161,95 @@ def test_an_unknown_app_is_a_page_not_an_error(server) -> None:
 def test_the_style_sheet_is_served(server) -> None:
     with TestClient(server) as client:
         response = client.get("/static/cliquet.css")
+        tokens = client.get("/static/tokens.css")
+        again = client.get("/static/tokens.css", headers={"if-none-match": tokens.headers["etag"]})
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/css")
+    # Cliquet's design tokens, from the SDK, as the screens and the website have them.
+    assert tokens.status_code == 200
+    assert tokens.headers["content-type"].startswith("text/css")
+    assert tokens.text == views.tokens_css()
+    # A browser that keeps them asks again by their validator.
+    assert again.status_code == 304
+
+
+ROOT = Path(__file__).parents[3]
 
 
 def _theme(css: str, selector: str) -> list[dict[str, str]]:
-    """The custom properties of each block that `selector` opens, light first, then dark."""
-    blocks = re.findall(re.escape(selector) + r" \{([^}]*)\}", css)
-    return [dict(re.findall(r"(--[\w-]+):\s*([^;]+);", block)) for block in blocks]
+    """The custom properties of each block that `selector` opens that sets some, in order."""
+    blocks = re.findall(r"^ *" + re.escape(selector) + r" \{([^}]*)\}", css, re.M)
+    found = [dict(re.findall(r"(--[\w-]+):\s*([^;]+);", block)) for block in blocks]
+    return [properties for properties in found if properties]
+
+
+def test_the_website_serves_the_sdk_s_tokens() -> None:
+    website = (ROOT / "website/public/tokens.css").read_text()
+    assert website == views.tokens_css(), "run: uv run python scripts/website-tokens.py"
 
 
 def test_the_console_wears_the_website_theme() -> None:
-    root = Path(__file__).parents[3]
-    website = (root / "website/public/styles.css").read_text()
-    console = (root / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
-    site = [
-        {name: value for name, value in block.items() if name not in {"--glow", "--shell"}}
-        for block in _theme(website, ":root")[:2]
-    ]
-    assert len(site) == 2 and len(site[0]) > 20
-    assert _theme(console, "body:not(.app-page)") == site
+    website = (ROOT / "website/public/styles.css").read_text()
+    console = (ROOT / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
+    [site] = _theme(website, ":root")
+    site = {name: value for name, value in site.items() if name not in {"--glow", "--shell"}}
+    # Every page shares the accent and the tones; the console has the website's surface too.
+    [shared], [surface] = _theme(console, "body"), _theme(console, "body:not(.app-page)")
+    assert len(site) > 30 and {**shared, **surface} == site
+    assert all(value.startswith("var(--cq-") for name, value in shared.items() if "color" in name)
+    # An app's own page wears the screens' accent and surface, as the screens it frames do.
+    [app_page] = _theme(console, ".app-page")
+    bases = {f"--color-base-{shade}" for shade in ("100", "200", "300", "content")}
+    primary = {"--color-primary", "--color-primary-content"}
+    assert set(app_page) == {*bases, *primary, "--surface", "--line", "--muted"}
+    assert all(value.startswith("var(--cq-screen-") for value in app_page.values())
+
+
+def test_every_token_has_a_value_in_each_theme() -> None:
+    light, dark = views.token_themes()
+    assert set(light) == set(dark) and len(light) > 30
+    # Without data-theme, the reader's dark setting takes the dark theme's values.
+    assert _theme(views.tokens_css(), ":root:not([data-theme])") == [dark]
+    # Each theme's values are written out, as a chart's canvas reads them.
+    assert not any(
+        "var(" in value or "light-dark(" in value for value in (*light.values(), *dark.values())
+    )
+
+
+# An app's own page, as base.html writes its <html>: its accent, and no data-theme.
+ACCENT_PAGE = (
+    '<!doctype html><html class="s-accent" style="--s-accent: #0f766e"><head><style>{css}'
+    '</style></head><body><p id="accent" style="color: var(--cq-accent); background: '
+    'var(--cq-on-accent); border: 1px solid var(--cq-screen-accent)">Link</p></body></html>'
+)
+ACCENT = """(() => {
+  const style = getComputedStyle(document.getElementById('accent'));
+  return [style.color, style.backgroundColor, style.borderTopColor];
+})()"""
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(screenshot.find_browser() is None, reason="needs a Chrome, Chromium or Edge")
+def test_an_app_s_page_keeps_its_accent_in_the_reader_s_dark_setting() -> None:
+    path = screenshot.find_browser()
+    assert path is not None
+    page = ACCENT_PAGE.format(css=views.tokens_css()).encode()
+    browser = screenshot.Browser(path)
+    try:
+        browser.visit(f"data:text/html;base64,{base64.b64encode(page).decode()}", 390)
+        assert browser.evaluate(ACCENT)[0] == "rgb(15, 118, 110)"
+        # The reader's dark setting takes the app's accent in its dark shade, as data-theme
+        # does, never the dark theme's own violet.
+        dark = [{"name": "prefers-color-scheme", "value": "dark"}]
+        browser._send("Emulation.setEmulatedMedia", {"features": dark})
+        assert browser.evaluate("matchMedia('(prefers-color-scheme: dark)').matches")
+        by_setting = browser.evaluate(ACCENT)
+        browser.evaluate("document.documentElement.dataset.theme = 'dark'")
+        assert by_setting == browser.evaluate(ACCENT)
+        browser.evaluate("document.documentElement.classList.remove('s-accent')")
+        assert by_setting[0] not in ("rgb(15, 118, 110)", browser.evaluate(ACCENT)[0])
+    finally:
+        browser.close()
 
 
 def test_the_console_says_what_cliquet_is_as_the_website_does(server) -> None:
@@ -231,13 +302,11 @@ def _contrast(one: str, other: str) -> float:
 
 
 def test_the_console_s_secondary_text_reads_on_every_surface() -> None:
-    root = Path(__file__).parents[3]
-    css = (root / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
-    light, dark = _theme(css, "body:not(.app-page)")
-    surfaces = ("--color-base-100", "--color-base-200", "--color-base-300", "--surface")
-    for theme in (light, {**light, **dark}):
+    css = (ROOT / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
+    surfaces = ("--cq-site-bg", "--cq-site-bg-2", "--cq-site-bg-3", "--cq-site-surface")
+    for theme in views.token_themes():
         for surface in surfaces:
-            assert _contrast(theme["--muted"], theme[surface]) >= 4.5, surface
+            assert _contrast(theme["--cq-site-muted"], theme[surface]) >= 4.5, surface
     # daisyUI's faded text takes it.
     assert ".tabs > .tab:not([aria-current]), .menu-title, .text-base-content\\/60" in css
 

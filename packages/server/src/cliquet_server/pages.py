@@ -4,12 +4,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from markupsafe import Markup
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 
-from cliquet import views
 from cliquet_server import __version__
 from cliquet_server.endpoints import rpc_error
 from cliquet_server.icons import icon_svg
@@ -26,15 +24,12 @@ def _privacy(request: Request) -> dict[str, Any]:
 TEMPLATES = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_privacy]
 )
-# An app's pages take its accent as its screens do, by the SDK's one rule. It is Cliquet's own
-# CSS, written out as it is.
-_ACCENT_CSS = Markup(views.ACCENT_CSS)
 
 
 def render(request: Request, name: str, context: dict[str, Any]) -> Response:
     """Render one of the server's templates."""
     # `icon` draws one of Lucide's icons by name on the server's own pages.
-    defaults = {"version": __version__, "accent_css": _ACCENT_CSS, "icon": icon_svg}
+    defaults = {"version": __version__, "icon": icon_svg}
     return TEMPLATES.TemplateResponse(request, name, {**defaults, **context})
 
 

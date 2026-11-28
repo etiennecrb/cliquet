@@ -38,7 +38,7 @@ def _matches(header: str | None, etag: str) -> bool:
     return any(one.strip().removeprefix("W/") in (etag, "*") for one in (header or "").split(","))
 
 
-def _send(request: Request, body: bytes | str, media_type: str, etag: str) -> Response:
+def send_validated(request: Request, body: bytes | str, media_type: str, etag: str) -> Response:
     """`body` with its validator, or a 304 when the request already holds it."""
     if _matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers={"etag": etag})
@@ -67,7 +67,7 @@ class AppIcon:
         icon = None if info is None else drawing(info)
         if info is None or icon is None:
             return Response(_NO_ICON, status_code=404, media_type="text/plain")
-        return _send(request, icon, SVG, f'"{__version__}-{info.icon}-{info.accent}"')
+        return send_validated(request, icon, SVG, f'"{__version__}-{info.icon}-{info.accent}"')
 
     def home(self, icon: HomeIcon) -> Callable[[Request], Awaitable[Response]]:
         """The route's endpoint for one of the icons a phone's home screen takes."""
@@ -97,6 +97,6 @@ class AppIcon:
                 else:
                     return Response(png, media_type=PNG, headers={"etag": etag})
             mark = await anyio.to_thread.run_sync(_mark_png, icon.mark)
-            return _send(request, mark, PNG, f'"mark-{__version__}-{icon.size}"')
+            return send_validated(request, mark, PNG, f'"mark-{__version__}-{icon.size}"')
 
         return answer

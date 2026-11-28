@@ -45,8 +45,10 @@
   const STILL_MS = 500;
   // The keys, beside digits, that change a date field's value as it is typed.
   const EDIT_KEYS = new Set(["Backspace", "Delete", "ArrowUp", "ArrowDown"]);
+  // The font of Cliquet's tokens, for what the script draws on a canvas.
   const FONT =
-    'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+    getComputedStyle(document.documentElement).getPropertyValue("--cq-font").trim() ||
+    "system-ui, sans-serif";
 
   // A form's own methods can be hidden by a field named like them (`reset`, `elements`...):
   // call them from the prototypes instead.
@@ -130,9 +132,8 @@
     labelStyles = new Map();
   }
 
-  // Give the theme the app's accent as its primary colour, or daisyUI's own without one. The
-  // accent is a dark shade, for white text on it: in the dark theme, a lighter one with dark
-  // text reads better, as a link or a soft button on a dark page.
+  // Give the theme the app's accent, or Cliquet's own without one: tokens.css makes it the
+  // accent of the page, lighter in the dark theme.
   function applyAccent(accent) {
     const valid = typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent);
     if (valid) html.style.setProperty("--s-accent", accent);
@@ -1090,7 +1091,7 @@
     const lineKind = kind === "line" || kind === "area";
     // A series with a tone takes its colour, and the others keep theirs by name.
     const colours = series.map((s, index) =>
-      slots[index] === null ? cssColor(`--s-tone-${s.tone}`) : palette[slots[index]],
+      slots[index] === null ? cssColor(toneColour(s.tone)) : palette[slots[index]],
     );
     // A point is ringed in the page's colour, so that it stands apart from the lines under it.
     const points = { pointBorderColor: surface, pointBorderWidth: 2, pointHoverBorderWidth: 2 };
@@ -1482,7 +1483,13 @@
 
   // The chart colours of the theme now, as red, green and blue.
   function chartPalette() {
-    return Array.from({ length: PALETTE_SIZE }, (_, index) => cssColor(`--s-chart-${index + 1}`));
+    return Array.from({ length: PALETTE_SIZE }, (_, index) => cssColor(`--cq-chart-${index + 1}`));
+  }
+
+  // The token of a tone's colour in a chart: neutral is a grey that stands apart from the page
+  // in both themes.
+  function toneColour(tone) {
+    return tone === "neutral" ? "--cq-chart-neutral" : `--cq-${tone}`;
   }
 
   const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
