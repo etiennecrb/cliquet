@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import anyio
 import httpx
@@ -34,7 +35,7 @@ from cliquet_server.me import make_me
 from cliquet_server.oidc import Provider
 from cliquet_server.pages import not_found, starting, verify_email
 from cliquet_server.sandbox_time import SandboxTime
-from cliquet_server.settings import Settings, is_local
+from cliquet_server.settings import LOCAL_NAMES, Settings, is_local
 from cliquet_server.sign_in import LockedOut
 from cliquet_server.web import (
     FILE_UPLOAD_PATH,
@@ -112,6 +113,34 @@ class LoggedPageCrashes:
                 # Too late for a 500: the connection is cut, as before.
                 raise
             await PlainTextResponse("Internal Server Error", status_code=500)(scope, receive, send)
+
+
+class LocalHosts:
+    """ASGI middleware, for a server that listens only on this machine, that refuses a request
+    whose Host header names another one: else a page elsewhere could reach the server through
+    a name of its own pointed at 127.0.0.1, as DNS rebinding does. The base address's name is
+    taken too, for a proxy on this machine that keeps it."""
+
+    def __init__(self, app: ASGIApp, base_url: str) -> None:
+        self.app = app
+        self.base_url = base_url
+        self.names = LOCAL_NAMES | {urlsplit(base_url).hostname or "localhost"}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Pass on a request for a local name, and answer 421 to the others."""
+        if scope["type"] == "http" and _host_name(scope) not in self.names:
+            refusal = f"This Cliquet server answers only on this machine, at {self.base_url}."
+            await PlainTextResponse(refusal, status_code=421)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def _host_name(scope: Scope) -> str | None:
+    """The name the request's Host header gives, in lower case, without its port."""
+    try:
+        return urlsplit(f"//{Headers(scope=scope).get('host', '')}").hostname
+    except ValueError:
+        return None
 
 
 # The routes whose body may pass `MAX_BODY`: the upload pages, a draft's and a reference's,

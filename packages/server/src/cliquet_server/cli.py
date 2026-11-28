@@ -7,18 +7,19 @@ import sys
 from pathlib import Path
 
 import uvicorn
+from starlette.types import ASGIApp
 
 from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
-from cliquet_server.app import create_app
+from cliquet_server.app import LocalHosts, create_app
 from cliquet_server.app_auth import app_address, me_address
 from cliquet_server.apps import Apps, PublishRefused
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.migrations import DatabaseRefused
-from cliquet_server.settings import Settings, SettingsError
+from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError
 
 _log = logging.getLogger(__name__)
 
@@ -241,8 +242,15 @@ def _run(host: str, port: int) -> int:
     # After the app is made: a server that refuses to start says only why.
     _warn_about_root(settings)
     _log.info("listening on http://%s:%s, data in %s", host, port, settings.data_dir)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    _serve(app, settings, host, port)
     return 0
+
+
+def _serve(app: ASGIApp, settings: Settings, host: str, port: int) -> None:
+    """Serve the app until stopped: on a local address, only to requests for a local name."""
+    if host in LOCAL_NAMES:
+        app = LocalHosts(app, settings.base_url)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":
