@@ -32,7 +32,7 @@ from cliquet_server.executor import (
 from cliquet_server.settings import Settings, SettingsError
 from cliquet_server.sprites import SpritesExecutor
 
-from .server_helpers import example_code, example_data, template_code
+from .server_helpers import SDK, example_code, example_data, template_code
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC).isoformat()
 
@@ -448,6 +448,8 @@ def test_make_executor(tmp_path: Path, database: Database) -> None:
     made = make_executor(settings, database)
     assert isinstance(made, LocalExecutor)
     assert made.root == settings.data_dir / "sandbox"
+    assert made.sdk_root == SDK
+    assert sandbox_environment("a-token", SDK)["CLIQUET_SDK_PATH"] == str(SDK)
     made.close()
     sprites = Settings.from_env(
         {
