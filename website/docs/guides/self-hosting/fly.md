@@ -98,6 +98,8 @@ This guide deploys your own Cliquet server on [Fly](https://fly.io), with one ma
     fly ssh console -u nonroot -C "cliquet-server import /app/examples/meeting-rooms --owner <login> --name meeting-rooms --email <email>"
     ```
 
+    The example's bookings are for the week of 23 November 2026. To see them, ask your assistant to show that week.
+
     You choose the owner's login: it has nothing to do with the email. The owner keeps it when they first sign in with that email, which must be verified. Someone who signs in before their email is verified chooses a login of their own. They become this owner once they verify it, if their own account holds nothing yet, as [Unverified emails](sign-in.md#unverified-emails) says. The first import sets up the owner's Sprite, which takes about a minute. An owner made by an import may build apps.
 
 9. **Open it.** Go to `https://<name>.fly.dev/`, sign in, and connect an assistant to `https://<name>.fly.dev/me/mcp`, as [Connect your agents](../../agents.md) describes.
