@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from cliquet import scaffold
 from cliquet.logs import log_to_stderr
 from cliquet.scaffold import ScaffoldError, local_sdk, new_app, sdk_pin, set_sdk_source
 
@@ -102,6 +103,43 @@ def test_sdk_pin_allows_patch_releases_only() -> None:
 def test_this_sdk_is_a_local_checkout() -> None:
     sdk = local_sdk()
     assert sdk is not None and (sdk / "src" / "cliquet").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("direct_url", "found"),
+    [
+        ({"url": "file://{sdk}", "dir_info": {"editable": True}}, True),
+        ({"url": "file://{sdk}", "dir_info": {}}, True),
+        ({"url": "file://{sdk}/missing", "dir_info": {}}, False),
+        ({"url": "file:///wheels/cliquet_sdk-0.0.1-py3-none-any.whl", "archive_info": {}}, False),
+        (
+            {
+                "url": "git+file://{repo}",
+                "vcs_info": {"vcs": "git", "commit_id": "0" * 40},
+                "subdirectory": "packages/sdk",
+            },
+            False,
+        ),
+        ({"url": "https://github.com/etiennecrb/cliquet", "vcs_info": {"vcs": "git"}}, False),
+        (None, False),
+    ],
+)
+def test_only_a_folder_s_install_has_a_local_sdk(
+    monkeypatch: pytest.MonkeyPatch, direct_url: dict[str, object] | None, found: bool
+) -> None:
+    sdk = REPO / "packages" / "sdk"
+    if direct_url is not None:
+        url = str(direct_url["url"]).format(sdk=sdk, repo=REPO)
+        text = json.dumps({**direct_url, "url": url})
+    else:
+        text = None
+
+    class Installed:
+        def read_text(self, name: str) -> str | None:
+            return text if name == "direct_url.json" else None
+
+    monkeypatch.setattr(scaffold, "distribution", lambda name: Installed())
+    assert local_sdk() == (sdk if found else None)
 
 
 def test_new_from_the_template(tmp_path: Path) -> None:
