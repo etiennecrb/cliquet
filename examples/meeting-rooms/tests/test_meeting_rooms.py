@@ -194,6 +194,18 @@ def test_a_member_cancels_their_own_booking_and_rebooks_it() -> None:
     booking(m, room="pine", start="10:00", end="11:00", attendees=3).expect_ok()
 
 
+def test_a_booking_can_be_undone_after_another_is_cancelled() -> None:
+    w = world()
+    m = member(w)
+    booked = booking(m, room="pine", start="15:00", end="16:00", attendees=3)
+    booked.expect_ok()
+    m.call(cancel, booking="B-0002").expect_ok()
+    # Cancelling rewrote the file: the undo merges only if that kept every other line.
+    assert booked.commit is not None
+    w.runtime.revert(m.caller, booked.commit)
+    assert [b.id for b in m.query(bookings)] == ["B-0001"]
+
+
 def test_a_member_cannot_cancel_someone_elses_booking_but_an_admin_can() -> None:
     w = world()
     member(w).call(cancel, booking="B-0001").expect_refused(

@@ -106,13 +106,13 @@ def _append(file: str, row: list[object]) -> None:
     """Append a row, writing the header first if the file is new."""
     new = not Path(file).exists()
     with open(file, "a", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         if new:
             writer.writerow(COLUMNS[file])
         writer.writerow(row)
 ```
 
-- **Adding a record** appends a row. **Changing one** rewrites the file: read the rows, change the one, write them all with `csv.DictWriter` and the header. See `update_room` in the meeting-rooms example.
+- **Adding a record** appends a row. **Changing one** rewrites the file: read the rows, change the one, write them all with `csv.DictWriter` and the header. See `update_room` in the meeting-rooms example. Pass `lineterminator="\n"` to every writer: its default, `\r\n`, changes every line of the file, and `app_revert` can then no longer undo earlier changes to it.
 - **Values are strings** in the file. Write dates with `.isoformat()` and decimals with `f"{price:.2f}"`. Read them back with `date.fromisoformat(row["date"])`, `Decimal(row["price"])` and `int(row["capacity"])`.
 
 ### Actions

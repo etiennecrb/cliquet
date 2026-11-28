@@ -81,7 +81,7 @@ def migrate() -> None:
     with open("items.csv", newline="") as f:
         rows = list(csv.DictReader(f))
     with open("items.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["name", "note", "done"])
+        writer = csv.DictWriter(f, fieldnames=["name", "note", "done"], lineterminator="\n")
         writer.writeheader()
         writer.writerows({**row, "done": ""} for row in rows)
 ```

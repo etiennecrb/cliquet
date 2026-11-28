@@ -192,7 +192,7 @@ def _read_csv(file: str) -> list[dict[str, str]]:
 
 def _write_csv(file: str, columns: list[str], rows: list[dict[str, str]]) -> None:
     with open(file, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=columns)
+        writer = csv.DictWriter(f, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         writer.writerows({c: row.get(c, "") for c in columns} for row in rows)
 

@@ -118,7 +118,7 @@ def _write(file: str, rows: list[dict[str, str]]) -> None:
     key = COLUMNS[file][:2]
     rows.sort(key=lambda r: tuple(r[k].lower() for k in key))
     with open(file, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS[file])
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[file], lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

@@ -111,7 +111,7 @@ def _append(file: str, row: list[object]) -> None:
     """Append a row, writing the header first if the file is new."""
     new = not Path(file).exists()
     with open(file, "a", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         if new:
             writer.writerow(COLUMNS[file])
         writer.writerow(row)
@@ -206,7 +206,7 @@ def set_price(ctx: ActionContext, sku: Sku, price: Price) -> None:
     if sku not in {p["sku"] for p in products}:
         raise Refused(f"There is no product {sku}. See `stock` for the skus.")
     with open(PRODUCTS, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS[PRODUCTS])
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[PRODUCTS], lineterminator="\n")
         writer.writeheader()
         writer.writerows({**p, "price": f"{price:.2f}"} if p["sku"] == sku else p for p in products)
 
