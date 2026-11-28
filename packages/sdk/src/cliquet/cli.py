@@ -549,6 +549,8 @@ def _run_tests_here(app_dir: Path, pytest_args: list[str]) -> int:
     args = [
         str(app_dir / "tests"),
         "--rootdir", str(app_dir),
+        # Nor anything above it: an example sits inside the server's package.
+        "--confcutdir", str(app_dir),
         "-o", "addopts=",  # the app's environment has no xdist or repo test options
         "-p", "cliquet.pytest_plugin",
         "-p", "no:cacheprovider",
