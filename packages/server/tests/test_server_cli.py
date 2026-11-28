@@ -1,11 +1,20 @@
 import contextlib
+import getpass
 import logging
 import os
+import socket
 import sqlite3
+import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
+import platformdirs
 import pytest
+import uvicorn
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from cliquet_server import cli, db
 from cliquet_server.app import LocalHosts
@@ -342,3 +351,189 @@ def test_a_failed_migration_is_logged_as_unexpected(
     # One search finds it with the server's other failures, with the revision's traceback.
     assert error.startswith("cliquet-server: unexpected: the database can't be migrated\n")
     assert "Traceback" in error and "RuntimeError: the revision broke" in error
+
+
+@pytest.fixture
+def first_try(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An environment with none of the server's settings, a home of its own, and a user name."""
+    for name in list(os.environ):
+        if name.startswith("CLIQUET_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(getpass, "getuser", lambda: "Sam.Smith")
+
+
+def free_port() -> int:
+    """A port nothing listens on, on this machine."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.usefixtures("first_try")
+def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    made: list[Settings] = []
+    served: list[tuple[object, dict[str, object]]] = []
+    monkeypatch.setattr(cli, "create_app", lambda settings: made.append(settings) or "app")
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: served.append((app, options)))
+    port = free_port()
+    assert main(["start", "--port", str(port), "--no-browser"]) == 0
+
+    [settings] = made
+    # A folder in the person's home, the development login as their user name, and the
+    # local executor, at the port's address only.
+    assert settings.data_dir == Path(platformdirs.user_data_dir("cliquet")).resolve()
+    assert settings.data_dir.is_relative_to(Path(os.environ["XDG_DATA_HOME"]))
+    assert (settings.auth, settings.dev_login) == ("dev", "sam-smith")
+    assert settings.executor == "local"
+    base = f"http://127.0.0.1:{port}"
+    assert settings.base_url == base
+    [(app, options)] = served
+    assert isinstance(app, LocalHosts) and app.app == "app"
+    assert (options["host"], options["port"]) == ("127.0.0.1", port)
+    assert capsys.readouterr().out == (
+        f"Cliquet starts at {base}/, where you're signed in as sam-smith.\n"
+        "Dev preview, not for production: the local executor runs app code as you, with your "
+        "files and network. Docker Compose runs it in a sandbox: "
+        "https://cliquet.dev/docs/guides/self-hosting/compose/\n"
+        f"Data: {settings.data_dir}\n"
+        "\n"
+        "To connect Claude Code, run:\n"
+        f"  claude mcp add --transport http cliquet-local {base}/me/mcp "
+        '--header "Authorization: Bearer dev"\n'
+        "To connect Codex, add these lines to ~/.codex/config.toml:\n"
+        "  [mcp_servers.cliquet-local]\n"
+        f'  url = "{base}/me/mcp"\n'
+        '  http_headers = { Authorization = "Bearer dev" }\n'
+        "\n"
+        "Press Ctrl+C to stop.\n"
+    )
+
+
+@pytest.mark.usefixtures("first_try")
+def test_start_takes_the_environment_s_settings_over_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CLIQUET_DEV_LOGIN", "ann")
+    monkeypatch.setenv("CLIQUET_BASE_URL", "http://localhost:8800")
+    # An empty one is unset, as everywhere else.
+    monkeypatch.setenv("CLIQUET_EXECUTOR", "")
+    made: list[Settings] = []
+    monkeypatch.setattr(cli, "create_app", lambda settings: made.append(settings))
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    assert main(["start", "--port", str(free_port()), "--no-browser"]) == 0
+    [settings] = made
+    assert settings.data_dir == (tmp_path / "data").resolve()
+    assert settings.dev_login == "ann"
+    assert settings.base_url == "http://localhost:8800"
+    assert settings.executor == "local"
+
+
+@pytest.mark.usefixtures("first_try")
+@pytest.mark.parametrize("user", ["root", "ab", "李", None])
+def test_start_needs_a_login_when_the_user_name_makes_none(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], user: str | None
+) -> None:
+    def getuser() -> str:
+        if user is None:
+            raise OSError("no user name")
+        return user
+
+    monkeypatch.setattr(getpass, "getuser", getuser)
+    monkeypatch.setattr(cli, "create_app", lambda settings: pytest.fail("it started"))
+    assert main(["start", "--no-browser"]) == 1
+    said = repr(user or "")
+    assert capsys.readouterr().err == (
+        f"cliquet-server: your user name, {said}, can't be a login: set CLIQUET_DEV_LOGIN to "
+        "the login to sign in as, such as sam\n"
+    )
+
+
+@pytest.mark.usefixtures("first_try")
+def test_start_says_plainly_that_its_port_is_in_use(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "create_app", lambda settings: pytest.fail("it started"))
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        assert main(["start", "--port", str(port), "--no-browser"]) == 1
+    assert capsys.readouterr().err == (
+        f"cliquet-server: port {port} is in use, maybe by a Cliquet server started already: "
+        "stop it, or pass --port with another port.\n"
+    )
+
+
+@pytest.mark.usefixtures("first_try")
+@pytest.mark.parametrize(
+    ("platform", "display", "args", "opened"),
+    [
+        ("linux", {"DISPLAY": ":0"}, [], True),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, [], True),
+        ("linux", {}, [], False),
+        ("darwin", {}, [], True),
+        ("darwin", {}, ["--no-browser"], False),
+    ],
+)
+def test_start_opens_the_console_only_where_a_browser_can_show(
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    display: dict[str, str],
+    args: list[str],
+    opened: bool,
+) -> None:
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in display.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sys, "platform", platform)
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(cli, "_open_console", lambda address, base: asked.append((address, base)))
+    monkeypatch.setattr(cli, "create_app", lambda settings: None)
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    port = free_port()
+    assert main(["start", "--port", str(port), *args]) == 0
+    base = f"http://127.0.0.1:{port}"
+    # The console opens from a thread of its own.
+    for thread in threading.enumerate():
+        if thread.name == "browser":
+            thread.join(timeout=5)
+    assert asked == ([(base, base)] if opened else [])
+
+
+def test_the_console_opens_once_the_server_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    healthy = Starlette(
+        routes=[Route("/healthz", lambda request: JSONResponse({"ok": False}, 503))]
+    )
+    port = free_port()
+    address = f"http://127.0.0.1:{port}"
+    waiting = threading.Thread(target=cli._open_console, args=(address, "http://localhost:1"))
+    waiting.start()
+    # Nothing answers yet: the browser waits for the server.
+    assert opened == []
+    server = uvicorn.Server(
+        uvicorn.Config(healthy, host="127.0.0.1", port=port, log_level="warning")
+    )
+    serving = threading.Thread(target=server.run, daemon=True)
+    serving.start()
+    waiting.join(timeout=30)
+    server.should_exit = True
+    serving.join(timeout=10)
+    # Even a server that says a part fails: its pages say which.
+    assert opened == ["http://localhost:1/"]
+
+
+def test_the_console_doesn_t_open_when_the_server_never_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    monkeypatch.setattr(cli, "_BROWSER_WAIT", 0.3)
+    cli._open_console(f"http://127.0.0.1:{free_port()}", "http://127.0.0.1:1")
+    assert opened == []

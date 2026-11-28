@@ -1,11 +1,18 @@
 """The `cliquet-server` command line."""
 
 import argparse
+import getpass
 import logging
 import os
+import socket
 import sys
+import threading
+import time
+import webbrowser
 from pathlib import Path
 
+import httpx
+import platformdirs
 import uvicorn
 from starlette.types import ASGIApp
 
@@ -13,15 +20,21 @@ from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
 from cliquet_server.app import LocalHosts, create_app
-from cliquet_server.app_auth import app_address, me_address
+from cliquet_server.app_auth import app_address, local_agents, me_address
 from cliquet_server.apps import Apps, PublishRefused
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
+from cliquet_server.identity import login_problem, name_login
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError
 
 _log = logging.getLogger(__name__)
+
+# Where `start` sends a person who wants app code in a sandbox.
+_COMPOSE_DOCS = "https://cliquet.dev/docs/guides/self-hosting/compose/"
+# How long `start` waits for the server to answer before it opens the console.
+_BROWSER_WAIT = 60
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +46,14 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="run the server")
     run.add_argument("--host", default="127.0.0.1", help="the address to listen on")
     run.add_argument("--port", type=int, default=8800, help="the port to listen on")
+
+    start = commands.add_parser(
+        "start", help="try Cliquet on this machine: a dev preview, not for production"
+    )
+    start.add_argument("--port", type=int, default=8800, help="the port to listen on")
+    start.add_argument(
+        "--no-browser", action="store_true", help="don't open the console in the browser"
+    )
 
     import_app = commands.add_parser("import", help="import an app folder as a new app")
     import_app.add_argument("folder", type=Path, help="the app's folder")
@@ -66,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         match args.command:
             case "run":
                 return _run(args.host, args.port)
+            case "start":
+                return _start(args.port, browser=not args.no_browser)
             case "import":
                 return _import(args.folder, args.owner, args.name, args.email)
             case "grant" | "withdraw":
@@ -251,6 +274,119 @@ def _serve(app: ASGIApp, settings: Settings, host: str, port: int) -> None:
     if host in LOCAL_NAMES:
         app = LocalHosts(app, settings.base_url)
     uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+def _start(port: int, *, browser: bool) -> int:
+    """Serve a first try on this machine, say how to connect a coding agent to it, and open
+    the console in the browser once it answers."""
+    host = "127.0.0.1"
+    settings = _start_settings(port)
+    if _port_taken(host, port):
+        print(
+            f"cliquet-server: port {port} is in use, maybe by a Cliquet server started "
+            "already: stop it, or pass --port with another port.",
+            file=sys.stderr,
+        )
+        return 1
+    app = create_app(settings)
+    _warn_about_root(settings)
+    print(_start_text(settings), flush=True)
+    if browser and _has_display():
+        address = f"http://{host}:{port}"
+        threading.Thread(
+            target=_open_console, args=(address, settings.base_url), name="browser", daemon=True
+        ).start()
+    _serve(app, settings, host, port)
+    return 0
+
+
+def _start_settings(port: int) -> Settings:
+    """The settings of `start`: the environment's, over a first try's defaults. These are a
+    data folder in the person's home, the port's local address, and the development login as
+    the person's user name."""
+    env = {name: value for name, value in os.environ.items() if value}
+    defaults = {
+        "CLIQUET_DATA_DIR": platformdirs.user_data_dir("cliquet"),
+        "CLIQUET_BASE_URL": f"http://127.0.0.1:{port}",
+    }
+    if "CLIQUET_DEV_LOGIN" not in env and env.get("CLIQUET_AUTH", "dev") == "dev":
+        defaults["CLIQUET_DEV_LOGIN"] = _user_login()
+    return Settings.from_env({**defaults, **env})
+
+
+def _user_login() -> str:
+    """The login the person's user name reads as, or why it reads as none."""
+    try:
+        user = getpass.getuser()
+    except OSError:
+        user = ""
+    login = name_login(user)
+    if login is None or login_problem(login) is not None:
+        raise SettingsError(
+            f"your user name, {user!r}, can't be a login: set CLIQUET_DEV_LOGIN to the login to "
+            "sign in as, such as sam"
+        )
+    return login
+
+
+def _port_taken(host: str, port: int) -> bool:
+    """Whether something listens on the port already."""
+    with socket.socket() as probe:
+        # As uvicorn binds: a port that only a closed connection still holds is free.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return True
+    return False
+
+
+def _start_text(settings: Settings) -> str:
+    """What `start` says: where the server is, what it is, and how to connect an agent."""
+    who = f", where you're signed in as {settings.dev_login}" if settings.dev_login else ""
+    lines = [f"Cliquet starts at {settings.base_url}/{who}."]
+    if settings.executor == "local":
+        lines.append(
+            "Dev preview, not for production: the local executor runs app code as you, with "
+            f"your files and network. Docker Compose runs it in a sandbox: {_COMPOSE_DOCS}"
+        )
+    else:
+        lines.append("Dev preview, not for production.")
+    lines += [f"Data: {settings.data_dir}", ""]
+    agents = local_agents(settings)
+    if agents is not None:
+        lines += [
+            "To connect Claude Code, run:",
+            f"  {agents['Claude Code']}",
+            "To connect Codex, add these lines to ~/.codex/config.toml:",
+            *(f"  {line}" for line in agents["Codex"].splitlines()),
+        ]
+    else:
+        lines.append(f"Connect your agent to {me_address(settings.base_url)}")
+    lines += ["", "Press Ctrl+C to stop."]
+    return "\n".join(lines)
+
+
+def _has_display() -> bool:
+    """Whether a browser can open here: always on macOS, and with a display on Linux."""
+    return sys.platform == "darwin" or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
+
+
+def _open_console(address: str, base_url: str) -> None:
+    """Open the console in the browser once the server at `address` answers, if it does
+    within `_BROWSER_WAIT` seconds."""
+    deadline = time.monotonic() + _BROWSER_WAIT
+    while time.monotonic() < deadline:
+        try:
+            # Any answer will do: a part that fails says so on the console's pages.
+            httpx.get(f"{address}/healthz", timeout=1, trust_env=False)
+        except httpx.TransportError:
+            time.sleep(0.1)
+            continue
+        webbrowser.open(f"{base_url}/")
+        return
 
 
 if __name__ == "__main__":
