@@ -79,10 +79,10 @@ An agent calls `book` over MCP, or a person from the app's screen once it has on
 **On your own machine,** for a first try with Claude Code or Codex there, with [uv](https://docs.astral.sh/uv/) and git, on macOS or Linux:
 
 ```bash
-uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server start
+claude mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 ```
 
-It opens the console in your browser and prints the commands that connect Claude Code and Codex. It is a dev preview, not for production: app code runs as you, with your files and network. See [Try it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/).
+For Codex, run the same with `codex mcp add`. Your agent then starts the server when it starts, and the server opens the console in your browser. It is a dev preview, not for production: app code runs as you, with your files and network. See [Try it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/), which also runs the server in a terminal with `cliquet-server start`.
 
 **In a sandbox on your own machine,** with Docker Engine 26 or later and Compose:
 
