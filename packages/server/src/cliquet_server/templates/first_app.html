@@ -1,19 +1,21 @@
 {# How to build an app with an assistant, in three steps, on the home page: for a person who
    may build and owns no published app yet, or who asked for a new one. Each idea to start from
-   is near one of the examples, which the builder starts each app from. Needs nav, me_address
-   and demo. #}
+   is near one of the examples, which the builder starts each app from. Needs nav, me_address,
+   demo, local_executor and local_agents. #}
 <section class="card card-border first-app" id="new-app" aria-labelledby="new-app-title">
   <div class="card-body">
     <h2 class="card-title" id="new-app-title">{% if nav.own %}Build a new app{% else %}Build your first app{% endif %}</h2>
     <p class="text-base-content/70">Your AI assistant builds it with you, through Cliquet's connector. Nothing
       goes live until you agree.</p>
     {% if demo %}{% include "demo_warning.html" %}{% endif %}
+    {% if local_executor %}{% include "local_executor.html" %}{% endif %}
     <ol class="first-steps">
       <li>
         <h3>Connect your AI assistant</h3>
-        <p class="text-base-content/70">Add this address as a connector, also called a remote MCP server, and
-          sign in to Cliquet when your assistant asks.{% if nav.own %} Once is enough: skip this step if
-          it is connected.{% endif %}</p>
+        <p class="text-base-content/70">{% if local_agents %}Connect a coding agent on this machine, such as
+          Claude Code or Codex, to this address.{% else %}Add this address as a connector, also called a
+          remote MCP server, and sign in to Cliquet when your assistant asks.{% endif %}{% if nav.own %} Once
+          is enough: skip this step if it is connected.{% endif %}</p>
         {% include "connector.html" %}
       </li>
       <li>

@@ -65,6 +65,29 @@ def test_the_home_page_without_apps(settings: Settings, executor: LocalExecutor)
     assert "cliquet-server import" not in text
 
 
+@pytest.mark.parametrize(("executor_name", "said"), [("local", True), ("sprites", False)])
+def test_the_console_says_a_local_executor_is_a_dev_preview(
+    tmp_path: Path, executor: LocalExecutor, executor_name: str, said: bool
+) -> None:
+    settings = Settings.from_env(
+        {
+            "CLIQUET_DATA_DIR": str(tmp_path / "data"),
+            "CLIQUET_DEV_LOGIN": "etienne",
+            "CLIQUET_EXECUTOR": executor_name,
+            "CLIQUET_SPRITES_TOKEN": "token",
+        }
+    )
+    with signed_in(create_app(settings, executor=executor)) as client:
+        pages = [client.get("/").text, client.get("/assistants").text]
+    for text in pages:
+        assert ("Dev preview" in text) is said
+        assert ("App code runs here as you, with your files and network" in text) is said
+        assert ('href="https://cliquet.dev/docs/guides/self-hosting/compose/"' in text) is said
+    # The first app's guide says where a coding agent on this machine connects.
+    home = " ".join(pages[0].split())
+    assert "Connect a coding agent on this machine, such as Claude Code or Codex" in home
+
+
 def test_an_app_s_page_says_how_to_connect(server) -> None:
     with signed_in(server) as client:
         text = client.get("/manage/etienne/shop").text

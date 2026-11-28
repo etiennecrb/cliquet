@@ -2,6 +2,7 @@
 {% block title %}Assistants · Settings · cliquet.dev{% endblock %}
 {% block tab %}
 {% if demo %}{% include "demo_warning.html" %}{% endif %}
+{% if local_executor %}{% include "local_executor.html" %}{% endif %}
 <section class="card card-border" aria-labelledby="connect-title">
   <div class="card-body">
     <h2 class="card-title" id="connect-title">Connect your AI assistant</h2>

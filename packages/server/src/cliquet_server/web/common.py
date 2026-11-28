@@ -13,7 +13,7 @@ import anyio
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from cliquet_server.app_auth import app_address, me_address, tokens_link
+from cliquet_server.app_auth import app_address, local_agents, me_address, tokens_link
 from cliquet_server.apps import Apps, Live, UnknownApp
 from cliquet_server.builder.previews import Previews
 from cliquet_server.db import AppInfo, Database, PersonInfo, Right, may
@@ -114,8 +114,10 @@ class Site:
             "builds": builds,
             # Whether the person makes apps here: they may build, and the builder is on.
             "makes_apps": builds and self.previews is not None,
-            # Their own address, which their assistant connects to.
+            # Their own address, which their assistant connects to, and how a coding agent on
+            # the server's own machine connects to it, if that is where it is.
             "me_address": me_address(self.settings.base_url),
+            "local_agents": local_agents(self.settings),
             "settings_tabs": _SETTINGS_TABS[-1:]
             if self.auth.locked_out(person)
             else _SETTINGS_TABS,
@@ -290,12 +292,14 @@ def manage_context(app: Live | AppInfo, tab: str) -> dict[str, Any]:
     return {**manage_header(app.info, tab), "description": app.runtime.manifest["description"]}
 
 
-def addresses(settings: Settings, live: Live) -> dict[str, str]:
-    """Where to reach the app over MCP: the person's own endpoint for their assistant, the
-    app's address for an agent that runs on its own, and the page that makes its token."""
+def addresses(settings: Settings, live: Live) -> dict[str, Any]:
+    """Where to reach the app over MCP: the person's own endpoint for their assistant, with how
+    a coding agent on the server's own machine connects to it, the app's address for an agent
+    that runs on its own, and the page that makes its token."""
     login, name = live.info.login, live.info.name
     return {
         "me_address": me_address(settings.base_url),
+        "local_agents": local_agents(settings),
         "app_address": app_address(settings.base_url, login, name),
         "token_link": tokens_link(login, name),
     }

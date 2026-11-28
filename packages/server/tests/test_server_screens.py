@@ -254,16 +254,20 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # Then, folded, the person's own endpoint for their assistant, and how to add it.
     assert "Not connected yet? Add Cliquet to your assistant" in text
     assert f'data-copy="{address}"' in text
-    assert 'href="https://claude.ai/customize/connectors"' in text
-    assert f"claude mcp add --transport http cliquet {address}" in text
-    assert f"pi mcp add cliquet --url {address}" in text
-    assert f"opencode mcp add cliquet --url {address}" in text
+    # On the server's own machine, under the development login, a coding agent there connects
+    # with the development token: an assistant in the cloud can't reach the address.
+    assert (
+        f"claude mcp add --transport http cliquet-local {address} "
+        "--header &#34;Authorization: Bearer dev&#34;"
+    ) in text
+    assert f"[mcp_servers.cliquet-local]\nurl = &#34;{address}&#34;\n" in text
+    assert "an assistant in the cloud" in text
+    assert 'href="https://claude.ai/customize/connectors"' not in text
+    assert "type /mcp in a session to sign in" not in text
     # The app's own address, for an agent that runs on its own, with a token for it.
     assert "Running an agent on its own?" in text
     assert f'data-copy="{agent}"' in text
     assert 'href="/tokens?app=etienne/shop"' in text
-    # The steps are for a server reached over the internet: no development token.
-    assert "Bearer dev" not in text
     assert "/owner/mcp" not in text and "/staff/mcp" not in text
     # No list of tools or rules: the assistant lists them. A member sees nothing of the
     # owner's.
