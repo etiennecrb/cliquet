@@ -123,6 +123,6 @@ Issues are welcome. Pull requests are closed for now: [CONTRIBUTING.md](CONTRIBU
 - **The server**, in `packages/server/`, is under the [GNU Affero General Public License v3.0 only](packages/server/LICENSE).
 - **Everything an app imports or copies** is under the [Apache License 2.0](LICENSE), so apps carry no conditions: the SDK in `packages/sdk/`, and the builder's examples and guides in `packages/server/src/cliquet_server/builder/examples/` and `guides/`, though they sit inside the server's folder.
 - **The rest of the repository**, such as the scripts, the website and the docs, is under the Apache License 2.0 too.
-- **Vendored files** keep their own licences, kept next to them: daisyUI and Chart.js (MIT), htmx (0BSD) and Lucide (ISC).
+- **Vendored files** keep their own licences, kept next to them: daisyUI and Chart.js (MIT), htmx (0BSD) and Lucide (ISC), and so does Cliquet's fork of Oat (MIT), in `packages/sdk/src/cliquet/renderer/oat/`.
 
 The name Cliquet, cliquet.dev and the logo are not licensed.
