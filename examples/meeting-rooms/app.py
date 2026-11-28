@@ -1092,7 +1092,7 @@ FIND = """
           <small class="text-base-content/60">{{ r.capacity }} seats</small>
         </div>
         <form data-call="book" data-args='{{ r.call | tojson }}'
-              data-then='{{ {"booked": r.room} | tojson }}'>
+              data-then-result='{"booking": "id"}'>
           <button class="btn btn-sm btn-primary">
             <span data-icon="calendar-plus"></span> Book</button>
         </form>
@@ -1160,7 +1160,9 @@ def find_room(
     room: Annotated[
         str | None, Field(description="A room to show first, as listed by `rooms`")
     ] = None,
-    booked: Annotated[str | None, Field(description="The room just booked, to say so")] = None,
+    booking: Annotated[
+        BookingId | None, Field(description="The booking just made, to say so")
+    ] = None,
 ) -> Screen:
     """Find a free room and book it: the day, the times, how many people and what for, then
     each room that can take it with a Book button, and why each other one can't. With only
@@ -1172,11 +1174,13 @@ def find_room(
     closures = _closures()
     rooms = _rooms()
     chosen = _room(rooms[room]) if room else None
+    # Only the caller's own booking that stands, on the day shown, which its links open:
+    # any other id shows the plain search.
     made = next(
         (
             _booking(b, rooms)
             for b in _active()
-            if (b["room"], b["date"], b["start"]) == (booked, iso, start)
+            if (b["id"], b["booked_by"], b["date"]) == (booking, ctx.caller.id, iso)
         ),
         None,
     )
@@ -1195,7 +1199,7 @@ def find_room(
             key=lambda b: b["start"],
         )
     state = {"day": iso, "start": start, "end": end, "attendees": attendees, "title": title}
-    args = {k: v for k, v in (state | {"room": room, "booked": booked}).items() if v}
+    args = {k: v for k, v in (state | {"room": room, "booking": booking}).items() if v}
     return Screen(
         FIND,
         args=args,
