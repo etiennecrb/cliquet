@@ -88,3 +88,13 @@ def test_a_server_installed_from_its_wheels_builds_an_app(tmp_path: Path) -> Non
     # Built against the SDK the server wrote, with the checkout's licence.
     assert (data / "sdk" / "LICENSE").read_bytes() == (SDK / "LICENSE").read_bytes()
     assert (data / "sdk" / "src" / "cliquet" / "__init__.py").is_file()
+    # The builder reads its examples from the installed package: no checkout holds them.
+    script = (
+        "from cliquet_server.builder.core import EXAMPLES, Builder\n"
+        "builder = Builder.__new__(Builder)\n"  # read_example needs no apps nor settings
+        "for example in EXAMPLES:\n"
+        "    assert 'tests/' in builder.read_example(example), example\n"
+        "print(builder.read_example('meeting-rooms', 'app.py'))\n"
+    )
+    source = _run([str(venv / "bin" / "python"), "-c", script], empty, env)
+    assert "App(" in source and "tool.uv.sources" not in source

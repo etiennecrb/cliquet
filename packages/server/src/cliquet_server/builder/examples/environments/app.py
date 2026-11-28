@@ -3,7 +3,7 @@
 # dependencies = ["cliquet-sdk>=0.0.1,<0.1"]
 #
 # [tool.uv.sources]
-# cliquet-sdk = { path = "../../packages/sdk", editable = true }
+# cliquet-sdk = { path = "../../../../../../sdk", editable = true }
 # ///
 """The register of a software team's deployed environments, for its agents: what each is, what
 it connects to, what may break it, and what is safe to do on it."""

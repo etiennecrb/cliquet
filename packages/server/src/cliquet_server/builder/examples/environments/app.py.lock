@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.14"
 
 [manifest]
-requirements = [{ name = "cliquet-sdk", editable = "../../packages/sdk" }]
+requirements = [{ name = "cliquet-sdk", editable = "../../../../../../sdk" }]
 
 [[package]]
 name = "annotated-types"
@@ -107,7 +107,7 @@ wheels = [
 [[package]]
 name = "cliquet-sdk"
 version = "0.0.1"
-source = { editable = "../../packages/sdk" }
+source = { editable = "../../../../../../sdk" }
 dependencies = [
     { name = "jinja2" },
     { name = "mcp" },

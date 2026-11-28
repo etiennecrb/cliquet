@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 # the rest of this repository's development environment, on an extra search path.
 pytest_site="$(uv run --quiet python -c 'import pathlib, pytest; print(pathlib.Path(pytest.__file__).parent.parent)')"
 
-for dir in examples/*/ packages/sdk/tests/apps/*/; do
+for dir in packages/server/src/cliquet_server/builder/examples/*/ packages/sdk/tests/apps/*/; do
   dir="${dir%/}"
   echo "== $dir"
   uv sync --quiet --script "$dir/app.py"

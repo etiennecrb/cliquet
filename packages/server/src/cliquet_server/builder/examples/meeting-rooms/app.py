@@ -3,7 +3,7 @@
 # dependencies = ["cliquet-sdk>=0.0.1,<0.1"]
 #
 # [tool.uv.sources]
-# cliquet-sdk = { path = "../../packages/sdk", editable = true }
+# cliquet-sdk = { path = "../../../../../../sdk", editable = true }
 # ///
 """Meeting rooms of a small office: rooms with their seats and opening hours, closing days,
 and bookings that never clash."""

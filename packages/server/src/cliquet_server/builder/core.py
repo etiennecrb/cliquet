@@ -14,7 +14,7 @@ from typing import Any, BinaryIO, Literal, get_args
 
 from cliquet import icons, vocabulary
 from cliquet.errors import shortened
-from cliquet.scaffold import local_sdk, set_sdk_source, write_template
+from cliquet.scaffold import set_sdk_source, write_template
 from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME
 from cliquet_server import app_errors
@@ -354,15 +354,8 @@ class Builder:
     def _example_folder(self, example: str) -> Path:
         if example not in EXAMPLES:
             raise BuilderError(f"An example is one of {', '.join(EXAMPLES)}, not {example!r}.")
-        sdk = local_sdk()
-        # A checkout holds the SDK in packages/sdk, and the examples at its top.
-        folder = sdk.parents[1] / "examples" / example if sdk is not None else None
-        if folder is None or not folder.is_dir():
-            raise BuilderError(
-                f"The examples aren't installed on this server, so {example} can't be read. "
-                'Follow read_guide("app") instead: it has the patterns an app needs.'
-            )
-        return folder
+        # The examples ship in this package, beside the guides.
+        return Path(str(importlib.resources.files("cliquet_server.builder") / "examples")) / example
 
 
 def _example_names(folder: Path) -> list[str]:

@@ -204,7 +204,9 @@ def test_read_example_lists_and_reads(builder: Builder) -> None:
 
 
 def test_read_example_serves_every_example_folder() -> None:
-    assert sorted(BUILDER_EXAMPLES) == sorted(path.name for path in EXAMPLES.iterdir())
+    assert sorted(BUILDER_EXAMPLES) == sorted(
+        path.name for path in EXAMPLES.iterdir() if path.is_dir()
+    )
 
 
 def test_read_example_stays_inside_the_example(builder: Builder) -> None:
@@ -277,7 +279,7 @@ def test_the_guides_name_the_hierarchy_and_the_examples_follow_it(builder: Build
     rules = _design_rules(builder.read_guide("views"))
     for part in ("<header><h2>", "`stat`", "`card-title`", "text-base-content/60", "`btn-primary`"):
         assert part in rules, part
-    for example in sorted(path.name for path in EXAMPLES.iterdir()):
+    for example in sorted(path.name for path in EXAMPLES.iterdir() if path.is_dir()):
         source = (EXAMPLES / example / "app.py").read_text()
         # Each screen opens with its header, and the app has an accent.
         assert re.search(r"<header>\s*<h2>", source), example

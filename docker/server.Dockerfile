@@ -19,7 +19,6 @@ RUN useradd --uid 1000 --user-group --create-home --home-dir /home/nonroot nonro
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages ./packages
-COPY examples ./examples
 RUN uv sync --all-packages --frozen --no-dev --no-group docs
 
 # uv keeps its cache and its Python in the user's home, and locks each app at start.

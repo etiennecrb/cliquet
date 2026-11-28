@@ -92,10 +92,10 @@ This guide deploys your own Cliquet server on [Fly](https://fly.io), with one ma
 
     It answers `{"ok":true,"version":"0.0.1"}`. It checks the database and the data disk, which fails when it is read-only or has less than 10 MB free. When a check fails, it answers 503, such as `{"ok":false,"version":"0.0.1","failing":["database"]}`, and the log says why.
 
-8. **Import a first app.** The image holds the example apps in `/app/examples`.
+8. **Import a first app.** The image holds the example apps in `/app/packages/server/src/cliquet_server/builder/examples`.
 
     ```bash
-    fly ssh console -u nonroot -C "cliquet-server import /app/examples/meeting-rooms --owner <login> --name meeting-rooms --email <email>"
+    fly ssh console -u nonroot -C "cliquet-server import /app/packages/server/src/cliquet_server/builder/examples/meeting-rooms --owner <login> --name meeting-rooms --email <email>"
     ```
 
     The example's bookings are for the week of 23 November 2026. To see them, ask your assistant to show that week.

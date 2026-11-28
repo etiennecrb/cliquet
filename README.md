@@ -70,7 +70,7 @@ def bookings_on(ctx: QueryContext, day: date) -> list[Booking]:
     return [b for b in load() if b.day == day]
 ```
 
-An agent calls `book` over MCP, or a person from the app's screen once it has one. A booking that overlaps another is refused with the invariant's words, whoever made it, and nothing is written. The [examples](examples/) are whole apps, with their screens and tests: a meeting rooms plan, an environment register and a household ledger.
+An agent calls `book` over MCP, or a person from the app's screen once it has one. A booking that overlaps another is refused with the invariant's words, whoever made it, and nothing is written. The [examples](packages/server/src/cliquet_server/builder/examples/) are whole apps, with their screens and tests: a meeting rooms plan, an environment register and a household ledger.
 
 ## Get started
 
@@ -121,7 +121,7 @@ Issues are welcome. Pull requests are closed for now: [CONTRIBUTING.md](CONTRIBU
 ## Licences
 
 - **The server**, in `packages/server/`, is under the [GNU Affero General Public License v3.0 only](packages/server/LICENSE).
-- **Everything an app imports or copies** is under the [Apache License 2.0](LICENSE), so apps carry no conditions: the SDK in `packages/sdk/`, the examples in `examples/`, and the builder's guides in `packages/server/src/cliquet_server/builder/guides/`, though they sit inside the server's folder.
+- **Everything an app imports or copies** is under the [Apache License 2.0](LICENSE), so apps carry no conditions: the SDK in `packages/sdk/`, and the builder's examples and guides in `packages/server/src/cliquet_server/builder/examples/` and `guides/`, though they sit inside the server's folder.
 - **The rest of the repository**, such as the scripts, the website and the docs, is under the Apache License 2.0 too.
 - **Vendored files** keep their own licences, kept next to them: daisyUI and Chart.js (MIT), htmx (0BSD) and Lucide (ISC).
 
