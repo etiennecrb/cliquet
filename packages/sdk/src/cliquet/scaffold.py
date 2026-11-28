@@ -122,15 +122,22 @@ class ScaffoldError(Exception):
 
 
 def local_sdk() -> Path | None:
-    """The folder of this SDK when it is installed from a local checkout, else None."""
+    """The folder of this SDK when it is installed from a local folder, such as a checkout,
+    else None.
+
+    Only a folder's install counts: one from a wheel or a git repository has a `file:` URL too,
+    of the wheel or of the repository, but no SDK's folder there to build apps against.
+    """
     try:
         text = distribution(SDK_DISTRIBUTION).read_text("direct_url.json")
     except PackageNotFoundError:
         return None
-    if not text:
+    found = json.loads(text) if text else {}
+    url = urlparse(found.get("url", ""))
+    if url.scheme != "file" or "dir_info" not in found:
         return None
-    url = urlparse(json.loads(text).get("url", ""))
-    return Path(unquote(url.path)) if url.scheme == "file" else None
+    folder = Path(unquote(url.path))
+    return folder if (folder / "pyproject.toml").is_file() else None
 
 
 def sdk_files(root: Path) -> dict[str, bytes]:
