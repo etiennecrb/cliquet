@@ -57,7 +57,7 @@ Cliquet keeps each of these errors for the owner, with its id and when it happen
 An error is kept 30 days, and an app keeps its last 200, with 20 failed starts at most.
 
 - The owner reads them in the Errors tab of the app's page in the console, even while the app can't be started.
-- You read them with these tools, as the owner's assistant. `read_app_overview(app)` says under `errors` how many the app had in the last 30 days, and lists the latest with their ids. While the app can't be started, it also says why under `problem`. `read_error(app, error)` gives one error's whole record.
+- You read them with these tools, as the owner's assistant. `read_app_overview(app)` says under `errors` how many the app had in the last 30 days, and lists the latest with their ids. While the app can't be started, it also says why under `problem`, with its tools, rules and members as its last publish or start kept them. `read_error(app, error)` gives one error's whole record.
 
 A refusal isn't an error: it is the app's own answer, and it isn't kept. Nothing from a preview is kept either, since `try_call` already gives you the error in full.
 

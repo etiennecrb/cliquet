@@ -98,38 +98,78 @@ class Publishing:
             }
         try:
             live = self.apps.live(login, app)
+        except AppStarting:
+            return self._unstarted_overview(
+                login,
+                app,
+                "The live version is still starting.",
+                "Call read_app_overview again in a minute.",
+            )
         except SandboxError as error:
-            # Its tools and its history need the live app: its errors and why it can't start
-            # don't, and they are what the owner needs then.
             kept = error.error_id
+            return self._unstarted_overview(
+                login,
+                app,
+                f"The live version can't be started: {error}",
+                # Cliquet's own failure keeps no error: the app's code isn't to blame.
+                "Call read_app_overview again in a minute."
+                if kept is None
+                else f"Read the start's error with read_error(app, {kept!r}), fix the draft, "
+                "then check, test and publish it.",
+            )
+        manifest = live.runtime.manifest
+        roles = manifest["roles"]
+        owner = Caller(login, roles[0] if roles else None)
+        # The builder is the owner's, who sees every change.
+        history = live.runtime.history(owner)
+        return self._overview(login, app, manifest, live.version, history)
+
+    def _unstarted_overview(
+        self, login: str, app: str, problem: str, next_step: str
+    ) -> dict[str, Any]:
+        """The overview of an app whose live version isn't running, because it can't be
+        started or is still starting: the `problem`, and its errors, which the owner needs
+        then, with what its kept manifest and its repository still say, as after a breaking
+        change."""
+        manifest = self.apps.kept_manifest(login, app)
+        if manifest is None:
+            # Published before its manifest was kept, and not running.
             return {
                 "app": app,
                 "published": True,
                 "web_url": self.workshop.web_url(login, app),
                 "download_url": self._download_url(login, app),
-                "problem": f"The live version can't be started: {error}",
+                "problem": problem,
                 "errors": app_errors.described(self.apps, login, app),
-                # Cliquet's own failure keeps no error: the app's code isn't to blame.
-                "next": "Call read_app_overview again in a minute."
-                if kept is None
-                else f"Read the start's error with read_error(app, {kept!r}), fix the draft, "
-                "then check, test and publish it.",
+                "next": next_step,
             }
-        manifest = live.runtime.manifest
+        repo = self.apps.repo(login, app)
+        # Every change, as the owner sees them: the data's history needs no running app.
+        history = repo.data_store().log(limit=50)
+        answer = self._overview(login, app, manifest, repo.version(), history)
+        return {**answer, "problem": problem, "next": next_step}
+
+    def _overview(
+        self,
+        login: str,
+        app: str,
+        manifest: dict[str, Any],
+        version: str,
+        history: list[Entry],
+    ) -> dict[str, Any]:
+        """The overview of the live version this manifest describes."""
         roles = manifest["roles"]
-        owner = Caller(login, roles[0] if roles else None)
         addresses = self._addresses(login, app, roles)
         return {
             "app": app,
             "published": True,
-            "version": live.version,
+            "version": version,
             "description": manifest["description"],
             **addresses,
             "tools": tool_rows(manifest),
             "rules": rule_texts(manifest),
             **self._people(login, app, roles),
-            # The builder is the owner's, who sees every change.
-            "latest_changes": _changes(live.runtime.history(owner)),
+            "latest_changes": _changes(history),
             # The calls the app's code failed, kept for its owner.
             "errors": app_errors.described(self.apps, login, app),
             # What restore_version takes, the live version first.

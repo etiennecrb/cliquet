@@ -466,10 +466,8 @@ def test_a_builder_tool_doesn_t_wait_long_for_a_slow_start(
         apps.builder_wait = 60
         again = builder_answer(apps, settings, "read_app_overview", {"app": "shop"})
 
-    assert answer == (
-        "The app is still starting, which can take a few minutes after a deploy. "
-        "Call the same tool again in a minute: the start goes on meanwhile."
-    )
+    # It answered while the start was held, from what the app's last publish kept.
+    assert answer == "done"
     assert again == "done"
     assert blocked.builds == 1
 
