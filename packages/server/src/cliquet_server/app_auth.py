@@ -238,6 +238,8 @@ def me_address(base_url: str) -> str:
 # with under the development login, which takes any token that isn't Cliquet's own.
 LOCAL_AGENT = "cliquet-local"
 DEV_TOKEN = "dev"
+# The port `cliquet-server start` and `cliquet-server mcp` take when given none.
+LOCAL_PORT = 8800
 
 
 def local_agents(settings: Settings) -> dict[str, str] | None:
