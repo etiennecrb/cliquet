@@ -32,10 +32,13 @@ from .server_helpers import (
     NOW,
     app_client,
     app_token,
+    blocked_build,
     draft_example,
     draft_files,
+    failing_build,
     me_server,
     one_unexpected,
+    published_before_manifests_were_kept,
     running,
     signed_in,
     unexpected,
@@ -87,6 +90,56 @@ def test_read_app_overview_of_a_published_app(shop, builder: Builder) -> None:
     assert published["action"] == "app_publish" and len(published["commit"]) == 40
     assert info["errors"]["count"] == 0 and info["errors"]["latest"] == []
     assert info["version"]
+
+
+def test_read_app_overview_of_an_app_that_can_t_be_started(
+    shop, apps: Apps, builder: Builder, monkeypatch
+) -> None:
+    up = builder.read_app_overview("etienne", "shop")
+    apps.forget("etienne", "shop")
+
+    with failing_build(apps, "shop", monkeypatch):
+        info = builder.read_app_overview("etienne", "shop")
+
+    assert info["problem"] == "The live version can't be started: the sandbox is away"
+    assert info["next"].startswith("Read the start's error with read_error(app, ")
+    # The rest comes from what its publish kept, and from its repository, as after a
+    # breaking change: what a fix needs to know.
+    same = ("version", "description", "web_urls", "tools", "rules", "latest_changes")
+    assert {key: info[key] for key in same} == {key: up[key] for key in same}
+    assert info["members"] == up["members"]
+    assert info["versions"] == up["versions"]
+
+
+def test_read_app_overview_of_an_app_still_starting(
+    shop, apps: Apps, builder: Builder, monkeypatch
+) -> None:
+    up = builder.read_app_overview("etienne", "shop")
+    apps.forget("etienne", "shop")
+    # The call's deadline is used: the start goes on in the background.
+    monkeypatch.setattr(apps, "builder_wait", 0)
+
+    with blocked_build(apps, "shop", monkeypatch, only_starts=True):
+        info = builder.read_app_overview("etienne", "shop")
+
+    assert info["problem"] == "The live version is still starting."
+    assert info["next"] == "Call read_app_overview again in a minute."
+    assert info["tools"] == up["tools"] and info["version"] == up["version"]
+
+
+def test_read_app_overview_of_an_old_app_that_can_t_be_started(
+    shop, apps: Apps, builder: Builder, monkeypatch
+) -> None:
+    apps.forget("etienne", "shop")
+    published_before_manifests_were_kept(apps.database, "etienne", "shop")
+
+    with failing_build(apps, "shop", monkeypatch):
+        info = builder.read_app_overview("etienne", "shop")
+
+    # Published before its manifest was kept: why, its errors and its download only.
+    assert info["problem"] == "The live version can't be started: the sandbox is away"
+    assert "tools" not in info and "version" not in info
+    assert info["download_url"] == f"{BASE}/manage/etienne/shop/download"
 
 
 def test_read_app_overview_of_an_unknown_app_says_what_to_do(builder: Builder) -> None:
