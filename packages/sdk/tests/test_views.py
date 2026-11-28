@@ -812,6 +812,42 @@ def grid_html(value: object) -> str:
     return f'<div data-grid="{html.escape(json.dumps(value))}"></div>'
 
 
+# Number formats signed with a + before their digits, and digits the check can't read.
+SIGNED = ("currency:EUR:+1.0-0", "percent:+1.1-1", "number:+1.0-2")
+UNREADABLE_DIGITS = (
+    "currency:EUR:0-0",
+    "number:1.0",
+    "number:0.0-0",
+    "percent:1.3-2",
+    "number:1.7-7",
+    "number:1.0-0 ",
+    "number:",
+    "currency:EUR:2",
+    "number:1.0-+0",
+    "number:1+.0-0",
+    "number:1.0-0+",
+    "number:-1.0-0",
+    "number:++1.0-0",
+    "number:+",
+)
+
+
+def test_the_renderer_reads_the_number_formats_the_check_accepts() -> None:
+    # A format the renderer didn't read would be written as a plain number, without its digits.
+    script = (RENDERER / "screen.js").read_text()
+    pattern = re.search(r"const NUMBER_FORMAT =\s*/(.*)/;", script)
+    assert pattern
+    reads = re.compile(pattern[1])
+    accepted = ("number", "integer", "percent", "currency:EUR", "currency:EUR:1.0-0", *SIGNED)
+    for form in accepted:
+        assert reads.fullmatch(form), form
+        assert screens._format_problem(form, "the axis") is None, form
+    for form in (*UNREADABLE_DIGITS, "integer:1.0-0", "integer:+", "euros", "currency:eur"):
+        assert screens._format_problem(form, "the axis") is not None, form
+        # Only the check sees that the fewest decimals pass the most.
+        assert not reads.fullmatch(form) or form == "percent:1.3-2", form
+
+
 def test_a_grid_is_held_to_cliquet_s_format() -> None:
     columns = [
         {"field": "day", "header": "Day", "format": "date", "total": "max"},
@@ -870,18 +906,10 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "the column 'a' has the format 'euros'" in euros and "currency:EUR" in euros
     assert "format 'currency:euro'" in grid(columns=[{"field": "a", "format": "currency:euro"}])
     # A number format may fix its digits, as Angular's digitsInfo writes them.
-    for form in ("currency:EUR:1.0-0", "number:1.2-2", "percent:1.1-1", "number:9.6-6"):
+    # A + before them signs gains.
+    for form in (*SIGNED, "currency:EUR:1.0-0", "number:1.2-2", "percent:1.1-1", "number:9.6-6"):
         assert grid(columns=[{"field": "a", "format": form, "total": "sum"}], rows=[]) == ""
-    for form in (
-        "currency:EUR:0-0",
-        "number:1.0",
-        "number:0.0-0",
-        "percent:1.3-2",
-        "number:1.7-7",
-        "number:1.0-0 ",
-        "number:",
-        "currency:EUR:2",
-    ):
+    for form in UNREADABLE_DIGITS:
         unread = grid(columns=[{"field": "a", "format": form}], rows=[])
         assert f"the column 'a' has the format {form!r}, whose digits aren't readable" in unread
         assert "such as" in unread and ":1.0-0 for whole numbers" in unread
@@ -916,8 +944,12 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
         "the column 'a' gives 'Late' the tone 'red': give one of success, error, warning, info, "
         "neutral." in unknown
     )
-    integer = grid(columns=[{"field": "a", "format": "integer:1.0-0"}], rows=[])
-    assert "integer takes no digits: it is number:1.0-0 already" in integer
+    for form in ("integer:1.0-0", "integer:+1.0-0", "integer:+"):
+        integer = grid(columns=[{"field": "a", "format": form}], rows=[])
+        assert "integer takes no digits: it is number:1.0-0 already" in integer
+        assert "number:+1.0-0 for whole numbers signed" in integer
+    unsigned = grid(columns=[{"field": "a", "format": "number:1.0-+0"}], rows=[])
+    assert "and a + first to sign gains, as number:+1.0-0" in unsigned
     assert "the total 'total': give sum, avg" in grid(
         columns=[{"field": "a", "format": "number", "total": "total"}]
     )

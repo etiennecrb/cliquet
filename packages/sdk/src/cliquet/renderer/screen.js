@@ -1466,35 +1466,38 @@
 
   // A number format and the digits it may take after a colon, as Angular's digitsInfo writes
   // them: {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as
-  // currency:EUR:1.0-0. Integer takes none: it is number:1.0-0 already.
+  // currency:EUR:1.0-0, signed with a + before them, such as currency:EUR:+1.0-0. Integer
+  // takes none: it is number:1.0-0 already.
   const NUMBER_FORMAT =
-    /^(?:integer|(number|percent|currency:([A-Z]{3}))(?::([1-9])\.([0-6])-([0-6]))?)$/;
+    /^(?:integer|(number|percent|currency:([A-Z]{3}))(?::(\+?)([1-9])\.([0-6])-([0-6]))?)$/;
 
   // A number format as Intl reads it: its options; whether it is whole, a percent or a
   // currency; the digits it fixes, or null when it lets a number show every decimal it has;
-  // and the most decimals of a value it shows, or undefined for every one: two more than its
-  // digits for a percent, as 0.255 is 25.5%. Null for a format that isn't a number's. A value
-  // that rounds to zero is written without its minus: 0, never -0.
+  // its sign, which writes + before a positive value when its digits are signed; and the most
+  // decimals of a value it shows, or undefined for every one: two more than its digits for a
+  // percent, as 0.255 is 25.5%. Null for a format that isn't a number's. A value that rounds
+  // to zero is written without a sign: 0, never -0 or +0.
   function numberStyle(format) {
     const found = typeof format === "string" ? NUMBER_FORMAT.exec(format) : null;
     if (!found) return null;
-    const [, kind, currency, integers, least, most] = found;
+    const [, kind, currency, signed, integers, least, most] = found;
     const whole = !kind;
     const percent = kind === "percent";
     let options = {};
     if (whole) options = { maximumFractionDigits: 0, signDisplay: "negative" };
     else if (percent) options = { style: "percent" };
     else if (currency) options = { style: "currency", currency };
+    const sign = signed ? { signDisplay: "exceptZero" } : {};
     const digits = integers && {
       minimumIntegerDigits: Number(integers),
       minimumFractionDigits: Number(least),
       maximumFractionDigits: Number(most),
-      signDisplay: "negative",
+      signDisplay: signed ? "exceptZero" : "negative",
     };
     let places;
     if (digits) places = Number(most) + (percent ? 2 : 0);
     else if (whole) places = 0;
-    return { options, whole, percent, currency: Boolean(currency), digits, places };
+    return { options, whole, percent, currency: Boolean(currency), digits, sign, places };
   }
 
   // A format with digits steps an axis's ticks by its most decimals at least: whole euros have
@@ -1521,9 +1524,9 @@
     const written = (formatter) => (value) =>
       Number.isFinite(value) ? formatter.format(value) : "–";
     if (tick !== undefined) {
-      return written(
-        make({ notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: tick }),
-      );
+      return written(make({
+        notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: tick, ...style.sign,
+      }));
     }
     if (style.whole) return written(make({}));
     if (style.digits) return written(make(style.digits));

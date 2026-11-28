@@ -43,13 +43,14 @@ MAX_TEXT = 1_000_000
 PHONE_COLUMNS = 3
 _CHART_KINDS = frozenset({"bar", "stacked-bar", "line", "area", "donut", "scatter"})
 # A number format, and the digits it may take after a colon, as Angular's digitsInfo writes them:
-# {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as currency:EUR:1.0-0.
+# {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as currency:EUR:1.0-0, with a
+# + before them for a sign on gains, such as currency:EUR:+1.0-0.
 _NUMBER_FORMAT = re.compile(r"(number|integer|percent|currency:[A-Z]{3})(?::(.*))?", re.DOTALL)
-_DIGITS = re.compile(r"([1-9])\.([0-6])-([0-6])")
+_DIGITS = re.compile(r"(\+?)([1-9])\.([0-6])-([0-6])")
 # The number formats, as a refusal names them.
 _NUMBER_FORMATS = (
     "number, integer, percent or currency: and a currency's code, such as currency:EUR, each "
-    "with optional digits, such as currency:EUR:1.0-0"
+    "with optional digits, such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
 )
 # A label's format: the kind of label a chart's x axis or a grid's column shows, and how much of
 # it, short unless it says long. A bare name is short, so month is month:short.
@@ -1265,14 +1266,16 @@ def _digits_problem(found: re.Match[str], what: str) -> str | None:
     if base == "integer":
         return (
             f"{what} has the format {form!r}, and integer takes no digits: it is number:1.0-0 "
-            "already, so write integer, or number with the digits you want."
+            "already, so write integer, or number with the digits you want, such as "
+            "number:+1.0-0 for whole numbers signed."
         )
     read = _DIGITS.fullmatch(digits)
-    if read is None or int(read[2]) > int(read[3]):
+    if read is None or int(read[3]) > int(read[4]):
         return (
             f"{what} has the format {form!r}, whose digits aren't readable: write the fewest "
             "integer digits (1 to 9), then the fewest and most decimals (0 to 6), such as "
-            f"{base}:1.0-0 for whole numbers or {base}:1.2-2 for two decimals."
+            f"{base}:1.0-0 for whole numbers or {base}:1.2-2 for two decimals, and a + first "
+            f"to sign gains, as {base}:+1.0-0."
         )
     return None
 
