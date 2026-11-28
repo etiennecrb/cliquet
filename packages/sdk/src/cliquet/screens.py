@@ -1328,7 +1328,12 @@ class _Checking:
         """The action `name` as a form may call it, or None with a problem. A form calls
         actions only: what a query answers, the view itself lays out."""
         if name in self.usable.actions:
-            entry = {"kind": "action", "input": self.usable.actions[name]["input_schema"]}
+            spec = self.usable.actions[name]
+            # What the renderer reads of the result for data-then-result: its fields, or the
+            # whole value as `result`. It never guesses from the value.
+            offers = tools.result_fields(spec.get("output_schema"))
+            shape = None if offers is None else "value" if offers[1] else "fields"
+            entry = {"kind": "action", "input": spec["input_schema"], "result": shape}
             self.called[name] = entry
             return entry
         if name in self.views:
@@ -1559,9 +1564,9 @@ def _attribute_problem(node: list[Any], name: str) -> str:
     if name.startswith("data-"):
         return (
             f"{_describe(node)}: {name} isn't one of Cliquet's here. A screen understands "
-            "data-call, data-view, data-args and data-then on a form, data-view and data-args "
-            "on a link, data-icon on a span, data-chart, data-grid on a div, data-format on "
-            "a <data>, and data-tip."
+            "data-call, data-view, data-args, data-then and data-then-result on a form, "
+            "data-view and data-args on a link, data-icon on a span, data-chart, data-grid on "
+            "a div, data-format on a <data>, and data-tip."
         )
     return f"{_describe(node)}: <{tag}> doesn't take {name} on a screen."
 
@@ -1631,11 +1636,12 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
             "others btn-outline or btn-ghost."
         )
     if opens:
-        if "data-then" in attributes:
-            problems.append(
-                "data-then is for a form with data-call: data-view lays the view out "
-                "with the form's own fields."
-            )
+        for then in ("data-then", "data-then-result"):
+            if then in attributes:
+                problems.append(
+                    f"{then} is for a form with data-call: data-view lays the view out "
+                    "with the form's own fields."
+                )
         _lay_out_problems(attributes["data-view"], given, names, checking)
         return
     tool = attributes["data-call"]
@@ -1645,12 +1651,10 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
         if wrong:
             problems.append(wrong)
         # data-then changes this view's arguments, after the call.
-        this = checking.called.get(checking.view)
-        if then and this is not None:
-            takes, _ = _schema(this["input"])
-            problems += _argument_problems(
-                f'data-call="{tool}"', checking.view, takes, set(), then, set(), "data-then sets"
-            )
+        if then:
+            _view_argument_problems(f'data-call="{tool}"', then, "data-then sets", checking)
+    if "data-then-result" in attributes:
+        _then_result_problems(attributes["data-then-result"], tool, checking)
     if entry is not None:
         takes, required = _schema(entry["input"])
         upload = checking.usable.actions[tool].get("file_argument")
@@ -1663,6 +1667,61 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
             required = required - {upload}
         problems += _argument_problems(
             f'data-call="{tool}"', tool, takes | {tools.REMARK}, required, given, names
+        )
+
+
+def _view_argument_problems(
+    where: str, sets: dict[str, Any], giving: str, checking: _Checking
+) -> None:
+    """The arguments a form sets on this view after its call that the view doesn't take."""
+    this = checking.called.get(checking.view)
+    if this is not None:
+        takes, _ = _schema(this["input"])
+        checking.problems += _argument_problems(
+            where, checking.view, takes, set(), sets, set(), giving
+        )
+
+
+def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
+    """What is wrong with a data-call form's data-then-result: the view's arguments it sets,
+    each from a top-level field of the action's result."""
+    problems = checking.problems
+    where = f'data-call="{tool}"'
+    sets, wrong = _json_object(value, "data-then-result")
+    if sets is None:
+        problems.append(str(wrong))
+        return
+    not_names = sorted(name for name, field in sets.items() if not isinstance(field, str))
+    if not_names:
+        problems.append(
+            f"{where}: data-then-result gives {tools.listed(not_names)} something other than "
+            "the name of a field of the result. Write each as text, such as "
+            '\'{"booking": "id"}\'.'
+        )
+    _view_argument_problems(where, sets, "data-then-result sets", checking)
+    spec = checking.usable.actions.get(tool)
+    if spec is None:
+        return  # the form can't call it, and the check said why
+    offers = tools.result_fields(spec.get("output_schema"))
+    if offers is None:
+        problems.append(
+            f"{where}: {tool} returns nothing, so data-then-result has no field to read. Take "
+            f"it out, or have {tool} return what the view needs."
+        )
+        return
+    fields, whole = offers
+    unknown = sorted({field for field in sets.values() if isinstance(field, str)} - fields)
+    if unknown and whole:
+        problems.append(
+            f"{where}: data-then-result reads {tools.listed(unknown)}, but {tool} returns a "
+            f'single value, not an object of fields. Name it "{tools.WHOLE_RESULT}" for the '
+            "whole value."
+        )
+    elif unknown:
+        has = tools.listed(sorted(fields)) or "no fields"
+        problems.append(
+            f"{where}: data-then-result reads {tools.listed(unknown)}, which {tool}'s result "
+            f"doesn't have. It has {has}: only its top-level fields can be read."
         )
 
 

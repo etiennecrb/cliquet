@@ -55,9 +55,10 @@
   const on = (method, target, ...args) => method.apply(target, args);
 
   // What the script knows about the elements it built, without reading their attributes back.
-  // form -> {call, view, args, then, picker, timer, typed, ticket}: `picker` if it is sent as it
-  // changes, the `timer` that will send it, the date fields `typed` into since it was last
-  // sent, and the `ticket` its latest layout took.
+  // form -> {call, view, args, then, thenResult, picker, timer, typed, ticket}: `thenResult`
+  // maps view arguments to fields of the call's result, `picker` if it is sent as it changes,
+  // the `timer` that will send it, the date fields `typed` into since it was last sent, and
+  // the `ticket` its latest layout took.
   const forms = new WeakMap();
   const viewLinks = new WeakMap(); // a -> {view, args}
   const openLinks = new WeakMap(); // a -> the address it opens
@@ -154,11 +155,17 @@
 
   // ---------------------------------------------------------------- Calls and layouts
 
+  // What the screen says of one of its tools: its kind, its input and, for an action, what
+  // its result offers. Empty for a tool the screen doesn't list.
+  function toolOf(screen, name) {
+    const tools = isObject(screen.tools) ? screen.tools : {};
+    return has(tools, name) && isObject(tools[name]) ? tools[name] : {};
+  }
+
   // Call one of the screen's tools, in its transaction and through its relay.
   function callTool(name, args) {
     const screen = state.screen || {};
-    const tools = isObject(screen.tools) ? screen.tools : {};
-    const tool = has(tools, name) && isObject(tools[name]) ? tools[name] : {};
+    const tool = toolOf(screen, name);
     const params = { ...args };
     // Every call of a screen shown in a transaction stays in it.
     if (typeof screen.transaction === "string") params.app_transaction = screen.transaction;
@@ -277,10 +284,31 @@
       clearFormProblem(form);
       on(FORM.reset, form);
       const screen = state.screen;
-      await layOut(screen.view, { ...screen.arguments, ...info.then });
+      await layOut(screen.view, afterCall(screen, info, result));
     } finally {
       done();
     }
+  }
+
+  // The view's arguments after a form's call: changed by `data-then`, then by the fields of
+  // the result `data-then-result` names. A field that is null or missing clears its argument,
+  // so the view's default applies. What the result offers is the screen's, never guessed from
+  // the value: its fields, or the whole value as `result`. Values only become arguments.
+  function afterCall(screen, info, result) {
+    let args = { ...screen.arguments, ...info.then };
+    const offers = toolOf(screen, info.call).result;
+    const value = has(result.structuredContent, "result") ? result.structuredContent.result : null;
+    for (const [name, field] of Object.entries(info.thenResult)) {
+      let found = null;
+      if (offers === "value" && field === "result") found = value;
+      else if (offers === "fields" && typeof field === "string" && has(value, field)) {
+        found = value[field];
+      }
+      // A computed key makes an own property, even for `__proto__`, never the prototype.
+      if (found === null || found === undefined) delete args[name];
+      else args = { ...args, [name]: found };
+    }
+    return args;
   }
 
   // A `data-view` form: lay this view out again, or another one, with the form's fields.
@@ -456,9 +484,8 @@
 
   // The input schema of one of the screen's tools.
   function inputSchema(name) {
-    const tools = state.screen && isObject(state.screen.tools) ? state.screen.tools : {};
-    const tool = has(tools, name) ? tools[name] : null;
-    return isObject(tool) && isObject(tool.input) ? tool.input : {};
+    const tool = toolOf(state.screen || {}, name);
+    return isObject(tool.input) ? tool.input : {};
   }
 
   // The values of a form's named fields, and of its submitter, converted by the schema. The
@@ -662,6 +689,7 @@
         view,
         args: parseObject(text("data-args")),
         then: parseObject(text("data-then")),
+        thenResult: parseObject(text("data-then-result")),
         picker,
         timer: undefined,
         typed: new Set(),

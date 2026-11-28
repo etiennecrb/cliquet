@@ -81,7 +81,14 @@ ELEMENTS: dict[str, frozenset[str]] = {
         "th": {"colspan", "rowspan", "scope", "abbr"},
         "td": {"colspan", "rowspan"},
         # Forms
-        "form": {"data-call", "data-view", "data-args", "data-then", "novalidate"},
+        "form": {
+            "data-call",
+            "data-view",
+            "data-args",
+            "data-then",
+            "data-then-result",
+            "novalidate",
+        },
         "fieldset": {"disabled"},
         "legend": set(),
         "label": {"for"},

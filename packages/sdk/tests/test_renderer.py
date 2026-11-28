@@ -291,7 +291,35 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
     assert after["arguments"]["arguments"] == {"note": "added", "app_transaction": "t-0123"}
 
 
-def test_a_refusal_shows_in_its_form_and_keeps_what_was_typed(browser: Browser, host: str) -> None:
+def test_a_call_s_result_sets_the_view_s_arguments(browser: Browser, host: str) -> None:
+    def form(call: str, then_result: str) -> list[Any]:
+        then = '{"note": "added", "day": "mon"}'
+        attributes = {"id": call, "data-call": call, "data-then": then}
+        return ["form", {**attributes, "data-then-result": then_result}, ["button", {}, "Go"]]
+
+    board = screen(
+        "board",
+        # data-then sets note and day, then the result's id wins on note, and its field gone,
+        # null, clears day. A plain value is the whole result, named "result".
+        [form("add", '{"note": "id", "day": "gone"}'), form("count", '{"note": "result"}')],
+        arguments={"day": "sun"},
+    )
+    board["tools"]["add"] = {"kind": "action", "input": {"type": "object"}, "result": "fields"}
+    board["tools"]["count"] = {"kind": "action", "input": {"type": "object"}, "result": "value"}
+    show(browser, host, {"board": board}, "board")
+    for tool, result in {"add": {"id": "B-0007", "gone": None}, "count": 3}.items():
+        structured = {"commit": "c0ffee", "files": ["tasks.csv"], "result": result}
+        browser.evaluate(f"window.answers.{tool} = {{structuredContent: {json.dumps(structured)}}}")
+    laid_out = {"add": {"note": "B-0007"}, "count": {"note": 3, "day": "mon"}}
+    for tool, arguments in laid_out.items():
+        before = browser.evaluate("window.calls.length")
+        submit(browser, f"#{tool}")
+        wait_for(browser, f"window.calls.length >= {before + 2}")
+        wait_for(browser, f"!{DOC}.querySelector('form[aria-busy]')")
+        calls = browser.evaluate("window.calls")[before:]
+        # The view is laid out once after the call, with the result's field as its argument.
+        assert [call["tool"] for call in calls] == [tool, "board"]
+        assert calls[1]["arguments"] == arguments
     body = [
         [
             "form",

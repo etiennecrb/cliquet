@@ -38,6 +38,7 @@ from cliquet.screens import (
     parse,
     text,
 )
+from cliquet.tools import result_fields
 from cliquet.worker import WrongArguments
 
 OWNER = Caller("sam", "owner")
@@ -446,15 +447,49 @@ MANIFEST: dict[str, Any] = {
                 "properties": {"receipt": {"type": "string"}, "lines": {"type": "array"}},
                 "required": ["receipt", "lines"],
             },
+            "output_schema": {
+                "type": "object",
+                "properties": {"receipt": {"type": "string"}, "total": {"type": "number"}},
+            },
         },
-        {"name": "price", "roles": ["owner"], "input_schema": {"type": "object"}},
+        {
+            "name": "price",
+            "roles": ["owner"],
+            "input_schema": {"type": "object"},
+            "output_schema": None,
+        },
+        # What each kind of result offers data-then-result: a count is a plain value, a
+        # receipt found or not an optional model.
+        {
+            "name": "count",
+            "roles": ["owner", "staff"],
+            "input_schema": {"type": "object"},
+            "output_schema": {"type": "integer"},
+        },
+        {
+            "name": "find",
+            "roles": ["owner", "staff"],
+            "input_schema": {"type": "object"},
+            "output_schema": {
+                "anyOf": [{"$ref": "#/$defs/Receipt"}, {"type": "null"}],
+                "$defs": {
+                    "Receipt": {
+                        "type": "object",
+                        "properties": {"receipt": {"type": "string"}, "total": {}},
+                    }
+                },
+            },
+        },
     ],
     "queries": [{"name": "stock", "roles": ["owner", "staff"], "input_schema": {}}],
     "views": [
         {
             "name": "till",
             "roles": ["owner", "staff"],
-            "input_schema": {"type": "object", "properties": {"lines": {"type": "array"}}},
+            "input_schema": {
+                "type": "object",
+                "properties": {"lines": {"type": "array"}, "receipt": {"type": "string"}},
+            },
         },
         {"name": "takings", "roles": ["owner"], "input_schema": {"type": "object"}},
     ],
@@ -511,6 +546,96 @@ _PICKER = (
     '<fieldset class="fieldset"><legend class="fieldset-legend">Lines</legend>'
     '<select class="select" name="lines"><option>a</option></select></fieldset>'
 )
+
+
+def _then_result(call: str, then_result: str) -> str:
+    """A form that calls `call`, then sets the view's arguments from its result so."""
+    args = '{"lines": [], "receipt": "R-1"}' if call == "record" else "{}"
+    return (
+        f"<form data-call=\"{call}\" data-args='{args}' data-then='{{\"lines\": []}}' "
+        f"data-then-result='{then_result}'><button>a</button></form>"
+    )
+
+
+def test_a_call_s_result_may_set_the_view_s_arguments() -> None:
+    # An object offers its fields, an optional model its model's, a plain value "result".
+    assert found(_then_result("record", '{"receipt": "receipt", "lines": "total"}')) == ""
+    assert found(_then_result("find", '{"receipt": "receipt"}')) == ""
+    assert found(_then_result("count", '{"receipt": "result"}')) == ""
+    assert found(_then_result("record", "{}")) == ""
+
+
+@pytest.mark.parametrize(
+    ("call", "then_result", "wanted"),
+    [
+        (
+            "record",
+            '{"receipt": "number"}',
+            "data-call=\"record\": data-then-result reads number, which record's result doesn't "
+            "have. It has receipt and total: only its top-level fields can be read.",
+        ),
+        ("record", '{"month": "total"}', "data-then-result sets month, which till doesn't take"),
+        ("record", '{"receipt": 1}', "data-then-result gives receipt something other than"),
+        ("record", '{"receipt": "result"}', "reads result, which record's result doesn't have"),
+        ("record", "[]", "data-then-result must be a JSON object"),
+        ("record", "{oops", "data-then-result isn't JSON"),
+        ("find", '{"receipt": "number"}', "It has receipt and total"),
+        (
+            "count",
+            '{"receipt": "id"}',
+            'returns a single value, not an object of fields. Name it "result"',
+        ),
+    ],
+)
+def test_the_check_refuses_a_result_field_the_action_doesn_t_return(
+    call: str, then_result: str, wanted: str
+) -> None:
+    assert wanted in found(_then_result(call, then_result))
+
+
+def test_data_then_result_needs_a_call_with_a_result() -> None:
+    price = '<form data-call="price" data-then-result=\'{"receipt": "result"}\'>'
+    assert (
+        'data-call="price": price returns nothing, so data-then-result has no field to read'
+        in found(price + "<button>a</button></form>", "owner")
+    )
+    view = '<form data-view data-then-result=\'{"receipt": "receipt"}\'>'
+    assert "data-then-result is for a form with data-call" in found(
+        view + "<button>a</button></form>"
+    )
+
+
+def test_a_result_s_fields_are_read_from_pydantic_s_schemas_defensively() -> None:
+    model = {"type": "object", "properties": {"id": {}, "day": {}}}
+    assert result_fields(model) == ({"id", "day"}, False)
+    referred = {"$ref": "#/$defs/B", "$defs": {"B": model}}
+    assert result_fields(referred) == ({"id", "day"}, False)
+    optional = {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/B"}], "$defs": {"B": model}}
+    assert result_fields(optional) == ({"id", "day"}, False)
+    assert result_fields({"type": "object"}) == (set(), False)
+    assert result_fields(None) is None
+    # Anything else is one value, named "result": text, text or none, a list, a broken schema.
+    for other in (
+        {"type": "string"},
+        {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        {"type": "array", "items": model},
+        {"anyOf": [model, model, {"type": "null"}]},
+        {"$ref": "#/$defs/Missing"},
+        {"$ref": "elsewhere", "$defs": {"elsewhere": model}},
+        {"anyOf": "x"},
+        [],
+    ):
+        assert result_fields(other) == ({"result"}, True)
+
+
+def test_the_screen_says_what_each_action_s_result_offers() -> None:
+    body, _ = parse(
+        "".join(_then_result(call, "{}") for call in ("record", "count", "find"))
+        + '<form data-call="price"><button>a</button></form>'
+    )
+    _, called = check(body, {}, MANIFEST, "owner", "till")
+    shapes = {name: called[name].get("result") for name in ("record", "count", "find", "price")}
+    assert shapes == {"record": "fields", "count": "value", "find": "fields", "price": None}
 
 
 def test_a_view_form_whose_one_field_is_a_select_needs_no_button() -> None:
