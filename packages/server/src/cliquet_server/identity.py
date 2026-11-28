@@ -115,8 +115,13 @@ def email_login(email: str | None) -> str | None:
     which a key wouldn't hide."""
     if not email or "@" not in email:
         return None
-    local = email.rsplit("@", 1)[0].split("+", 1)[0]
-    spelt = unicodedata.normalize("NFKD", local.lower().translate(_SPELT))
+    return name_login(email.rsplit("@", 1)[0].split("+", 1)[0])
+
+
+def name_login(name: str) -> str | None:
+    """The login a name reads as, such as sam-smith for Sam.Smith, short enough to take a key,
+    or None when it reads as none or as one of Cliquet's own names."""
+    spelt = unicodedata.normalize("NFKD", name.lower().translate(_SPELT))
     plain = spelt.encode("ascii", "ignore").decode()
     login = "-".join(re.findall(r"[a-z0-9]+", plain))[: MAX_LOGIN - KEY_LENGTH - 1].strip("-")
     return login if login and login not in RESERVED else None

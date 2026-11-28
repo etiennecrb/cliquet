@@ -20,7 +20,7 @@ from cliquet.tools import listed
 from cliquet_server import tokens
 from cliquet_server.db import Database, EmailTaken, PersonInfo, TokenExpired, TokenLimit
 from cliquet_server.identity import is_email
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, is_local
 from cliquet_server.sign_in import (
     EMAIL_ELSEWHERE,
     Notices,
@@ -232,6 +232,30 @@ def app_address(base_url: str, login: str, name: str) -> str:
 def me_address(base_url: str) -> str:
     """The person's own MCP address, for their assistant: every app they may use."""
     return f"{base_url}/me/mcp"
+
+
+# The name a coding agent on the server's own machine gives Cliquet, and the token it signs in
+# with under the development login, which takes any token that isn't Cliquet's own.
+LOCAL_AGENT = "cliquet-local"
+DEV_TOKEN = "dev"
+
+
+def local_agents(settings: Settings) -> dict[str, str] | None:
+    """How to connect Claude Code and Codex on the server's own machine, under the development
+    login at a local address: Claude Code's command, and the lines that go in Codex's
+    `~/.codex/config.toml`. None elsewhere."""
+    if settings.auth != "dev" or not is_local(settings.base_url):
+        return None
+    address = me_address(settings.base_url)
+    header = f'--header "Authorization: Bearer {DEV_TOKEN}"'
+    return {
+        "Claude Code": f"claude mcp add --transport http {LOCAL_AGENT} {address} {header}",
+        "Codex": (
+            f"[mcp_servers.{LOCAL_AGENT}]\n"
+            f'url = "{address}"\n'
+            f'http_headers = {{ Authorization = "Bearer {DEV_TOKEN}" }}'
+        ),
+    }
 
 
 def tokens_link(login: str, name: str) -> str:
