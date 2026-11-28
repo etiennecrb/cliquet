@@ -102,7 +102,8 @@ window.start = async (first) => {
 
 def screen(view: str, body: list[Any], **extra: Any) -> dict[str, Any]:
     """A screen as the server sends one."""
-    input_schema = {"type": "object", "properties": {"note": {"type": "string"}}}
+    properties = {"note": {"type": "string"}, "day": {"type": "string"}}
+    input_schema = {"type": "object", "properties": properties}
     tools = {
         view: {"kind": "view", "input": input_schema},
         "add": {
@@ -746,6 +747,33 @@ def test_a_filter_bar_lines_its_button_up_with_the_labelled_field(
     assert field_bottom == button_bottom
 
 
+def fill(id: str, values: list[str], typed: bool = False) -> str:
+    """The script that gives the field with this id each of these values in turn: as typing
+    does, a key and then the change it makes, or as a select or a calendar does, the change."""
+    return (
+        f"((id, values, typed) => {{ const field = {DOC}.getElementById(id);"
+        " for (const value of values) {"
+        " if (typed) field.dispatchEvent(new KeyboardEvent('keydown', {key: '2', bubbles: true}));"
+        " field.value = value; field.dispatchEvent(new Event('change', {bubbles: true})); } })"
+        f"({json.dumps(id)}, {json.dumps(values)}, {json.dumps(typed)})"
+    )
+
+
+def release(*calls: int) -> str:
+    """The script that lets these held calls answer, in this order."""
+    return "; ".join(f"window.release({n})" for n in calls)
+
+
+def calls_since(browser: Browser, n: int) -> list[dict[str, Any]]:
+    """The arguments of the calls made since the first `n`."""
+    return [call["arguments"] for call in browser.evaluate(f"window.calls.slice({n})")]
+
+
+def wait_idle(browser: Browser) -> None:
+    """Wait until no form's call or layout is running."""
+    wait_for(browser, f"!{DOC}.querySelector('form[aria-busy]')")
+
+
 def test_a_select_alone_in_a_view_form_lays_the_view_out_as_it_changes(
     browser: Browser, host: str
 ) -> None:
@@ -761,14 +789,10 @@ def test_a_select_alone_in_a_view_form_lays_the_view_out_as_it_changes(
     alone_width, shown_width = browser.evaluate(f"['alone', 'shown'].map({width})")
     assert alone_width < 120 < shown_width
     before = len(browser.evaluate("window.calls"))
-    pick = (
-        f"(id) => {{ const select = {DOC}.getElementById(id); select.value = '2025';"
-        " select.dispatchEvent(new Event('change', {bubbles: true})); }"
-    )
 
     # A select beside a submit button waits for it; one alone lays the view out at once, once.
-    browser.evaluate(f"({pick})('shown')")
-    browser.evaluate(f"({pick})('alone')")
+    browser.evaluate(fill("shown", ["2025"]))
+    browser.evaluate(fill("alone", ["2025"]))
     wait_for(browser, f"window.calls.length > {before}")
     wait_for(browser, f"!{DOC}.querySelector('form').hasAttribute('aria-busy')")
     submit(browser, "form:has(#shown)")
@@ -783,26 +807,29 @@ def test_a_select_s_latest_choice_is_laid_out_and_a_refused_one_undone(
     browser: Browser, host: str
 ) -> None:
     options = [["option", {}, "2026"], ["option", {}, "2025"], ["option", {}, "2024"]]
-    select = ["select", {"class": "select", "name": "note", "aria-label": "Year"}, *options]
-    board = screen("board", [["form", {"data-view": ""}, select]])
+    attributes = {"class": "select", "name": "note", "id": "year", "aria-label": "Year"}
+    board = screen("board", [["form", {"data-view": ""}, ["select", attributes, *options]]])
     show(browser, host, {"board": board}, "board", setup="window.holding = true")
-    browser.evaluate("window.release(0)")
-    pick = (
-        f"(year) => {{ const select = {DOC}.querySelector('select'); select.value = year;"
-        " select.dispatchEvent(new Event('change', {bubbles: true})); }"
-    )
+    browser.evaluate(release(0))
 
     # A second choice while the first is laid out isn't lost: the latest is the one drawn.
-    browser.evaluate(f"({pick})('2025')")
+    browser.evaluate(fill("year", ["2025"]))
     wait_for(browser, "window.calls.length === 2")
-    browser.evaluate(f"({pick})('2024')")
+    browser.evaluate(fill("year", ["2024"]))
     wait_for(browser, "window.calls.length === 3")
-    browser.evaluate("window.release(2); window.release(1)")
-    wait_for(browser, f"!{DOC}.querySelector('form').hasAttribute('aria-busy')")
-    assert [call["arguments"] for call in browser.evaluate("window.calls.slice(1)")] == [
-        {"note": "2025"},
-        {"note": "2024"},
-    ]
+    # The first choice's answer, overtaken, leaves the second as the person made it. The probe
+    # posted after that answer comes after it, so once it is seen the answer was handled.
+    browser.evaluate(release(1))
+    browser.evaluate(
+        "frame.contentWindow.addEventListener('message', (event) => {"
+        " if (event.data === 'probe') window.probed = true; });"
+        " frame.contentWindow.postMessage('probe', '*')"
+    )
+    wait_for(browser, "window.probed === true")
+    assert browser.evaluate(f"{DOC}.getElementById('year').value") == "2024"
+    browser.evaluate(release(2))
+    wait_idle(browser)
+    assert calls_since(browser, 1) == [{"note": "2025"}, {"note": "2024"}]
     told = browser.evaluate("window.contexts.at(-1).content[0].text")
     assert 'the arguments {"note":"2024"}' in told
 
@@ -811,9 +838,174 @@ def test_a_select_s_latest_choice_is_laid_out_and_a_refused_one_undone(
         "window.holding = false; delete window.screens.board; window.answers.board = "
         "{isError: true, content: [{type: 'text', text: 'Refused: no such year.'}]}"
     )
-    browser.evaluate(f"({pick})('2025')")
+    browser.evaluate(fill("year", ["2025"]))
     wait_for(browser, f"{DOC}.querySelector('.s-problem') !== null")
     wait_for(browser, f"{DOC}.querySelector('select').value === '2026'")
+
+
+def date_input(id: str, name: str = "note", required: bool = True, **attrs: str) -> list[Any]:
+    """A date field set to 1 November 2026, with these attributes too."""
+    attributes = {
+        "class": "input",
+        "type": "date",
+        "name": name,
+        "id": id,
+        "value": "2026-11-01",
+        "aria-label": "Day",
+        **({"required": ""} if required else {}),
+        **attrs,
+    }
+    return ["input", attributes]
+
+
+def date_field(id: str, required: bool = True, **attrs: str) -> list[Any]:
+    """A day picker: a named date field, alone in a `data-view` form."""
+    form = {"data-view": "", "data-args": '{"count": 2}'}
+    return ["form", form, date_input(id, required=required, **attrs)]
+
+
+def typing(day: str) -> list[str]:
+    """The dates a date field holds as this day's year is typed into it, digit by digit."""
+    year, rest = day[:4], day[4:]
+    return [year[:n].zfill(4) + rest for n in range(1, 5)]
+
+
+def show_laid_out(
+    browser: Browser, host: str, screens: dict[str, dict[str, Any]], first: str, width: int
+) -> None:
+    """Show these screens, and wait until the layout the frame asks for when it opens is drawn
+    too: it would replace a form whose date waits to be laid out."""
+    show(browser, host, screens, first, width, setup="window.holding = true")
+    browser.evaluate(f"{DOC}.querySelector('form').dataset.replayed = ''; {release(0)}")
+    wait_for(browser, f"!{DOC}.querySelector('form[data-replayed]')")
+    browser.evaluate("window.holding = false")
+
+
+def test_a_date_alone_in_a_view_form_lays_the_view_out_typed_once_or_picked_at_once(
+    browser: Browser, host: str
+) -> None:
+    # A date that isn't required may be emptied: that lays nothing out either.
+    body = [date_field("typed", max="2027-12-31"), date_field("emptied", required=False)]
+    show_laid_out(browser, host, {"board": screen("board", body)}, "board", 390)
+    # The date alone is as wide as the date, not its column.
+    assert browser.evaluate(f"{DOC}.getElementById('typed').offsetWidth") < 200
+    # Nothing is drawn again, so each form stays as the steps leave it.
+    browser.evaluate("window.holding = true")
+    before = len(browser.evaluate("window.calls"))
+    # Timers of the same length fire in the order they were set: a layout for an earlier
+    # digit, or for the emptied date, would be called before the last date's.
+    browser.evaluate(
+        f"{fill('emptied', ['2026-11-02', ''], typed=True)}; "
+        f"{fill('typed', typing('2026-11-28'), typed=True)}"
+    )
+    wait_for(browser, f"window.calls.length > {before}")
+    assert calls_since(browser, before) == [{"count": 2, "note": "2026-11-28"}]
+
+    # A date picked in the calendar goes at once: before a date typed just before it, in the
+    # other form. Tabbing into its field doesn't type into it. One past `max` goes nowhere,
+    # and shows no bubble.
+    tab = "new KeyboardEvent('keydown', {key: 'Tab', bubbles: true})"
+    browser.evaluate(
+        f"{fill('emptied', ['2026-11-30'], typed=True)}; "
+        f"{DOC}.getElementById('typed').dispatchEvent({tab}); "
+        f"{fill('typed', ['2030-01-01', '2026-12-03'])}"
+    )
+    wait_for(browser, f"window.calls.length === {before + 3}")
+    assert calls_since(browser, before) == [
+        {"count": 2, "note": "2026-11-28"},
+        {"count": 2, "note": "2026-12-03"},
+        {"count": 2, "note": "2026-11-30"},
+    ]
+    browser.evaluate(f"window.holding = false; {release(before, before + 1, before + 2)}")
+    wait_idle(browser)
+
+
+def test_a_date_waiting_to_be_laid_out_gives_way_to_newer_layouts(
+    browser: Browser, host: str
+) -> None:
+    board = screen("board", [date_field("day")])
+    show_laid_out(browser, host, {"board": board}, "board", 768)
+    browser.evaluate("window.holding = true")
+
+    # A date typed while the last one is laid out overtakes it: the older one isn't drawn
+    # under the person's fingers, and the newer one is laid out once still.
+    browser.evaluate(fill("day", ["2026-11-28"], typed=True))
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(f"{fill('day', ['2026-12-01'], typed=True)}; {release(1)}")
+    wait_idle(browser)
+    assert browser.evaluate(f"{DOC}.getElementById('day').value") == "2026-12-01"
+    wait_for(browser, "window.calls.length === 3")
+    browser.evaluate(release(2))
+    wait_idle(browser)
+    assert calls_since(browser, 1) == [
+        {"count": 2, "note": "2026-11-28"},
+        {"count": 2, "note": "2026-12-01"},
+    ]
+
+    # A link followed before the date is still lays another screen out: the date is dropped.
+    # The other screen's own date comes later, so it would come after the dropped one.
+    link = ["a", {"class": "link", "id": "away", "data-view": "other"}, "Other"]
+    browser.evaluate(
+        "window.holding = false; "
+        f"window.screens.board.body.push({json.dumps(link)}); "
+        f"window.screens.other = {json.dumps(screen('other', [date_field('there')]))}"
+    )
+    browser.evaluate(fill("day", ["2026-12-02"], typed=True))
+    wait_for(browser, f"{DOC}.getElementById('away') !== null")
+    browser.evaluate(
+        f"{fill('day', ['2026-12-03'], typed=True)}; {DOC}.getElementById('away').click()"
+    )
+    wait_for(browser, f"{DOC}.getElementById('there') !== null")
+    browser.evaluate(fill("there", ["2026-12-04"], typed=True))
+    wait_for(browser, "window.calls.length === 6")
+    assert browser.evaluate("window.calls.slice(4)") == [
+        {"tool": "other", "arguments": {}},
+        {"tool": "other", "arguments": {"count": 2, "note": "2026-12-04"}},
+    ]
+
+
+def test_a_typed_date_outlives_a_layout_of_the_same_screen(browser: Browser, host: str) -> None:
+    refresh = ["a", {"class": "link", "id": "refresh", "data-view": ""}, "Refresh"]
+    board = screen("board", [date_field("day"), refresh])
+    show_laid_out(browser, host, {"board": board}, "board", 390)
+
+    # The same screen laid out again while a typed date waits keeps the date in its field, so
+    # the date is still laid out once still.
+    browser.evaluate(
+        f"{fill('day', typing('2026-11-28'), typed=True)}; {DOC}.getElementById('refresh').click()"
+    )
+    wait_for(browser, "window.calls.length === 3")
+    assert calls_since(browser, 1) == [{}, {"count": 2, "note": "2026-11-28"}]
+
+
+def test_a_form_of_pickers_lays_the_view_out_with_all_of_them(browser: Browser, host: str) -> None:
+    options = [["option", {}, "a"], ["option", {}, "b"]]
+    select = ["select", {"class": "select", "name": "note", "id": "note", "aria-label": "Note"}]
+    pickers = ["form", {"class": "layout-row", "data-view": ""}, [*select, *options]]
+    pickers.append(date_input("day", name="day"))
+    body = [pickers, date_field("other")]
+    show_laid_out(browser, host, {"board": screen("board", body)}, "board", 390)
+    before = len(browser.evaluate("window.calls"))
+    browser.evaluate("window.holding = true")
+
+    # A select chosen while a date waits goes at once, with the date as it is: before the
+    # other form's date, typed first, which waits until it is still.
+    browser.evaluate(
+        f"{fill('other', ['2026-11-30'], typed=True)}; "
+        f"{fill('day', typing('2026-11-28'), typed=True)}; {fill('note', ['b'])}"
+    )
+    wait_for(browser, f"window.calls.length === {before + 2}")
+    # The date typed next is laid out once still, with the select. The date the select sent
+    # waits no more: it would have been called before.
+    browser.evaluate(fill("day", typing("2026-12-05"), typed=True))
+    wait_for(browser, f"window.calls.length === {before + 3}")
+    browser.evaluate(f"window.holding = false; {release(before, before + 1, before + 2)}")
+    wait_idle(browser)
+    assert calls_since(browser, before) == [
+        {"note": "b", "day": "2026-11-28"},
+        {"count": 2, "note": "2026-11-30"},
+        {"note": "b", "day": "2026-12-05"},
+    ]
 
 
 # The screen's chart as Chart.js draws it, in a script's `chart`, or undefined.

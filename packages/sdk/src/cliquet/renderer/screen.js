@@ -40,6 +40,11 @@
   // How long a click works before the bar at the top of the screen shows it: a quick one shows
   // nothing, so the bar doesn't flicker on every click.
   const SLOW_MS = 150;
+  // How long a typed date stays still before its form lays its view out: typing a year
+  // makes a valid date at each digit, and only the last one is wanted.
+  const STILL_MS = 500;
+  // The keys, beside digits, that change a date field's value as it is typed.
+  const EDIT_KEYS = new Set(["Backspace", "Delete", "ArrowUp", "ArrowDown"]);
   const FONT =
     'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -50,7 +55,10 @@
   const on = (method, target, ...args) => method.apply(target, args);
 
   // What the script knows about the elements it built, without reading their attributes back.
-  const forms = new WeakMap(); // form -> {call, view, args, then, picker}
+  // form -> {call, view, args, then, picker, timer, typed, ticket}: `picker` if it is sent as it
+  // changes, the `timer` that will send it, the date fields `typed` into since it was last
+  // sent, and the `ticket` its latest layout took.
+  const forms = new WeakMap();
   const viewLinks = new WeakMap(); // a -> {view, args}
   const openLinks = new WeakMap(); // a -> the address it opens
   const laidOpen = new WeakMap(); // details -> whether the layout opened it
@@ -214,6 +222,11 @@
     return true;
   }
 
+  // Make the layout running give way: its answer is dropped, as a newer one's would be.
+  function dropLayout() {
+    state.ticket++;
+  }
+
   // Draw the screen the host replays when the frame opens, then lay it out again, once, to
   // show today's data. Later results are drawn as they come.
   function onToolResult(result) {
@@ -238,7 +251,7 @@
   // the browser presses the form's first submit button, sandbox or not.
   async function runForm(form, submitter) {
     const info = forms.get(form);
-    // A picker's new choice goes at once: the layout drawn is the latest asked for.
+    // A picker's new choice goes as soon as it is made: the layout drawn is the latest.
     if (!info || (busy.has(form) && !info.picker) || !state.screen) return;
     if (!form.noValidate && !on(FORM.reportValidity, form)) return;
     if (info.call) await submitCall(form, info, submitter);
@@ -282,10 +295,11 @@
     for (const name of cleared) if (!has(info.args, name)) delete args[name];
     const done = setBusy(form, submitter);
     const ticket = state.ticket + 1; // the one `layOut` takes
+    info.ticket = ticket;
     try {
       const drawn = await layOut(view, args, { before: () => on(FORM.reset, form) });
-      // A picker has no button to press again: when its choice wasn't laid out, it shows the
-      // one the screen does, so the person can make it again.
+      // Pickers have no button to press again: when their choice wasn't laid out, they show
+      // the one the screen does, so the person can make it again.
       if (!drawn && info.picker && ticket === state.ticket) on(FORM.reset, form);
     } finally {
       done();
@@ -348,16 +362,48 @@
     if (link && root.contains(link) && follow(link)) event.preventDefault();
   }
 
-  // A form's picker lays the view out as soon as it changes, so a choice of year or category
-  // is one gesture: see `pickerOf`.
+  // A form of pickers lays the view out as one of them changes, with all of them, so a choice
+  // of year or day is one gesture: see `pickerOf`. A select goes at once, a date as `dated`.
   function onChange(event) {
-    const select = event.target;
-    const form = select instanceof HTMLSelectElement ? select.form : null;
-    if (form && forms.get(form)?.picker === select) runForm(form, null);
+    const field = event.target;
+    const form = field.form;
+    const info = forms.get(form);
+    if (!info?.picker) return;
+    clearTimeout(info.timer);
+    if (field instanceof HTMLSelectElement) sendPickers(form);
+    else dated(form, info, field);
   }
 
-  // Enter on a focused link follows it, as it would a real one.
+  // A date picked in the calendar goes at once. A typed one changes at each digit: it goes once
+  // it has been still for `STILL_MS`. An empty or invalid one, or one half typed, goes nowhere.
+  function dated(form, info, field) {
+    if (!field.value) return;
+    if (!info.typed.has(field)) return sendPickers(form);
+    // The date being typed overtakes the form's layout still running, which would draw an
+    // older date under the person's fingers.
+    if (busy.has(form) && info.ticket === state.ticket) dropLayout();
+    // A layout of another view, or of other arguments, that replaced the form is the screen
+    // now. One of the same, such as a refresh, kept the typed date in its own field: send it.
+    const shown = JSON.stringify([state.screen.view, state.screen.arguments]);
+    info.timer = setTimeout(() => {
+      const same = JSON.stringify([state.screen.view, state.screen.arguments]) === shown;
+      if (root.contains(form) || same) sendPickers(form);
+    }, STILL_MS);
+  }
+
+  // Lay a form of pickers out, if all its fields are valid: a picker shows no bubble.
+  function sendPickers(form) {
+    forms.get(form).typed.clear();
+    if (on(FORM.checkValidity, form)) runForm(form, null);
+  }
+
+  // Enter on a focused link follows it, as it would a real one. A key that edits a date field
+  // types into it: see `dated`. Tab, Escape or the keys that open its calendar don't.
   function onKeyDown(event) {
+    const date = event.target instanceof HTMLInputElement && event.target.type === "date";
+    if (date && (/^\d$/.test(event.key) || EDIT_KEYS.has(event.key))) {
+      forms.get(event.target.form)?.typed.add(event.target);
+    }
     if (event.key !== "Enter" || !(event.target instanceof HTMLAnchorElement)) return;
     if (follow(event.target)) event.preventDefault();
   }
@@ -606,7 +652,7 @@
     if (tag === "form") {
       const call = text("data-call");
       const view = text("data-view");
-      const picker = !call && view !== null ? pickerOf(element) : null;
+      const picker = !call && view !== null && pickerOf(element);
       if (picker) element.classList.add("s-picker");
       forms.set(element, {
         call: call || null,
@@ -614,6 +660,9 @@
         args: parseObject(text("data-args")),
         then: parseObject(text("data-then")),
         picker,
+        timer: undefined,
+        typed: new Set(),
+        ticket: 0,
       });
     } else if (tag === "a") {
       wireLink(element, text("data-view"), text("data-args"), text("href"));
@@ -658,13 +707,15 @@
     return svg;
   }
 
-  // The select that sends a `data-view` form as it changes: its one field, named, in a form
-  // with no submit button, or null. The check refuses any other form without one.
+  // Whether a `data-view` form is sent as its fields change: it has no submit button, and
+  // every field is a named picker, a select or a date. Not `month` or `week`: Firefox and
+  // Safari show them as text. The check refuses any other form without a submit button.
   function pickerOf(form) {
-    if (on(ELEMENT.querySelector, form, "button:not([type]), button[type=submit]")) return null;
-    const fields = on(ELEMENT.querySelectorAll, form, "input, select, textarea");
-    const [field] = fields;
-    return fields.length === 1 && field instanceof HTMLSelectElement && field.name ? field : null;
+    if (on(ELEMENT.querySelector, form, "button:not([type]), button[type=submit]")) return false;
+    const fields = Array.from(on(ELEMENT.querySelectorAll, form, "input, select, textarea"));
+    const picks = (field) => field.name && (field instanceof HTMLSelectElement
+      || (field instanceof HTMLInputElement && field.type === "date"));
+    return fields.length > 0 && fields.every(picks);
   }
 
   // A link never gets a real address: it lays out a view, or asks the host to open one.
