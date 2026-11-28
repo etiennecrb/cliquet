@@ -14,7 +14,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from cliquet.app import RESERVED_ROLES
 from cliquet.limits import MAX_BODY
-from cliquet_server.app import BodyLimit, create_app
+from cliquet_server.app import BodyLimit, LocalHosts, create_app
 from cliquet_server.db import ERRORS_KEPT_FOR
 from cliquet_server.executor import BuildProblems, LocalExecutor
 from cliquet_server.settings import Settings
@@ -445,6 +445,36 @@ def test_a_route_that_refuses_itself_gets_a_body_over_its_limit_unread() -> None
     middleware = BodyLimit(app, {UPLOAD_PATH: limit}, own_refusals={UPLOAD_PATH})
     anyio.run(middleware, scope, receive, send)
     assert seen == [(True, b"")]
+
+
+@pytest.mark.parametrize(
+    ("host", "served"),
+    [
+        ("127.0.0.1:8800", True),
+        ("localhost:8800", True),
+        ("LOCALHOST", True),
+        ("[::1]:8800", True),
+        ("cliquet.example.com", True),
+        ("rebound.example:8800", False),
+        ("127.0.0.1.rebound.example", False),
+        ("127.0.0.1@rebound.example", False),
+        ("[::1", False),
+        ("", False),
+    ],
+)
+def test_a_local_server_answers_only_requests_for_a_local_name(
+    server, host: str, served: bool
+) -> None:
+    # A proxy on this machine may keep the base address's name.
+    local = LocalHosts(server, "http://cliquet.example.com")
+    with TestClient(local) as client:
+        response = client.get("/healthz", headers={"host": host})
+    assert (response.status_code == 200) is served, response.text
+    if not served:
+        assert response.status_code == 421
+        assert response.text == (
+            "This Cliquet server answers only on this machine, at http://cliquet.example.com."
+        )
 
 
 def route_paths(routes: list[Any], prefix: str = "") -> list[str]:

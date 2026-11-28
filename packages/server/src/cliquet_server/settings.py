@@ -492,9 +492,13 @@ def _check_secret(secret: SecretStr | None) -> None:
         raise ValueError("CLIQUET_SECRET_KEY must be at least 32 characters")
 
 
+# The names that reach only this machine, whatever the port.
+LOCAL_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def is_local(base_url: str) -> bool:
     """True when the address can only be reached from this machine."""
-    return urlparse(base_url).hostname in {"127.0.0.1", "localhost", "::1"}
+    return urlparse(base_url).hostname in LOCAL_NAMES
 
 
 # The settings that limit what one caller can make the server do, each with its default.

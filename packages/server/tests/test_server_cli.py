@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from cliquet_server import cli, db
+from cliquet_server.app import LocalHosts
 from cliquet_server.cli import main
 from cliquet_server.executor import LocalExecutor, SandboxAway
 from cliquet_server.migrations import DatabaseRefused
@@ -74,6 +75,22 @@ def test_only_a_root_local_executor_warns_about_the_read_only_modes(
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
     assert main(["run"]) == 0
     assert ("the server runs as root" in capsys.readouterr().err) is said
+
+
+@pytest.mark.parametrize(("host", "checked"), [("127.0.0.1", True), ("0.0.0.0", False)])
+def test_a_server_on_a_local_address_checks_the_host_of_each_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str, checked: bool
+) -> None:
+    monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
+    made = object()
+    served: list[object] = []
+    monkeypatch.setattr(cli, "create_app", lambda settings: made)
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: served.append(app))
+    assert main(["run", "--host", host]) == 0
+    [app] = served
+    # A server on every address, as in a container, is reached by any name.
+    assert isinstance(app, LocalHosts) is checked
+    assert (app.app if isinstance(app, LocalHosts) else app) is made
 
 
 def test_the_command_imports_an_app(
