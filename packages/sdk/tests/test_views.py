@@ -522,6 +522,25 @@ def test_a_view_form_whose_one_field_is_a_select_needs_no_button() -> None:
     assert "has no submit button" in found(f"<form data-view>{unnamed}</form>")
 
 
+def test_a_view_form_of_pickers_needs_no_button() -> None:
+    def typed(kind: str) -> str:
+        return f'<input class="input" type="{kind}" name="lines" aria-label="When" required>'
+
+    assert found(f"<form data-view>{typed('date')}</form>") == ""
+    # A filter bar of several pickers is sent as any of them changes.
+    assert found(f'<form data-view class="layout-row">{_PICKER}{typed("date")}</form>') == ""
+    day = typed("date")
+    assert "has no submit button" in found(f'<form data-call="record">{day}</form>')
+    unnamed = day.replace(' name="lines"', "")
+    assert "has no submit button" in found(f"<form data-view>{unnamed}</form>")
+    assert "has no submit button" in found("<form data-view></form>")
+    # Only a select and a date are pickers: month and week are text in some browsers.
+    kinds = ("month", "week", "time", "datetime-local", "text", "number", "checkbox", "radio")
+    for kind in kinds:
+        assert "has no submit button" in found(f"<form data-view>{typed(kind)}</form>")
+        assert "has no submit button" in found(f"<form data-view>{day}{typed(kind)}</form>")
+
+
 def test_a_clean_screen_passes() -> None:
     assert (
         found(

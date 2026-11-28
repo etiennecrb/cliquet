@@ -340,6 +340,20 @@ def remember(ctx: ActionContext, day: date) -> None:
 def due(ctx: QueryContext) -> Screen:
     \"\"\"The day to remember.\"\"\"
     return Screen(DAY)
+
+
+AGENDA = \"\"\"
+<h2>{{ day }}</h2>
+<form data-view>
+  <input class="input" type="date" name="day" value="{{ day }}" aria-label="Day" required>
+</form>
+\"\"\"
+
+
+@days.view()
+def agenda(ctx: QueryContext, day: date = date(2026, 11, 1)) -> Screen:
+    \"\"\"One day, picked with a date alone in its form.\"\"\"
+    return Screen(AGENDA, args={"day": day.isoformat()}, day=day.isoformat())
 """
 )
 
@@ -360,6 +374,13 @@ def test_a_date_is_set_as_its_picker_would(tmp_path: Path) -> None:
         assert wrong.error == (
             'Step 1: "Due" is a date field, which takes a day as YYYY-MM-DD, not "20/11/2026".'
         )
+
+        # A date alone in a view form is laid out once still: the step waits for it.
+        picked = run_script(url, "agenda", [{"fill": "Day", "with": "2026-11-20"}], 390)
+        assert picked.error is None
+        assert [call["arguments"] for call in picked.calls if call["tool"] == "agenda"][-1] == {
+            "day": "2026-11-20"
+        }
 
 
 @needs_browser

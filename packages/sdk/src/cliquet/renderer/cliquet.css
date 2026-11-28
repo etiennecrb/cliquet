@@ -59,9 +59,10 @@
 
 /* daisyUI caps a field at 20rem: a screen is narrow, so a field takes its column. */
 .input, .select, .textarea { width: 100%; }
-/* A select that lays its view out (`pickerOf` in screen.js) is as wide as its options: a
-   compact choice, such as a year, beside the heading or the numbers it changes. */
-.s-picker .select { width: auto; }
+/* A select or a date that lays its view out (`pickerOf` in screen.js) is as wide as its
+   options or its date: a compact choice, such as a year or a day, beside the heading or the
+   numbers it changes. */
+.s-picker .select, .s-picker .input { width: auto; }
 
 /* On a touch screen, fields and buttons are 44 pixels tall (daisyUI: 10 × --size-field),
    and text in a field is big enough that a phone doesn't zoom in on it. */

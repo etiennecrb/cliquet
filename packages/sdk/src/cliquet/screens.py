@@ -94,6 +94,9 @@ _TOTALS = {
 }
 # The fields a person fills, as the check counts them.
 _FIELDS = frozenset({"input", "select", "textarea"})
+# The fields that send a data-view form without a submit button as they change: a select and a
+# date. The renderer's `pickerOf` takes the same.
+_PICKERS = frozenset({"select", "input:date"})
 # Where whitespace between elements means nothing, so the tree leaves it out.
 _NO_TEXT = frozenset(
     {"table", "thead", "tbody", "tfoot", "tr", "ul", "ol", "dl", "select", "optgroup"}
@@ -1595,17 +1598,20 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
         if node[0] == "button":
             buttons.append(node)
         if node[0] in _FIELDS:
-            fields.append(node[0] if node[1].get("name") else "")
+            kind = f"input:{node[1].get('type', 'text')}" if node[0] == "input" else node[0]
+            fields.append(kind if node[1].get("name") else "")
         if node[0] in (*_FIELDS, "button") and node[1].get("name"):
             names.add(node[1]["name"])
     where = _describe(form)
-    # A data-view form whose one field is a named select is sent as soon as the select changes.
-    # Only a select: a text field changes when it loses focus, too late or too soon.
-    picker = opens and fields == ["select"]
+    # A data-view form whose every field is a named picker is sent as one changes, a typed date
+    # once it is still. Not a text field: it changes when it loses focus, too late or too soon.
+    # Not month or week: Firefox and Safari show them as plain text.
+    picker = opens and bool(fields) and all(kind in _PICKERS for kind in fields)
     if not picker and not any(b[1].get("type", "submit") == "submit" for b in buttons):
         problems.append(
             f"{where} has no submit button, so it can never be sent. Add one, or, in a "
-            "data-view form, make a named <select> its one field: it is sent as it changes."
+            'data-view form, make every field a named <select> or <input type="date">: the '
+            "form is then sent as they change."
         )
     main = sum(1 for b in buttons if _has_class(b, "btn-primary"))
     if main > 1:
