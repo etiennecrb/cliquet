@@ -35,7 +35,7 @@ The guides also run commands, such as `cliquet-server grant`, on the server's ma
 
 -   :lucide-laptop: **[Try it on your machine](start.md)**
 
-    Start a server with one command, a dev preview for your own coding agent.
+    Connect your coding agent with one command, which starts a server: a dev preview.
 
 -   :lucide-cloud-upload: **[Deploy on Fly](fly.md)**
 
