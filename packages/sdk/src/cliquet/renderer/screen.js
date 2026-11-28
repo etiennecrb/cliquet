@@ -580,6 +580,7 @@
     const context = {
       charts: [],
       grids: [],
+      numbers: [],
       icons: isObject(screen.icons) ? screen.icons : {},
       // What the person did to each grid, kept for the grid laid out in its place.
       kept: new Map(state.grids.map((grid) => [grid.key, gridState(grid)])),
@@ -588,6 +589,8 @@
     applyLanguage(screen.language);
     const fragment = document.createDocumentFragment();
     buildInto(fragment, screen.body, 0, context);
+    // A number is written once its element knows where it is: a child is built first.
+    for (const number of context.numbers) writeNumber(number);
     for (const item of state.charts) if (item.chart) item.chart.destroy();
     for (const grid of state.grids) grid.watch.disconnect();
     state.screen = screen;
@@ -646,7 +649,7 @@
   }
 
   // Remember what the script needs from an element it built: a form's call, a link's target,
-  // a details' laid-out state, a chart.
+  // a details' laid-out state, a chart, a number.
   function wire(element, tag, attributes, context) {
     const text = (name) => (typeof attributes[name] === "string" ? attributes[name] : null);
     if (tag === "form") {
@@ -668,6 +671,8 @@
       wireLink(element, text("data-view"), text("data-args"), text("href"));
     } else if (tag === "details") {
       laidOpen.set(element, has(attributes, "open"));
+    } else if (tag === "data") {
+      context.numbers.push({ element, value: text("value"), format: text("data-format") });
     }
     const chart = text("data-chart");
     if (chart !== null && ELEMENTS.get(tag).has("data-chart")) {
@@ -681,6 +686,31 @@
     if (icon !== null && ELEMENTS.get(tag).has("data-icon") && has(context.icons, icon)) {
       element.append(drawIcon(context.icons[icon]));
     }
+  }
+
+  // A number as the check reads one: decimal, with an exponent if any, such as 1E+6.
+  const NUMBER = /^[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?$/;
+
+  // Write a <data>'s value in its format, as a grid writes a cell. In a stat's value it is
+  // written twice: whole from 480 pixels wide, and short below, such as €1.3M, so that three
+  // stats fit a phone's row. The layout-only classes show one.
+  function writeNumber({ element, value, format }) {
+    const number = value !== null && NUMBER.test(value) ? Number(value) : NaN;
+    const whole = numberFormat(format)(number);
+    if (!element.closest(".stat-value")) {
+      element.textContent = whole;
+      return;
+    }
+    const part = (name, written) => {
+      const span = document.createElement("span");
+      span.className = name;
+      span.textContent = written;
+      return span;
+    };
+    // Below a thousand, compact shortens nothing and would only round otherwise: -€4, not -€3.6.
+    const short =
+      Math.abs(number) < 1000 ? whole : numberFormat(format, { compact: true })(number);
+    element.replaceChildren(part("layout-only-wide", whole), part("layout-only-narrow", short));
   }
 
   // An icon, built from the drawing the server sent beside the tree: Lucide's line, 1em high
@@ -1511,8 +1541,9 @@
   // away from zero. Without, a number shows every decimal it has: an uptime of 99.998% reads
   // 99.998%, never 100%, and a currency at least its cents. A whole number is written whole.
   // `most` caps those decimals, for a number worked out, such as an average. A tick is written
-  // short, with `tick` decimals at most: see tickLabels.
-  function numberFormat(format, { most = MAX_PLACES, tick } = {}) {
+  // short, with `tick` decimals at most: see tickLabels. A `compact` number is written short
+  // as Intl rounds it, such as €1.3M, whatever the format's digits: see writeNumber.
+  function numberFormat(format, { most = MAX_PLACES, tick, compact } = {}) {
     const style = numberStyle(format) ?? numberStyle("number");
     const make = (more) => {
       try {
@@ -1526,6 +1557,12 @@
     if (tick !== undefined) {
       return written(make({
         notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: tick, ...style.sign,
+      }));
+    }
+    if (compact) {
+      return written(make({
+        notation: "compact", maximumFractionDigits: undefined, signDisplay: "negative",
+        ...style.sign,
       }));
     }
     if (style.whole) return written(make({}));

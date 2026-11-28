@@ -1274,6 +1274,40 @@ def test_an_icon_is_a_name_from_cliquet_s_set() -> None:
     assert "data-icon on a span" in found('<i data-icon="plus"></i>')
 
 
+def test_a_number_is_written_by_the_renderer_in_its_format() -> None:
+    amount = '<div class="stat-value"><data value="{}" data-format="{}"></data></div>'
+    for value in ("1295870", "-3.6", "1295870.00", "1E+6", "2e-3", ".5", "0"):
+        assert found(amount.format(value, "currency:EUR:1.0-0")) == "", value
+    for form in ("number", "integer", "percent", "currency:EUR", *SIGNED):
+        assert found(f'<p>Up <data value="0.12" data-format="{form}"></data></p>') == "", form
+    for value in ("abc", "1,000", "1_000", " 1", "1 ", "nan", "inf", "-Infinity", "1e999", "0x1"):
+        wrong = found(amount.format(value, "number"))
+        assert f'<data value="{value}"> isn\'t a number the renderer can write' in wrong, value
+        assert "such as 1295870 or -3.6" in wrong
+    for value in ("", " ", "None"):
+        empty = found(amount.format(value, "number"))
+        assert "has no number" in empty and "with {% if %}" in empty
+    assert "has no number" in found('<data data-format="number"></data>')
+    missing = found('<data value="12"></data>')
+    assert '<data value="12"> needs data-format' in missing and "currency:EUR:1.0-0" in missing
+    assert "<data value=\"12\"> has the format 'euros'" in found(amount.format("12", "euros"))
+    assert "holds numbers, and 'month' is the format of a label" in found(
+        amount.format("12", "month")
+    )
+    unread = found(amount.format("12", "number:1.0-+0"))
+    assert "whose digits aren't readable" in unread and "a + first to sign gains" in unread
+    full = found('<data value="12" data-format="number">12</data>')
+    assert '<data value="12"> must be empty: the renderer writes the number in it' in full
+    nested = found('<data value="12" data-format="number"><span>12</span></data>')
+    assert "must be empty" in nested
+    # A screen's text, for tests and logs, holds the number a <data> shows.
+    stat = ["p", {}, "At cost ", ["data", {"value": "199610", "data-format": "number"}]]
+    assert text([stat]) == "At cost 199610"
+    span = found('<span data-format="number">12</span>')
+    assert "<span>: data-format isn't one of Cliquet's here" in span
+    assert "data-format on a <data>" in span
+
+
 def test_a_screen_of_wrong_icon_names_stays_quick_to_check() -> None:
     names = [f"{name}z" for name in list(icons.tags())[:40]]
     spans = "".join(f'<span data-icon="{name}"></span>' for name in names)

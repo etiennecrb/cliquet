@@ -61,6 +61,7 @@ ELEMENTS: dict[str, frozenset[str]] = {
         "blockquote": set(),
         "q": set(),
         "time": {"datetime"},
+        "data": {"value", "data-format"},
         "br": set(),
         "hr": set(),
         "wbr": set(),

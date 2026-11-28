@@ -38,7 +38,7 @@ The main architectural decisions behind Cliquet, each with its reason. How each 
 
 ## Screens
 
-- **A screen is HTML from a checked vocabulary, drawn by one trusted renderer.** Views use daisyUI's classes and Cliquet's own formats for charts, grids and icons. The check refuses scripts, styles, URLs and anything else outside the vocabulary. Data never becomes markup, and nothing happens without a click.
+- **A screen is HTML from a checked vocabulary, drawn by one trusted renderer.** Views use daisyUI's classes and Cliquet's own formats for charts, grids, numbers and icons. The check refuses scripts, styles, URLs and anything else outside the vocabulary. Data never becomes markup, and nothing happens without a click.
 - **Apps depend on Cliquet's formats, not on libraries.** The libraries behind charts, grids and icons can then change without changing apps.
 
 ## The builder

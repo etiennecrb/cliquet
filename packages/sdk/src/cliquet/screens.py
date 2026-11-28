@@ -52,6 +52,8 @@ _NUMBER_FORMATS = (
     "number, integer, percent or currency: and a currency's code, such as currency:EUR, each "
     "with optional digits, such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
 )
+# A number as a <data>'s value writes it: decimal, with an exponent if any, as Decimal's 1E+6.
+_DECIMAL = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 # A label's format: the kind of label a chart's x axis or a grid's column shows, and how much of
 # it, short unless it says long. A bare name is short, so month is month:short.
 _LABEL_FORMAT = re.compile(r"^(date|month|weekday)(?::(short|long))?$")
@@ -565,6 +567,9 @@ def text(body: list[Any]) -> str:
         if isinstance(node, str):
             words.append(node)
         elif isinstance(node, list):
+            # A <data> is empty: the number it shows is its value, before the renderer's format.
+            if node[0] == "data" and isinstance(node[1], dict):
+                words.append(str(node[1].get("value", "")))
             stack += reversed(node[2:])
     return re.sub(r"\s+", " ", " ".join(words)).strip()
 
@@ -1493,6 +1498,8 @@ def check(
             )
         if "data-icon" in attributes and vocabulary.allows(tag, "data-icon"):
             problems += _icon_problems(node, checking)
+        if tag == "data":
+            problems += _data_problems(node)
         if "data-chart" in attributes:
             wrong = chart_problem(attributes["data-chart"])
             if wrong is not None:
@@ -1553,7 +1560,8 @@ def _attribute_problem(node: list[Any], name: str) -> str:
         return (
             f"{_describe(node)}: {name} isn't one of Cliquet's here. A screen understands "
             "data-call, data-view, data-args and data-then on a form, data-view and data-args "
-            "on a link, data-icon on a span, data-chart, data-grid on a div, and data-tip."
+            "on a link, data-icon on a span, data-chart, data-grid on a div, data-format on "
+            "a <data>, and data-tip."
         )
     return f"{_describe(node)}: <{tag}> doesn't take {name} on a screen."
 
@@ -1892,6 +1900,36 @@ def _icon_problems(span: list[Any], checking: _Checking) -> list[str]:
         problems.append(
             f'<span data-icon="{name[:60]}"> must be empty: the renderer draws the icon in it. '
             "Put the words beside it, in the button or the heading."
+        )
+    return problems
+
+
+def _data_problems(data: list[Any]) -> list[str]:
+    """What is wrong with a number a <data> writes: its value, its format, or what is inside."""
+    attributes = data[1]
+    value = attributes.get("value")
+    shown = f'<data value="{(value or "")[:40]}">'
+    problems = []
+    # Jinja writes None as the word None: a missing amount, as an empty one is.
+    if value is None or not value.strip() or value == "None":
+        problems.append(
+            f"{shown} has no number: give value the number to write, and lay the <data> out "
+            "only when there is one, with {% if %}."
+        )
+    elif not _DECIMAL.fullmatch(value) or not math.isfinite(float(value)):
+        problems.append(
+            f"{shown} isn't a number the renderer can write: give value a plain decimal "
+            "number, such as 1295870 or -3.6, with no spaces or separators."
+        )
+    form = attributes.get("data-format")
+    if form is None:
+        problems.append(f"{shown} needs data-format, the format to write it in: {_NUMBER_FORMATS}.")
+    elif wrong := _format_problem(form, shown):
+        problems.append(wrong)
+    if len(data) > 2:
+        problems.append(
+            f"{shown} must be empty: the renderer writes the number in it, in its format. Put "
+            "the words beside it."
         )
     return problems
 
