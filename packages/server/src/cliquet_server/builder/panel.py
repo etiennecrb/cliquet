@@ -123,11 +123,12 @@ TOKEN_BODY = """\
 
 
 def _panel(title: str, body: str, script: str, settings: dict[str, Any]) -> str:
-    """One of the builder's panels: daisyUI, Cliquet's bridge to the host, the panels' shared
-    script and the panel's own, `script`, inlined, so it loads nothing from the network."""
+    """One of the builder's panels: daisyUI, Cliquet's tokens, its bridge to the host, the
+    panels' shared script and the panel's own, `script`, inlined, so it loads nothing from the
+    network."""
     assets = files("cliquet_server.builder") / "assets"
     scripts = [views.bridge_js(), (assets / "panel.js").read_text(), (assets / script).read_text()]
-    styles = [vocabulary.daisyui_css(), views.cliquet_css(), STYLE]
+    styles = [vocabulary.daisyui_css(), views.tokens_css(), views.cliquet_css(), STYLE]
     return views.trusted_page(title, styles, body, settings, scripts)
 
 

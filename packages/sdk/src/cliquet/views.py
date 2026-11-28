@@ -21,19 +21,49 @@ from cliquet.screens import FORMAT
 
 EXTENSION = "io.modelcontextprotocol/ui"
 MIME_TYPE = "text/html;profile=mcp-app"
-# The app's accent as daisyUI's primary colour, on an element with the class `s-accent` and
-# the accent in `--s-accent`: the screens and the server's pages of an app both use it. The
-# accent is a dark shade, for white text on it: in the dark theme, a lighter one with dark
-# text reads better on a dark page.
-ACCENT_CSS = (
-    ".s-accent{--color-primary:var(--s-accent);--color-primary-content:#fff}"
-    ".s-accent[data-theme=dark]{--color-primary:color-mix(in oklab,var(--s-accent) 62%,white);"
-    "--color-primary-content:color-mix(in oklab,var(--s-accent) 45%,black)}"
-)
 
 
 def _asset(name: str) -> str:
     return (files("cliquet") / "renderer" / name).read_text()
+
+
+# Each theme's block of the tokens, the light one first, and each token set in one.
+_THEMES = re.compile(r'^(?::root, )?\[data-theme="(?:light|dark)"\] \{\n(.*?)^\}\n', re.M | re.S)
+_TOKEN = re.compile(r"(--cq-[\w-]+):\s*([^;]+);")
+# The blocks that give an element with the class `s-accent` an app's accent, then its dark shade.
+_ACCENT = re.compile(r'^\.s-accent(?:\[data-theme="dark"\])? \{\n(.*?)^\}\n', re.M | re.S)
+
+
+@cache
+def token_themes() -> tuple[dict[str, str], dict[str, str]]:
+    """The values of Cliquet's design tokens in the light theme, then in the dark one, as
+    `tokens.css` sets them."""
+    blocks = _THEMES.findall(_asset("tokens.css"))
+    if len(blocks) != 2:
+        raise ValueError("tokens.css has no light and dark blocks")
+    light, dark = (dict(_TOKEN.findall(block)) for block in blocks)
+    return light, dark
+
+
+@cache
+def tokens_css() -> str:
+    """Cliquet's design tokens, which every page of Cliquet's maps onto its own variables:
+    `tokens.css`, with the dark theme's values again for the reader's dark setting, on a page
+    whose `<html>` has no `data-theme`, and an app's accent in its dark shade over them."""
+    dark = "".join(f"    {name}: {value};\n" for name, value in token_themes()[1].items())
+    tokens = _asset("tokens.css")
+    blocks = _ACCENT.findall(tokens)
+    if len(blocks) != 2:
+        raise ValueError("tokens.css has no .s-accent blocks, light and dark")
+    accent = {name: value for block in blocks for name, value in _TOKEN.findall(block)}
+    shade = "".join(f"    {name}: {value};\n" for name, value in accent.items())
+    return (
+        f"{tokens}\n/* Without data-theme, the reader's setting picks the theme. */\n"
+        "@media (prefers-color-scheme: dark) {\n  :root:not([data-theme]) {\n"
+        f"    color-scheme: dark;\n{dark}  }}\n"
+        "  /* An app's accent outweighs the theme's, in its dark shade. */\n"
+        f"  :root.s-accent:not([data-theme]) {{\n{shade}  }}\n}}\n"
+    )
 
 
 def cliquet_css() -> str:
@@ -84,10 +114,11 @@ def page_uri(kind: str, page: str) -> str:
 
 @cache
 def renderer_html() -> str:
-    """The page that draws every screen: daisyUI, Chart.js and Cliquet's script, inlined, so it
-    loads nothing from the network. It holds no icon: a screen brings the drawings of its own."""
+    """The page that draws every screen: daisyUI, Cliquet's tokens, Chart.js and Cliquet's
+    script, inlined, so it loads nothing from the network. It holds no icon: a screen brings
+    the drawings of its own."""
     allowed = {**vocabulary.for_renderer(), "icon_parts": icons.for_renderer(), "format": FORMAT}
-    styles = [vocabulary.daisyui_css(), vocabulary.layout_css(), cliquet_css(), ACCENT_CSS]
+    styles = [vocabulary.daisyui_css(), tokens_css(), vocabulary.layout_css(), cliquet_css()]
     chart = _asset(f"chart-{vocabulary.CHART_JS}.umd.min.js")
     return trusted_page(
         "Cliquet screen",

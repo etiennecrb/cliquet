@@ -68,7 +68,7 @@ _SERIES_SHAPE = (
     'means something. A line over bars also takes "kind": "line", and "axis": "y2" to draw it '
     "against a second axis."
 )
-# What a series' colour can mean: daisyUI's status colours, and a grey, from cliquet.css.
+# What a series' colour can mean: the tones of Cliquet's tokens, in tokens.css, and a grey.
 _CHART_TONES = ("success", "error", "warning", "info", "neutral")
 # A grid's columns: a field each, shown in the charts' formats, as text or as a date.
 _GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by"})

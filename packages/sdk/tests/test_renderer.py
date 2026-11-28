@@ -1062,7 +1062,7 @@ PAGE_COLOUR = f"""((name) => {{
 }})"""
 
 
-def test_a_series_tone_gives_it_daisyui_s_colour_in_both_themes(
+def test_a_series_tone_gives_it_the_tone_s_colour_in_both_themes(
     browser: Browser, host: str
 ) -> None:
     chart = {
@@ -1115,8 +1115,10 @@ def test_a_category_keeps_its_colour_in_every_chart_whatever_its_tones(
     ]
     body = [["div", {"data-chart": json.dumps(chart)}] for chart in charts]
     show(browser, host, {"board": screen("board", body)}, "board")
-    names = [f"'--s-chart-{slot}'" for slot in range(1, 8)]
-    names += [f"'--s-tone-{tone}'" for tone in _CHART_TONES]
+    names = [f"'--cq-chart-{slot}'" for slot in range(1, 8)]
+    names += [
+        f"'--cq-{tone}'" if tone != "neutral" else "'--cq-chart-neutral'" for tone in _CHART_TONES
+    ]
     for theme in ["light", "dark"]:
         set_theme(browser, theme)
         (_, extras, _), *bars = wait_for(browser, CHART_COLOURS)

@@ -1,68 +1,43 @@
 /* The site's own styles, on top of daisyUI's components. daisyUI ships without Tailwind's
-   utilities, so the layout is written here. Colours are daisyUI's theme variables: this file
-   sets them for light mode, then for dark mode. */
+   utilities, so the layout is written here. Colours are daisyUI's theme variables, set here
+   from Cliquet's design tokens in tokens.css, a copy of the SDK's: the same as the console's,
+   which a test keeps equal. */
 
 :root {
-  color-scheme: light;
-  --color-base-100: oklch(97.5% 0.008 85);
-  --color-base-200: oklch(94.5% 0.012 85);
-  --color-base-300: oklch(90% 0.015 85);
-  --color-base-content: oklch(23% 0.02 285);
-  --color-primary: oklch(50% 0.2 285);
-  --color-primary-content: oklch(98% 0.01 285);
-  --color-secondary: oklch(70% 0.16 55);
-  --color-secondary-content: oklch(22% 0.04 55);
-  --color-accent: oklch(72% 0.14 175);
-  --color-accent-content: oklch(20% 0.04 175);
-  --color-neutral: oklch(25% 0.02 285);
-  --color-neutral-content: oklch(96% 0.01 285);
-  --color-info: oklch(62% 0.15 240);
-  --color-info-content: oklch(98% 0.01 240);
-  --color-success: oklch(58% 0.14 155);
-  --color-success-content: oklch(98% 0.02 155);
-  --color-warning: oklch(76% 0.15 75);
-  --color-warning-content: oklch(25% 0.05 75);
-  --color-error: oklch(58% 0.2 25);
-  --color-error-content: oklch(98% 0.01 25);
-  --radius-selector: 0.5rem;
-  --radius-field: 0.6rem;
-  --radius-box: 1rem;
+  --color-primary: var(--cq-accent);
+  --color-primary-content: var(--cq-on-accent);
+  --color-neutral: var(--cq-neutral);
+  --color-neutral-content: var(--cq-on-neutral);
+  --color-info: var(--cq-info);
+  --color-info-content: var(--cq-on-info);
+  --color-success: var(--cq-success);
+  --color-success-content: var(--cq-on-success);
+  --color-warning: var(--cq-warning);
+  --color-warning-content: var(--cq-on-warning);
+  --color-error: var(--cq-error);
+  --color-error-content: var(--cq-on-error);
+  --radius-selector: var(--cq-radius-small);
+  --radius-field: var(--cq-radius-medium);
+  --radius-box: var(--cq-radius-large);
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
+  --color-base-100: var(--cq-site-bg);
+  --color-base-200: var(--cq-site-bg-2);
+  --color-base-300: var(--cq-site-bg-3);
+  --color-base-content: var(--cq-site-ink);
+  --color-secondary: var(--cq-site-secondary);
+  --color-secondary-content: var(--cq-site-on-secondary);
+  --color-accent: var(--cq-site-highlight);
+  --color-accent-content: var(--cq-site-on-highlight);
   --depth: 0;
   --noise: 0;
+  --surface: var(--cq-site-surface);
+  --line: var(--cq-site-line);
+  --muted: var(--cq-site-muted);
 
-  --surface: oklch(99.5% 0.004 85);
-  --line: oklch(88% 0.015 85);
-  --muted: oklch(48% 0.02 285);
-  --glow: oklch(50% 0.2 285 / 0.18);
+  --glow: color-mix(in oklab, var(--cq-accent) 17%, transparent);
   --shell: 72rem;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --color-base-100: oklch(17% 0.015 285);
-    --color-base-200: oklch(21% 0.018 285);
-    --color-base-300: oklch(27% 0.02 285);
-    --color-base-content: oklch(93% 0.01 285);
-    --color-primary: oklch(72% 0.15 285);
-    --color-primary-content: oklch(18% 0.04 285);
-    --color-secondary: oklch(78% 0.13 60);
-    --color-secondary-content: oklch(20% 0.04 60);
-    --color-neutral: oklch(30% 0.02 285);
-    --color-neutral-content: oklch(94% 0.01 285);
-    --color-success: oklch(72% 0.14 155);
-    --color-success-content: oklch(18% 0.04 155);
-    --color-warning: oklch(80% 0.14 75);
-    --color-error: oklch(70% 0.17 25);
-    --color-error-content: oklch(18% 0.04 25);
-    --surface: oklch(20% 0.017 285);
-    --line: oklch(30% 0.02 285);
-    --muted: oklch(70% 0.02 285);
-    --glow: oklch(72% 0.15 285 / 0.16);
-  }
 }
 
 /* Base: daisyUI has no reset of its own. */
@@ -73,13 +48,13 @@ body {
   margin: 0; overflow-x: clip; overscroll-behavior: none;
   background: var(--color-base-100);
   color: var(--color-base-content);
-  font: 16px/1.6 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 16px/1.6 var(--cq-font);
   -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, p { margin: 0; }
 a:not(.btn) { color: inherit; }
 img, svg { display: block; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 .sprite { display: none; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; overflow: hidden;

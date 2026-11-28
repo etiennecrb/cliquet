@@ -34,6 +34,7 @@ uv run ty check              # type check
 scripts/check-examples.sh    # type-check and test each example, and each test app, in its own environment
 uv run python scripts/vendor-screens.py /tmp/vendor  # upgrade daisyUI or Chart.js everywhere: see the script
 uv run python scripts/vendor-icons.py /tmp/vendor    # upgrade Lucide's icons: see the script
+uv run python scripts/website-tokens.py  # copy Cliquet's design tokens, in the SDK's tokens.css, to the website
 examples=packages/server/src/cliquet_server/builder/examples
 uv run cliquet test $examples/meeting-rooms   # run one example's tests
 uv run cliquet check $examples/meeting-rooms  # check an app's definition, data and views
