@@ -77,15 +77,17 @@ def web_routes(
     auth: WebAuth,
     builder_core: Builder | None,
     accounts: Accounts,
+    first_try: bool,
 ) -> list[BaseRoute]:
     """The web app's routes: sign-in, the console, the account page, each app's own pages,
     the upload pages of the files people upload for an action, and the static files.
 
-    With the builder, the owner of a draft also sees its preview under /build.
+    With the builder, the owner of a draft also sees its preview under /build. With
+    `first_try`, the server is one that `cliquet-server start` serves.
     """
     previews = builder_core.previews if builder_core is not None else None
     page = partial(_page, apps)
-    site = Site(apps, settings, auth, registry.limits, previews)
+    site = Site(apps, settings, auth, registry.limits, previews, first_try=first_try)
     console = Console(site, builder_core, registry)
     drafts = DraftPages(site, builder_core)
     download = Download(site)

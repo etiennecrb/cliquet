@@ -55,6 +55,8 @@ class Site:
         auth: WebAuth,
         limits: Limits | None = None,
         previews: Previews | None = None,
+        *,
+        first_try: bool = False,
     ) -> None:
         self.apps = apps
         self.settings = settings
@@ -62,6 +64,9 @@ class Site:
         self.limits = limits
         # The builder's previews, which the console links to while one is open.
         self.previews = previews
+        # How a coding agent on the server's own machine connects to it, if that is where it
+        # is: through `cliquet-server mcp` on a server that `start` serves, which it starts.
+        self.local_agents = local_agents(settings, bridged=first_try)
 
     @contextlib.contextmanager
     def screen_call(
@@ -117,7 +122,7 @@ class Site:
             # Their own address, which their assistant connects to, and how a coding agent on
             # the server's own machine connects to it, if that is where it is.
             "me_address": me_address(self.settings.base_url),
-            "local_agents": local_agents(self.settings),
+            "local_agents": self.local_agents,
             "settings_tabs": _SETTINGS_TABS[-1:]
             if self.auth.locked_out(person)
             else _SETTINGS_TABS,
@@ -292,15 +297,15 @@ def manage_context(app: Live | AppInfo, tab: str) -> dict[str, Any]:
     return {**manage_header(app.info, tab), "description": app.runtime.manifest["description"]}
 
 
-def addresses(settings: Settings, live: Live) -> dict[str, Any]:
+def addresses(site: Site, live: Live) -> dict[str, Any]:
     """Where to reach the app over MCP: the person's own endpoint for their assistant, with how
     a coding agent on the server's own machine connects to it, the app's address for an agent
     that runs on its own, and the page that makes its token."""
-    login, name = live.info.login, live.info.name
+    login, name, base_url = live.info.login, live.info.name, site.settings.base_url
     return {
-        "me_address": me_address(settings.base_url),
-        "local_agents": local_agents(settings),
-        "app_address": app_address(settings.base_url, login, name),
+        "me_address": me_address(base_url),
+        "local_agents": site.local_agents,
+        "app_address": app_address(base_url, login, name),
         "token_link": tokens_link(login, name),
     }
 

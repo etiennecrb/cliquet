@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import anyio
 from fastmcp.server.auth import AccessToken
@@ -238,25 +238,43 @@ def me_address(base_url: str) -> str:
 # with under the development login, which takes any token that isn't Cliquet's own.
 LOCAL_AGENT = "cliquet-local"
 DEV_TOKEN = "dev"
+# Where uv gets the server from, for a first try on a person's own machine.
+SERVER_SOURCE = "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server"
 # The port `cliquet-server start` and `cliquet-server mcp` take when given none.
 LOCAL_PORT = 8800
 
 
-def local_agents(settings: Settings) -> dict[str, str] | None:
+def local_agents(settings: Settings, *, bridged: bool) -> dict[str, tuple[str, str]] | None:
     """How to connect Claude Code and Codex on the server's own machine, under the development
-    login at a local address: Claude Code's command, and the lines that go in Codex's
-    `~/.codex/config.toml`. None elsewhere."""
+    login at a local address, as what to do and what to paste for each. With `bridged`, on a
+    server that `cliquet-server start` runs, it is the command that adds `cliquet-server mcp`,
+    which starts that server when it doesn't run; else the server's own address, with the
+    development token. None elsewhere."""
     if settings.auth != "dev" or not is_local(settings.base_url):
         return None
-    address = me_address(settings.base_url)
-    header = f'--header "Authorization: Bearer {DEV_TOKEN}"'
-    return {
-        "Claude Code": f"claude mcp add --transport http {LOCAL_AGENT} {address} {header}",
-        "Codex": (
+    run = "Run this command in a terminal:"
+    if not bridged:
+        address = me_address(settings.base_url)
+        header = f'--header "Authorization: Bearer {DEV_TOKEN}"'
+        lines = (
             f"[mcp_servers.{LOCAL_AGENT}]\n"
             f'url = "{address}"\n'
             f'http_headers = {{ Authorization = "Bearer {DEV_TOKEN}" }}'
-        ),
+        )
+        return {
+            "Claude Code": (
+                run,
+                f"claude mcp add --transport http {LOCAL_AGENT} {address} {header}",
+            ),
+            "Codex": ("Add these lines to ~/.codex/config.toml:", lines),
+        }
+    port = urlsplit(settings.base_url).port or 80
+    bridge = f'uvx --from "{SERVER_SOURCE}" cliquet-server mcp'
+    if port != LOCAL_PORT:
+        bridge += f" --port {port}"
+    return {
+        "Claude Code": (run, f"claude mcp add {LOCAL_AGENT} -- {bridge}"),
+        "Codex": (run, f"codex mcp add {LOCAL_AGENT} -- {bridge}"),
     }
 
 

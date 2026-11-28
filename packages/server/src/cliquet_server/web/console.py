@@ -336,7 +336,7 @@ class Console:
                 "roles": [_role_summary(live, role, members) for role in roles or ["-"]],
             }
         )
-        context.update(addresses(self.settings, live))
+        context.update(addresses(self.site, live))
         return context
 
     async def delete_page(self, request: Request) -> Response:

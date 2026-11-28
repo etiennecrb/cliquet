@@ -336,7 +336,7 @@ def _start(port: int, *, browser: bool) -> int:
     # down, then raises the signal again, to this handler.
     terminated = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        app = create_app(settings)
+        app = create_app(settings, first_try=True)
         _warn_about_root(settings)
         print(_start_text(settings, port), flush=True)
         if browser and _has_display():
@@ -543,14 +543,10 @@ def _start_text(settings: Settings, port: int) -> str:
     else:
         lines.append("Dev preview, not for production.")
     lines += [f"Data: {settings.data_dir}", ""]
-    agents = local_agents(settings)
+    agents = local_agents(settings, bridged=True)
     if agents is not None:
-        lines += [
-            "To connect Claude Code, run:",
-            f"  {agents['Claude Code']}",
-            "To connect Codex, add these lines to ~/.codex/config.toml:",
-            *(f"  {line}" for line in agents["Codex"].splitlines()),
-        ]
+        for agent, (_, command) in agents.items():
+            lines += [f"To connect {agent}, run:", f"  {command}"]
     else:
         lines.append(f"Connect your agent to {me_address(settings.base_url)}")
     if sys.stdout.isatty():

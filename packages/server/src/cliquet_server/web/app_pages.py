@@ -132,7 +132,7 @@ class AppPages:
             # The owner's link to manage the app, while they may build.
             "owner": person.login == login and may(person, Right.BUILD),
             **picked,
-            **addresses(self.settings, live),
+            **addresses(self.site, live),
         }
         return render(request, "app.html", context)
 

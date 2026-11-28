@@ -371,6 +371,13 @@ def first_try(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(getpass, "getuser", lambda: "Sam.Smith")
 
 
+# The command an agent runs to reach the server `start` serves, starting it if it must.
+BRIDGE = (
+    'uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" '
+    "cliquet-server mcp"
+)
+
+
 def free_port() -> int:
     """A port nothing listens on, on this machine."""
     with socket.socket() as probe:
@@ -384,7 +391,14 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
 ) -> None:
     made: list[Settings] = []
     served: list[tuple[object, dict[str, object]]] = []
-    monkeypatch.setattr(cli, "create_app", lambda settings: made.append(settings) or "app")
+
+    def create_app(settings: Settings, *, first_try: bool) -> str:
+        # A server that `start` serves, which the commands below reach.
+        assert first_try
+        made.append(settings)
+        return "app"
+
+    monkeypatch.setattr(cli, "create_app", create_app)
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: served.append((app, options)))
     port = free_port()
     assert main(["start", "--port", str(port), "--no-browser"]) == 0
@@ -409,12 +423,9 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
         f"Data: {settings.data_dir}\n"
         "\n"
         "To connect Claude Code, run:\n"
-        f"  claude mcp add --transport http cliquet-local {base}/me/mcp "
-        '--header "Authorization: Bearer dev"\n'
-        "To connect Codex, add these lines to ~/.codex/config.toml:\n"
-        "  [mcp_servers.cliquet-local]\n"
-        f'  url = "{base}/me/mcp"\n'
-        '  http_headers = { Authorization = "Bearer dev" }\n'
+        f"  claude mcp add cliquet-local -- {BRIDGE} --port {port}\n"
+        "To connect Codex, run:\n"
+        f"  codex mcp add cliquet-local -- {BRIDGE} --port {port}\n"
         "\n"
         # Its output isn't a terminal, as with a server that `mcp` starts: no Ctrl+C to press.
         f"Run cliquet-server stop --port {port} to stop it.\n"
@@ -440,7 +451,7 @@ def test_start_takes_the_environment_s_settings_over_its_own(
     # An empty one is unset, as everywhere else.
     monkeypatch.setenv("CLIQUET_EXECUTOR", "")
     made: list[Settings] = []
-    monkeypatch.setattr(cli, "create_app", lambda settings: made.append(settings))
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: made.append(settings))
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
     assert main(["start", "--port", str(free_port()), "--no-browser"]) == 0
     [settings] = made
@@ -461,7 +472,7 @@ def test_start_needs_a_login_when_the_user_name_makes_none(
         return user
 
     monkeypatch.setattr(getpass, "getuser", getuser)
-    monkeypatch.setattr(cli, "create_app", lambda settings: pytest.fail("it started"))
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: pytest.fail("it started"))
     assert main(["start", "--no-browser"]) == 1
     said = repr(user or "")
     assert capsys.readouterr().err == (
@@ -474,7 +485,7 @@ def test_start_needs_a_login_when_the_user_name_makes_none(
 def test_start_says_plainly_that_its_port_is_in_use(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "create_app", lambda settings: pytest.fail("it started"))
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: pytest.fail("it started"))
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
@@ -511,7 +522,7 @@ def test_start_opens_the_console_only_where_a_browser_can_show(
     monkeypatch.setattr(sys, "platform", platform)
     asked: list[tuple[str, str]] = []
     monkeypatch.setattr(cli, "_open_console", lambda address, base: asked.append((address, base)))
-    monkeypatch.setattr(cli, "create_app", lambda settings: None)
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: None)
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
     port = free_port()
     assert main(["start", "--port", str(port), *args]) == 0
@@ -570,7 +581,7 @@ def test_start_names_its_process_in_a_pid_file_while_it_serves(
         # A second start on the same data waits for this one to stop.
         while_serving.append(main(["start", "--port", str(free_port()), "--no-browser"]))
 
-    monkeypatch.setattr(cli, "create_app", lambda settings: "app")
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: "app")
     monkeypatch.setattr(cli.uvicorn, "run", serve)
     assert main(["start", "--port", str(port), "--no-browser"]) == 0
     assert while_serving == [(os.getpid(), port), 1]
