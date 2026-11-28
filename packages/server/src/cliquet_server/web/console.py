@@ -81,6 +81,8 @@ class Console:
         # The login anyone at a public address builds as, on a demo with the development login.
         demo = builder_enabled(settings) and settings.allow_remote_dev_login
         self.demo = settings.dev_login if demo and not is_local(settings.base_url) else None
+        # Whether app code runs as the person who runs the server: a dev preview, said so.
+        self.local_executor = settings.executor == "local"
 
     async def home(self, request: Request) -> Response:
         """The signed-in person's home, or sign-in: the website says what Cliquet is."""
@@ -95,6 +97,7 @@ class Console:
             # The guide to building an app, which shows until the first is published.
             "asked": "new" in request.query_params,
             "demo": self.demo,
+            "local_executor": self.local_executor,
             "pending": [
                 {"login": login, "name": name, "roles": roles}
                 for (login, name), roles in apps.items()
@@ -154,7 +157,7 @@ class Console:
         person = await self.auth.person(request)
         if person is None:
             return to_login(request)
-        context = {"here": "/assistants", "demo": self.demo}
+        context = {"here": "/assistants", "demo": self.demo, "local_executor": self.local_executor}
         return await self.site.console(request, person, "assistants.html", context)
 
     async def tokens(self, request: Request) -> Response:
