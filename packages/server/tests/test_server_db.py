@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import text
 
 from cliquet_server.db import (
     AccountDeleted,
@@ -142,21 +143,44 @@ def test_deleting_an_app(database: Database) -> None:
     database.create_app("sam", "shop", NOW)
 
 
-def test_an_app_s_roles_are_kept_until_it_is_deleted(database: Database) -> None:
+def test_an_app_s_manifest_and_its_roles_are_kept_until_it_is_deleted(
+    database: Database,
+) -> None:
     database.create_app("sam", "shop", NOW)
+    assert database.kept_manifest("sam", "shop") is None
     assert database.kept_roles("sam", "shop") is None
-    database.keep_roles("sam", "shop", ["owner", "staff"])
+    shop = {"name": "shop", "roles": ["owner", "staff"], "actions": [{"name": "sell"}]}
+    database.keep_manifest("sam", "shop", shop)
+    assert database.kept_manifest("sam", "shop") == shop
+    # The roles are the kept manifest's.
     assert database.kept_roles("sam", "shop") == ["owner", "staff"]
-    # A later publish replaces them.
-    database.keep_roles("sam", "shop", ["staff", "buyer"])
+    # A later publish replaces it.
+    database.keep_manifest("sam", "shop", {"name": "shop", "roles": ["staff", "buyer"]})
+    assert database.kept_manifest("sam", "shop") == {"name": "shop", "roles": ["staff", "buyer"]}
     assert database.kept_roles("sam", "shop") == ["staff", "buyer"]
-    database.keep_roles("sam", "notes", [])
-    assert database.kept_roles("sam", "notes") is None
+    database.keep_manifest("sam", "notes", {"roles": []})
+    assert database.kept_manifest("sam", "notes") is None
+    database.delete_app("sam", "shop")
+    database.create_app("sam", "shop", NOW)
+    assert database.kept_manifest("sam", "shop") is None
+    database.keep_manifest("sam", "shop", {"roles": []})
+    assert database.kept_roles("sam", "shop") == []
+
+
+def test_roles_kept_before_manifests_were_are_read_until_one_is_kept(database: Database) -> None:
+    database.create_app("sam", "shop", NOW)
+    with database._engine.begin() as connection:
+        connection.execute(
+            text("insert into app_roles (app_id, roles) select id, :roles from apps"),
+            {"roles": '["owner", "staff"]'},
+        )
+    assert database.kept_manifest("sam", "shop") is None
+    assert database.kept_roles("sam", "shop") == ["owner", "staff"]
+    database.keep_manifest("sam", "shop", {"roles": ["staff"]})
+    assert database.kept_roles("sam", "shop") == ["staff"]
     database.delete_app("sam", "shop")
     database.create_app("sam", "shop", NOW)
     assert database.kept_roles("sam", "shop") is None
-    database.keep_roles("sam", "shop", [])
-    assert database.kept_roles("sam", "shop") == []
 
 
 def make_person(

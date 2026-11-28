@@ -219,29 +219,21 @@ class Apps:
             return self.builder_wait
         return max(min(QUICK_WAIT, self.builder_wait), deadline - self.monotonic())
 
-    def live(self, login: str, name: str, *, again: bool = True) -> Live:
+    def live(self, login: str, name: str) -> Live:
         """The app, ready to serve, for the builder's tools: `AppStarting` once it waited
         what is left of the call's deadline, while the start goes on. Raises `UnknownApp` or
         `SandboxError`.
 
-        A failed start is tried again at once, unless not `again`: a tool that began it with
-        `begin` doesn't start it twice. A request uses `started`.
+        A failed start is tried again at once. A request uses `started`.
         """
         cached = self._cache.get((login, name))
         if cached is not None:
             return cached
-        start = self.start(login, name, again=again)
+        start = self.start(login, name, again=True)
         if not _ended(start, self._builder_left()):
             raise AppStarting(f"{login}/{name} is starting")
         live = _outcome(start)
         return self._cache.get((login, name)) or live
-
-    def begin(self, login: str, name: str) -> None:
-        """Begin the app's start in the background, unless it is up, for a builder's tool that
-        will wait for it later: it then runs during the tool's build and tests, rather than
-        start once they have used up the call's deadline. A failed start is tried again."""
-        if (login, name) not in self._cache:
-            self.start(login, name, again=True)
 
     @contextlib.contextmanager
     def sandbox(self, login: str) -> Generator[SandboxClient]:
@@ -384,6 +376,16 @@ class Apps:
     def current(self, login: str, name: str) -> Live | None:
         """The app as it is served now, if it is started. It never starts it."""
         return self._cache.get((login, name))
+
+    def kept_manifest(self, login: str, name: str) -> dict[str, Any] | None:
+        """The manifest of the app's live version: as kept at each publish and start, else the
+        running version's, for one published before it was kept, else None. It never starts
+        the app."""
+        kept = self.database.kept_manifest(login, name)
+        if kept is not None:
+            return kept
+        live = self._cache.get((login, name))
+        return live.runtime.manifest if live is not None else None
 
     def failed(self, login: str, name: str) -> SandboxError | None:
         """Why the app's last start failed, while that failure is kept. It never starts it."""
@@ -668,9 +670,11 @@ class Apps:
         except BaseException:
             runtime.close()
             raise
-        # Its roles are kept at each start too, so an app published before they were kept at
-        # publish, or one whose publish stopped before, has them right once it started.
-        self.database.keep_roles(login, name, list(built.manifest["roles"]))
+        # Its manifest and roles are kept at each start too, so an app published before they
+        # were kept at publish, or one whose publish stopped before, has them right once it
+        # started. Unless a publish since kept a newer version's: this one is no longer live.
+        if repo.version() == version:
+            self.database.keep_manifest(login, name, built.manifest)
         instructions = code.get("instructions.md", b"").decode()
         live = Live(info, version, runtime, instructions)
         self._cache[(login, name)] = live
@@ -852,7 +856,7 @@ class Apps:
             icon=icon(manifest),
             title=title(manifest),
         )
-        self.database.keep_roles(login, name, list(built.manifest["roles"]))
+        self.database.keep_manifest(login, name, manifest)
         # A new version went live, unless the code and the data were already these.
         return self._replace(login, name, new_version=bool(changes))
 

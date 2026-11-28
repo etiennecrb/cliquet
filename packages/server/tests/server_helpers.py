@@ -249,9 +249,10 @@ class BlockedBuild:
 
 @contextlib.contextmanager
 def blocked_build(
-    apps: Apps, name: str, monkeypatch: pytest.MonkeyPatch
+    apps: Apps, name: str, monkeypatch: pytest.MonkeyPatch, *, only_starts: bool = False
 ) -> Generator[BlockedBuild]:
-    """Hold every build of the app `name` in the sandbox until the block ends or `release`.
+    """Hold every build of the app `name` in the sandbox until the block ends or `release`,
+    or only those of its live version's starts, in their own thread, when `only_starts`.
 
     A held build waits for at most a minute, so that a failing test never hangs. The block
     ends once every build it held returned, so no start outlives its test.
@@ -261,7 +262,7 @@ def blocked_build(
     real = type(client).put_version
 
     def put_version(self, login: str, app: str, version: str, files: dict[str, bytes]):
-        if app != name:
+        if not _held(login, app, name, only_starts):
             return real(self, login, app, version, files)
         with blocked.returned:
             blocked.builds += 1
@@ -290,16 +291,19 @@ def failing_build(
     name: str,
     monkeypatch: pytest.MonkeyPatch,
     error: SandboxError | None = None,
+    *,
+    only_starts: bool = False,
 ) -> Generator[list[str]]:
     """Make every build of the app `name` fail, as an unreachable sandbox does, or with
-    `error`, until the block ends. It gives the versions it failed."""
+    `error`, until the block ends, or only those of its live version's starts, in their own
+    thread, when `only_starts`. It gives the versions it failed."""
     client = apps.executor.sandbox("etienne")
     real = type(client).put_version
     failed: list[str] = []
     failing = True
 
     def put_version(self, login: str, app: str, version: str, files: dict[str, bytes]):
-        if failing and app == name:
+        if failing and _held(login, app, name, only_starts):
             failed.append(version)
             raise error or SandboxError("the sandbox is away")
         return real(self, login, app, version, files)
@@ -311,13 +315,34 @@ def failing_build(
         failing = False
 
 
+def _held(login: str, app: str, name: str, only_starts: bool) -> bool:
+    """Whether a build of `login/app` is one a test holds: any build of the app `name`, or only
+    those of its live version's starts, in their own thread, when `only_starts`. A draft's build
+    and a publish build it in the caller's thread."""
+    return app == name and (
+        not only_starts or threading.current_thread().name == f"start {login}/{app}"
+    )
+
+
+def published_before_manifests_were_kept(database: Database, login: str, name: str) -> None:
+    """Drop the manifest kept for the app, as for one published before it was kept."""
+    _drop_kept(database, "app_manifests", login, name)
+
+
 def published_before_roles_were_kept(database: Database, login: str, name: str) -> None:
-    """Drop the roles kept for the app, as for one published before they were kept."""
+    """Drop the manifest and the roles kept for the app, as for one published before either
+    was kept."""
+    _drop_kept(database, "app_manifests", login, name)
+    _drop_kept(database, "app_roles", login, name)
+
+
+def _drop_kept(database: Database, table: str, login: str, name: str) -> None:
+    """Delete the app's row from `table`, behind the database's back."""
     path = database._engine.url.database
     assert path is not None
     with contextlib.closing(sqlite3.connect(path)) as raw, raw:
         raw.execute(
-            "delete from app_roles where app_id = (select apps.id from apps join people "
+            f"delete from {table} where app_id = (select apps.id from apps join people "
             "on people.id = apps.owner_id where people.login = ? and apps.name = ?)",
             (login, name),
         )
