@@ -2004,6 +2004,79 @@ def test_a_grid_signs_its_gains_when_its_digits_start_with_a_plus(
     assert browser.evaluate(GRID_TOTALS) == ["Total", "+€1,295,867", ""]
 
 
+# The text of each <data> of the screen, as the page shows it.
+DATA_TEXT = f"[...{DOC}.querySelectorAll('data')].map((d) => d.innerText)"
+
+
+@pytest.mark.parametrize(
+    ("value", "form", "language", "written"),
+    [
+        ("1295870.4", "number", "en", "1,295,870.4"),
+        ("1295870.456", "number:1.0-2", "en", "1,295,870.46"),
+        ("1295870.6", "integer", "en", "1,295,871"),
+        ("1E+6", "integer", "en", "1,000,000"),
+        ("0.12", "percent", "en", "12%"),
+        ("0.255", "percent:1.1-1", "en", "25.5%"),
+        ("1295870", "currency:EUR", "en", "€1,295,870.00"),
+        ("1295870.4", "currency:EUR:1.0-0", "en", "€1,295,870"),
+        ("-3.6", "currency:EUR:1.0-0", "en", "-€4"),
+        ("1295870", "currency:EUR:+1.0-0", "en", "+€1,295,870"),
+        ("0.124", "percent:+1.1-1", "en", "+12.4%"),
+        ("-0.124", "percent:+1.1-1", "en", "-12.4%"),
+        ("0.001", "number:+1.0-2", "en", "0"),
+        ("1295870.4", "currency:EUR:1.0-0", "fr", "1 295 870 €"),
+        ("0.12", "percent", "fr", "12 %"),
+    ],
+)
+def test_a_number_is_written_in_its_format_and_the_app_s_language(
+    browser: Browser, host: str, value: str, form: str, language: str, written: str
+) -> None:
+    body = [["p", {}, "Up ", ["data", {"value": value, "data-format": form}], " this year"]]
+    show(browser, host, {"board": screen("board", body, language=language)}, "board")
+    shown = wait_for(browser, f"{DATA_TEXT}[0] || null")
+    assert shown.replace("\u202f", " ").replace("\u00a0", " ") == written
+    # Outside a stat's value, the number is written once, as text.
+    assert browser.evaluate(f"{DOC}.querySelector('data').children.length") == 0
+
+
+def test_a_stat_s_number_is_short_on_a_phone_and_whole_from_480_pixels(
+    browser: Browser, host: str
+) -> None:
+    def stat(title: str, value: str, form: str) -> list[Any]:
+        number = ["data", {"value": value, "data-format": form}]
+        return [
+            "div",
+            {"class": "stat"},
+            ["div", {"class": "stat-title"}, title],
+            ["div", {"class": "stat-value"}, number],
+            [
+                "div",
+                {"class": "stat-desc"},
+                "At cost ",
+                ["data", {"value": value, "data-format": form}],
+            ],
+        ]
+
+    body = [
+        [
+            "div",
+            {"class": "stats card-border", "id": "row"},
+            stat("Net worth", "1295870", "currency:EUR:1.0-0"),
+            stat("Since January", "96000.5", "currency:EUR:+1.0-0"),
+            stat("Over a year", "-3.6", "currency:EUR:+1.0-0"),
+        ]
+    ]
+    values = f"[...{DOC}.querySelectorAll('.stat-value')].map((v) => v.innerText)"
+    descs = f"[...{DOC}.querySelectorAll('.stat-desc')].map((v) => v.innerText)"
+    show(browser, host, {"board": screen("board", body)}, "board", 390)
+    # Below a thousand, a short number is the whole one: compact would only round it otherwise.
+    assert browser.evaluate(values) == ["€1.3M", "+€96K", "-€4"]
+    # Only a stat's value is short: its description is written whole.
+    assert browser.evaluate(descs) == ["At cost €1,295,870", "At cost +€96,001", "At cost -€4"]
+    show(browser, host, {"board": screen("board", body)}, "board", 768)
+    assert browser.evaluate(values) == ["€1,295,870", "+€96,001", "-€4"]
+
+
 # A CSS colour as [red, green, blue], whatever notation it is in.
 AS_RGB = """((value) => {
   const probe = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
