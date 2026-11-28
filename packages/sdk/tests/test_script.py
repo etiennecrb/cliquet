@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import APPS, HEADER
+from conftest import APPS, EXAMPLES, HEADER
 from test_runtime import make_app
 from test_screenshot import needs_browser, preview_copy, run_preview
 from test_views import OWNER
@@ -104,6 +104,33 @@ def test_a_script_records_a_sale(tmp_path: Path) -> None:
     # Only the picture and the calls: the server makes the calls again on its preview.
     assert sorted(path.name for path in out.iterdir()) == ["result.json", "screen.png"]
     assert "R-0900" not in (data / "movements.csv").read_text()
+
+
+@needs_browser
+def test_a_preview_opens_at_the_time_it_is_given(tmp_path: Path) -> None:
+    app, data = preview_copy(tmp_path, EXAMPLES / "meeting-rooms")
+    steps = write_script(tmp_path, "week", [])
+    out = tmp_path / "out"
+
+    result = run_preview(
+        app,
+        "--role",
+        "member",
+        "--data",
+        str(data),
+        "--now",
+        "2026-11-23T09:00+01:00",
+        "--script",
+        str(steps),
+        "--out",
+        str(out),
+    )
+
+    assert result.returncode == 0, result.stderr
+    [call] = json.loads((out / "result.json").read_text())["calls"]
+    # The week of the example's bookings, whatever day the test runs on.
+    assert call["arguments"] == {"week": "2026-11-23"}
+    assert ["h2", {}, "This week"] in call["result"]["body"][0]
 
 
 @needs_browser
