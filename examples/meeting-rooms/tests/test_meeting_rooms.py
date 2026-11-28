@@ -481,9 +481,27 @@ def test_the_book_screen_lists_free_rooms_first_then_why_not() -> None:
 def test_booking_from_the_book_screen_says_its_number() -> None:
     w = world()
     m = member(w)
-    booking(m, room="pine", start="14:00", end="15:00").expect_ok()
-    done = m.view(find_room, day=FRIDAY, start="14:00", end="15:00", booked="pine")
+    made = booking(m, room="pine", start="14:00", end="15:00").expect_ok()
+    # Each Book button lays the view out with the id of the booking book returns.
+    asked = str(m.view(find_room, day=FRIDAY, start="16:00", end="17:00", title="Sync"))
+    assert asked.count("'data-then-result': '{\"booking\": \"id\"}'") == 2
+    done = m.view(find_room, day=FRIDAY, start="14:00", end="15:00", booking=made.id)
     assert "Booked B-0004: Pine, 14:00–15:00." in str(done) and "Book another" in str(done)
+    assert done["arguments"]["booking"] == "B-0004"
+    # On another day, the links would open that day: the plain search instead.
+    later = str(m.view(find_room, day=date(2026, 11, 30), booking=made.id))
+    assert "Booked" not in later and "Find a room" in later
+
+
+def test_the_book_screen_says_booked_only_for_the_caller_s_own_booking() -> None:
+    w = world()
+    booking(member(w), room="pine", start="14:00", end="15:00").expect_ok()
+    cancel_me = booking(member(w), room="oak", start="16:00", end="17:00").expect_ok()
+    member(w).call(cancel, booking=cancel_me.id).expect_ok()
+    # Someone else's, a cancelled one, one that doesn't exist: the plain search, no refusal.
+    for who, number in [("camille", "B-0004"), ("sam", "B-0005"), ("sam", "B-0099")]:
+        screen = str(member(w, who).view(find_room, day=FRIDAY, booking=number))
+        assert "Booked" not in screen and "Find a room" in screen
 
 
 def test_the_book_screen_refuses_a_room_that_doesn_t_exist() -> None:
