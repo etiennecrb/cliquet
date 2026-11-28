@@ -1,15 +1,22 @@
 """The `cliquet-server` command line."""
 
 import argparse
+import contextlib
+import fcntl
 import getpass
+import json
 import logging
 import os
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 import httpx
 import platformdirs
@@ -20,8 +27,9 @@ from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
 from cliquet_server.app import LocalHosts, create_app
-from cliquet_server.app_auth import app_address, local_agents, me_address
+from cliquet_server.app_auth import LOCAL_PORT, app_address, local_agents, me_address
 from cliquet_server.apps import Apps, PublishRefused
+from cliquet_server.bridge import Server, bridge, health
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
@@ -29,12 +37,19 @@ from cliquet_server.identity import login_problem, name_login
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError
 
-_log = logging.getLogger(__name__)
+# Named, not `__name__`: run as `python -m cliquet_server.cli`, as `mcp` starts `start`, the
+# module is `__main__`, outside the loggers `main` sets up.
+_log = logging.getLogger("cliquet_server.cli")
 
 # Where `start` sends a person who wants app code in a sandbox.
 _COMPOSE_DOCS = "https://cliquet.dev/docs/guides/self-hosting/compose/"
 # How long `start` waits for the server to answer before it opens the console.
 _BROWSER_WAIT = 60
+# How long `mcp` waits for the server to answer, and `stop` for it to stop, in seconds.
+_SERVER_WAIT = 60
+_STOP_WAIT = 30
+# How large the log of a server that `mcp` starts grows before it starts a new one, in bytes.
+_LOG_LIMIT = 1_000_000
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,10 +65,24 @@ def main(argv: list[str] | None = None) -> int:
     start = commands.add_parser(
         "start", help="try Cliquet on this machine: a dev preview, not for production"
     )
-    start.add_argument("--port", type=int, default=8800, help="the port to listen on")
+    start.add_argument("--port", type=int, default=LOCAL_PORT, help="the port to listen on")
     start.add_argument(
         "--no-browser", action="store_true", help="don't open the console in the browser"
     )
+
+    bridged = commands.add_parser(
+        "mcp",
+        help="connect a coding agent over stdio to the server start runs, starting it if needed",
+    )
+    bridged.add_argument("--port", type=int, default=LOCAL_PORT, help="the server's port")
+    bridged.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="don't open the console in the browser when it starts the server",
+    )
+
+    stop = commands.add_parser("stop", help="stop the server that start runs")
+    stop.add_argument("--port", type=int, default=LOCAL_PORT, help="the server's port")
 
     import_app = commands.add_parser("import", help="import an app folder as a new app")
     import_app.add_argument("folder", type=Path, help="the app's folder")
@@ -89,6 +118,10 @@ def main(argv: list[str] | None = None) -> int:
                 return _run(args.host, args.port)
             case "start":
                 return _start(args.port, browser=not args.no_browser)
+            case "mcp":
+                return _mcp(args.port, browser=not args.no_browser)
+            case "stop":
+                return _stop(args.port)
             case "import":
                 return _import(args.folder, args.owner, args.name, args.email)
             case "grant" | "withdraw":
@@ -288,30 +321,186 @@ def _start(port: int, *, browser: bool) -> int:
             file=sys.stderr,
         )
         return 1
-    app = create_app(settings)
-    _warn_about_root(settings)
-    print(_start_text(settings), flush=True)
-    if browser and _has_display():
-        address = f"http://{host}:{port}"
-        threading.Thread(
-            target=_open_console, args=(address, settings.base_url), name="browser", daemon=True
-        ).start()
-    _serve(app, settings, host, port)
+    pid_file = _pid_file(settings)
+    claimed = _claim(pid_file, port)
+    if claimed is None:
+        running = _running(pid_file)
+        print(
+            f"cliquet-server: a Cliquet server runs already with its data in "
+            f"{settings.data_dir}: stop it first, with cliquet-server stop "
+            f"--port {running[1] if running else port}.",
+            file=sys.stderr,
+        )
+        return 1
+    # SIGTERM, as `stop` sends, ends it as Ctrl+C does, through this `finally`: uvicorn shuts
+    # down, then raises the signal again, to this handler.
+    terminated = signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        app = create_app(settings)
+        _warn_about_root(settings)
+        print(_start_text(settings, port), flush=True)
+        if browser and _has_display():
+            address = f"http://{host}:{port}"
+            threading.Thread(
+                target=_open_console,
+                args=(address, settings.base_url),
+                name="browser",
+                daemon=True,
+            ).start()
+        _serve(app, settings, host, port)
+    finally:
+        signal.signal(signal.SIGTERM, terminated)
+        pid_file.unlink(missing_ok=True)
+        claimed.close()
     return 0
 
 
-def _start_settings(port: int) -> Settings:
+def _start_settings(port: int, *, login: bool = True) -> Settings:
     """The settings of `start`: the environment's, over a first try's defaults. These are a
-    data folder in the person's home, the port's local address, and the development login as
-    the person's user name."""
+    data folder in the person's home, the port's local address, and, with `login`, the
+    development login as the person's user name."""
     env = {name: value for name, value in os.environ.items() if value}
     defaults = {
         "CLIQUET_DATA_DIR": platformdirs.user_data_dir("cliquet"),
         "CLIQUET_BASE_URL": f"http://127.0.0.1:{port}",
     }
-    if "CLIQUET_DEV_LOGIN" not in env and env.get("CLIQUET_AUTH", "dev") == "dev":
+    if login and "CLIQUET_DEV_LOGIN" not in env and env.get("CLIQUET_AUTH", "dev") == "dev":
         defaults["CLIQUET_DEV_LOGIN"] = _user_login()
     return Settings.from_env({**defaults, **env})
+
+
+def _pid_file(settings: Settings) -> Path:
+    """The file that names the process `start` serves from, and its port, while it does."""
+    return settings.data_dir / "server.pid"
+
+
+def _claim(pid_file: Path, port: int) -> TextIO | None:
+    """Lock the pid file, and write this process and its port in it: None when another
+    `start` holds it. The lock lasts while the file is open, and ends with the process,
+    however it ends, so a pid file nobody holds names nobody."""
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    handle = pid_file.open("a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Not the file of a server that removed it as it stopped.
+        if os.fstat(handle.fileno()).st_ino != pid_file.stat().st_ino:
+            raise BlockingIOError
+    except OSError:
+        handle.close()
+        return None
+    handle.truncate(0)
+    handle.write(json.dumps({"pid": os.getpid(), "port": port}))
+    handle.flush()
+    return handle
+
+
+def _running(pid_file: Path) -> tuple[int, int] | None:
+    """The process and the port of the `start` that holds the pid file, if one does."""
+    try:
+        with pid_file.open() as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                running = json.loads(handle.read())
+                return int(running["pid"]), int(running["port"])
+    except OSError, ValueError, TypeError, KeyError:
+        pass
+    return None
+
+
+def _mcp(port: int, *, browser: bool) -> int:
+    """Pass an agent's MCP requests over stdio on to the server on the port, after starting
+    it in the background when nothing answers there."""
+    settings = _start_settings(port, login=False)
+    address = f"http://127.0.0.1:{port}"
+    stopped = health(address) is None
+    # Only a first start opens the console: not one when another agent's started it already.
+    server = Server(address, _SERVER_WAIT, _starter(settings, port, browser=browser and stopped))
+    if stopped:
+        server.start()
+    bridge(server, f"{settings.base_url}/").run("stdio", show_banner=False)
+    return 0
+
+
+def _starter(
+    settings: Settings, port: int, *, browser: bool
+) -> Callable[[], Callable[[], str | None]]:
+    """What starts the server in the background for the bridge, as `_start_in_background`
+    does: the first time with the console in the browser, if `browser`, and never again, so
+    a start after the server stopped opens no tab in the middle of a session."""
+    opens = browser
+
+    def start() -> Callable[[], str | None]:
+        nonlocal opens
+        first, opens = opens, False
+        return _start_in_background(settings, port, browser=first)
+
+    return start
+
+
+def _start_in_background(
+    settings: Settings, port: int, *, browser: bool
+) -> Callable[[], str | None]:
+    """Run `start` on the port in a process of its own, which outlives this one, with its
+    output in the data folder's `server.log`, which moves to `server.log.1` first once it is
+    over `_LOG_LIMIT` bytes. Return what says why it stopped, if it did while no other `start`
+    runs: one that another agent's `mcp` ran, say, serves instead."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    log = settings.data_dir / "server.log"
+    with contextlib.suppress(FileNotFoundError):
+        if log.stat().st_size > _LOG_LIMIT:
+            log.replace(log.with_name("server.log.1"))
+    command = [sys.executable, "-m", "cliquet_server.cli", "start", "--port", str(port)]
+    if not browser:
+        command.append("--no-browser")
+    with log.open("ab") as output:
+        child = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            start_new_session=True,
+        )
+    _log.info("starting the server on port %s, with its log in %s", port, log)
+
+    def failed() -> str | None:
+        if child.poll() is None or _running(_pid_file(settings)) is not None:
+            return None
+        said = log.read_text(errors="replace").strip().splitlines() or [""]
+        return f"The Cliquet server didn't start: {said[-1]} (from its log, {log})"
+
+    return failed
+
+
+def _stop(port: int) -> int:
+    """Stop the server that `start` serves on the port, and wait for its process to end."""
+    settings = _start_settings(port, login=False)
+    pid_file = _pid_file(settings)
+    running = _running(pid_file)
+    if running is None or running[1] != port:
+        if health(f"http://127.0.0.1:{port}") is None:
+            print(f"No Cliquet server runs on port {port}.")
+            return 0
+        print(
+            f"cliquet-server: the Cliquet server on port {port} isn't one that start runs with "
+            f"its data in {settings.data_dir}: stop it where it runs.",
+            file=sys.stderr,
+        )
+        return 1
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(running[0], signal.SIGTERM)
+    deadline = time.monotonic() + _STOP_WAIT
+    while _running(pid_file) is not None:
+        if time.monotonic() > deadline:
+            print(
+                f"cliquet-server: the server on port {port} didn't stop within {_STOP_WAIT} "
+                f"seconds: stop its process, {running[0]}, yourself.",
+                file=sys.stderr,
+            )
+            return 1
+        time.sleep(0.1)
+    print(f"Stopped the Cliquet server on port {port}.")
+    return 0
 
 
 def _user_login() -> str:
@@ -341,8 +530,9 @@ def _port_taken(host: str, port: int) -> bool:
     return False
 
 
-def _start_text(settings: Settings) -> str:
-    """What `start` says: where the server is, what it is, and how to connect an agent."""
+def _start_text(settings: Settings, port: int) -> str:
+    """What `start` says: where the server is, what it is, how to connect an agent, and how to
+    stop it: with Ctrl+C in a terminal, else with `stop`, as for a server that `mcp` started."""
     who = f", where you're signed in as {settings.dev_login}" if settings.dev_login else ""
     lines = [f"Cliquet starts at {settings.base_url}/{who}."]
     if settings.executor == "local":
@@ -363,7 +553,11 @@ def _start_text(settings: Settings) -> str:
         ]
     else:
         lines.append(f"Connect your agent to {me_address(settings.base_url)}")
-    lines += ["", "Press Ctrl+C to stop."]
+    if sys.stdout.isatty():
+        lines += ["", "Press Ctrl+C to stop."]
+    else:
+        stop = "cliquet-server stop" + (f" --port {port}" if port != LOCAL_PORT else "")
+        lines += ["", f"Run {stop} to stop it."]
     return "\n".join(lines)
 
 

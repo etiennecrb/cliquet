@@ -2,28 +2,36 @@ import contextlib
 import getpass
 import logging
 import os
+import re
 import socket
 import sqlite3
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import anyio
 import platformdirs
 import pytest
 import uvicorn
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+from fastmcp.exceptions import ToolError
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from cliquet_server import cli, db
-from cliquet_server.app import LocalHosts
+from cliquet_server.app import LocalHosts, create_app
+from cliquet_server.bridge import Server, bridge
+from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.cli import main
 from cliquet_server.executor import LocalExecutor, SandboxAway
+from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import Settings
 
-from .server_helpers import APPS, NOW
+from .server_helpers import APPS, NOW, running
 
 
 @pytest.fixture(autouse=True)
@@ -408,8 +416,18 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
         f'  url = "{base}/me/mcp"\n'
         '  http_headers = { Authorization = "Bearer dev" }\n'
         "\n"
-        "Press Ctrl+C to stop.\n"
+        # Its output isn't a terminal, as with a server that `mcp` starts: no Ctrl+C to press.
+        f"Run cliquet-server stop --port {port} to stop it.\n"
     )
+
+
+@pytest.mark.usefixtures("first_try")
+def test_start_in_a_terminal_says_to_press_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = cli._start_settings(8800)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    assert cli._start_text(settings, 8800).endswith("\n\nPress Ctrl+C to stop.")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+    assert cli._start_text(settings, 8800).endswith("\n\nRun cliquet-server stop to stop it.")
 
 
 @pytest.mark.usefixtures("first_try")
@@ -537,3 +555,235 @@ def test_the_console_doesn_t_open_when_the_server_never_answers(
     monkeypatch.setattr(cli, "_BROWSER_WAIT", 0.3)
     cli._open_console(f"http://127.0.0.1:{free_port()}", "http://127.0.0.1:1")
     assert opened == []
+
+
+@pytest.mark.usefixtures("first_try")
+def test_start_names_its_process_in_a_pid_file_while_it_serves(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    port = free_port()
+    pid_file = Path(platformdirs.user_data_dir("cliquet")) / "server.pid"
+    while_serving: list[object] = []
+
+    def serve(app: object, **options: object) -> None:
+        while_serving.append(cli._running(pid_file))
+        # A second start on the same data waits for this one to stop.
+        while_serving.append(main(["start", "--port", str(free_port()), "--no-browser"]))
+
+    monkeypatch.setattr(cli, "create_app", lambda settings: "app")
+    monkeypatch.setattr(cli.uvicorn, "run", serve)
+    assert main(["start", "--port", str(port), "--no-browser"]) == 0
+    assert while_serving == [(os.getpid(), port), 1]
+    assert capsys.readouterr().err.endswith(
+        f"cliquet-server: a Cliquet server runs already with its data in {pid_file.parent}: "
+        f"stop it first, with cliquet-server stop --port {port}.\n"
+    )
+    assert not pid_file.exists()
+
+
+def _bridge(port: int, log: Path) -> Client:
+    """An MCP client of `cliquet-server mcp` on the port, over stdio, in this environment,
+    with its stderr in `log`. It opens no browser."""
+    command = ["-m", "cliquet_server.cli", "mcp", "--port", str(port), "--no-browser"]
+    transport = StdioTransport(sys.executable, command, env=dict(os.environ), log_file=log)
+    # As Claude Code and Codex connect.
+    return Client(transport, mode="legacy")
+
+
+async def _listed(client: Client) -> set[str]:
+    """The names of the tools the client lists."""
+    return {tool.name for tool in await client.list_tools()}
+
+
+@pytest.mark.usefixtures("first_try")
+def test_the_bridge_passes_an_agent_s_requests_on_to_the_server(
+    settings: Settings, tmp_path: Path
+) -> None:
+    log = tmp_path / "bridge.log"
+    with running(create_app(settings)) as address:
+        port = int(address.rsplit(":", 1)[1])
+
+        async def connect() -> tuple[str, set[str]]:
+            async with _bridge(port, log) as client:
+                assert client.initialize_result is not None
+                return client.initialize_result.instructions or "", await _listed(client)
+
+        instructions, names = anyio.run(connect)
+    # The person's own tools, and the builder's, under the development login.
+    assert {"list_apps", "describe_app", "read_guide", "publish_app"} <= names
+    # The server's instructions, the builder's, then where the console is.
+    assert instructions.startswith(ME_INSTRUCTIONS)
+    assert BUILDER_INSTRUCTIONS in instructions
+    assert instructions.endswith(
+        f"in Cliquet's console, at http://127.0.0.1:{port}/: give them that address when they "
+        "ask where their apps are."
+    )
+    # A server of this version, which the bridge didn't start: it says nothing of either.
+    said = log.read_text()
+    assert "version" not in said and "starting the server" not in said
+    assert not (Path(platformdirs.user_data_dir("cliquet")) / "server.log").exists()
+
+
+@pytest.mark.slow
+@pytest.mark.usefixtures("first_try")
+def test_the_bridge_starts_one_server_for_two_agents_and_stop_stops_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CLIQUET_DEV_LOGIN", "sam")
+    port = free_port()
+    data = Path(platformdirs.user_data_dir("cliquet"))
+
+    async def listed(log: Path) -> set[str]:
+        async with _bridge(port, log) as client:
+            return await _listed(client)
+
+    async def two_agents() -> list[set[str]]:
+        found: list[set[str]] = []
+
+        async def one(log: Path) -> None:
+            found.append(await listed(log))
+
+        async with anyio.create_task_group() as agents:
+            agents.start_soon(one, tmp_path / "first.log")
+            agents.start_soon(one, tmp_path / "second.log")
+        return found
+
+    try:
+        found = anyio.run(two_agents)
+        running_now = cli._running(data / "server.pid")
+    finally:
+        assert main(["stop", "--port", str(port)]) == 0
+    # Each agent lists the builder's tools, from the one server that took the port.
+    assert all({"list_apps", "read_guide"} <= names for names in found) and len(found) == 2
+    assert running_now is not None and running_now[1] == port
+    log = (data / "server.log").read_text()
+    assert log.count("Cliquet starts at") == 1
+    assert capsys.readouterr().out == f"Stopped the Cliquet server on port {port}.\n"
+    assert cli.health(f"http://127.0.0.1:{port}") is None
+    assert not (data / "server.pid").exists()
+
+
+@pytest.mark.usefixtures("first_try")
+def test_stop_says_when_no_server_runs_or_one_it_didn_t_start(
+    settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    port = free_port()
+    assert main(["stop", "--port", str(port)]) == 0
+    assert capsys.readouterr().out == f"No Cliquet server runs on port {port}.\n"
+    with running(create_app(settings)) as address:
+        port = int(address.rsplit(":", 1)[1])
+        assert main(["stop", "--port", str(port)]) == 1
+        data = platformdirs.user_data_dir("cliquet")
+        assert capsys.readouterr().err == (
+            f"cliquet-server: the Cliquet server on port {port} isn't one that start runs with "
+            f"its data in {Path(data).resolve()}: stop it where it runs.\n"
+        )
+        # It still answers.
+        assert cli.health(address) is not None
+
+
+def test_the_bridge_says_once_that_the_server_is_of_another_version(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    other = Starlette(
+        routes=[Route("/healthz", lambda request: JSONResponse({"ok": True, "version": "0.0.0"}))]
+    )
+    with running(other) as address:
+        server = Server(address, 5)
+        anyio.run(server.ready)
+        anyio.run(server.ready)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"the server at {address} is version 0.0.0, and this command 0.0.1: it uses that "
+        "server all the same. To use 0.0.1, run cliquet-server stop, then reconnect your agent."
+    ]
+
+
+def test_the_bridge_says_why_the_server_it_started_didn_t() -> None:
+    address = f"http://127.0.0.1:{free_port()}"
+    started: list[str] = []
+
+    def start() -> Callable[[], str | None]:
+        started.append(address)
+        return lambda: "The Cliquet server didn't start: it broke."
+
+    server = Server(address, 30, start)
+    with pytest.raises(ToolError, match=r"^The Cliquet server didn't start: it broke\.$"):
+        anyio.run(server.ready)
+    # The next request starts it again.
+    with pytest.raises(ToolError, match="it broke"):
+        anyio.run(server.ready)
+    assert started == [address, address]
+    # And one that never answers, once its time is up.
+    with pytest.raises(
+        ToolError, match=f"^The Cliquet server at {re.escape(address)} didn't answer in time"
+    ):
+        anyio.run(Server(address, 0).ready)
+
+
+def test_the_bridge_answers_a_ping_without_the_server() -> None:
+    address = f"http://127.0.0.1:{free_port()}"
+    server = Server(address, 30, lambda: pytest.fail("it started the server"))
+
+    async def ping() -> bool:
+        async with Client(bridge(server, f"{address}/"), mode="legacy") as client:
+            return await client.ping()
+
+    assert anyio.run(ping)
+
+
+def test_the_bridge_moves_a_large_log_aside_before_it_starts_the_server(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    started: list[list[str]] = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **_: started.append(command))
+    log = settings.data_dir / "server.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("small\n")
+    cli._start_in_background(settings, 8800, browser=False)
+    assert log.read_text() == "small\n"
+
+    large = "x" * cli._LOG_LIMIT + "\n"
+    log.write_text(large)
+    (settings.data_dir / "server.log.1").write_text("older\n")
+    cli._start_in_background(settings, 8800, browser=False)
+    assert (settings.data_dir / "server.log.1").read_text() == large
+    assert log.read_text() == ""
+    assert len(started) == 2
+
+
+def test_only_the_bridge_s_first_start_opens_the_console(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    started: list[list[str]] = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **_: started.append(command))
+    start = cli._starter(settings, 8800, browser=True)
+    start()
+    start()
+    assert ["--no-browser" in command for command in started] == [False, True]
+
+
+@pytest.mark.slow
+@pytest.mark.usefixtures("first_try")
+def test_the_bridge_starts_the_server_again_once_it_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CLIQUET_DEV_LOGIN", "sam")
+    port = free_port()
+    data = Path(platformdirs.user_data_dir("cliquet"))
+
+    async def stopped_and_listed() -> tuple[set[str], set[str]]:
+        async with _bridge(port, tmp_path / "bridge.log") as client:
+            first = await _listed(client)
+            assert await anyio.to_thread.run_sync(main, ["stop", "--port", str(port)]) == 0
+            return first, await _listed(client)
+
+    try:
+        first, again = anyio.run(stopped_and_listed)
+    finally:
+        assert main(["stop", "--port", str(port)]) == 0
+    assert {"list_apps", "read_guide"} <= first and again == first
+    log = (data / "server.log").read_text()
+    assert log.count("Cliquet starts at") == 2
+    # Its output is the log: it says how to stop it, as nobody presses Ctrl+C there.
+    assert f"Run cliquet-server stop --port {port} to stop it." in log
+    assert "Ctrl+C" not in log
