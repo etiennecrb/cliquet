@@ -1934,26 +1934,6 @@ def _money(n: Decimal | float, cents: bool = False) -> str:
     return ("−" if n < 0 and text.strip("0.,") else "") + "€" + text
 
 
-def _short(n: Decimal | float, sign: bool = False) -> str:
-    """A headline amount short enough for a third of a phone: €1.9M, €96k, €7.4k, €742."""
-    n = Decimal(str(n))
-    s = "+" if sign and n > 0 else ("−" if n < 0 else "")
-    a = abs(n)
-    if a >= 1_000_000:
-        return f"{s}€{a / 1_000_000:.1f}M"
-    if a >= 10_000:
-        return f"{s}€{a / 1000:.0f}k"
-    if a >= 1_000:
-        return f"{s}€{a / 1000:.1f}k"
-    return f"{s}€{a:.0f}"
-
-
-def _full(n: Decimal | float, sign: bool = False) -> str:
-    """A headline amount where there is room: €1,295,870, with a sign when asked."""
-    n = Decimal(str(n))
-    return ("+" if sign and n > 0 else "") + _money(n)
-
-
 def _pct(n: Decimal | None, sign: bool = True) -> str:
     return "" if n is None else (f"{n:+.1%}" if sign else f"{n:.0%}")
 
@@ -2037,14 +2017,15 @@ PARTS = """
   </nav>
 </div>
 {% endmacro %}
-{% macro stat(title, full, short, desc="", tone="") %}
+{% macro euros(amount, signed=False) -%}
+<data value="{{ amount }}" data-format="currency:EUR:{{ '+' if signed else '' }}1.0-0"></data>
+{%- endmacro %}
+{% macro stat(title, amount, desc="", tone="", signed=False) %}
 <div class="stat">
   <div class="stat-title">{{ title }}</div>
-  <div class="stat-value {{ tone }}">
-    <span class="layout-only-wide">{{ full }}</span>
-    <span class="layout-only-narrow">{{ short }}</span>
-  </div>
-  {% if desc %}<div class="stat-desc">{{ desc }}</div>{% endif %}
+  <div class="stat-value {{ tone }}">{{ euros(amount, signed) }}</div>
+  {% if caller is defined %}<div class="stat-desc">{{ caller() }}</div>
+  {% elif desc %}<div class="stat-desc">{{ desc }}</div>{% endif %}
 </div>
 {% endmacro %}
 """
@@ -2061,13 +2042,11 @@ BUDGET = (
     + """
 {{ header("Budget", span, years, year) }}
 <div class="stats card-border">
-  {{ stat("Income", full(cur.income), short(cur.income),
-          money(cur.income / cur.months) ~ " a month") }}
-  {{ stat("Spending", full(cur.expenses), short(cur.expenses),
-          money(cur.expenses / cur.months) ~ " a month") }}
-  {{ stat("Saved", full(cur.savings, True), short(cur.savings, True),
+  {{ stat("Income", cur.income, money(cur.income / cur.months) ~ " a month") }}
+  {{ stat("Spending", cur.expenses, money(cur.expenses / cur.months) ~ " a month") }}
+  {{ stat("Saved", cur.savings,
           (pct(cur.savings / cur.income, False) ~ " of income") if cur.income > 0 else "",
-          tone='text-success' if cur.savings >= 0 else 'text-error') }}
+          tone='text-success' if cur.savings >= 0 else 'text-error', signed=True) }}
 </div>
 <div role="tablist" class="tabs tabs-border">
   <input type="radio" name="budget_section" class="tab" aria-label="Months" checked>
@@ -2372,8 +2351,6 @@ def budget(ctx: QueryContext, year: Year = None, period: Period = "ytd") -> Scre
             "rows": list(reversed(year_rows)),
         },
         money=_money,
-        full=_full,
-        short=_short,
         pct=_pct,
     )
 
@@ -2462,11 +2439,11 @@ WEALTH = (
     + """
 {{ header("Net worth", "On " ~ date(today)) }}
 <div class="stats card-border">
-  {{ stat("Net worth", full(now.net), short(now.net), "At cost " ~ short(now.net_cost)) }}
-  {{ stat("Since January", full(ytd, True), short(ytd, True), pct(ytd_pct),
-          tone='text-success' if ytd >= 0 else 'text-error') }}
-  {{ stat("Over a year", full(yoy, True), short(yoy, True), pct(yoy_pct),
-          tone='text-success' if yoy >= 0 else 'text-error') }}
+  {% call stat("Net worth", now.net) %}At cost {{ euros(now.net_cost) }}{% endcall %}
+  {{ stat("Since January", ytd, pct(ytd_pct),
+          tone='text-success' if ytd >= 0 else 'text-error', signed=True) }}
+  {{ stat("Over a year", yoy, pct(yoy_pct),
+          tone='text-success' if yoy >= 0 else 'text-error', signed=True) }}
 </div>
 <div class="layout-row layout-between layout-gap-2">
   {{ choice(span_tabs, "Span") }}
@@ -2660,8 +2637,6 @@ def wealth(
                 },
             ],
         },
-        full=_full,
-        short=_short,
         pct=_pct,
         date=_date,
     )
@@ -2679,10 +2654,10 @@ ASSETS = (
 <p class="text-base-content/60">Nothing earned or spent on an asset in this period.</p>
 {% else %}
 <div class="stats card-border">
-  {{ stat("Return", full(total.result, True), short(total.result, True),
-          tone='text-success' if total.result >= 0 else 'text-error') }}
-  {{ stat("Income", full(total.income), short(total.income)) }}
-  {{ stat("Costs", full(total.costs), short(total.costs)) }}
+  {{ stat("Return", total.result,
+          tone='text-success' if total.result >= 0 else 'text-error', signed=True) }}
+  {{ stat("Income", total.income) }}
+  {{ stat("Costs", total.costs) }}
 </div>
 <div data-grid='{{ grid | tojson }}' aria-label="Each asset's return"></div>
 {% endif %}
@@ -2769,6 +2744,4 @@ def assets(
         basis_tabs=_tabs([("market", "Market"), ("cost", "Realised")], basis, "basis", keep),
         grid={"columns": columns, "rows": grid_rows},
         total=total,
-        full=_full,
-        short=_short,
     )
