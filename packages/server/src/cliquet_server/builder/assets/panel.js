@@ -1,6 +1,7 @@
 // What the builder's panels share, inlined before each panel's own script: Cliquet's own pages
 // that a host that draws MCP Apps shows in a frame. Each follows the host's theme, reads the
-// text of a tool's answer, opens its link through the host, and starts with the handshake.
+// text of a tool's answer, shows the rows of a list, opens its link through the host, and
+// starts with the handshake.
 window.CliquetPanel = (() => {
   "use strict";
 
@@ -44,6 +45,25 @@ window.CliquetPanel = (() => {
     });
   }
 
+  // Show `rows` in the list `list`, one <li> each: its first part in code, which takes the
+  // room, and its second in muted text, such as a path and its size.
+  function showRows(list, rows) {
+    list.replaceChildren();
+    for (const [first, second] of rows) {
+      const row = document.createElement("li");
+      // The code holds only its words: the cell around it takes the room.
+      const name = document.createElement("span");
+      name.className = "layout-grow";
+      name.append(document.createElement("code"));
+      name.firstChild.textContent = first;
+      const note = document.createElement("span");
+      note.className = "muted";
+      note.textContent = second;
+      row.append(name, note);
+      list.append(row);
+    }
+  }
+
   // The handshake: what the host can do, known before its first tool result comes, which
   // `onToolResult` gets.
   const start = (name, onToolResult) =>
@@ -52,5 +72,5 @@ window.CliquetPanel = (() => {
       { onToolResult, onHostContext: applyHostContext },
     );
 
-  return { request, $, isObject, textOf, callsTools, openLink, start };
+  return { request, $, isObject, textOf, callsTools, showRows, openLink, start };
 })();

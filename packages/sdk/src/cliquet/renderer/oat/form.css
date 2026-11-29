@@ -2,8 +2,9 @@
    9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
    Cliquet's changes: a field keeps its distance only from the words of its label, so that
    it lines up beside a button or alone; a group is any element, such as a <div> of
-   buttons or of links drawn as buttons, not only a <fieldset>; a fieldset has no margin; no `data-field`, which a screen
-   doesn't use. */
+   buttons or of links drawn as buttons, not only a <fieldset>, and joins a <code> too, such
+   as a builder's panel's secret and its Copy button; a fieldset has no margin; no
+   `data-field`, which a screen doesn't use. */
 @layer base {
   label {
     display: block;
@@ -208,7 +209,7 @@
     border: none;
     padding: 0;
 
-    & > :is(input:not([type=submit], [type=reset], [type=button]), textarea, select) {
+    & > :is(input:not([type=submit], [type=reset], [type=button]), textarea, select, code) {
       flex: 1;
       margin-block-start: 0;
      
@@ -217,7 +218,7 @@
       }
     }
 
-    & > :is(input, textarea, select, button, a.button) {
+    & > :is(input, textarea, select, code, button, a.button) {
       border-radius: 0;
       &:first-child {
         border-radius: var(--radius-medium) 0 0 var(--radius-medium);
