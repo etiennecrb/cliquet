@@ -777,7 +777,9 @@
     return fields.length > 0 && fields.every(picks);
   }
 
-  // A link never gets a real address: it lays out a view, or asks the host to open one.
+  // A link never gets a real address: it lays out a view, or asks the host to open one. Without
+  // an address, it needs the role of a link and a place in the tab order; a link tab keeps its
+  // role, which tells screen readers it is one of its tablist's tabs, and is followed the same.
   function wireLink(element, view, args, href) {
     if (view !== null) {
       viewLinks.set(element, { view, args: parseObject(args) });
@@ -789,7 +791,7 @@
     } else {
       return;
     }
-    element.setAttribute("role", "link");
+    if (element.getAttribute("role") !== "tab") element.setAttribute("role", "link");
     element.setAttribute("tabindex", "0");
   }
 
