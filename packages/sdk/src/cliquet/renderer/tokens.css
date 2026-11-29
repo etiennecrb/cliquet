@@ -35,13 +35,13 @@
   /* Shared: the accent and the tones, each with the colour of text on it. */
   --cq-accent: oklch(50% 0.2 285);
   --cq-on-accent: oklch(98% 0.01 285);
-  --cq-success: oklch(58% 0.14 163);
+  --cq-success: oklch(62% 0.135 163);
   --cq-on-success: oklch(98% 0.02 163);
-  --cq-warning: oklch(76% 0.15 84);
+  --cq-warning: oklch(77% 0.16 84);
   --cq-on-warning: oklch(25% 0.05 84);
-  --cq-error: oklch(58% 0.2 13);
+  --cq-error: oklch(59% 0.22 13);
   --cq-on-error: oklch(98% 0.01 13);
-  --cq-info: oklch(62% 0.15 233);
+  --cq-info: oklch(64% 0.13 233);
   --cq-on-info: oklch(98% 0.01 233);
   --cq-neutral: oklch(25% 0.02 285);
   --cq-on-neutral: oklch(96% 0.01 285);
@@ -68,21 +68,23 @@
   --cq-screen-ink: oklch(21% 0.006 285.885);
   --cq-screen-line: oklch(21% 0.006 285.885 / 0.12);
   --cq-screen-muted: oklch(21% 0.006 285.885 / 0.6);
-  /* How a screen writes a tone: how much of it tints a soft background, how much its
-     lightness is scaled to write a word in it, keeping its hue and its chroma, and how much of
-     it, with black, fills a solid button. */
-  --cq-screen-tint: 10%;
-  --cq-screen-tone-ink: 0.72;
+  /* How a screen writes a tone: how much of it tints a soft background, the lightness of a
+     word in it, keeping its hue and its chroma, the same for every tone so each reads at 4.5:1
+     on its soft background, and how much of it, with black, fills a solid button. */
+  --cq-screen-tint: 18%;
+  --cq-screen-tone-ink: 48%;
   --cq-screen-solid: 80%;
-  /* The charts: brown, orange, teal, indigo, violet, orchid and plum, and the grey of a
-     neutral series, halfway between the screen's text and its page. */
-  --cq-chart-1: #91461c;
-  --cq-chart-2: #d66900;
-  --cq-chart-3: #0099a1;
-  --cq-chart-4: #6675f5;
-  --cq-chart-5: #773fc1;
-  --cq-chart-6: #b858c6;
-  --cq-chart-7: #a52484;
+  /* The charts: rust, orange, teal, indigo, violet, orchid and plum, each as vivid as its hue
+     allows short of neon, at 3:1 or more on the screen's page, and set apart by lightness so
+     that any two stay distinct with deuteranopia or protanopia; and the grey of a neutral
+     series, halfway between the screen's text and its page. */
+  --cq-chart-1: #a14301;
+  --cq-chart-2: #d86807;
+  --cq-chart-3: #069fa6;
+  --cq-chart-4: #6778ff;
+  --cq-chart-5: #711ec6;
+  --cq-chart-6: #bd46cf;
+  --cq-chart-7: #b52b90;
   --cq-chart-neutral: oklch(60.5% 0.003 286);
 }
 
@@ -90,13 +92,13 @@
   color-scheme: dark;
   --cq-accent: oklch(72% 0.15 285);
   --cq-on-accent: oklch(18% 0.04 285);
-  --cq-success: oklch(72% 0.14 163);
+  --cq-success: oklch(73% 0.145 163);
   --cq-on-success: oklch(18% 0.04 163);
-  --cq-warning: oklch(80% 0.14 84);
+  --cq-warning: oklch(81% 0.15 84);
   --cq-on-warning: oklch(25% 0.05 84);
-  --cq-error: oklch(70% 0.17 13);
+  --cq-error: oklch(71% 0.18 13);
   --cq-on-error: oklch(18% 0.04 13);
-  --cq-info: oklch(72% 0.13 233);
+  --cq-info: oklch(74% 0.14 233);
   --cq-on-info: oklch(18% 0.04 233);
   --cq-neutral: oklch(30% 0.02 285);
   --cq-on-neutral: oklch(94% 0.01 285);
@@ -119,17 +121,17 @@
   --cq-screen-ink: oklch(97.807% 0.029 256.847);
   --cq-screen-line: oklch(97.807% 0.029 256.847 / 0.12);
   --cq-screen-muted: oklch(97.807% 0.029 256.847 / 0.6);
-  --cq-screen-tint: 22%;
-  --cq-screen-tone-ink: 1.15;
+  --cq-screen-tint: 28%;
+  --cq-screen-tone-ink: 84%;
   --cq-screen-solid: 100%;
-  /* The same hues as the light theme's, lighter. */
-  --cq-chart-1: #ab5d34;
-  --cq-chart-2: #eb7c27;
-  --cq-chart-3: #00b2ba;
-  --cq-chart-4: #7c8eff;
-  --cq-chart-5: #8d58dc;
-  --cq-chart-6: #d171e0;
-  --cq-chart-7: #c0409c;
+  /* The same hues as the light theme's, lighter, by the same rules. */
+  --cq-chart-1: #db6a2b;
+  --cq-chart-2: #ff8a3c;
+  --cq-chart-3: #00b4bb;
+  --cq-chart-4: #7689fc;
+  --cq-chart-5: #934fed;
+  --cq-chart-6: #f08fff;
+  --cq-chart-7: #c941a3;
   --cq-chart-neutral: oklch(61.6% 0.022 255);
 }
 
