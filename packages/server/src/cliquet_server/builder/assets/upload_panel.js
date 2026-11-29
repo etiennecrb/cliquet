@@ -10,7 +10,7 @@
   "use strict";
 
   // What the builder's panels share: see panel.js.
-  const { request, $, isObject, textOf, callsTools } = window.CliquetPanel;
+  const { request, $, isObject, textOf, callsTools, showRows } = window.CliquetPanel;
   const settings = window.CLIQUET_UPLOAD;
   const forAction = settings.forAction === true;
 
@@ -26,28 +26,16 @@
 
   function say(text, kind) {
     const box = $("said");
-    box.className = `alert ${kind === "error" ? "alert-error" : "alert-success"}`;
+    box.setAttribute("role", kind === "error" ? "alert" : "status");
+    box.setAttribute("data-variant", kind === "error" ? "error" : "success");
     box.firstElementChild.textContent = text;
     box.hidden = !text;
   }
 
   function showFiles(found) {
-    const list = $("files");
-    list.replaceChildren();
-    for (const file of Array.isArray(found) ? found : []) {
-      if (!isObject(file)) continue;
-      const row = document.createElement("li");
-      row.className = "list-row";
-      const path = document.createElement("code");
-      path.className = "list-col-grow";
-      path.textContent = String(file.path);
-      const size = document.createElement("span");
-      size.className = "note";
-      size.textContent = bytes(file.size);
-      row.append(path, size);
-      list.append(row);
-    }
-    $("none").hidden = list.children.length > 0;
+    const files = (Array.isArray(found) ? found : []).filter(isObject);
+    showRows($("files"), files.map((file) => [String(file.path), bytes(file.size)]));
+    $("none").hidden = files.length > 0;
     $("draft").hidden = false;
   }
 

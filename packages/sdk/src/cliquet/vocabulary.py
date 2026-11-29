@@ -22,8 +22,6 @@ OAT_FILES = (
     "00-base", "01-theme", "animations", "accordion", "alert", "badge", "button", "card",
     "dropdown", "form", "progress", "spinner", "table", "tabs",
 )  # fmt: skip
-# daisyUI draws the builder's panels, for now: no screen uses it.
-DAISYUI = "5.8.1"
 CHART_JS = "4.6.1"
 # The frame a screen is drawn in is about 380 to 700 pixels wide. The layout classes take `sm:`
 # from 480 pixels and `md:` from 640, and nothing wider.
@@ -709,12 +707,6 @@ _TAILWIND_PATTERNS = [
 def renderer_file(name: str) -> str:
     """A file of the renderer's, such as `screen.js` or `oat/card.css`, as text."""
     return (files("cliquet") / "renderer" / name).read_text()
-
-
-@cache
-def daisyui_css() -> str:
-    """daisyUI's stylesheet, which draws the builder's panels for now: no screen uses it."""
-    return (files("cliquet") / "renderer" / f"daisyui-{DAISYUI}.css").read_text()
 
 
 @cache

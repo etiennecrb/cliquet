@@ -4,6 +4,7 @@ browser, the token panel too, which create_token shows."""
 import base64
 import json
 import os
+import re
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import timedelta
@@ -19,7 +20,12 @@ from cliquet_server import access_tools
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder import server as builder_server
 from cliquet_server.builder.files import TOO_BIG
-from cliquet_server.builder.panel import panel_html, panel_uri, token_panel_html
+from cliquet_server.builder.panel import (
+    file_panel_html,
+    panel_html,
+    panel_uri,
+    token_panel_html,
+)
 from cliquet_server.db import TokenLimit
 from cliquet_server.parts import IDLE, OPEN_UPLOADS, PART
 
@@ -31,6 +37,7 @@ from .server_helpers import (
     draft_files,
     me_server,
     needs_browser,
+    network_loads,
     panel_host,
     wait_for,
 )
@@ -81,10 +88,17 @@ def test_ask_for_file_names_the_panel(builder: Builder) -> None:
     anyio.run(main)
     assert panel_uri() != views.renderer_uri()
     # Nothing in the panel comes from the network.
-    assert "http://" not in panel_html().replace("http://www.w3.org", "")
-    assert "https://" not in panel_html()
+    assert network_loads(panel_html()) == []
     # The panel speaks to the host through the renderer's own bridge.
     assert views.bridge_js() in panel_html() and views.bridge_js() in views.renderer_html()
+
+
+def test_the_panels_are_drawn_as_screens_are_without_daisyui() -> None:
+    for page in (panel_html(), file_panel_html(), token_panel_html(), views.renderer_html()):
+        # Cliquet's fork of Oat, its tokens and its styles, and nothing of daisyUI's.
+        assert "From Oat 1.1.0" in page and views.cliquet_css() in page
+        assert "daisyui" not in page.lower()
+        assert not re.search(r"\b(btn|alert-error|list-row|file-input|join-item)\b", page)
 
 
 def test_a_client_that_draws_gets_the_panel_and_the_link(
@@ -473,7 +487,8 @@ def test_a_refusal_shows_in_the_panel(
     browser.evaluate("window.choose(8, 'a,b\\n1,2\\n')")
     said = wait_for(browser, f"!{SAID}.hidden && {SAID}.textContent")
     assert said.startswith("You have no app named books.")
-    assert browser.evaluate(f"{SAID}.classList.contains('alert-error')") is True
+    assert browser.evaluate(f"{SAID}.dataset.variant") == "error"
+    assert browser.evaluate(f"{SAID}.getAttribute('role')") == "alert"
     assert browser.evaluate("window.contexts") == []
     # A failed upload tells the assistant nothing.
     assert browser.evaluate("window.messages") == []

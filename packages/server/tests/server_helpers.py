@@ -56,6 +56,17 @@ from cliquet_server.me import SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 
+# What would load something from the network into a page: an address in src or href, an
+# @import, or an address in url().
+_LOADS = re.compile(r"""(?:src|href)\s*=\s*["']?https?:|@import|url\(\s*["']?https?:""", re.I)
+
+
+def network_loads(page: str) -> list[str]:
+    """What in a page would load something from the network, as found: none for a page that
+    has everything inlined."""
+    return _LOADS.findall(page)
+
+
 # Whole apps the tests run, and the examples agents read.
 APPS = Path(__file__).parents[2] / "sdk" / "tests" / "apps"
 EXAMPLES = Path(__file__).parents[1] / "src" / "cliquet_server" / "builder" / "examples"

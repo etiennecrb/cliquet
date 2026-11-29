@@ -26,6 +26,7 @@ from .server_helpers import (
     app_token,
     blocked_build,
     failing_build,
+    network_loads,
     published_before_roles_were_kept,
     signed_in,
     text,
@@ -387,7 +388,7 @@ def test_a_sign_in_that_draws_gets_the_panel_and_no_secret(server: Starlette, ad
     (page,) = panel.contents
     assert page.text == token_panel_html()
     # Like the upload panel, it loads nothing from the network.
-    assert "https://" not in page.text and "http://" not in page.text.replace("http://www.w3", "")
+    assert network_loads(page.text) == []
     assert not asked.is_error, text(asked)
     assert asked.structured_content == {
         "name": "Worker",

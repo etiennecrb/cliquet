@@ -70,8 +70,8 @@ def cliquet_css() -> str:
 
 @cache
 def screen_css() -> str:
-    """The stylesheet that draws a screen: Cliquet's fork of Oat, its tokens, its layout classes
-    and its styles."""
+    """The stylesheet that draws a screen, and the builder's panels as a screen: Cliquet's fork
+    of Oat, its tokens, its layout classes and its styles."""
     return "\n".join([vocabulary.oat_css(), tokens_css(), vocabulary.layout_css(), cliquet_css()])
 
 

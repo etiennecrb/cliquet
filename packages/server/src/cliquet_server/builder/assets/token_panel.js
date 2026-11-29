@@ -7,7 +7,7 @@
   "use strict";
 
   // What the builder's panels share: see panel.js.
-  const { request, $, isObject, textOf, callsTools } = window.CliquetPanel;
+  const { request, $, isObject, textOf, callsTools, showRows } = window.CliquetPanel;
 
   const state = {
     asked: null, // what create_token answered: the name, the apps, its days, where, the link
@@ -22,23 +22,6 @@
     const box = $("said");
     box.firstElementChild.textContent = text;
     box.hidden = !text;
-  }
-
-  // One row per line: an app and its role, or an app and its address.
-  function showRows(list, rows) {
-    list.replaceChildren();
-    for (const [first, second] of rows) {
-      const row = document.createElement("li");
-      row.className = "list-row";
-      const name = document.createElement("code");
-      name.className = "list-col-grow";
-      name.textContent = first;
-      const note = document.createElement("span");
-      note.className = "note";
-      note.textContent = second;
-      row.append(name, note);
-      list.append(row);
-    }
   }
 
   // What create_token answered: a refusal, in the server's words, or the token to create.
