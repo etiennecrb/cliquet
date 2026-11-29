@@ -44,7 +44,7 @@
 
   /* Map [data-variant] to its tone: its colour, a solid fill and the text on it. This is
      shared by every component that takes one (alert, badge, button, progress, status), and by
-     text, which takes its ink: the tone, its lightness scaled until it reads on the page. */
+     text, which takes its ink: the tone at the one lightness that reads on the page. */
   [data-variant="success"] {
     --_variant-color: var(--success);
     --_variant-solid: var(--success-solid);
@@ -76,7 +76,7 @@
   }
 
   [data-variant] {
-    --_variant-ink: oklch(from var(--_variant-color) calc(l * var(--tone-ink)) c h);
+    --_variant-ink: oklch(from var(--_variant-color) var(--tone-ink) c h);
     --_variant-tint: color-mix(in oklab, var(--_variant-color) var(--tint), transparent);
   }
 }
