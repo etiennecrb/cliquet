@@ -387,8 +387,11 @@ def test_a_sign_in_that_draws_gets_the_panel_and_no_secret(server: Starlette, ad
     assert tools["issue_token"].meta["ui"]["visibility"] == ["app"]
     (page,) = panel.contents
     assert page.text == token_panel_html()
-    # Like the upload panel, it loads nothing from the network.
+    # Like the upload panel, it loads nothing from the network, but it takes no file: no
+    # drop zone, no file input, and not the drop zone's styles.
     assert network_loads(page.text) == []
+    assert 'type="file"' not in page.text and 'class="upload"' not in page.text
+    assert ".upload {" not in page.text
     assert not asked.is_error, text(asked)
     assert asked.structured_content == {
         "name": "Worker",

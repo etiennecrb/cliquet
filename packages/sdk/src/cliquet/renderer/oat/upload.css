@@ -1,0 +1,69 @@
+/* After Oat 1.1.0's upload component (https://oat.ink, npm @knadh/oat, css/upload.css and
+   js/upload.js), upstream commit 9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE
+   beside this file.
+   Cliquet's changes: a class, .upload, on the <label> around a native file input, not an
+   <ot-upload> element, so that the label opens the picker and names the field, with no
+   script; the input stays in it, hidden from sight by the renderer's `s-sr-only` but
+   focusable, and the zone shows its focus; a dashed, card-like zone of centred words, not a
+   card holding a button; one file, whose name and size the page writes in it, not removable
+   badges; `data-drag` also fills the zone, whose children take no pointer while it lasts; a
+   disabled input dims it. The page's own script handles a drop. Only the builder's file
+   panels load this file, which isn't among the renderer's: a screen takes no file, and
+   refuses the class. */
+@layer components {
+  .upload {
+    /* So that the input, out of sight, stays inside the zone. */
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-6) var(--space-4);
+    text-align: center;
+    font-weight: var(--font-normal);
+    color: var(--muted-foreground);
+    background-color: var(--card);
+    border: 1px dashed color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+    border-radius: var(--radius-large);
+    cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast),
+      box-shadow var(--transition-fast);
+
+    &:hover {
+      border-color: var(--muted-foreground);
+    }
+
+    /* The input is out of sight, so the zone shows where the keyboard is, with the base
+       :focus-visible rule's outline. */
+    &:has(input:focus-visible) {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+
+    &[data-drag] {
+      border-color: var(--ring);
+      border-style: solid;
+      background-color: color-mix(in oklab, var(--ring) 8%, var(--card));
+      /* A field's focus ring, as form.css draws it. */
+      box-shadow: 0 0 0 3px rgb(from var(--ring) r g b / 0.25);
+
+      /* So that a drag over the zone's words stays over the zone: Safari's dragleave names
+         no relatedTarget, which would end the highlight at each child. */
+      & > * {
+        pointer-events: none;
+      }
+    }
+
+    /* As the base :disabled rule dims a control. */
+    &:has(input:disabled) {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
+    strong {
+      font-size: var(--text-6);
+      font-weight: var(--font-medium);
+      color: var(--foreground);
+    }
+  }
+}

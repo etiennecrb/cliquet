@@ -84,6 +84,69 @@
     if (!forAction) showFiles(asked.files);
   }
 
+  // ---------------------------------------------------------------- The drop zone
+
+  // What the zone says before a file is chosen: the page's own words.
+  const unchosen = $("chosen").textContent;
+
+  // Show the file chosen, or dropped, in the zone: its name and size.
+  function showChosen() {
+    const file = $("file").files[0];
+    $("chosen").textContent = file ? file.name : unchosen;
+    if (file) $("size").textContent = bytes(file.size);
+    $("size").hidden = !file;
+    $("tell").hidden = true;
+    say("", "");
+  }
+
+  // Why a drop is refused, or null: the panel takes one file, and a folder isn't one.
+  function refusal(dropped) {
+    if (dropped.files.length > 1) return "Drop one file at a time.";
+    if (dropped.items[0]?.webkitGetAsEntry?.()?.isDirectory) return "Drop a file, not a folder.";
+    return null;
+  }
+
+  // The zone is the input's label, which opens the picker. A file dropped on it becomes the
+  // input's, as if chosen; several files, or a folder, are refused, and the earlier choice
+  // stays. A file dropped anywhere else opens nothing, and other drags, of a link or text,
+  // keep what the browser does with them.
+  function takeDrops(zone, input) {
+    const drag = (on) => {
+      if (on === zone.hasAttribute("data-drag")) return;
+      if (on) zone.setAttribute("data-drag", "");
+      else zone.removeAttribute("data-drag");
+    };
+    const files = (event) => event.dataTransfer?.types.includes("Files") === true;
+    const takes = (event) => zone.contains(event.target) && !input.disabled && files(event);
+    window.addEventListener("dragover", (event) => {
+      if (!files(event)) return;
+      event.preventDefault();
+      const over = takes(event);
+      event.dataTransfer.dropEffect = over ? "copy" : "none";
+      drag(over);
+    });
+    zone.addEventListener("dragleave", (event) => {
+      if (!zone.contains(event.relatedTarget)) drag(false);
+    });
+    window.addEventListener("drop", (event) => {
+      if (!files(event)) return;
+      event.preventDefault();
+      drag(false);
+      if (!takes(event)) return;
+      const refused = refusal(event.dataTransfer);
+      if (refused) {
+        say(refused, "error");
+        return;
+      }
+      const [file] = event.dataTransfer.files;
+      if (!file) return;
+      const chosen = new DataTransfer();
+      chosen.items.add(file);
+      input.files = chosen.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
   // ---------------------------------------------------------------- Sending the file
 
   // A part of the file, in base64.
@@ -107,6 +170,13 @@
     return result.structuredContent;
   }
 
+  // While a file is sending, neither Upload nor the zone takes another.
+  function setBusy(on) {
+    state.sending = on;
+    $("send").disabled = on;
+    $("file").disabled = on;
+  }
+
   // The frame's sandbox sends no form, so the button sends the file itself.
   async function onSend() {
     if (state.sending || !state.asked) return;
@@ -121,8 +191,7 @@
       say(settings.tooBig, "error");
       return;
     }
-    state.sending = true;
-    $("send").disabled = true;
+    setBusy(true);
     say("", "");
     const progress = $("progress");
     progress.value = 0;
@@ -153,8 +222,7 @@
     } catch (error) {
       say(error.message, "error");
     } finally {
-      state.sending = false;
-      $("send").disabled = false;
+      setBusy(false);
       progress.hidden = true;
     }
   }
@@ -206,6 +274,8 @@
 
   async function start() {
     $("send").addEventListener("click", onSend);
+    $("file").addEventListener("change", showChosen);
+    takeDrops($("zone"), $("file"));
     window.CliquetPanel.openLink(
       () => state.asked?.link,
       (text) => say(text, "error"),

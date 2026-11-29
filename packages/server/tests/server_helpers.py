@@ -1121,6 +1121,39 @@ window.choose = (size, bytes) => {
   input.dispatchEvent(new Event("change", {bubbles: true}));
   doc.getElementById("send").click();
 };
+// Drag a file named `name`, holding `text`, over the panel's drop zone, then drop it there, as
+// a person's file manager would: or several files, for a list of names, or a folder, with
+// `folder`. Whether the zone showed the drag, before the drop.
+window.drop = (name, text, folder = false) => {
+  const zone = frame.contentDocument.getElementById("zone");
+  const files = new DataTransfer();
+  for (const each of [name].flat()) files.items.add(new File([text], each));
+  // A folder comes as a File the browser can't read, whose entry says it is a directory.
+  const entry = DataTransferItem.prototype.webkitGetAsEntry;
+  if (folder) {
+    DataTransferItem.prototype.webkitGetAsEntry = () => ({isDirectory: true, isFile: false});
+  }
+  const send = (kind) => zone.dispatchEvent(
+    new DragEvent(kind, {dataTransfer: files, bubbles: true, cancelable: true}));
+  try {
+    send("dragover");
+    const dragged = zone.hasAttribute("data-drag");
+    send("drop");
+    return dragged;
+  } finally {
+    DataTransferItem.prototype.webkitGetAsEntry = entry;
+  }
+};
+
+// Drag text, not a file, over the panel and drop it: whether the panel left each event to
+// the browser, as it should a link or text.
+window.dragText = (text) => {
+  const dragged = new DataTransfer();
+  dragged.setData("text/plain", text);
+  const zone = frame.contentDocument.getElementById("zone");
+  return ["dragover", "drop"].map((kind) => zone.dispatchEvent(
+    new DragEvent(kind, {dataTransfer: dragged, bubbles: true, cancelable: true})));
+};
 </script>
 </body></html>
 """
