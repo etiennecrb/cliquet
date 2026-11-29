@@ -403,6 +403,29 @@ def test_a_host_that_shows_a_click_works_is_told_instead(browser: Browser, host:
     assert not browser.evaluate(WORKING)
 
 
+def test_a_link_tab_keeps_its_role_and_is_followed(browser: Browser, host: str) -> None:
+    def tab(name: str) -> list[Any]:
+        args = json.dumps({"note": name})
+        attributes = {"role": "tab", "class": "tab", "id": name, "data-view": "", "data-args": args}
+        return ["a", attributes, name.title()]
+
+    tabs = ["nav", {"role": "tablist", "class": "tabs tabs-border"}, tab("one"), tab("two")]
+    plain = ["a", {"id": "plain", "data-view": "", "data-args": '{"note": "plain"}'}, "Plain"]
+    show(browser, host, {"board": screen("board", [tabs, plain])}, "board")
+    roles = (
+        f"[...{DOC}.querySelectorAll('a')].map((a) => [a.id, a.getAttribute('role'), a.tabIndex])"
+    )
+    # A tab stays one of its tablist's tabs for screen readers; a plain link becomes a link.
+    assert browser.evaluate(roles) == [["one", "tab", 0], ["two", "tab", 0], ["plain", "link", 0]]
+
+    # Either is followed by a click or by Enter, as a real link is.
+    press_enter(browser, "#two")
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(f"{DOC}.getElementById('one').click()")
+    wait_for(browser, "window.calls.length === 3")
+    assert calls_since(browser, 1) == [{"note": "two"}, {"note": "one"}]
+
+
 def press_enter(browser: Browser, selector: str) -> None:
     """Press Enter in the field `selector` finds, as a person's keyboard does."""
     browser.evaluate(f"{DOC}.querySelector({json.dumps(selector)}).focus()")
