@@ -17,22 +17,19 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-from cliquet import views
+from cliquet import views, vocabulary
 from cliquet_server.inputs import TOO_BIG as FILE_TOO_BIG
 from cliquet_server.parts import PART
 
 from .files import TOO_BIG
 
 # What the panel changes of a screen's look, drawn as a screen is, with Cliquet's fork of Oat:
-# closer parts, smaller titles, and the parts a screen never has, a file input and a secret.
+# closer parts, smaller titles, and a part a screen never has, a secret.
 STYLE = """\
 body{margin:0}
 .panel{gap:.75rem;overflow-wrap:anywhere}
 .panel h1{font-size:1.125rem}
 .panel h2{font-size:1rem}
-.panel input[type=file]{display:block;width:100%;margin-block-start:var(--space-1);
-font-size:var(--text-7);font-weight:var(--font-normal);color:var(--muted-foreground)}
-.panel input[type=file]::file-selector-button{margin-inline-end:var(--space-3);line-height:normal}
 .panel .secret code{min-width:0;padding:var(--space-2) var(--space-3);
 background-color:var(--faint);border:1px solid var(--input);border-inline-end:0}
 """
@@ -45,10 +42,12 @@ UPLOAD_BODY = """\
   <p class="muted" id="lead">Waiting for the assistant…</p>
   <div class="layout-stack layout-gap-3" id="choose" hidden>
     <p>It goes to <code id="path"></code>{where}</p>
-    <div>
-      <label>File <input id="file" type="file"></label>
-      <small class="muted" id="limit"></small>
-    </div>
+    <label class="upload" id="zone">
+      <input class="s-sr-only" id="file" type="file">
+      <strong id="chosen">Drop a file here, or choose one</strong>
+      <span id="size" hidden></span>
+      <small id="limit"></small>
+    </label>
     <progress id="progress" value="0" max="100" hidden></progress>
     <div id="said" role="status" hidden><span></span></div>
     <p id="tell" hidden>Tell your assistant the file is in.</p>
@@ -104,20 +103,29 @@ TOKEN_BODY = """\
 """
 
 
-def _panel(title: str, body: str, script: str, settings: dict[str, Any]) -> str:
+def _panel(
+    title: str, body: str, script: str, settings: dict[str, Any], styles: tuple[str, ...] = ()
+) -> str:
     """One of the builder's panels, drawn as a screen is: Cliquet's fork of Oat, its tokens and
-    its styles, its bridge to the host, the panels' shared script and the panel's own, `script`,
-    inlined, so it loads nothing from the network."""
+    its styles, then the panel's own `styles`, its bridge to the host, the panels' shared script
+    and the panel's own, `script`, inlined, so it loads nothing from the network."""
     assets = files("cliquet_server.builder") / "assets"
     scripts = [views.bridge_js(), (assets / "panel.js").read_text(), (assets / script).read_text()]
-    return views.trusted_page(title, [views.screen_css(), STYLE], body, settings, scripts)
+    css = [views.screen_css(), STYLE, *styles]
+    return views.trusted_page(title, css, body, settings, scripts)
+
+
+def _upload_css() -> tuple[str]:
+    """The file panels' drop zone, the fork's `.upload`, which no screen loads: it takes no
+    file."""
+    return (vocabulary.renderer_file("oat/upload.css"),)
 
 
 @cache
 def panel_html() -> str:
     """The upload panel, which sends the file the person chooses to `upload_file`."""
     settings = {"CLIQUET_UPLOAD": {"part": PART, "tooBig": TOO_BIG}}
-    return _panel("Upload a data file", BODY, "upload_panel.js", settings)
+    return _panel("Upload a data file", BODY, "upload_panel.js", settings, _upload_css())
 
 
 @cache
@@ -132,7 +140,7 @@ def file_panel_html() -> str:
     """The file panel: the upload panel's page and script, which send the file the person
     chooses for an action to `upload_app_file`."""
     settings = {"CLIQUET_UPLOAD": {"part": PART, "tooBig": FILE_TOO_BIG, "forAction": True}}
-    return _panel("Upload a file", FILE_BODY, "upload_panel.js", settings)
+    return _panel("Upload a file", FILE_BODY, "upload_panel.js", settings, _upload_css())
 
 
 @cache

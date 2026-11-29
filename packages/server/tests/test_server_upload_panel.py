@@ -14,7 +14,7 @@ import anyio
 import pytest
 from fastmcp import Client as BuilderClient
 
-from cliquet import screenshot, views
+from cliquet import screenshot, views, vocabulary
 from cliquet.limits import MAX_DATA_FILE
 from cliquet_server import access_tools
 from cliquet_server.builder import Builder, BuilderError
@@ -99,6 +99,20 @@ def test_the_panels_are_drawn_as_screens_are_without_daisyui() -> None:
         assert "From Oat 1.1.0" in page and views.cliquet_css() in page
         assert "daisyui" not in page.lower()
         assert not re.search(r"\b(btn|alert-error|list-row|file-input|join-item)\b", page)
+
+
+def test_the_file_panels_offer_a_drop_zone_around_the_native_input() -> None:
+    for page in (panel_html(), file_panel_html()):
+        # The fork's drop zone is the label of one native file input, which stays in it.
+        assert vocabulary.renderer_file("oat/upload.css") in page
+        zone = re.search(r'<label class="upload" id="zone">(.*?)</label>', page, re.S)
+        assert zone is not None
+        native = '<input class="s-sr-only" id="file" type="file">'
+        assert re.findall(r"<input[^>]*>", zone[1]) == [native]
+        assert "Drop a file here, or choose one" in zone[1] and 'id="limit"' in zone[1]
+        assert "Choose File" not in page and "multiple" not in zone[1]
+    # Only they load it: a screen takes no file.
+    assert vocabulary.renderer_file("oat/upload.css") not in views.renderer_html()
 
 
 def test_a_client_that_draws_gets_the_panel_and_the_link(
@@ -415,6 +429,74 @@ def test_a_file_chosen_in_the_panel_arrives_in_the_draft(
     for told in (contexts, messages):
         assert "Tea" not in json.dumps(told)
         assert "made-up" not in json.dumps(told)
+
+
+@pytest.mark.browser
+@pytest.mark.slow
+@needs_browser
+def test_a_file_dropped_on_the_zone_becomes_the_chosen_file(
+    builder: Builder, host: str, browser: screenshot.Browser
+) -> None:
+    builder.create_app("etienne", "books")
+    open_panel(browser, host, offers_message=False)
+
+    assert browser.evaluate("window.drop('dropped.csv', 'a,b\\n1,2\\n')") is True
+
+    # The zone shows the drag only while it lasts, then the file, as if chosen.
+    assert browser.evaluate(f"{PANEL}.getElementById('zone').hasAttribute('data-drag')") is False
+    assert browser.evaluate(f"{PANEL}.getElementById('chosen').textContent") == "dropped.csv"
+    assert browser.evaluate(f"{PANEL}.getElementById('size').textContent") == "8 bytes"
+    # While the drag lasts, the zone's words take no pointer, so that moving over them in
+    # Safari, whose dragleave names no relatedTarget, doesn't end the highlight.
+    pointers = (
+        f"[...{PANEL}.getElementById('zone').children]"
+        ".map((child) => getComputedStyle(child).pointerEvents)"
+    )
+    assert "none" not in browser.evaluate(pointers)
+    browser.evaluate(f"{PANEL}.getElementById('zone').setAttribute('data-drag', '')")
+    assert set(browser.evaluate(pointers)) == {"none"}
+
+
+@pytest.mark.browser
+@pytest.mark.slow
+@needs_browser
+def test_a_drop_of_several_files_or_a_folder_keeps_the_earlier_choice(
+    builder: Builder, host: str, browser: screenshot.Browser
+) -> None:
+    builder.create_app("etienne", "books")
+    open_panel(browser, host, offers_message=False)
+    browser.evaluate("window.drop('first.csv', 'a,b\\n')")
+    chosen = f"{PANEL}.getElementById('chosen').textContent"
+
+    for dropped, said in (
+        ("window.drop(['one.csv', 'two.csv'], 'a\\n')", "Drop one file at a time."),
+        ("window.drop('tea', '', true)", "Drop a file, not a folder."),
+    ):
+        browser.evaluate(dropped)
+        assert browser.evaluate(f"!{SAID}.hidden && {SAID}.textContent") == said
+        assert browser.evaluate(f"{SAID}.dataset.variant") == "error"
+        assert browser.evaluate(chosen) == "first.csv"
+        assert browser.evaluate(f"{PANEL}.getElementById('file').files.length") == 1
+
+    # A file dropped after is taken, and the refusal goes.
+    browser.evaluate("window.drop('second.csv', 'a\\n')")
+    assert browser.evaluate(chosen) == "second.csv"
+    assert browser.evaluate(f"{SAID}.hidden") is True
+    assert uploads(browser) == []
+
+
+@pytest.mark.browser
+@pytest.mark.slow
+@needs_browser
+def test_a_drag_of_text_keeps_what_the_browser_does(
+    builder: Builder, host: str, browser: screenshot.Browser
+) -> None:
+    builder.create_app("etienne", "books")
+    open_panel(browser, host, offers_message=False)
+
+    # Neither the dragover nor the drop is cancelled, and the zone shows no drag.
+    assert browser.evaluate("window.dragText('https://example.com/')") == [True, True]
+    assert browser.evaluate(f"{PANEL}.getElementById('zone').hasAttribute('data-drag')") is False
 
 
 @pytest.mark.browser

@@ -17,7 +17,8 @@ from typing import Any
 
 OAT = "1.1.0"
 # The fork's files, in the order the renderer page writes them: the layers first, then the
-# variables, then the parts.
+# variables, then the parts. The fork's upload.css isn't one: only the builder's file panels
+# load it.
 OAT_FILES = (
     "00-base", "01-theme", "animations", "accordion", "alert", "badge", "button", "card",
     "dropdown", "form", "progress", "spinner", "table", "tabs",

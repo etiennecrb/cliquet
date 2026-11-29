@@ -1588,9 +1588,11 @@ def test_the_vocabulary_s_classes_are_the_ones_the_stylesheets_style() -> None:
     # Each class's elements are ones a screen may use.
     places = [tags for tags, _ in vocabulary.CLASSES.values()]
     assert all(tags is None or tags <= set(vocabulary.ELEMENTS) for tags in places)
-    # The fork's files are all in the page, and only Cliquet's script runs: no Oat script.
+    # The fork's files are all in the page, but the builder's panels' upload.css, and only
+    # Cliquet's script runs: no Oat script.
     folder = Path(vocabulary.__file__).parent / "renderer" / "oat"
-    assert {path.stem for path in folder.glob("*.css")} == set(vocabulary.OAT_FILES)
+    assert {path.stem for path in folder.glob("*.css")} == {*vocabulary.OAT_FILES, "upload"}
+    assert "upload" not in vocabulary.OAT_FILES
     assert not list(folder.glob("*.js"))
 
 
