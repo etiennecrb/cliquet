@@ -1,8 +1,8 @@
 """Screens: what a view returns, how it is laid out, and how it is checked.
 
-A view returns a `Screen`: an HTML template written with Jinja against daisyUI, its values,
-and the arguments that draw it again. The worker renders it with Cliquet's own Jinja
-environment, where every value is escaped, and parses the HTML into a tree: lists of
+A view returns a `Screen`: an HTML template written with Jinja against Cliquet's vocabulary,
+its values, and the arguments that draw it again. The worker renders it with Cliquet's own
+Jinja environment, where every value is escaped, and parses the HTML into a tree: lists of
 `[tag, {attributes}, ...children]` and strings. The browser builds that tree element by
 element and never parses HTML. `check` holds the tree to the vocabulary and to the caller's
 role: the worker runs it, and the runtime runs it again on what the sandbox answered, which
@@ -115,11 +115,12 @@ _ACCENT = re.compile(r"#[0-9a-f]{6}")
 class Screen:
     """What a view returns: an HTML template, its values, and the arguments that draw it again.
 
-    `template` is HTML written with Jinja against daisyUI's classes and Cliquet's `layout-`
-    classes. Every value is escaped, so data never becomes markup. `args` are the view's
-    arguments that draw this screen again exactly as it is now, such as the lines of a receipt
-    being built: after a click, the screen is laid out again with them. Leave out an argument
-    that asks for something to happen, such as a line to add, or it would happen again.
+    `template` is HTML written with Jinja against Cliquet's vocabulary: semantic HTML, a few
+    classes, its `layout-` classes and `data-variant`. Every value is escaped, so data never
+    becomes markup. `args` are the view's arguments that draw this screen again exactly as it
+    is now, such as the lines of a receipt being built: after a click, the screen is laid out
+    again with them. Leave out an argument that asks for something to happen, such as a line
+    to add, or it would happen again.
     """
 
     __slots__ = ("args", "template", "values")
@@ -1322,7 +1323,6 @@ class _Checking:
         self._classes: dict[str, str | None] = {}
         self._icons: dict[str, str] = {}
         self._hinted = 0
-        self._fieldsets: dict[int, bool] = {}
 
     def action(self, name: str) -> dict[str, Any] | None:
         """The action `name` as a form may call it, or None with a problem. A form calls
@@ -1399,20 +1399,6 @@ class _Checking:
             )
         return self._icons[name]
 
-    def labelled_by_its_fieldset(self, fieldset: list[Any]) -> bool:
-        """Whether a fieldset names its one field, as daisyUI's legend does: worked out once per
-        fieldset."""
-        key = id(fieldset)
-        if key not in self._fieldsets:
-            legend = any(isinstance(c, list) and c[0] == "legend" for c in fieldset[2:])
-            fields = {
-                one[1].get("name") or str(id(one))
-                for one, _ in _elements(fieldset[2:])
-                if one[0] in _FIELDS
-            }
-            self._fieldsets[key] = legend and len(fields) == 1
-        return self._fieldsets[key]
-
 
 def check(
     body: object, arguments: object, manifest: dict[str, Any], role: str | None, view: str
@@ -1434,8 +1420,27 @@ def check(
     ids: dict[str, int] = {}
     labelled_for: set[str] = set()
     fields: list[tuple[list[Any], list[list[Any]]]] = []
+    # What the tabs', the popovers' and the stats' checks read, gathered on the way.
+    # A tablist is read with the others in its parent, the parents in order.
+    tablists: list[tuple[int, list[Any], list[Any]]] = []
+    tab_parts: list[list[Any]] = []
+    popovers: list[list[Any]] = []
+    stats: list[list[Any]] = []
+    root = ["body", {}, *body]
+    order = {id(root): -1}
     for node, around in _elements(body):
         tag, attributes = node[0], node[1]
+        order[id(node)] = len(order)
+        aria = _role(node)
+        if aria == "tablist":
+            parent = around[-1] if around else root
+            tablists.append((order[id(parent)], node, parent))
+        elif aria in ("tab", "tabpanel"):
+            tab_parts.append(node)
+        if "popover" in attributes or "popovertarget" in attributes:
+            popovers.append(node)
+        if tag == "dl" and _has_class(node, "stats"):
+            stats.append(node)
         problem = vocabulary.element_problem(tag)
         if problem is not None:
             problems.append(problem)
@@ -1447,14 +1452,11 @@ def check(
         ]
         for name in attributes.get("class", "").split():
             problem = checking.class_problem(name)
+            if problem is None:
+                problem = vocabulary.class_place_problem(name, tag)
             if problem is not None:
                 problems.append(problem)
-        if "class" in attributes:
-            around_classes = (one[1].get("class", "") for one in around)
-            problems += [
-                f"{_describe(node)}: {why}"
-                for why in vocabulary.unreadable(attributes["class"], around_classes)
-            ]
+        problems += _variant_problems(node)
         if "id" in attributes:
             ids[attributes["id"]] = ids.get(attributes["id"], 0) + 1
         if tag == "label" and "for" in attributes:
@@ -1465,7 +1467,8 @@ def check(
                 f"{_describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
                 f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
             )
-        if tag == "button":
+        # A tab or a popover's button opens something in the screen: it needs no form.
+        if tag == "button" and not _opens(node):
             kind = attributes.get("type", "submit")
             if kind not in vocabulary.BUTTON_TYPES:
                 problems.append(
@@ -1489,7 +1492,7 @@ def check(
         if tag == "form":
             if in_form:
                 problems.append("a form is inside another form: close the first one before.")
-            _form_problems(node, checking)
+            _form_problems(node, around, checking)
         if tag == "a":
             _link_problems(node, checking)
         if tag == "table":
@@ -1528,7 +1531,10 @@ def check(
                     "an element with data-grid must be empty: the renderer draws the table, its "
                     "search, filters and pages in it."
                 )
-    problems += _tab_problems(body)
+    tablists.sort(key=lambda found: found[0])
+    problems += _tab_problems([(node, parent) for _, node, parent in tablists], tab_parts)
+    problems += _popover_problems(popovers)
+    problems += _stats_problems(stats)
     problems += [
         f'id="{name}" is given to {count} elements: an id names one element.'
         for name, count in ids.items()
@@ -1539,11 +1545,12 @@ def check(
         for name in sorted(labelled_for - set(ids))
     ]
     for node, around in fields:
-        if not _labelled(node, around, labelled_for, checking):
+        if not _labelled(node, around, labelled_for):
             problems.append(
-                f'{_describe(node)} has no label. Put a <label for="…"> before it and give it '
-                "that id, or wrap it in a <label>, or give it aria-label. A placeholder isn't a "
-                "label: it goes away as soon as the person types."
+                f"{_describe(node)} has no label. Wrap it in a <label> with its words, or put a "
+                '<label for="…"> before it and give it that id, or give it aria-label. A '
+                "placeholder isn't a label: it goes away as soon as the person types, and a "
+                "<legend> names a group of choices, not one field."
             )
     return list(dict.fromkeys(problems)), checking.called
 
@@ -1554,8 +1561,8 @@ def _attribute_problem(node: list[Any], name: str) -> str:
         return f"{_describe(node)}: {name} isn't allowed: a screen runs no script of its own."
     if name == "style":
         return (
-            f"{_describe(node)}: style isn't allowed: use daisyUI's classes and Cliquet's "
-            "layout- classes."
+            f"{_describe(node)}: style isn't allowed: use Cliquet's classes, its layout- "
+            "classes and data-variant."
         )
     if name in ("src", "srcset", "action", "formaction", "background", "poster"):
         return f"{_describe(node)}: {name} isn't allowed: a screen loads nothing."
@@ -1566,7 +1573,7 @@ def _attribute_problem(node: list[Any], name: str) -> str:
             f"{_describe(node)}: {name} isn't one of Cliquet's here. A screen understands "
             "data-call, data-view, data-args, data-then and data-then-result on a form, "
             "data-view and data-args on a link, data-icon on a span, data-chart, data-grid on "
-            "a div, data-format on a <data>, and data-tip."
+            "a div, data-format on a <data>, and data-variant, a tone, on any element."
         )
     return f"{_describe(node)}: <{tag}> doesn't take {name} on a screen."
 
@@ -1595,8 +1602,9 @@ def _lay_out_problems(
         )
 
 
-def _form_problems(form: list[Any], checking: _Checking) -> None:
-    """What is wrong with one form: what it calls, its arguments and its buttons."""
+def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking) -> None:
+    """What is wrong with one form, inside the elements `around` it: what it calls, its
+    arguments and its buttons."""
     attributes = form[1]
     problems = checking.problems
     calls, opens = "data-call" in attributes, "data-view" in attributes
@@ -1609,10 +1617,12 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
     given = _given(attributes, checking)
     names: set[str] = set()
     buttons: list[list[Any]] = []
+    filled = 0
     fields: list[str] = []
-    for node, _ in _elements(form[2:]):
-        if node[0] == "button":
+    for node, inside in _elements(form[2:]):
+        if node[0] == "button" and not _opens(node):
             buttons.append(node)
+            filled += _filled(node, [*around, form, *inside])
         if node[0] in _FIELDS:
             kind = f"input:{node[1].get('type', 'text')}" if node[0] == "input" else node[0]
             fields.append(kind if node[1].get("name") else "")
@@ -1629,11 +1639,10 @@ def _form_problems(form: list[Any], checking: _Checking) -> None:
             'data-view form, make every field a named <select> or <input type="date">: the '
             "form is then sent as they change."
         )
-    main = sum(1 for b in buttons if _has_class(b, "btn-primary"))
-    if main > 1:
+    if filled > 1:
         problems.append(
-            f"{where} has {main} btn-primary buttons: a form has one main button. Make the "
-            "others btn-outline or btn-ghost."
+            f"{where} has {filled} main buttons, each filled in its colour: a form has one. Give "
+            'the others class="outline" or class="ghost".'
         )
     if opens:
         for then in ("data-then", "data-then-result"):
@@ -1787,8 +1796,6 @@ def _wide_table_problem(table: list[Any], around: list[list[Any]]) -> str | None
     missing = []
     if not around or not _has_class(around[-1], "layout-scroll-x"):
         missing.append('put it in <div class="layout-scroll-x">')
-    if not _has_class(table, "table-pin-cols"):
-        missing.append("give it daisyUI's table-pin-cols")
     if not all([c[0] for c in _cells(row)][:1] == ["th"] for row in _body_rows(table)):
         missing.append("start each row with a <th> that names it")
     if not missing:
@@ -1796,106 +1803,181 @@ def _wide_table_problem(table: list[Any], around: list[list[Any]]) -> str | None
     return (
         f"a table has {columns} columns, and a phone shows {PHONE_COLUMNS}: {', '.join(missing)}"
         ", so it scrolls sideways with its rows' names in sight. Or keep it to a name and one or "
-        "two values, or lay the rows out as a daisyUI list."
+        "two values, or lay the rows out as a list."
     )
 
 
-_TABS = (
-    '<div role="tablist" class="tabs tabs-border"><input type="radio" name="tabs" class="tab" '
-    'aria-label="First" checked><div class="tab-content">…</div>…</div>'
-)
+def _role(node: object) -> str:
+    """An element's role, or "" for text or an element without one."""
+    return node[1].get("role", "") if isinstance(node, list) else ""
 
 
-def _radio(node: list[Any]) -> list[Any] | None:
-    """A radio tab's radio: the `<input type="radio" class="tab">` itself, or the radio a
-    `<label class="tab">` holds. None for anything else."""
-    if not _has_class(node, "tab"):
-        return None
-    if node[0] == "input" and node[1].get("type") == "radio":
-        return node
-    if node[0] == "label":
-        for one, _ in _elements(node[2:]):
-            if one[0] == "input" and one[1].get("type") == "radio":
-                return one
-    return None
+def _filled(button: list[Any], around: list[list[Any]]) -> bool:
+    """Whether the fork fills a button in its colour, inside the elements `around` it: any but
+    an outline or a ghost one, or one a menu draws as a plain row, as cliquet.css does for
+    `.menu > li > button` and `.menu > li > form > button`."""
+    if _has_class(button, "outline") or _has_class(button, "ghost"):
+        return False
+    up = list(reversed(around))
+    row = 1 if up and up[0][0] == "form" else 0
+    if len(up) < row + 2 or up[row][0] != "li":
+        return True
+    menu = up[row + 1]
+    return menu[0] not in ("ul", "ol") or not _has_class(menu, "menu")
 
 
-def _tab_problems(body: list[Any]) -> list[str]:
-    """What breaks daisyUI's radio tabs, which show a `tab-content` only straight after its
-    checked tab, inside a `tabs` tablist, while no class of the content sets its display."""
+def _opens(node: list[Any]) -> bool:
+    """Whether a button opens something in the screen, a tab's panel or a popover, rather
+    than send its form: the renderer gives it `type="button"`."""
+    return _role(node) == "tab" or "popovertarget" in node[1]
+
+
+def _tab_problems(tablists: list[tuple[list[Any], list[Any]]], parts: list[list[Any]]) -> list[str]:
+    """What breaks a screen's tabs: each of its `tablists`, with the element around it, then
+    the `parts` that have role="tab" or role="tabpanel", in order. A tablist of buttons is
+    followed straight by one tab panel for each of its tabs, in order, which the renderer
+    pairs and switches; a tablist of links lays the view out again, and has no panels."""
     problems = []
-    tablists: dict[str, int] = {}
-    for parent in [["body", {}, *body], *(node for node, _ in _elements(body))]:
-        children = [child for child in parent[2:] if isinstance(child, list)]
-        if not children:
-            continue
-        radios = [radio for child in children if (radio := _radio(child)) is not None]
-        tablist = _has_class(parent, "tabs")
-        befores, afters = [None, *children[:-1]], [*children[1:], None]
-        for before, child, after in zip(befores, children, afters, strict=True):
-            if _radio(child) is not None:
-                if tablist and (after is None or not _has_class(after, "tab-content")):
-                    problems.append(
-                        f"{_describe(child)} isn't followed straight by its "
-                        '<div class="tab-content">, so its content never shows. Put each '
-                        f"tab's content right after it, as in {_TABS}."
-                    )
-            elif _has_class(child, "tab-content"):
-                if not tablist or before is None or not _has_class(before, "tab"):
-                    problems.append(
-                        f"{_describe(child)} isn't straight after its tab, inside a tablist "
-                        f"with class tabs, so it never shows. Put it right after its tab, as in "
-                        f"{_TABS}."
-                    )
-                shown = [
-                    name
-                    for name in child[1]["class"].split()
-                    if name.split(":")[-1] in vocabulary.SETS_DISPLAY
-                ]
-                if shown:
-                    listed = tools.listed(shown)
-                    sets = "sets" if len(shown) == 1 else "set"
-                    problems.append(
-                        f"{_describe(child)}: {listed} {sets} its display, so it shows even while "
-                        f'its tab isn\'t checked. Keep it to class="tab-content", with colours '
-                        f"such as bg-base-100, and put {listed} on a <div> inside it."
-                    )
-            elif radios and tablist:
-                problems.append(
-                    f"{_describe(child)} is inside a tablist of radio tabs, which holds only "
-                    'each tab and its <div class="tab-content"> after it. Move it into a tab\'s '
-                    "content, or out of the tablist."
-                )
-        if not radios:
-            continue
-        if not tablist:
+    paired: set[int] = set()
+    in_lists: set[int] = set()
+    for tablist, parent in tablists:
+        tabs = [one for one in tablist[2:] if isinstance(one, list)]
+        in_lists.update(id(one) for one in tabs)
+        if not tabs or any(_role(one) != "tab" for one in tabs):
             problems.append(
-                f"{_describe(radios[0])} is a tab outside a tablist with class tabs, so its "
-                f"content never shows. Put the tabs and their contents straight in one, as in "
-                f"{_TABS}."
+                f'{_describe(tablist)} holds only its tabs, each with role="tab": put anything '
+                f"else beside it. Write tabs as {vocabulary.TABS}, or link tabs as "
+                f"{vocabulary.LINK_TABS}."
             )
             continue
-        names = sorted({radio[1].get("name", "") for radio in radios})
-        if len(names) > 1 or names == [""]:
+        kinds = {one[0] for one in tabs}
+        if kinds == {"button"}:
+            problems += _button_tab_problems(tablist, tabs, parent, paired)
+        elif kinds == {"a"}:
+            problems += _link_tab_problems(tabs)
+        elif {"button", "a"} <= kinds:
             problems.append(
-                f"the radio tabs of {_describe(parent)} don't share one name, so several of "
-                'their contents show at once. Give them all the same name, such as name="tabs".'
+                f"the tabs of {_describe(tablist)} are buttons or links, not both: buttons "
+                f"switch panels, {vocabulary.TABS}, and links lay the view out again, "
+                f"{vocabulary.LINK_TABS}."
             )
-        checked = sum("checked" in radio[1] for radio in radios)
-        if checked != 1:
+        selected = sum(one[1].get("aria-selected") == "true" for one in tabs)
+        if selected > 1:
             problems.append(
-                f"{checked or 'no'} tabs of {_describe(parent)} are checked, so "
-                + ("no content shows before a click" if checked == 0 else "only the last shows")
-                + ". Give checked to one tab only, the one shown first."
+                f'{selected} tabs of {_describe(tablist)} have aria-selected="true": give it to '
+                "one, the tab shown."
             )
-        for name in filter(None, names):
-            tablists[name] = tablists.get(name, 0) + 1
-    problems += [
-        f'{count} tablists share the radio name "{name}", so a click in one empties the '
-        "others. Give each tablist's radios a name of its own."
-        for name, count in tablists.items()
-        if count > 1
+    for node in parts:
+        role = _role(node)
+        if role == "tab" and id(node) not in in_lists:
+            problems.append(
+                f"{_describe(node)} is a tab outside a tablist: put the tabs straight in an "
+                f'element with role="tablist", as in {vocabulary.TABS}.'
+            )
+        elif role == "tab" and node[0] not in ("button", "a"):
+            problems.append(
+                f"{_describe(node)}: a tab is a <button>, which shows its panel, or an <a> with "
+                "data-view, which lays the view out again."
+            )
+        elif role == "tabpanel" and id(node) not in paired:
+            problems.append(
+                f"{_describe(node)} isn't one of the panels that follow straight a tablist of "
+                f"buttons, so no tab shows it. Write {vocabulary.TABS}."
+            )
+    return problems
+
+
+def _button_tab_problems(
+    tablist: list[Any], tabs: list[list[Any]], parent: list[Any], paired: set[int]
+) -> list[str]:
+    """What breaks a tablist of buttons: the panels that follow it straight in `parent`, one
+    for each tab, which it adds to `paired`."""
+    siblings = [child for child in parent[2:] if isinstance(child, list)]
+    at = next(index for index, child in enumerate(siblings) if child is tablist)
+    panels = siblings[at + 1 : at + 1 + len(tabs)]
+    shown = [one for one in panels if _role(one) == "tabpanel"]
+    paired.update(id(one) for one in shown)
+    if len(shown) == len(tabs) and panels == shown:
+        return []
+    return [
+        f"{_describe(tablist)} has {len(tabs)} tabs, so it must be followed straight by "
+        f'{len(tabs)} elements with role="tabpanel", one for each tab in order: {len(shown)} '
+        f"follow it. Write {vocabulary.TABS}."
     ]
+
+
+def _link_tab_problems(tabs: list[list[Any]]) -> list[str]:
+    """What breaks a tablist of links: each lays the view out again, so it has data-view."""
+    return [
+        f"{_describe(one)} is a link tab without data-view: give it the view and the arguments "
+        f"it lays out, as in {vocabulary.LINK_TABS}."
+        for one in tabs
+        if "data-view" not in one[1]
+    ]
+
+
+def _variant_problems(node: list[Any]) -> list[str]:
+    """What is wrong with an element's tone, `data-variant`: one of the tones only."""
+    variant = node[1].get("data-variant")
+    if variant is None or variant in vocabulary.TONES:
+        return []
+    instead = {"danger": " Write error.", "primary": " Leave it out: the accent is the default."}
+    return [
+        f'{_describe(node)}: data-variant="{variant[:40]}" isn\'t a tone. It is one of '
+        f"{tools.listed(list(vocabulary.TONES))}.{instead.get(variant, '')}"
+    ]
+
+
+def _popover_problems(nodes: list[list[Any]]) -> list[str]:
+    """What breaks a popover, among the elements with popover or popovertarget: a value other
+    than auto, or a button that opens nothing."""
+    problems = []
+    popovers: dict[str, list[Any]] = {}
+    opened: set[str] = set()
+    for node in nodes:
+        attributes = node[1]
+        if "popover" in attributes:
+            if attributes["popover"] not in ("", "auto"):
+                problems.append(
+                    f"{_describe(node)}: popover takes no value here: write popover alone, which "
+                    "closes it on a click elsewhere or on Escape."
+                )
+            if attributes.get("id"):
+                popovers[attributes["id"]] = node
+            else:
+                problems.append(
+                    f'{_describe(node)} has popover but no id: give it one, such as id="more", '
+                    'and its button popovertarget="more".'
+                )
+        if "popovertarget" in attributes:
+            opened.add(attributes["popovertarget"])
+    problems += [
+        f'popovertarget="{name[:40]}" names no element with popover: give the element it opens '
+        f'popover and id="{name[:40]}".'
+        for name in sorted(opened - set(popovers))
+    ]
+    problems += [
+        f'{_describe(node)} has popover, but no button opens it: give one popovertarget="{name}".'
+        for name, node in popovers.items()
+        if name not in opened
+    ]
+    return problems
+
+
+def _stats_problems(rows: list[list[Any]]) -> list[str]:
+    """What breaks the rows of numbers, each a `<dl class="stats">`: each of its parts is a
+    <div> of a <dt> and a <dd>."""
+    problems = []
+    for node in rows:
+        for part in node[2:]:
+            if not isinstance(part, list):
+                continue
+            inside = [one[0] for one in part[2:] if isinstance(one, list)]
+            if part[0] != "div" or "dt" not in inside or "dd" not in inside:
+                problems.append(
+                    f"{_describe(part)} in a stats: each number is a <div> holding its <dt>, its "
+                    f"number in a <dd>, and maybe a second <dd>, as in {vocabulary.STATS}."
+                )
     return problems
 
 
@@ -1932,9 +2014,7 @@ def _columns(table: list[Any]) -> int:
     return 0
 
 
-def _labelled(
-    node: list[Any], around: list[list[Any]], labelled_for: set[str], checking: _Checking
-) -> bool:
+def _labelled(node: list[Any], around: list[list[Any]], labelled_for: set[str]) -> bool:
     """Whether a field has a label a person and a screen reader see."""
     attributes = node[1]
     if node[0] == "input" and attributes.get("type") == "hidden":
@@ -1943,10 +2023,7 @@ def _labelled(
         return True
     if attributes.get("id") in labelled_for:
         return True
-    if any(one[0] == "label" for one in around):
-        return True
-    fieldsets = [one for one in around if one[0] == "fieldset"]
-    return bool(fieldsets) and checking.labelled_by_its_fieldset(fieldsets[-1])
+    return any(one[0] == "label" for one in around)
 
 
 def _icon_problems(span: list[Any], checking: _Checking) -> list[str]:

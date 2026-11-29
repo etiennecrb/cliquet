@@ -171,7 +171,7 @@ class Builder:
         return set_sdk_source(text, None) if path == "app.py" else text
 
     def find_classes(self, text: str = "") -> str:
-        """The classes a view may use whose name holds `text`: daisyUI's and Cliquet's."""
+        """The classes a view may use whose name holds `text`: Cliquet's and its layout ones."""
         return found_classes(text)
 
     def find_icons(self, text: str) -> str:
@@ -399,29 +399,34 @@ def found_icons(text: str) -> str:
 
 
 def found_classes(text: str = "") -> str:
-    """The classes whose name holds `text`, by component: what `find_classes` answers."""
+    """The classes whose name holds `text`, each with where it goes and what it does, then the
+    layout classes: what `find_classes` answers."""
     words = text.strip().lower()
-    names = sorted(name for name in vocabulary.classes() if words in name)
-    if not names:
+    names = sorted(name for name in vocabulary.CLASSES if words in name)
+    layout = sorted(
+        name for name in vocabulary.classes() if words in name and name not in vocabulary.CLASSES
+    )
+    if not names and not layout:
         return (
-            f"No class holds {text!r}. Look for a component's name, such as card, stat, badge, "
-            f"table, list, tab, fieldset, input, btn, alert, or {vocabulary.PREFIX} for Cliquet's "
-            "layout classes."
+            f"No class holds {text!r}. Look for a pattern's name, such as card, stats, list, "
+            f"badge, steps or menu, or {vocabulary.PREFIX} for Cliquet's layout classes. Most "
+            "of a screen needs no class: a <button>, a <table>, a <label> around its field and "
+            'role="tablist" are drawn as they are.'
         )
-    groups: dict[str, list[str]] = {}
+    lines = []
     for name in names:
-        bare = name.rpartition(":")[2]
-        head = vocabulary.PREFIX if bare.startswith(vocabulary.PREFIX) else bare.split("-")[0]
-        groups.setdefault(head, []).append(name)
-    lines = [f"{head}: {' '.join(found)}" for head, found in groups.items()]
-    if len(lines) > 60:
-        lines = [*lines[:60], f"... and {len(lines) - 60} more groups: look for fewer words."]
+        tags, what = vocabulary.CLASSES[name]
+        where = " or ".join(f"<{tag}>" for tag in sorted(tags)) if tags else "any element"
+        lines.append(f"{name}, on {where}: {what}")
+    if layout:
+        lines.append(f"{vocabulary.PREFIX}: {' '.join(layout)}")
     applies = " and ".join(
         f"{size}: applies from {width}px wide" for size, width in vocabulary.BREAKPOINTS.items()
     )
     never = ", ".join(f"{size}:" for size in vocabulary.NEVER_REACHED)
     note = (
-        f"daisyUI's classes, and Cliquet's {vocabulary.PREFIX} classes. {applies}; {never} never "
-        "apply on a screen."
+        f"Cliquet's classes, and its {vocabulary.PREFIX} classes, which alone take a breakpoint: "
+        f"{applies}; {never} never apply on a screen. A tone is data-variant: "
+        f"{', '.join(vocabulary.TONES)}."
     )
     return note + "\n" + "\n".join(lines)

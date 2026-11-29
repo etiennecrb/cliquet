@@ -68,7 +68,7 @@ _HEIGHT = "Math.ceil(document.getElementById('stage').getBoundingClientRect().bo
 # picture beyond reading, and Chrome can fail to capture one many thousand pixels tall.
 MAX_HEIGHT = 1600
 # The themes a screen is drawn in, light by default: the host page passes its own on to the
-# screen, which sets daisyUI's. Emulating the system's dark mode wouldn't reach the screen.
+# screen, which wears it. Emulating the system's dark mode wouldn't reach the screen.
 type Theme = Literal["light", "dark"]
 THEMES: tuple[Theme, ...] = ("light", "dark")
 
@@ -240,7 +240,10 @@ class Browser:
 
     def press(self, key: str) -> None:
         """Press a key, such as Enter, in the element that has the focus, as a keyboard would."""
-        codes = {"Enter": (13, "\r"), "Tab": (9, ""), "Escape": (27, "")}
+        codes = {
+            "Enter": (13, "\r"), "Tab": (9, ""), "Escape": (27, ""),
+            "ArrowLeft": (37, ""), "ArrowRight": (39, ""), "Home": (36, ""), "End": (35, ""),
+        }  # fmt: skip
         code, text = codes[key]
         down = {"type": "keyDown", "key": key, "code": key, "windowsVirtualKeyCode": code}
         self._send("Input.dispatchKeyEvent", {**down, "text": text} if text else down)

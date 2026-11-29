@@ -100,13 +100,12 @@ def test_the_manifest_says_which_argument_is_a_file() -> None:
 @pytest.mark.parametrize(
     ("form", "refused"),
     [
-        ('<form data-call="import_rows"><button class="btn">Import</button></form>', True),
+        ('<form data-call="import_rows"><button>Import</button></form>', True),
         (
-            '<form data-call="maybe_import"><input name="statement">'
-            '<button class="btn">Import</button></form>',
+            '<form data-call="maybe_import"><input name="statement"><button>Import</button></form>',
             True,
         ),
-        ('<form data-call="maybe_import"><button class="btn">Count</button></form>', False),
+        ('<form data-call="maybe_import"><button>Count</button></form>', False),
     ],
 )
 def test_a_form_can_t_send_a_file(form: str, refused: bool) -> None:

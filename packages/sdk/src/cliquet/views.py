@@ -13,7 +13,6 @@ import json
 import re
 from functools import cache
 from html import escape
-from importlib.resources import files
 from typing import Any
 
 from cliquet import icons, vocabulary
@@ -21,10 +20,6 @@ from cliquet.screens import FORMAT
 
 EXTENSION = "io.modelcontextprotocol/ui"
 MIME_TYPE = "text/html;profile=mcp-app"
-
-
-def _asset(name: str) -> str:
-    return (files("cliquet") / "renderer" / name).read_text()
 
 
 # Each theme's block of the tokens, the light one first, and each token set in one.
@@ -38,7 +33,7 @@ _ACCENT = re.compile(r'^\.s-accent(?:\[data-theme="dark"\])? \{\n(.*?)^\}\n', re
 def token_themes() -> tuple[dict[str, str], dict[str, str]]:
     """The values of Cliquet's design tokens in the light theme, then in the dark one, as
     `tokens.css` sets them."""
-    blocks = _THEMES.findall(_asset("tokens.css"))
+    blocks = _THEMES.findall(vocabulary.renderer_file("tokens.css"))
     if len(blocks) != 2:
         raise ValueError("tokens.css has no light and dark blocks")
     light, dark = (dict(_TOKEN.findall(block)) for block in blocks)
@@ -51,7 +46,7 @@ def tokens_css() -> str:
     `tokens.css`, with the dark theme's values again for the reader's dark setting, on a page
     whose `<html>` has no `data-theme`, and an app's accent in its dark shade over them."""
     dark = "".join(f"    {name}: {value};\n" for name, value in token_themes()[1].items())
-    tokens = _asset("tokens.css")
+    tokens = vocabulary.renderer_file("tokens.css")
     blocks = _ACCENT.findall(tokens)
     if len(blocks) != 2:
         raise ValueError("tokens.css has no .s-accent blocks, light and dark")
@@ -66,14 +61,23 @@ def tokens_css() -> str:
     )
 
 
+@cache
 def cliquet_css() -> str:
-    """Cliquet's base styles for its trusted pages, after daisyUI's: `.s-screen` and the rest."""
-    return _asset("cliquet.css")
+    """Cliquet's styles for a screen, after its fork of Oat's: `.s-screen`, Cliquet's patterns
+    and the parts the renderer draws."""
+    return vocabulary.renderer_file("cliquet.css")
+
+
+@cache
+def screen_css() -> str:
+    """The stylesheet that draws a screen: Cliquet's fork of Oat, its tokens, its layout classes
+    and its styles."""
+    return "\n".join([vocabulary.oat_css(), tokens_css(), vocabulary.layout_css(), cliquet_css()])
 
 
 def bridge_js() -> str:
     """The script that speaks MCP Apps to the host, inlined by each of Cliquet's trusted pages."""
-    return _asset("bridge.js")
+    return vocabulary.renderer_file("bridge.js")
 
 
 # What would close an inlined script or style, in any case.
@@ -114,18 +118,17 @@ def page_uri(kind: str, page: str) -> str:
 
 @cache
 def renderer_html() -> str:
-    """The page that draws every screen: daisyUI, Cliquet's tokens, Chart.js and Cliquet's
-    script, inlined, so it loads nothing from the network. It holds no icon: a screen brings
-    the drawings of its own."""
+    """The page that draws every screen: Cliquet's fork of Oat, its tokens and its styles,
+    Chart.js and Cliquet's script, inlined, so it loads nothing from the network. It holds no
+    icon: a screen brings the drawings of its own."""
     allowed = {**vocabulary.for_renderer(), "icon_parts": icons.for_renderer(), "format": FORMAT}
-    styles = [vocabulary.daisyui_css(), tokens_css(), vocabulary.layout_css(), cliquet_css()]
-    chart = _asset(f"chart-{vocabulary.CHART_JS}.umd.min.js")
+    chart = vocabulary.renderer_file(f"chart-{vocabulary.CHART_JS}.umd.min.js")
     return trusted_page(
         "Cliquet screen",
-        styles,
+        [screen_css()],
         '<div id="screen" class="s-screen"></div>\n',
         {"CLIQUET_VOCABULARY": allowed},
-        [chart, bridge_js(), _asset("screen.js")],
+        [chart, bridge_js(), vocabulary.renderer_file("screen.js")],
     )
 
 

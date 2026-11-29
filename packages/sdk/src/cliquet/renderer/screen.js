@@ -66,6 +66,14 @@
   const openLinks = new WeakMap(); // a -> the address it opens
   const laidOpen = new WeakMap(); // details -> whether the layout opened it
   const problems = new WeakMap(); // form -> the alert it shows
+  // a tablist of buttons -> {key, tabs, panels, laid}: its tabs, the panel each shows, in
+  // order, and the tab the layout selected
+  const tabSets = new WeakMap();
+  // Whether the browser places a popover by its button itself: see `anchorPopovers`.
+  const ANCHORS = typeof CSS !== "undefined" && CSS.supports("anchor-name: --a");
+  // The popover button pressed last, and each open popover -> the button that opened it.
+  let pressed = null;
+  const openers = new WeakMap();
   const busy = new WeakSet(); // the forms whose call is running
 
   const state = {
@@ -74,15 +82,16 @@
     ticket: 0, // the latest layout asked for: an older answer is dropped
     charts: [], // {canvas, spec, chart} for each chart on the screen
     grids: [], // each grid on the screen, with its sort, search, filters and page
+    tablists: [], // each tablist on the screen, of buttons or of links
     problem: null, // the alert at the top of the screen
     working: 0, // the clicks whose calls run now
     slow: 0, // the timer that shows they work, once they work long enough to notice
     hostShows: false, // whether the host shows it, rather than the bar
   };
-  // The slim bar along the top of the screen while a click works: daisyUI's progress, with no
-  // value, so it runs. Outside the screen's body, which no call rewrites: see `working`.
+  // The slim bar along the top of the screen while a click works: a progress with no value,
+  // which cliquet.css runs. Outside the screen's body, which no call rewrites: see `working`.
   const bar = document.createElement("progress");
-  bar.className = "progress progress-primary s-working";
+  bar.className = "s-working";
   bar.hidden = true;
   bar.setAttribute("aria-hidden", "true");
 
@@ -95,6 +104,8 @@
     root.addEventListener("click", onClick);
     root.addEventListener("keydown", onKeyDown);
     root.addEventListener("change", onChange);
+    root.addEventListener("beforetoggle", aimPopover, true);
+    root.addEventListener("toggle", placePopover, true);
     document.body.append(bar);
     if (typeof Chart === "function") {
       Chart.defaults.font.family = FONT;
@@ -335,19 +346,16 @@
     }
   }
 
-  // Show a form as busy while its call runs, and return what undoes it.
+  // Show a form as busy while its call runs, and return what undoes it. Only the button that
+  // sent it shows a spinner, by the fork's spinner.css: a picker, with no button, shows none.
   function setBusy(form, submitter) {
     busy.add(form);
     const ended = working();
     on(ELEMENT.setAttribute, form, "aria-busy", "true");
-    let spinner = null;
     const wasDisabled = submitter ? submitter.disabled : false;
     if (submitter) {
       submitter.disabled = true;
-      spinner = document.createElement("span");
-      spinner.className = "loading loading-spinner loading-xs";
-      spinner.setAttribute("aria-hidden", "true");
-      submitter.prepend(spinner);
+      submitter.setAttribute("aria-busy", "true");
     }
     return () => {
       ended();
@@ -355,7 +363,7 @@
       on(ELEMENT.removeAttribute, form, "aria-busy");
       if (submitter) {
         submitter.disabled = wasDisabled;
-        spinner.remove();
+        submitter.removeAttribute("aria-busy");
       }
     };
   }
@@ -378,9 +386,18 @@
     return false;
   }
 
-  // A click on one of the screen's links, or on a form's submit button.
+  // A click on one of the screen's tabs or links, or on a form's submit button.
   function onClick(event) {
     const target = event.target instanceof Element ? event.target : null;
+    // A popover opens after the click on its button: see `aimPopover`.
+    const opener = target ? target.closest("button[popovertarget]") : null;
+    if (opener) pressed = opener;
+    const tab = target ? target.closest('[role="tab"]') : null;
+    if (tab && tabSets.has(tab.parentElement)) {
+      event.preventDefault();
+      selectTab(tab.parentElement, tabSets.get(tab.parentElement).tabs.indexOf(tab));
+      return;
+    }
     const button = target ? target.closest("button") : null;
     if (button && button.type === "submit" && forms.has(button.form)) {
       event.preventDefault();
@@ -427,8 +444,25 @@
   }
 
   // Enter on a focused link follows it, as it would a real one. A key that edits a date field
-  // types into it: see `dated`. Tab, Escape or the keys that open its calendar don't.
+  // types into it: see `dated`. Tab, Escape or the keys that open its calendar don't. The
+  // arrows, Home and End move along a tablist, past its disabled tabs, showing each tab's
+  // panel as they reach it.
   function onKeyDown(event) {
+    const tab = event.target instanceof Element ? event.target : null;
+    const set = tab && tab.getAttribute("role") === "tab" ? tabSets.get(tab.parentElement) : null;
+    if (set) {
+      const at = set.tabs.indexOf(tab);
+      const count = set.tabs.length;
+      const keys = {
+        ArrowRight: () => openTab(set.tabs, at, 1), ArrowLeft: () => openTab(set.tabs, at, -1),
+        Home: () => openTab(set.tabs, -1, 1), End: () => openTab(set.tabs, count, -1),
+      };
+      if (has(keys, event.key)) {
+        event.preventDefault();
+        selectTab(tab.parentElement, keys[event.key](), true);
+      }
+      return;
+    }
     const date = event.target instanceof HTMLInputElement && event.target.type === "date";
     if (date && (/^\d$/.test(event.key) || EDIT_KEYS.has(event.key))) {
       forms.get(event.target.form)?.typed.add(event.target);
@@ -448,11 +482,12 @@
     return text || "The call didn't work, and said nothing about why.";
   }
 
-  // An alert that shows a problem in daisyUI's soft error style.
+  // An alert that shows a problem, in the error tone's soft colours.
   function problemAlert(text) {
     const alert = document.createElement("div");
-    alert.className = "alert alert-error alert-soft s-problem";
+    alert.className = "s-problem";
     alert.setAttribute("role", "alert");
+    alert.setAttribute("data-variant", "error");
     const words = document.createElement("span");
     words.append(text);
     alert.append(words);
@@ -609,6 +644,9 @@
       charts: [],
       grids: [],
       numbers: [],
+      stats: new WeakSet(), // the <data> elements that are a stat's number
+      tablists: [], // the elements with role="tablist", in the screen's order
+      popoverButtons: [], // the buttons with popovertarget, in the screen's order
       icons: isObject(screen.icons) ? screen.icons : {},
       // What the person did to each grid, kept for the grid laid out in its place.
       kept: new Map(state.grids.map((grid) => [grid.key, gridState(grid)])),
@@ -618,13 +656,17 @@
     const fragment = document.createDocumentFragment();
     buildInto(fragment, screen.body, 0, context);
     // A number is written once its element knows where it is: a child is built first.
-    for (const number of context.numbers) writeNumber(number);
+    for (const number of context.numbers) writeNumber(number, context.stats.has(number.element));
     for (const item of state.charts) if (item.chart) item.chart.destroy();
     for (const grid of state.grids) grid.watch.disconnect();
     state.screen = screen;
     state.problem = null;
     applyAccent(screen.accent);
     root.replaceChildren(fragment);
+    // What a refused part of the tree held never reached the screen.
+    state.tablists = context.tablists.filter((tablist) => root.contains(tablist));
+    wireTabs(state.tablists);
+    anchorPopovers(context.popoverButtons.filter((button) => root.contains(button)));
     // A grid's box scrolls once it is in the page: it goes back to where the person left it.
     for (const grid of context.grids) {
       grid.parts.scroll.scrollTop = grid.top;
@@ -656,6 +698,11 @@
     const withAttributes = isObject(node[1]);
     const attributes = withAttributes ? node[1] : {};
     for (const [name, value] of Object.entries(attributes)) setAllowed(element, tag, name, value);
+    // Gathered before its children, so in the screen's order.
+    if (element.getAttribute("role") === "tablist") context.tablists.push(element);
+    if (tag === "button" && element.hasAttribute("popovertarget")) {
+      context.popoverButtons.push(element);
+    }
     if (!VOID.has(tag)) buildInto(element, node.slice(withAttributes ? 2 : 1), depth + 1, context);
     wire(element, tag, attributes, context);
     return element;
@@ -700,8 +747,16 @@
       wireLink(element, text("data-view"), text("data-args"), text("href"));
     } else if (tag === "details") {
       laidOpen.set(element, has(attributes, "open"));
+    } else if (tag === "button" && (text("role") === "tab" || text("popovertarget") !== null)) {
+      // A tab or a popover's button opens something in the screen: it never sends its form.
+      element.type = "button";
     } else if (tag === "data") {
       context.numbers.push({ element, value: text("value"), format: text("data-format") });
+    } else if (tag === "dl" && element.classList.contains("stats")) {
+      // Its children are built: each part's number is in its first <dd>.
+      for (const data of element.querySelectorAll(":scope > div > dd:first-of-type data")) {
+        context.stats.add(data);
+      }
     }
     const chart = text("data-chart");
     if (chart !== null && ELEMENTS.get(tag).has("data-chart")) {
@@ -720,13 +775,14 @@
   // A number as the check reads one: decimal, with an exponent if any, such as 1E+6.
   const NUMBER = /^[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?$/;
 
-  // Write a <data>'s value in its format, as a grid writes a cell. In a stat's value it is
-  // written twice: whole from 480 pixels wide, and short below, such as €1.3M, so that three
-  // stats fit a phone's row. The layout-only classes show one.
-  function writeNumber({ element, value, format }) {
+  // Write a <data>'s value in its format, as a grid writes a cell. As the number of a stat, in
+  // the first <dd> of a `<dl class="stats">`, it is written twice: whole from 480 pixels wide,
+  // and short below, such as €1.3M, so that three stats fit a phone's row. The layout-only
+  // classes show one.
+  function writeNumber({ element, value, format }, stat) {
     const number = value !== null && NUMBER.test(value) ? Number(value) : NaN;
     const whole = numberFormat(format)(number);
-    if (!element.closest(".stat-value")) {
+    if (!stat) {
       element.textContent = whole;
       return;
     }
@@ -805,6 +861,134 @@
     } catch {
       return null;
     }
+  }
+
+  // ---------------------------------------------------------------- Tabs and popovers
+
+  // Pair each tablist of buttons with the panels that follow it, one for each tab in order,
+  // as the check asks: give each its id and the ARIA that ties them, and show the tab the
+  // layout selected, or the first.
+  function wireTabs(tablists) {
+    let count = 0;
+    for (const tablist of tablists) {
+      const tabs = Array.from(tablist.children);
+      const buttons = (tab) => tab instanceof HTMLButtonElement && tab.getAttribute("role") === "tab";
+      if (!tabs.length || !tabs.every(buttons)) continue;
+      const panels = [];
+      let next = tablist.nextElementSibling;
+      while (next && panels.length < tabs.length && next.getAttribute("role") === "tabpanel") {
+        panels.push(next);
+        next = next.nextElementSibling;
+      }
+      if (panels.length !== tabs.length) continue;
+      const key = count++;
+      tabs.forEach((tab, at) => {
+        const panel = panels[at];
+        if (!tab.id) tab.id = `s-tab-${key}-${at}`;
+        if (!panel.id) panel.id = `s-panel-${key}-${at}`;
+        tab.setAttribute("aria-controls", panel.id);
+        panel.setAttribute("aria-labelledby", tab.id);
+        panel.tabIndex = 0;
+      });
+      // A disabled tab is never shown: the layout's choice falls to the first tab enabled.
+      const chosen = selectedIndex(tabs);
+      const laid = chosen >= 0 && !tabs[chosen].disabled ? chosen : openTab(tabs, -1, 1);
+      tabSets.set(tablist, { key: `${key}:${tabs.length}`, tabs, panels, laid });
+      selectTab(tablist, laid);
+    }
+  }
+
+  // The place of the tab that is selected among its tabs, or -1.
+  function selectedIndex(tabs) {
+    return tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+  }
+
+  // The place of the next tab enabled after `from`, by `step` and round from an end to the
+  // other, or of the first tab when every one is disabled.
+  function openTab(tabs, from, step) {
+    for (let moved = 1; moved <= tabs.length; moved++) {
+      const at = (((from + step * moved) % tabs.length) + tabs.length) % tabs.length;
+      if (!tabs[at].disabled) return at;
+    }
+    return 0;
+  }
+
+  // Show one tab's panel and hide the others'. Only the tab shown is in the tab order: the
+  // arrows reach the others.
+  function selectTab(tablist, index, focus = false) {
+    const set = tabSets.get(tablist);
+    if (!set || index < 0 || index >= set.tabs.length) return;
+    set.tabs.forEach((tab, at) => {
+      tab.setAttribute("aria-selected", String(at === index));
+      tab.tabIndex = at === index ? 0 : -1;
+      set.panels[at].hidden = at !== index;
+    });
+    if (focus) set.tabs[index].focus();
+  }
+
+  // The tab each tablist of buttons shows, and the one its layout selected, by its place.
+  function tabsShown() {
+    const shown = new Map();
+    for (const tablist of state.tablists) {
+      const set = tabSets.get(tablist);
+      if (!set) continue;
+      const now = selectedIndex(set.tabs);
+      shown.set(set.key, { laid: set.laid, now });
+    }
+    return shown;
+  }
+
+  // Each popover sits by the button that opens it: the fork's dropdown.css places it under
+  // the button by CSS anchor positioning, or above it when there is no room below. The
+  // script names each button an anchor, and a popover takes its first button's until one
+  // opens it: see `aimPopover`.
+  function anchorPopovers(buttons) {
+    let count = 0;
+    const anchored = new Set();
+    for (const button of buttons) {
+      const popover = document.getElementById(button.getAttribute("popovertarget"));
+      if (!popover || !root.contains(popover)) continue;
+      const name = `--s-popover-${count++}`;
+      button.style.setProperty("anchor-name", name);
+      if (anchored.has(popover)) continue;
+      anchored.add(popover);
+      popover.style.setProperty("position-anchor", name);
+    }
+  }
+
+  // As a popover opens, anchor it to the button that opens it, of the several that may: the
+  // event's source where the browser gives one, else the popover button pressed last, else
+  // its first.
+  function aimPopover(event) {
+    const popover = event.target;
+    const last = pressed;
+    pressed = null;
+    if (event.newState !== "open" || !(popover instanceof HTMLElement)) return;
+    const opens = (button) =>
+      button instanceof HTMLButtonElement && root.contains(button) &&
+      button.getAttribute("popovertarget") === popover.id;
+    const button = [event.source, last].find(opens) ||
+      root.querySelector(`button[popovertarget="${CSS.escape(popover.id)}"]`);
+    if (!button) return;
+    openers.set(popover, button);
+    const name = button.style.getPropertyValue("anchor-name");
+    if (name) popover.style.setProperty("position-anchor", name);
+  }
+
+  // Where the browser has no anchor positioning, place a popover as it opens: under the
+  // button that opened it, or above it when there is no room below, and inside the frame.
+  function placePopover(event) {
+    const popover = event.target;
+    if (ANCHORS || event.newState !== "open" || !(popover instanceof HTMLElement)) return;
+    const button = openers.get(popover);
+    if (!button || !root.contains(button)) return;
+    const around = button.getBoundingClientRect();
+    const { width, height } = popover.getBoundingClientRect();
+    const gap = 4;
+    const below = around.bottom + gap + height <= window.innerHeight;
+    const top = below ? around.bottom + gap : Math.max(gap, around.top - gap - height);
+    const left = Math.max(gap, Math.min(around.left, window.innerWidth - width - gap));
+    Object.assign(popover.style, { top: `${top}px`, left: `${left}px`, margin: "0" });
   }
 
   // ---------------------------------------------------------------- Keeping state
@@ -901,7 +1085,7 @@
     for (const [key, element] of detailsEntries()) {
       details.set(key, { laid: laidOpen.get(element), open: element.open });
     }
-    return { fields, radios: radioGroups(entries), details, focus };
+    return { fields, radios: radioGroups(entries), details, focus, tabs: tabsShown() };
   }
 
   // The radios of the screen by group, their form and name: the key of the one the layout
@@ -944,6 +1128,13 @@
     for (const [key, element] of detailsEntries()) {
       const old = kept.details.get(key);
       if (old && old.laid === laidOpen.get(element)) element.open = old.open;
+    }
+    // A tablist shows the tab the person chose, while the layout selects the same as before.
+    for (const tablist of state.tablists) {
+      const set = tabSets.get(tablist);
+      const old = set && kept.tabs.get(set.key);
+      const usable = old && old.now >= 0 && !set.tabs[old.now].disabled;
+      if (usable && old.laid === set.laid && old.now !== set.laid) selectTab(tablist, old.now);
     }
   }
 
@@ -1076,10 +1267,10 @@
     if (typeof Chart !== "function" || !canvas.isConnected) return null;
     const kind = spec.kind;
     const palette = chartPalette();
-    const content = cssColor("--color-base-content");
+    const content = cssColor("--cq-screen-ink");
     const ink = rgb(content, 0.7);
     const grid = rgb(content, 0.08);
-    const surface = rgb(cssColor("--color-base-100"), 1);
+    const surface = rgb(cssColor("--cq-screen-bg"), 1);
     const formats = seriesFormats(spec, axes);
     const scatter = kind === "scatter";
     const series = spec.series;
@@ -2007,25 +2198,25 @@
         renderGrid(grid);
       };
       search.addEventListener("input", searched);
-      parts.unsearch = pageButton("btn btn-ghost btn-xs btn-circle", "", () => {
+      parts.unsearch = pageButton("ghost small icon s-grid-unsearch", "", () => {
         search.value = "";
         searched();
         search.focus();
       });
       parts.unsearch.setAttribute("aria-label", words.clearSearch);
       parts.unsearch.append(...gridIcon(grid, "x"));
-      const field = make("label", "input input-sm s-grid-search");
+      const field = make("label", "s-grid-search");
       field.append(...gridIcon(grid, "search"), search, parts.unsearch);
       bar.append(field);
       parts.search = search;
     }
     if (filtered.length) {
-      const toggle = pageButton("btn btn-sm btn-ghost s-grid-toggle", "", () => {
+      const toggle = pageButton("ghost small s-grid-toggle", "", () => {
         grid.open = !grid.open;
         renderGrid(grid);
       });
       toggle.setAttribute("aria-controls", `${grid.id}-filters`);
-      parts.count = make("span", "badge badge-sm badge-primary s-grid-count");
+      parts.count = make("span", "badge s-grid-count");
       // A phone shows the icon and the count alone: cliquet.css hides the word from sight only.
       const word = make("span", "s-grid-word", words.filters);
       toggle.append(...gridIcon(grid, "funnel"), word, parts.count);
@@ -2063,8 +2254,8 @@
     grid.watch.observe(scroll);
     grid.watch.observe(thead);
     parts.scroll = scroll;
-    // A compact grid has the rows of daisyUI's smallest table.
-    const table = make("table", `table table-pin-cols${grid.compact ? " table-xs" : ""}`);
+    // A compact grid has the short rows of a small table.
+    const table = make("table", grid.compact ? "small" : "");
     const head = make("tr");
     parts.headers = grid.columns.map((column) => {
       const th = make("th", column.kind === "number" ? "layout-end" : "");
@@ -2105,7 +2296,7 @@
       if (grid.rows.length > GRID_PAGE) {
         // Each page button is a chevron named by its label, which a script's click reads too.
         const turn = (name, word, to) => {
-          const kind = `btn btn-sm btn-square join-item s-grid-page ${name}`;
+          const kind = `outline small icon s-grid-page ${name}`;
           const button = pageButton(kind, "", () => {
             grid.page = to(grid);
             renderGrid(grid);
@@ -2116,7 +2307,7 @@
         };
         parts.previous = turn("s-grid-previous", words.previous, (g) => g.page - 1);
         parts.next = turn("s-grid-next", words.next, (g) => g.page + 1);
-        parts.pages = make("div", "join");
+        parts.pages = make("div", "group");
         // A grid of more than two pages also goes straight to its first and its last.
         if (grid.rows.length > 2 * GRID_PAGE) {
           parts.first = turn("s-grid-first", words.first, () => 0);
@@ -2153,8 +2344,8 @@
       renderGrid(grid);
     };
     for (const column of columns) {
-      const fieldset = make("fieldset", "fieldset");
-      fieldset.append(make("legend", "fieldset-legend", column.header));
+      const fieldset = make("fieldset");
+      fieldset.append(make("legend", "", column.header));
       const at = column.index;
       const inputs = [];
       grid.parts.inputs.set(at, inputs);
@@ -2163,7 +2354,7 @@
         grid.filters.set(at, chosen);
         const choices = make("div", "s-grid-choices");
         for (const value of column.filter.values) {
-          const box = make("input", "checkbox checkbox-sm");
+          const box = make("input");
           box.type = "checkbox";
           box.checked = chosen.has(value);
           box.addEventListener("change", () => {
@@ -2171,7 +2362,7 @@
             else chosen.delete(value);
             changed();
           });
-          const label = make("label", "label s-grid-choice");
+          const label = make("label", "s-grid-choice");
           label.append(box, value);
           choices.append(label);
           inputs.push(box);
@@ -2201,8 +2392,8 @@
             range[end] = input.value;
             changed();
           });
-          const label = make("label", "input input-sm");
-          label.append(make("span", "label", word), input);
+          const label = make("label", "s-grid-bound");
+          label.append(make("span", "", word), input);
           bounds.append(label);
           inputs.push(input);
         }
@@ -2215,14 +2406,14 @@
           grid.filters.set(at, input.value);
           changed();
         });
-        const label = make("label", "input input-sm");
-        label.append(make("span", "label", words.contains), input);
+        const label = make("label", "s-grid-bound");
+        label.append(make("span", "", words.contains), input);
         fieldset.append(label);
         inputs.push(input);
       }
       fields.append(fieldset);
     }
-    grid.parts.clear = pageButton("btn btn-sm btn-ghost", words.clear, () => clearGrid(grid));
+    grid.parts.clear = pageButton("ghost small", words.clear, () => clearGrid(grid));
     const actions = make("div", "layout-row layout-end");
     actions.append(grid.parts.clear);
     panel.append(fields, actions);
@@ -2298,7 +2489,7 @@
   // The chip of a filter on, which removes it. The focus moves to the next chip, or to the
   // Filters button once none is left, so that it never falls back to the page.
   function filterChip(grid, { at, text }, place) {
-    const chip = pageButton("btn btn-xs btn-soft s-grid-chip", make("span", "", text), () => {
+    const chip = pageButton("small s-grid-chip", make("span", "", text), () => {
       clearFilter(grid, at);
       grid.page = 0;
       renderGrid(grid);
@@ -2412,23 +2603,24 @@
     return written(mean, numberFormat(format, { most })(mean));
   }
 
-  // The class that colours a number of a column with a tone by its sign, or "" for none. The
+  // The tone that colours a number of a column with a tone by its sign, or "" for none. The
   // number keeps its minus, so the colour is never the only sign. The sign is the number's as
   // its cell shows it: a value its format rounds to zero is zero.
-  function signClass(column, value) {
+  function signTone(column, value) {
     if (!column.tone || typeof value !== "number") return "";
     const { places } = column.number;
     const shown = places === undefined ? value : Number(value.toFixed(places));
-    if (shown < 0) return "text-error";
-    return column.tone === "signed" && shown > 0 ? "text-success" : "";
+    if (shown < 0) return "error";
+    return column.tone === "signed" && shown > 0 ? "success" : "";
   }
 
   // A cell's text as its column draws it: a value its column gives a tone as a soft badge.
   function cellContent(column, value, text) {
     const tone = column.tones && typeof value === "string" ? column.tones.get(value) : undefined;
     if (!tone) return text;
-    const named = tone === "neutral" ? "" : ` badge-${tone}`;
-    return make("span", `badge badge-soft${named}`, text);
+    const badge = make("span", "badge", text);
+    badge.setAttribute("data-variant", tone);
+    return badge;
   }
 
   // The cells of a row of totals over these rows: each column's total, and the label in the
@@ -2443,8 +2635,8 @@
         }
         const { text, value } = total(column, rows);
         cell.append(text);
-        const sign = signClass(column, value);
-        if (sign) cell.classList.add(sign);
+        const sign = signTone(column, value);
+        if (sign) cell.setAttribute("data-variant", sign);
       } else if (column.index === 0) {
         cell.append(label);
         if (label.length > LONG_TEXT) cell.setAttribute("title", label);
@@ -2462,8 +2654,8 @@
       const text = row.shown[column.index];
       const value = row.values[column.index];
       const cell = make(first ? "th" : "td", cellClass(column), cellContent(column, value, text));
-      const sign = signClass(column, value);
-      if (sign) cell.classList.add(sign);
+      const sign = signTone(column, value);
+      if (sign) cell.setAttribute("data-variant", sign);
       if (first) cell.setAttribute("scope", "row");
       if (first && row.indent) cell.classList.add(`s-grid-indent-${row.indent}`);
       // A long text is cut short on its line: the whole of it shows on hover.
@@ -2545,7 +2737,6 @@
     if (parts.unsearch) parts.unsearch.hidden = grid.search === "";
     if (parts.toggle) {
       parts.toggle.setAttribute("aria-expanded", String(grid.open));
-      parts.toggle.classList.toggle("btn-active", grid.open);
       parts.panel.hidden = !grid.open;
       // cliquet.css writes the number, so the button reads as its word alone to a script's click.
       // The badge counts the panel's own filters: the search shows what it holds itself.
@@ -2599,7 +2790,7 @@
       cell.append(words.none);
     } else {
       cell.append(words.noMatch);
-      const clear = pageButton("btn btn-link btn-sm", words.clear, () => clearGrid(grid));
+      const clear = pageButton("ghost small", words.clear, () => clearGrid(grid));
       cell.append(clear);
     }
     const tr = make("tr");

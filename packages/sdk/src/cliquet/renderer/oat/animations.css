@@ -1,5 +1,6 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: no dialog, which a screen doesn't use. */
 @layer animations {
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -9,16 +10,6 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
-    }
-  }
-
-  /* Backdrop animation for dialogs */
-  dialog::backdrop {
-    opacity: 1;
-    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
-
-    @starting-style {
-      opacity: 0;
     }
   }
 

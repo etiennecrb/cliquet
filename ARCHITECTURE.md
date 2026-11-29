@@ -38,7 +38,8 @@ The main architectural decisions behind Cliquet, each with its reason. How each 
 
 ## Screens
 
-- **A screen is HTML from a checked vocabulary, drawn by one trusted renderer.** Views use daisyUI's classes and Cliquet's own formats for charts, grids, numbers and icons. The check refuses scripts, styles, URLs and anything else outside the vocabulary. Data never becomes markup, and nothing happens without a click.
+- **A screen is semantic HTML from a checked vocabulary, drawn by one trusted renderer.** Views write plain elements, a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`, a `popover`, with a few classes, a tone in `data-variant`, and Cliquet's own formats for charts, grids, numbers and icons. Correct HTML then looks right by itself, which is what agents write best, and the check holds a few elements and attributes rather than hundreds of classes. The check refuses scripts, styles, URLs and anything else outside the vocabulary. Data never becomes markup, and nothing happens without a click.
+- **Screens are drawn by Cliquet's own fork of Oat, the rest by daisyUI.** Oat styles semantic HTML and fits a frame of 380 to 700 pixels; Cliquet owns its copy, in the SDK, with its patterns on top, and `screen.js` is the only script on a screen. The console, the server's pages and the website fill a window, nobody checks them, and they keep daisyUI. Both read Cliquet's design tokens, from one file in the SDK, so a screen in the console looks like one product with it.
 - **Apps depend on Cliquet's formats, not on libraries.** The libraries behind charts, grids and icons can then change without changing apps.
 
 ## The builder

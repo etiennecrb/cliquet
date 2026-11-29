@@ -1,8 +1,15 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: a tablist is as wide as its tabs in a column too, and scrolls
+   sideways rather than overflow a phone; a tab shows its icon beside its words; a link
+   tab is one too, `<a role="tab">`; a panel follows its tablist with less room above it,
+   as the screen spaces its parts. */
 @layer components {
   [role="tablist"] {
     display: inline-flex;
+    align-self: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
     align-items: center;
     gap: var(--space-1);
     padding: var(--space-1);
@@ -20,6 +27,8 @@
     white-space: nowrap;
     background-color: transparent;
     color: var(--foreground);
+    gap: var(--space-2);
+    text-decoration: none;
     border: none;
     border-radius: calc(var(--radius-medium) - 2px);
     cursor: pointer;
@@ -36,7 +45,7 @@
   }
 
   [role="tabpanel"] {
-    padding: var(--space-4) 0;
+    padding: var(--space-3) 0 0;
 
     &:focus-visible {
       outline: none;

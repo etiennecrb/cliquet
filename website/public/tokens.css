@@ -68,6 +68,12 @@
   --cq-screen-ink: oklch(21% 0.006 285.885);
   --cq-screen-line: oklch(21% 0.006 285.885 / 0.12);
   --cq-screen-muted: oklch(21% 0.006 285.885 / 0.6);
+  /* How a screen writes a tone: how much of it tints a soft background, how much its
+     lightness is scaled to write a word in it, keeping its hue and its chroma, and how much of
+     it, with black, fills a solid button. */
+  --cq-screen-tint: 10%;
+  --cq-screen-tone-ink: 0.72;
+  --cq-screen-solid: 80%;
   /* The charts: brown, orange, teal, indigo, violet, orchid and plum, and the grey of a
      neutral series, halfway between the screen's text and its page. */
   --cq-chart-1: #91461c;
@@ -113,6 +119,9 @@
   --cq-screen-ink: oklch(97.807% 0.029 256.847);
   --cq-screen-line: oklch(97.807% 0.029 256.847 / 0.12);
   --cq-screen-muted: oklch(97.807% 0.029 256.847 / 0.6);
+  --cq-screen-tint: 22%;
+  --cq-screen-tone-ink: 1.15;
+  --cq-screen-solid: 100%;
   /* The same hues as the light theme's, lighter. */
   --cq-chart-1: #ab5d34;
   --cq-chart-2: #eb7c27;
@@ -172,6 +181,9 @@
     --cq-screen-ink: oklch(97.807% 0.029 256.847);
     --cq-screen-line: oklch(97.807% 0.029 256.847 / 0.12);
     --cq-screen-muted: oklch(97.807% 0.029 256.847 / 0.6);
+    --cq-screen-tint: 22%;
+    --cq-screen-tone-ink: 1.15;
+    --cq-screen-solid: 100%;
     --cq-chart-1: #ab5d34;
     --cq-chart-2: #eb7c27;
     --cq-chart-3: #00b2ba;

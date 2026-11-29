@@ -4,6 +4,7 @@ import anyio
 import pytest
 from fastmcp import Client as BuilderClient
 
+from cliquet import vocabulary
 from cliquet.manifest import MAX_TITLE
 from cliquet.scaffold import sdk_pin
 from cliquet.tools import MAX_APP_NAME, MAX_FULL_NAME, MAX_KEY
@@ -172,14 +173,15 @@ def test_the_guides_name_only_tools_that_exist(builder: Builder) -> None:
 
 def test_find_classes(builder: Builder) -> None:
     stats = builder.find_classes("stat")
-    assert stats.startswith("daisyUI's classes")
-    assert "stat-value" in stats and "sm:stats-horizontal" in stats
-    assert "btn-primary" not in stats
-    assert "layout-stack" in builder.find_classes("layout-")
+    assert stats.startswith("Cliquet's classes")
+    assert "stats, on <dl>: numbers side by side" in stats and "status, on <span>" in stats
+    assert "badge" not in stats and "data-variant: success, error" in stats
+    layout = builder.find_classes("layout-")
+    assert "layout-stack" in layout and "sm:layout-row" in layout
     # A breakpoint that never applies on a screen isn't offered.
-    cards = builder.find_classes("card")
-    assert "sm:card-side" in cards and "lg:card" not in cards
-    assert "card-title" in builder.find_classes()
+    assert "lg:" not in layout.split("\n", 1)[1]
+    everything = builder.find_classes()
+    assert all(f"{name}, on " in everything for name in vocabulary.CLASSES)
     assert builder.find_classes("zzzz").startswith("No class holds 'zzzz'.")
 
 
@@ -224,7 +226,7 @@ def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
             # Once, as text: never again as structured content, nor with a schema saying so.
             assert len(start.content) == 1 and start.structured_content is None
             classes = await client.session.call_tool("find_classes", {"text": "badge"})
-            assert "badge-soft" in text(classes)
+            assert "badge, on <" in text(classes)
             found = await client.session.call_tool("find_icons", {"text": "film"})
             assert "clapperboard" in text(found)
             example = await client.session.call_tool("read_example", {"example": "meeting-rooms"})
@@ -277,11 +279,11 @@ def test_the_guides_explain_views_tabs_and_pages(builder: Builder) -> None:
 
 def test_the_guides_name_the_hierarchy_and_the_examples_follow_it(builder: Builder) -> None:
     rules = _design_rules(builder.read_guide("views"))
-    for part in ("<header><h2>", "`stat`", "`card-title`", "text-base-content/60", "`btn-primary`"):
+    for part in ("<header><h2>", '<dl class="stats">', '<section class="card">', 'class="muted"'):
         assert part in rules, part
     for example in sorted(path.name for path in EXAMPLES.iterdir() if path.is_dir()):
         source = (EXAMPLES / example / "app.py").read_text()
         # Each screen opens with its header, and the app has an accent.
         assert re.search(r"<header>\s*<h2>", source), example
-        assert '<p class="text-base-content/60">' in source, example
+        assert '<p class="muted">' in source, example
         assert re.search(r'accent="#[0-9a-f]{6}"', source), example

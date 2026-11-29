@@ -714,74 +714,71 @@ def _closed_text(d: date, room: dict[str, str], closures: dict[tuple[str, str], 
 WEEK = """
 <header>
   <h2>{{ heading }}</h2>
-  <p class="text-base-content/60">{{ span }}</p>
+  <p class="muted">{{ span }}</p>
 </header>
-<div class="join">
-  <a class="btn btn-sm join-item" aria-label="Previous week" data-view
+<div class="group">
+  <a class="button outline small" aria-label="Previous week" data-view
      data-args='{{ {"week": prev} | tojson }}'><span data-icon="chevron-left"></span></a>
-  <a class="btn btn-sm join-item" data-view data-args='{{ {"week": this} | tojson }}'>This week</a>
-  <a class="btn btn-sm join-item" aria-label="Next week" data-view
+  <a class="button outline small" data-view data-args='{{ {"week": this} | tojson }}'>This week</a>
+  <a class="button outline small" aria-label="Next week" data-view
      data-args='{{ {"week": next} | tojson }}'><span data-icon="chevron-right"></span></a>
 </div>
 {% if not rows %}
-<div class="alert alert-soft" role="status">
+<div role="status">
   <span data-icon="door-closed"></span><span>No meeting room yet.</span>
 </div>
 {% else %}
-<div class="stats card-border">
-  <div class="stat">
-    <div class="stat-title">Bookings</div>
-    <div class="stat-value">{{ count }}</div>
-    <div class="stat-desc">Yours: {{ mine }}</div>
+<dl class="stats">
+  <div>
+    <dt>Bookings</dt>
+    <dd>{{ count }}</dd>
+    <dd>Yours: {{ mine }}</dd>
   </div>
-  <div class="stat">
-    <div class="stat-title">Hours booked</div>
-    <div class="stat-value">{{ hours }}</div>
-    <div class="stat-desc">Across {{ rows | length }} rooms</div>
+  <div>
+    <dt>Hours booked</dt>
+    <dd>{{ hours }}</dd>
+    <dd>Across {{ rows | length }} rooms</dd>
   </div>
-</div>
-<section class="card card-border layout-only-narrow">
-  <div class="card-body">
-    {% for d in days %}
-    <div class="layout-row layout-between">
-      <h3 class="card-title">
-        <a class="link link-hover {{ 'text-primary' if d.today }}" data-view="day"
-           data-args='{{ {"day": d.iso} | tojson }}'>{{ d.long }}</a>
-      </h3>
-      {% if d.today %}<span class="badge badge-sm badge-primary">Today</span>{% endif %}
-    </div>
-    {% if d.closed %}
-    <p class="text-warning"><small>The office is closed: {{ d.closed }}</small></p>
-    {% elif d.bookings %}
-    <ul class="list">
-      {% for b in d.bookings %}
-      <li class="list-row">
-        <span class="badge badge-sm {{ b.tone }} layout-nowrap">{{ b.start }}–{{ b.end }}</span>
-        <div class="list-col-grow">
-          <div>{{ b.title }}</div>
-          <small class="text-base-content/60">{{ b.room_name }}</small>
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60"><small>Nothing booked.</small></p>
-    {% endif %}
-    {% if not loop.last %}<div class="divider"></div>{% endif %}
+</dl>
+<section class="card layout-only-narrow">
+  {% for d in days %}
+  <div class="layout-row layout-between">
+    <h3>
+      <a data-view="day" data-args='{{ {"day": d.iso} | tojson }}'>{{ d.long }}</a>
+    </h3>
+    {% if d.today %}<span class="badge">Today</span>{% endif %}
+  </div>
+  {% if d.closed %}
+  <p data-variant="warning"><small>The office is closed: {{ d.closed }}</small></p>
+  {% elif d.bookings %}
+  <ul class="list">
+    {% for b in d.bookings %}
+    <li>
+      <span class="badge {{ b.tone }} layout-nowrap">{{ b.start }}–{{ b.end }}</span>
+      <div class="layout-grow">
+        <div>{{ b.title }}</div>
+        <small class="muted">{{ b.room_name }}</small>
+      </div>
+    </li>
     {% endfor %}
-  </div>
+  </ul>
+  {% else %}
+  <p class="muted"><small>Nothing booked.</small></p>
+  {% endif %}
+  {% if not loop.last %}<div class="divider"></div>{% endif %}
+  {% endfor %}
 </section>
 <div class="layout-only-wide layout-scroll-x">
-      <table class="table table-sm table-pin-cols">
+      <table class="small">
         <thead>
           <tr>
             <th>Room</th>
             {% for d in days %}
             <th class="layout-nowrap">
-              <a class="link link-hover {{ d.tone }}" data-view="day"
+              <a class="{{ d.tone }}" data-view="day"
                  data-args='{{ {"day": d.iso} | tojson }}'>{{ d.label }}</a>
               {% if d.closed %}
-              <div><small class="text-warning">{{ d.closed }}</small></div>
+              <div><small data-variant="warning">{{ d.closed }}</small></div>
               {% endif %}
             </th>
             {% endfor %}
@@ -792,17 +789,17 @@ WEEK = """
           <tr>
             <th>
               <div class="layout-nowrap">{{ row.name }}</div>
-              <small class="text-base-content/60 layout-nowrap">{{ row.capacity }} seats</small>
+              <small class="muted layout-nowrap">{{ row.capacity }} seats</small>
             </th>
             {% for cell in row.cells %}
             <td>
               {% if cell.closed %}
-              <small class="text-base-content/60">{{ cell.closed }}</small>
+              <small class="muted">{{ cell.closed }}</small>
               {% else %}
               <div class="layout-stack layout-gap-2">
                 {% for b in cell.bookings %}
                 <div class="layout-stack layout-gap-0">
-                  <span class="badge badge-sm {{ b.tone }} layout-nowrap">
+                  <span class="badge {{ b.tone }} layout-nowrap">
                     {{ b.start }}–{{ b.end }}</span>
                   <small>{{ b.title }}</small>
                 </div>
@@ -819,8 +816,8 @@ WEEK = """
 {% endif %}
 """
 
-# The caller's own bookings in the accent; the others plain, readable in both themes.
-MINE, OTHERS = "badge-soft badge-primary", "badge-ghost"
+# The caller's own bookings in the accent; the others outlined, readable in both themes.
+MINE, OTHERS = "", "outline"
 
 
 @office.view(roles=["member", "admin"], title="Week")
@@ -863,7 +860,7 @@ def week(
             "label": f"{d:%a} {d.day}",
             "long": f"{d:%A} {d.day}",
             "today": d == today,
-            "tone": "text-primary" if d == today else "text-base-content/60" if d < today else "",
+            "tone": "muted" if d < today else "",
             "closed": closures.get((d.isoformat(), "")),
             "bookings": [b for b in shown_bookings if b["date"] == d.isoformat()],
         }
@@ -900,68 +897,66 @@ def week(
 DAY = """
 <header>
   <h2>{{ heading }}</h2>
-  <p class="text-base-content/60">{{ year }}</p>
+  <p class="muted">{{ year }}</p>
 </header>
 <div class="layout-row layout-between">
-  <div class="join">
-    <a class="btn btn-sm join-item" aria-label="Previous day" data-view
+  <div class="group">
+    <a class="button outline small" aria-label="Previous day" data-view
        data-args='{{ {"day": prev} | tojson }}'><span data-icon="chevron-left"></span></a>
-    <a class="btn btn-sm join-item" data-view data-args='{{ {"day": today} | tojson }}'>Today</a>
-    <a class="btn btn-sm join-item" aria-label="Next day" data-view
+    <a class="button outline small" data-view data-args='{{ {"day": today} | tojson }}'>Today</a>
+    <a class="button outline small" aria-label="Next day" data-view
        data-args='{{ {"day": next} | tojson }}'><span data-icon="chevron-right"></span></a>
   </div>
   <form data-view>
-    <input class="input input-sm" type="date" name="day" value="{{ day }}" aria-label="Day"
+    <input type="date" name="day" value="{{ day }}" aria-label="Day"
            required>
   </form>
 </div>
 {% if not schedule %}
-<div class="alert alert-soft" role="status">
+<div role="status">
   <span data-icon="door-closed"></span><span>No meeting room yet.</span>
 </div>
 {% endif %}
 {% if office_closed %}
-<div class="alert alert-soft alert-warning" role="status">
+<div role="status" data-variant="warning">
   <span data-icon="calendar-off"></span><span>The office is closed: {{ office_closed }}</span>
 </div>
 {% elif past and schedule %}
-<p class="text-base-content/60">This day is past: nothing more can be booked.</p>
+<p class="muted">This day is past: nothing more can be booked.</p>
 {% endif %}
 {% for room in schedule %}
-<section class="card card-border">
-  <div class="card-body">
-    <div class="layout-row layout-between">
-      <div class="layout-row layout-gap-3">
-        <h3 class="card-title">{{ room.name }}</h3>
-        <span class="badge badge-soft">{{ room.capacity }} seats</span>
-      </div>
-      {% if room.bookable %}
-      <a class="btn btn-sm btn-primary" data-view="find_room"
-         data-args='{{ {"day": day, "room": room.id} | tojson }}'>
-        <span data-icon="calendar-plus"></span> Book</a>
-      {% endif %}
+<section class="card">
+  <div class="layout-row layout-between">
+    <div class="layout-row layout-gap-3">
+      <h3>{{ room.name }}</h3>
+      <span class="badge" data-variant="neutral">{{ room.capacity }} seats</span>
     </div>
-    {% if room.bookings %}
-    <ul class="list">
-      {% for b in room.bookings %}
-      <li class="list-row">
-        <strong class="layout-nowrap">{{ b.start }}–{{ b.end }}</strong>
-        <div class="list-col-grow">
-          <div>{{ b.title }}</div>
-          <small class="text-base-content/60">{{ b.booked_by }} · {{ people(b.attendees) }}</small>
-        </div>
-        {% if b.id in cancellable %}
-        <form data-call="cancel" data-args='{{ {"booking": b.id} | tojson }}'>
-          <button class="btn btn-sm btn-ghost">Cancel</button>
-        </form>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">{{ room.empty }}</p>
+    {% if room.bookable %}
+    <a class="button small" data-view="find_room"
+       data-args='{{ {"day": day, "room": room.id} | tojson }}'>
+      <span data-icon="calendar-plus"></span> Book</a>
     {% endif %}
   </div>
+  {% if room.bookings %}
+  <ul class="list">
+    {% for b in room.bookings %}
+    <li>
+      <strong class="layout-nowrap">{{ b.start }}–{{ b.end }}</strong>
+      <div class="layout-grow">
+        <div>{{ b.title }}</div>
+        <small class="muted">{{ b.booked_by }} · {{ people(b.attendees) }}</small>
+      </div>
+      {% if b.id in cancellable %}
+      <form data-call="cancel" data-args='{{ {"booking": b.id} | tojson }}'>
+        <button class="ghost small">Cancel</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">{{ room.empty }}</p>
+  {% endif %}
 </section>
 {% endfor %}
 """
@@ -1031,118 +1026,105 @@ def day(
 FIND = """
 <header>
   <h2>Book a room</h2>
-  <p class="text-base-content/60">{{ heading }}</p>
+  <p class="muted">{{ heading }}</p>
 </header>
 {% if made %}
-<div class="alert alert-soft alert-success" role="status">
+<div role="status" data-variant="success">
   <span data-icon="calendar-check"></span>
   <span>Booked {{ made.id }}: {{ made.room_name }}, {{ made.start }}–{{ made.end }}.</span>
 </div>
 <div class="layout-row">
-  <a class="btn btn-primary" data-view="day" data-args='{{ {"day": day} | tojson }}'>See the day</a>
-  <a class="btn btn-outline" data-view="find_room" data-args='{{ {"day": day} | tojson }}'>
+  <a class="button" data-view="day" data-args='{{ {"day": day} | tojson }}'>See the day</a>
+  <a class="button outline" data-view="find_room" data-args='{{ {"day": day} | tojson }}'>
     Book another</a>
 </div>
 {% else %}
-<section class="card card-border">
-  <div class="card-body">
-    <form class="layout-stack layout-gap-3" data-view="find_room" data-args='{{ keep | tojson }}'>
-      <div class="layout-cols-2 layout-gap-3">
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Day</legend>
-          <input class="input" type="date" name="day" value="{{ day }}" required>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">People</legend>
-          <input class="input" type="number" name="attendees" min="1" value="{{ attendees }}"
-                 required>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">From</legend>
-          <input class="input" type="time" name="start" value="{{ start }}" step="300" required>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">To</legend>
-          <input class="input" type="time" name="end" value="{{ end }}" step="300" required>
-        </fieldset>
-      </div>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">What for</legend>
-        <input class="input" name="title" value="{{ title }}" placeholder="Such as Weekly planning"
-               maxlength="120" required>
-      </fieldset>
-      <button class="btn btn-primary"><span data-icon="search"></span> Find a room</button>
-    </form>
-  </div>
+<section class="card">
+  <form class="layout-stack layout-gap-3" data-view="find_room" data-args='{{ keep | tojson }}'>
+    <div class="layout-cols-2 layout-gap-3">
+      <label>Day
+        <input type="date" name="day" value="{{ day }}" required>
+      </label>
+      <label>People
+        <input type="number" name="attendees" min="1" value="{{ attendees }}"
+               required>
+      </label>
+      <label>From
+        <input type="time" name="start" value="{{ start }}" step="300" required>
+      </label>
+      <label>To
+        <input type="time" name="end" value="{{ end }}" step="300" required>
+      </label>
+    </div>
+    <label>What for
+      <input name="title" value="{{ title }}" placeholder="Such as Weekly planning"
+             maxlength="120" required>
+    </label>
+    <button><span data-icon="search"></span> Find a room</button>
+  </form>
 </section>
 {% if problem %}
-<div class="alert alert-soft alert-warning" role="status">
+<div role="status" data-variant="warning">
   <span data-icon="calendar-off"></span><span>{{ problem }}.</span>
 </div>
 {% elif free is not none %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Free {{ start }}–{{ end }}</h3>
-    {% if free %}
-    <ul class="list">
-      {% for r in free %}
-      <li class="list-row">
-        <div class="list-col-grow">
-          <div>{{ r.name }}</div>
-          <small class="text-base-content/60">{{ r.capacity }} seats</small>
-        </div>
-        <form data-call="book" data-args='{{ r.call | tojson }}'
-              data-then-result='{"booking": "id"}'>
-          <button class="btn btn-sm btn-primary">
-            <span data-icon="calendar-plus"></span> Book</button>
-        </form>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">No room is free then.</p>
-    {% endif %}
-  </div>
+<section class="card">
+  <h3>Free {{ start }}–{{ end }}</h3>
+  {% if free %}
+  <ul class="list">
+    {% for r in free %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ r.name }}</div>
+        <small class="muted">{{ r.capacity }} seats</small>
+      </div>
+      <form data-call="book" data-args='{{ r.call | tojson }}'
+            data-then-result='{"booking": "id"}'>
+        <button class="small">
+          <span data-icon="calendar-plus"></span> Book</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No room is free then.</p>
+  {% endif %}
 </section>
 {% if not_free %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Not free</h3>
-    <ul class="list">
-      {% for r in not_free %}
-      <li class="list-row">
-        <div class="list-col-grow">
-          <div>{{ r.name }}</div>
-          {% for why in r.why_not %}
-          <div><small class="text-base-content/60">{{ why }}</small></div>
-          {% endfor %}
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
+<section class="card">
+  <h3>Not free</h3>
+  <ul class="list">
+    {% for r in not_free %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ r.name }}</div>
+        {% for why in r.why_not %}
+        <div><small class="muted">{{ why }}</small></div>
+        {% endfor %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 {% elif chosen %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">{{ chosen.name }}</h3>
-    <p class="text-base-content/60">
-      <small>Open {{ chosen.opens }}–{{ chosen.closes }}, {{ chosen.capacity }} seats</small>
-    </p>
-    {% if day_bookings %}
-    <ul class="list">
-      {% for b in day_bookings %}
-      <li class="list-row">
-        <span class="badge badge-sm badge-ghost layout-nowrap">{{ b.start }}–{{ b.end }}</span>
-        <div class="list-col-grow">{{ b.title }}</div>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">Nothing booked yet that day.</p>
-    {% endif %}
-  </div>
+<section class="card">
+  <h3>{{ chosen.name }}</h3>
+  <p class="muted">
+    <small>Open {{ chosen.opens }}–{{ chosen.closes }}, {{ chosen.capacity }} seats</small>
+  </p>
+  {% if day_bookings %}
+  <ul class="list">
+    {% for b in day_bookings %}
+    <li>
+      <span class="badge layout-nowrap" data-variant="neutral">{{ b.start }}–{{ b.end }}</span>
+      <div class="layout-grow">{{ b.title }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing booked yet that day.</p>
+  {% endif %}
 </section>
 {% endif %}
 {% endif %}
@@ -1223,121 +1205,110 @@ ADMIN = """
 {% if editing %}
 <header>
   <h2>{{ heading }}</h2>
-  {% if room %}<p class="text-base-content/60">Id {{ room.id }}</p>{% endif %}
+  {% if room %}<p class="muted">Id {{ room.id }}</p>{% endif %}
 </header>
 {% if saved %}
-<div class="alert alert-soft alert-success" role="status">
+<div role="status" data-variant="success">
   <span data-icon="check"></span><span>{{ saved }}</span>
 </div>
 {% endif %}
-<section class="card card-border">
-  <div class="card-body">
-    {% if room %}
-    <form class="layout-stack layout-gap-3" data-call="update_room"
-          data-args='{{ {"room": room.id} | tojson }}' data-then='{"saved": true}'>
-      {{ room_fields(room, day_options) }}
-      <div class="layout-row layout-between">
-        <a class="btn btn-ghost" data-view="administration">Back</a>
-        <button class="btn btn-primary">Save changes</button>
-      </div>
-    </form>
-    {% else %}
-    <form class="layout-stack layout-gap-3" data-call="add_room" data-then='{"saved": true}'>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">Id</legend>
-        <input class="input" name="room" placeholder="Such as oak" required>
-      </fieldset>
-      {{ room_fields(room, day_options) }}
-      <div class="layout-row layout-between">
-        <a class="btn btn-ghost" data-view="administration">Back</a>
-        <button class="btn btn-primary"><span data-icon="plus"></span> Add room</button>
-      </div>
-    </form>
-    {% endif %}
-  </div>
+<section class="card">
+  {% if room %}
+  <form class="layout-stack layout-gap-3" data-call="update_room"
+        data-args='{{ {"room": room.id} | tojson }}' data-then='{"saved": true}'>
+    {{ room_fields(room, day_options) }}
+    <div class="layout-row layout-between">
+      <a class="button ghost" data-view="administration">Back</a>
+      <button>Save changes</button>
+    </div>
+  </form>
+  {% else %}
+  <form class="layout-stack layout-gap-3" data-call="add_room" data-then='{"saved": true}'>
+    <label>Id
+      <input name="room" placeholder="Such as oak" required>
+    </label>
+    {{ room_fields(room, day_options) }}
+    <div class="layout-row layout-between">
+      <a class="button ghost" data-view="administration">Back</a>
+      <button><span data-icon="plus"></span> Add room</button>
+    </div>
+  </form>
+  {% endif %}
 </section>
 {% else %}
 <header>
   <h2>Admin</h2>
 </header>
-<div role="tablist" class="tabs tabs-border">
-  <input type="radio" name="section" class="tab" aria-label="Rooms" checked>
-  <div class="tab-content">
-    <div class="layout-stack">
-      {% if rooms %}
-      <ul class="list">
-        {% for r in rooms %}
-        <li class="list-row">
-          <div class="list-col-grow">
-            <div>
-              {{ r.name }} <span class="badge badge-sm badge-soft">{{ r.capacity }} seats</span>
-            </div>
-            <small class="text-base-content/60">
-              {{ days_label(r.days) }}, {{ r.opens }}–{{ r.closes }}</small>
-          </div>
-          <a class="btn btn-sm btn-ghost" data-view
-             data-args='{{ {"room": r.id} | tojson }}'><span data-icon="pencil"></span> Edit</a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <p class="text-base-content/60">No meeting room yet.</p>
-      {% endif %}
-      <div class="layout-row">
-        <a class="btn btn-primary" data-view data-args='{"add": true}'>
-          <span data-icon="plus"></span> Add a room</a>
+<div role="tablist" aria-label="Section">
+  <button role="tab">Rooms</button>
+  <button role="tab">Closing days</button>
+</div>
+<div role="tabpanel" class="layout-stack">
+  {% if rooms %}
+  <ul class="list">
+    {% for r in rooms %}
+    <li>
+      <div class="layout-grow">
+        <div>
+          {{ r.name }} <span class="badge" data-variant="neutral">{{ r.capacity }} seats</span>
+        </div>
+        <small class="muted">
+          {{ days_label(r.days) }}, {{ r.opens }}–{{ r.closes }}</small>
       </div>
-    </div>
+      <a class="button ghost small" data-view
+         data-args='{{ {"room": r.id} | tojson }}'><span data-icon="pencil"></span> Edit</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No meeting room yet.</p>
+  {% endif %}
+  <div class="layout-row">
+    <a class="button" data-view data-args='{"add": true}'>
+      <span data-icon="plus"></span> Add a room</a>
   </div>
-  <input type="radio" name="section" class="tab" aria-label="Closing days">
-  <div class="tab-content">
-    <div class="layout-stack">
-      {% if closures %}
-      <ul class="list">
-        {% for c in closures %}
-        <li class="list-row">
-          <div class="list-col-grow">
-            <div>{{ c.reason }}</div>
-            <small class="text-base-content/60">{{ c.when }} · {{ c.where }}</small>
-          </div>
-          <form data-call="reopen" data-args='{{ c.args | tojson }}'>
-            <button class="btn btn-sm btn-ghost">Reopen</button>
-          </form>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <p class="text-base-content/60">No closing day ahead.</p>
-      {% endif %}
-      <form class="layout-stack layout-gap-3" data-call="close">
-        <div class="layout-cols-2 layout-gap-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">From</legend>
-            <input class="input" type="date" name="date" required>
-          </fieldset>
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">To (optional)</legend>
-            <input class="input" type="date" name="until">
-          </fieldset>
-        </div>
-        <div class="layout-cols-2 layout-gap-3">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">What closes</legend>
-            <select class="select" name="room">
-              <option value="" selected>The whole office</option>
-              {% for r in rooms %}<option value="{{ r.id }}">{{ r.name }} only</option>{% endfor %}
-            </select>
-          </fieldset>
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Reason</legend>
-            <input class="input" name="reason" placeholder="Such as Christmas Day" required>
-          </fieldset>
-        </div>
-        <button class="btn btn-primary">
-          <span data-icon="calendar-off"></span> Add closing days</button>
+</div>
+<div role="tabpanel" class="layout-stack">
+  {% if closures %}
+  <ul class="list">
+    {% for c in closures %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ c.reason }}</div>
+        <small class="muted">{{ c.when }} · {{ c.where }}</small>
+      </div>
+      <form data-call="reopen" data-args='{{ c.args | tojson }}'>
+        <button class="ghost small">Reopen</button>
       </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No closing day ahead.</p>
+  {% endif %}
+  <form class="layout-stack layout-gap-3" data-call="close">
+    <div class="layout-cols-2 layout-gap-3">
+      <label>From
+        <input type="date" name="date" required>
+      </label>
+      <label>To (optional)
+        <input type="date" name="until">
+      </label>
     </div>
-  </div>
+    <div class="layout-cols-2 layout-gap-3">
+      <label>What closes
+        <select name="room">
+          <option value="" selected>The whole office</option>
+          {% for r in rooms %}<option value="{{ r.id }}">{{ r.name }} only</option>{% endfor %}
+        </select>
+      </label>
+      <label>Reason
+        <input name="reason" placeholder="Such as Christmas Day" required>
+      </label>
+    </div>
+    <button>
+      <span data-icon="calendar-off"></span> Add closing days</button>
+  </form>
 </div>
 {% endif %}
 """
@@ -1345,38 +1316,33 @@ ADMIN = """
 ROOM_FIELDS = """
 {% macro room_fields(room, day_options) %}
 <div class="layout-cols-3 layout-gap-3">
-  <fieldset class="fieldset layout-span-2">
-    <legend class="fieldset-legend">Name</legend>
-    <input class="input" name="name" value="{{ room.name if room else '' }}"
+  <label class="layout-span-2">Name
+    <input name="name" value="{{ room.name if room else '' }}"
            placeholder="Such as Oak" required>
-  </fieldset>
-  <fieldset class="fieldset">
-    <legend class="fieldset-legend">Seats</legend>
-    <input class="input" type="number" name="capacity" min="1"
+  </label>
+  <label>Seats
+    <input type="number" name="capacity" min="1"
            value="{{ room.capacity if room else '' }}" required>
-  </fieldset>
+  </label>
 </div>
 <div class="layout-cols-2 layout-gap-3">
-  <fieldset class="fieldset">
-    <legend class="fieldset-legend">Opens</legend>
-    <input class="input" type="time" name="opens" value="{{ room.opens if room else '08:00' }}"
+  <label>Opens
+    <input type="time" name="opens" value="{{ room.opens if room else '08:00' }}"
            required>
-  </fieldset>
-  <fieldset class="fieldset">
-    <legend class="fieldset-legend">Closes</legend>
-    <input class="input" type="time" name="closes" value="{{ room.closes if room else '19:00' }}"
+  </label>
+  <label>Closes
+    <input type="time" name="closes" value="{{ room.closes if room else '19:00' }}"
            required>
-  </fieldset>
+  </label>
 </div>
-<fieldset class="fieldset">
-  <legend class="fieldset-legend">Open on</legend>
-  <select class="select" name="days" required>
+<label>Open on
+  <select name="days" required>
     {% for value, label, chosen in day_options %}
     {% if chosen %}<option value="{{ value }}" selected>{{ label }}</option>
     {% else %}<option value="{{ value }}">{{ label }}</option>{% endif %}
     {% endfor %}
   </select>
-</fieldset>
+</label>
 {% endmacro %}
 """
 

@@ -246,7 +246,7 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
         "form",
         {"data-call": "add", "data-args": '{"count": 2}', "data-then": '{"note": "added"}'},
         ["input", {"name": "task", "aria-label": "Task", "value": "Tea"}],
-        ["button", {"class": "btn btn-primary"}, "Add"],
+        ["button", {}, "Add"],
     ]
     board = screen(
         "board",
@@ -354,7 +354,7 @@ def test_a_slow_click_shows_a_bar_along_the_top_of_the_screen(browser: Browser, 
         "form",
         {"data-call": "add"},
         ["input", {"name": "task", "aria-label": "Task", "value": "Tea"}],
-        ["button", {"class": "btn"}, "Add"],
+        ["button", {}, "Add"],
     ]
     link = ["a", {"data-view": "", "data-args": '{"note": "again"}'}, "Again"]
     board = screen("board", [form, link])
@@ -377,7 +377,7 @@ def test_a_slow_click_shows_a_bar_along_the_top_of_the_screen(browser: Browser, 
     # beside the button's own spinner.
     submit(browser, "form")
     wait_for(browser, f"window.calls.length === 3 && {WORKING}")
-    assert browser.evaluate(f"{DOC}.querySelector('form button .loading') !== null")
+    assert browser.evaluate(f"{DOC}.querySelector('form button[aria-busy=true]') !== null")
     browser.evaluate("window.release(2)")
     wait_for(browser, "window.calls.length === 4")
     browser.evaluate("window.release(3)")
@@ -406,10 +406,10 @@ def test_a_host_that_shows_a_click_works_is_told_instead(browser: Browser, host:
 def test_a_link_tab_keeps_its_role_and_is_followed(browser: Browser, host: str) -> None:
     def tab(name: str) -> list[Any]:
         args = json.dumps({"note": name})
-        attributes = {"role": "tab", "class": "tab", "id": name, "data-view": "", "data-args": args}
+        attributes = {"role": "tab", "id": name, "data-view": "", "data-args": args}
         return ["a", attributes, name.title()]
 
-    tabs = ["nav", {"role": "tablist", "class": "tabs tabs-border"}, tab("one"), tab("two")]
+    tabs = ["nav", {"role": "tablist"}, tab("one"), tab("two")]
     plain = ["a", {"id": "plain", "data-view": "", "data-args": '{"note": "plain"}'}, "Plain"]
     show(browser, host, {"board": screen("board", [tabs, plain])}, "board")
     roles = (
@@ -482,6 +482,27 @@ def test_a_form_with_a_missing_field_is_not_sent(browser: Browser, host: str) ->
     assert [call["arguments"]["task"] for call in browser.evaluate(ADDS)] == ["Tea"]
 
 
+# A tablist of three buttons, then a panel for each, in order. The second panel sets its own
+# display, which never shows it while its tab isn't selected.
+TABS: list[Any] = [
+    [
+        "div",
+        {"role": "tablist", "aria-label": "Section"},
+        ["button", {"role": "tab", "id": "a"}, "A"],
+        ["button", {"role": "tab", "id": "b"}, "B"],
+        ["button", {"role": "tab", "id": "c"}, "C"],
+    ],
+    ["div", {"role": "tabpanel"}, "First"],
+    ["div", {"role": "tabpanel", "class": "layout-stack card"}, "Second"],
+    ["div", {"role": "tabpanel", "class": "layout-row"}, "Third"],
+]
+# The tab selected, and the words of every panel that shows.
+SHOWN_TAB = f"""[
+  {DOC}.querySelector('[role=tab][aria-selected=true]').id,
+  ...[...{DOC}.querySelectorAll('[role=tabpanel]')].filter((p) => p.offsetHeight).map(
+    (p) => p.textContent)]"""
+
+
 def test_what_the_person_did_survives_a_new_layout(browser: Browser, host: str) -> None:
     body = [
         [
@@ -496,24 +517,14 @@ def test_what_the_person_did_survives_a_new_layout(browser: Browser, host: str) 
             ["input", {"name": "task", "aria-label": "Task"}],
             ["button", {}, "Add"],
         ],
-        [
-            "div",
-            {"role": "tablist", "class": "tabs tabs-border"},
-            [
-                "input",
-                {"type": "radio", "name": "t", "class": "tab", "aria-label": "A", "checked": ""},
-            ],
-            ["div", {"class": "tab-content"}, "First"],
-            ["input", {"type": "radio", "name": "t", "class": "tab", "aria-label": "B"}],
-            ["div", {"class": "tab-content"}, "Second"],
-        ],
+        *TABS,
         ["details", {}, ["summary", {}, "More"], "Hidden"],
     ]
     show(browser, host, {"board": screen("board", body)}, "board")
     before = len(browser.evaluate("window.calls"))
     browser.evaluate(
         f"{DOC}.querySelector('[name=task]').value = 'Half typed';"
-        f"{DOC}.querySelector('[aria-label=B]').click();"
+        f"{DOC}.getElementById('b').click();"
         f"{DOC}.querySelector('details').open = true;"
         f"{DOC}.querySelector('[name=note]').value = 'look'"
     )
@@ -526,43 +537,102 @@ def test_what_the_person_did_survives_a_new_layout(browser: Browser, host: str) 
         "arguments": {"note": "look"},
     }
     assert browser.evaluate(f"{DOC}.querySelector('[name=task]').value") == "Half typed"
-    assert browser.evaluate(f"{DOC}.querySelector('[aria-label=B]').checked") is True
+    assert browser.evaluate(SHOWN_TAB) == ["b", "Second"]
     assert browser.evaluate(f"{DOC}.querySelector('details').open") is True
 
 
-def test_only_the_classes_the_check_refuses_show_a_tab_content(browser: Browser, host: str) -> None:
-    tab = {"type": "radio", "name": "t", "class": "tab", "aria-label": "A", "checked": ""}
-    body = [
-        [
-            "div",
-            {"role": "tablist", "class": "tabs tabs-border"},
-            ["input", tab],
-            ["div", {"class": "tab-content"}, "First"],
-            ["input", {"type": "radio", "name": "t", "class": "tab", "aria-label": "B"}],
-            ["div", {"class": "tab-content", "id": "second"}, "Second"],
-        ]
+def test_tabs_show_one_panel_at_a_time_by_click_and_by_key(browser: Browser, host: str) -> None:
+    # A tablist of buttons, then its panels in order: the renderer pairs them by place, as the
+    # check asks, and a panel's own display never shows it while its tab isn't selected.
+    form = ["form", {"data-call": "add", "id": "form"}, *TABS]
+    show(browser, host, {"board": screen("board", [form])}, "board")
+    assert browser.evaluate(SHOWN_TAB) == ["a", "First"]
+    pairs = f"""[...{DOC}.querySelectorAll('[role=tab]')].map((tab) => [
+      tab.getAttribute('aria-controls'),
+      {DOC}.getElementById(tab.getAttribute('aria-controls')).getAttribute('aria-labelledby'),
+      tab.type, tab.tabIndex])"""
+    assert browser.evaluate(pairs) == [
+        ["s-panel-0-0", "a", "button", 0],
+        ["s-panel-0-1", "b", "button", -1],
+        ["s-panel-0-2", "c", "button", -1],
     ]
-    show(browser, host, {"board": screen("board", body)}, "board")
-    classes = sorted(
-        {name for name in vocabulary.daisyui_classes() if ":" not in name} | set(vocabulary.LAYOUT)
-    )
-    # Each class in turn on the content of the tab that isn't checked, which daisyUI hides.
-    shown = browser.evaluate(f"""(() => {{
-      const second = {DOC}.getElementById('second');
-      const view = {DOC}.defaultView;
-      return {json.dumps(classes)}.filter((name) => {{
-        second.className = 'tab-content ' + name;
-        return view.getComputedStyle(second).display !== 'none';
-      }});
-    }})()""")
-    assert set(shown) == vocabulary.SETS_DISPLAY
+    # A click shows its panel, and never sends the form the tabs sit in.
+    browser.evaluate(f"{DOC}.getElementById('b').click()")
+    assert browser.evaluate(SHOWN_TAB) == ["b", "Second"]
+    browser.evaluate(f"{DOC}.getElementById('b').focus()")
+    # The arrows move along the tabs, round from the last to the first; Home and End go to
+    # an end. The tab reached has the focus, and shows its panel.
+    for key, wanted in [
+        ("ArrowRight", ["c", "Third"]),
+        ("ArrowRight", ["a", "First"]),
+        ("ArrowLeft", ["c", "Third"]),
+        ("Home", ["a", "First"]),
+        ("End", ["c", "Third"]),
+    ]:
+        browser.press(key)
+        assert browser.evaluate(SHOWN_TAB) == wanted, key
+        assert browser.evaluate(f"{DOC}.activeElement.id") == wanted[0]
+    assert browser.evaluate("window.calls.length") == 1
+    # A tab the layout selects shows first.
+    chosen = json.loads(json.dumps(TABS))
+    chosen[0][3][1]["aria-selected"] = "true"
+    show(browser, host, {"board": screen("board", chosen)}, "board")
+    assert browser.evaluate(SHOWN_TAB) == ["b", "Second"]
 
 
-BASES = ("bg-base-100", "bg-base-200", "bg-base-300")
+def test_the_keys_and_the_layout_pass_over_a_disabled_tab(browser: Browser, host: str) -> None:
+    # The layout selects a disabled tab: the first tab enabled shows instead.
+    tabs = json.loads(json.dumps(TABS))
+    tabs[0][2][1].update({"disabled": "", "aria-selected": "true"})
+    tabs[0][4][1]["disabled"] = ""
+    show(browser, host, {"board": screen("board", tabs)}, "board")
+    assert browser.evaluate(SHOWN_TAB) == ["b", "Second"]
+    tab_order = f"[...{DOC}.querySelectorAll('[role=tab]')].map((tab) => tab.tabIndex)"
+    assert browser.evaluate(tab_order) == [-1, 0, -1]
+    # Only b is enabled: every key stays on it, and its panel stays shown.
+    browser.evaluate(f"{DOC}.getElementById('b').focus()")
+    for key in ["ArrowRight", "ArrowLeft", "Home", "End"]:
+        browser.press(key)
+        assert browser.evaluate(SHOWN_TAB) == ["b", "Second"], key
+        assert browser.evaluate(f"{DOC}.activeElement.id") == "b"
+    # With c enabled, the arrows go round between b and c, past a.
+    browser.evaluate(f"{DOC}.getElementById('c').disabled = false")
+    for key, wanted in [("ArrowRight", "c"), ("ArrowRight", "b"), ("ArrowLeft", "c")]:
+        browser.press(key)
+        assert browser.evaluate(f"{DOC}.activeElement.id") == wanted, key
+    browser.press("Home")
+    assert browser.evaluate(SHOWN_TAB) == ["b", "Second"]
+
+
+def test_a_spinner_shows_on_the_button_that_sent_the_form_only(browser: Browser, host: str) -> None:
+    form = [
+        "form",
+        {"data-call": "add", "class": "layout-stack"},
+        ["input", {"name": "task", "aria-label": "Task", "value": "Tea"}],
+        ["button", {"id": "send"}, "Add"],
+        ["button", {"type": "reset", "class": "ghost", "id": "other"}, "Clear"],
+    ]
+    show(browser, host, {"board": screen("board", [form])}, "board", setup="window.holding = true")
+    spinner = f"""[...{DOC}.querySelectorAll('#screen *')].filter((element) => {{
+      const before = {DOC}.defaultView.getComputedStyle(element, '::before');
+      return before.content !== 'none' && before.animationName === 'spin';
+    }}).map((element) => element.id || element.tagName)"""
+    assert browser.evaluate(spinner) == []
+    submit(browser, "form")
+    wait_for(browser, "window.calls.length === 2")
+    assert browser.evaluate(spinner) == ["send"]
+    assert browser.evaluate(f"{DOC}.getElementById('send').disabled") is True
+    browser.evaluate("window.release(1)")
+    wait_for(browser, "window.calls.length === 3")
+    browser.evaluate("window.release(2)")
+    wait_for(browser, f"!{DOC}.querySelector('form[aria-busy]')")
+    assert browser.evaluate(spinner) == []
+
+
 # The text and background colours of each element of the screen whose id starts with probe, as
 # [red, green, blue]: its colour, and the backgrounds of the page and every element down to it,
-# each laid over the ones beneath, as the browser blends them. The browser resolves daisyUI's
-# oklch and color-mix colours.
+# each laid over the ones beneath, as the browser blends them. The browser resolves the
+# tokens' oklch and color-mix colours.
 PROBED_COLOURS = f"""(() => {{
   const view = {DOC}.defaultView;
   const probe = document.createElement('canvas').getContext('2d', {{willReadFrequently: true}});
@@ -595,96 +665,118 @@ def contrast(text: list[int], background: list[int]) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def contrasts(browser: Browser, host: str, probes: list[tuple[str, ...]]) -> list[dict[str, float]]:
-    """The contrast of each probe's text in each theme. A probe is the classes of an element
-    with text, and of the elements around it, innermost first."""
-    body = []
-    for n, (classes, *around) in enumerate(probes):
-        node: list[Any] = ["span", {"class": classes, "id": f"probe-{n}"}, "Abc"]
-        for outer in around:
-            node = ["div", {"class": outer}, node]
-        body.append(node)
-    show(browser, host, {"board": screen("board", body)}, "board")
-    found: list[dict[str, float]] = [{} for _ in probes]
+# Each part that takes a tone, plain and in each tone: text, a soft badge, an outlined badge,
+# an alert, and a button filled, outlined and ghost, with the accent's own badge and button
+# among the plain ones. Each reads at 4.5:1 in both themes, on the page and in a card.
+_TONED: list[tuple[str, dict[str, str]]] = [
+    ("span", {}),
+    ("span", {"class": "badge"}),
+    ("span", {"class": "badge outline"}),
+    ("div", {"role": "status"}),
+    ("button", {}),
+    ("button", {"class": "outline"}),
+    ("button", {"class": "ghost"}),
+]
+
+
+def test_every_tone_reads_on_every_part_in_both_themes(browser: Browser, host: str) -> None:
+    probes = [("span", {"class": "muted"}), ("small", {"class": "muted"})]
+    for tag, attributes in _TONED:
+        probes.append((tag, attributes))
+        probes += [(tag, {**attributes, "data-variant": tone}) for tone in vocabulary.TONES]
+    body: list[Any] = []
+    for n, (tag, attributes) in enumerate(probes):
+        node: list[Any] = [tag, {**attributes, "id": f"probe-{n}"}, "Abc"]
+        if tag == "button":
+            node = ["form", {"data-view": ""}, node]
+        body.append(["section", {"class": "card"}, node] if n % 2 else node)
+    # The default accent: an app's own is checked against white when it is set.
+    show(browser, host, {"board": screen("board", body, accent=None)}, "board")
+    weak = []
     for theme in ["light", "dark"]:
         set_theme(browser, theme)
-        # daisyUI eases a button's colours from one theme to the other.
         wait_for(browser, f"{DOC}.getAnimations().length === 0")
-        for ratios, (text, background) in zip(found, browser.evaluate(PROBED_COLOURS), strict=True):
-            ratios[theme] = contrast(text, background)
-    return found
+        for probe, (text, background) in zip(probes, browser.evaluate(PROBED_COLOURS), strict=True):
+            if (ratio := contrast(text, background)) < 4.5:
+                weak.append((theme, *probe, round(ratio, 2)))
+    assert not weak, "\n".join(map(str, weak))
 
 
-def _whole(mix: frozenset[str]) -> str:
-    """A mix of the check's list as a screen writes it, with its component's own class."""
-    parts = {name.split("-")[0] for name in mix} & {"badge", "btn", "link"}
-    return " ".join([*parts, *sorted(mix)])
-
-
-def test_the_mixes_the_check_refuses_can_t_be_read_and_their_replacements_can(
+def test_a_popover_opens_by_its_button_and_upward_near_the_frame_s_end(
     browser: Browser, host: str
 ) -> None:
-    mixes = list(vocabulary.UNREADABLE.items())
-    written = [classes for mix, instead in mixes for classes in (_whole(mix), instead)]
-    ratios = iter(contrasts(browser, host, [(one, base) for one in written for base in BASES]))
-    for mix, instead in mixes:
-        for base in BASES:
-            refused = next(ratios)
-            assert refused["dark"] < 1.5, (mix, base, refused)
-        for base in BASES:
-            replacement = next(ratios)
-            assert min(replacement.values()) >= 4.5, (instead, base, replacement)
-
-
-def test_every_mix_that_can_t_be_read_on_a_base_background_is_refused(
-    browser: Browser, host: str
-) -> None:
-    names = vocabulary.daisyui_classes()
-    mixes = []
-    for part in ["badge", "btn", "alert"]:
-        styles = [f" {part}-{one}" for one in vocabulary.NOT_SOLID if f"{part}-{one}" in names]
-        for style in ["", *styles]:
-            mixes += [
-                f"{part}{style} {part}-{colour}"
-                for colour in vocabulary.COLOURS
-                if f"{part}-{colour}" in names
-            ]
-    # A colour faded by an opacity, such as text-info/30, is faint by choice, in both themes.
-    for colour in [*vocabulary.COLOURS, *(f"{one}-content" for one in vocabulary.COLOURS)]:
-        mixes += [f"text-{colour}"] if f"text-{colour}" in names else []
-        mixes += [f"link link-{colour}"] if f"link-{colour}" in names else []
-    # Each content colour inside each class that gives it its own colour's background.
-    on = [
-        (colour, f"bg-{colour}" if part == "bg" else f"{part} {part}-{colour}")
-        for colour in vocabulary.COLOURS
-        for part in vocabulary.ON_COLOUR
-        if f"{part}-{colour}" in names
+    menu = [
+        "ul",
+        {"class": "menu", "popover": "", "id": "more"},
+        *[["li", {}, ["a", {"data-view": "", "data-args": "{}"}, f"Item {n}"]] for n in range(4)],
     ]
-    probes = [(mix, base) for mix in mixes for base in BASES]
-    contents = [(f"text-{colour}-content", around) for colour, around in on]
-    ratios = contrasts(browser, host, [*probes, *contents])
-    missed = []
-    for (classes, base), ratio in zip(probes, ratios[: len(probes)], strict=True):
-        refused = vocabulary.unreadable(classes, [base])
-        if min(ratio.values()) < 1.5 and not refused:
-            missed.append((classes, base, ratio))
-        if classes.endswith("-content"):
-            # The check refuses a content colour off its own, as it never reads in one theme.
-            assert refused and min(ratio.values()) < 2, (classes, base, ratio)
-    assert not missed, "\n".join(map(str, missed))
-    inside = dict(zip(on, ratios[len(probes) :], strict=True))
-    for (colour, around), ratio in inside.items():
-        assert not vocabulary.unreadable(f"text-{colour}-content", [around])
-        assert ratio == inside[colour, f"bg-{colour}"], around
+    button = ["button", {"class": "outline small", "popovertarget": "more", "id": "open"}, "More"]
+    filler = ["p", {}, "Text"]
+    body = [*([filler] * 12), button, menu]
+    # A phone's frame, as tall as its screen: the button sits at its end.
+    setup = "frame.style.height = '520px'"
+    show(browser, host, {"board": screen("board", body)}, "board", 390, setup=setup)
+    places = f"""(() => {{
+      const button = {DOC}.getElementById('open').getBoundingClientRect();
+      const menu = {DOC}.getElementById('more').getBoundingClientRect();
+      return [{DOC}.getElementById('more').matches(':popover-open'), button.top, button.bottom,
+        menu.top, menu.bottom, {DOC}.defaultView.innerHeight, menu.left >= 0,
+        menu.right <= {DOC}.defaultView.innerWidth];
+    }})()"""
+    assert browser.evaluate(places)[0] is False
+    browser.evaluate(f"{DOC}.getElementById('open').click()")
+    wait_for(browser, f"{DOC}.getElementById('more').matches(':popover-open')")
+    _, top, bottom, menu_top, menu_bottom, height, left, right = browser.evaluate(places)
+    # No room under the button: the menu opens above it, inside the frame.
+    assert bottom + 100 > height
+    assert menu_bottom <= top and menu_top >= 0 and left and right
+    # Near the top, it opens under its button.
+    show(browser, host, {"board": screen("board", [button, menu, *([filler] * 12)])}, "board", 390)
+    browser.evaluate(f"{DOC}.getElementById('open').click()")
+    wait_for(browser, f"{DOC}.getElementById('more').matches(':popover-open')")
+    _, top, bottom, menu_top, menu_bottom, height, left, right = browser.evaluate(places)
+    assert menu_top >= bottom and menu_bottom <= height
+    # A click on an item lays the view out, as any link does, and the menu closes with it.
+    browser.evaluate(f"{DOC}.querySelector('#more a').click()")
+    wait_for(browser, "window.calls.length === 2")
+
+
+def test_a_popover_with_two_buttons_opens_by_the_one_pressed(browser: Browser, host: str) -> None:
+    menu = ["ul", {"class": "menu", "popover": "", "id": "more"}, ["li", {}, "Item"]]
+    first = ["button", {"class": "outline small", "popovertarget": "more", "id": "top"}, "More"]
+    second = ["button", {"class": "ghost small", "popovertarget": "more", "id": "end"}, "More"]
+    body = [first, *([["p", {}, "Text"]] * 8), second, menu]
+    show(browser, host, {"board": screen("board", body)}, "board", 390)
+    # How far the menu is from each button, once it is open.
+    near = f"""(() => {{
+      const middle = (id) => {{
+        const box = {DOC}.getElementById(id).getBoundingClientRect();
+        return (box.top + box.bottom) / 2;
+      }};
+      return {DOC}.getElementById('more').matches(':popover-open') &&
+        [Math.abs(middle('more') - middle('top')), Math.abs(middle('more') - middle('end'))];
+    }})()"""
+    # By the toggle's source, then, where the browser gives none, by the button pressed last.
+    no_source = "ToggleEvent.prototype, 'source', {get: () => null}); true"
+    for setup in ["", f"Object.defineProperty(frame.contentWindow.{no_source}"]:
+        if setup:
+            browser.evaluate(setup)
+        for pressed, other in [("end", "top"), ("top", "end")]:
+            browser.evaluate(f"{DOC}.getElementById('{pressed}').click()")
+            to_top, to_end = wait_for(browser, near)
+            distance = {"top": to_top, "end": to_end}
+            assert distance[pressed] < 60 < distance[other], (setup, pressed)
+            browser.evaluate(f"{DOC}.getElementById('more').hidePopover()")
+            wait_for(browser, f"!{DOC}.getElementById('more').matches(':popover-open')")
 
 
 def test_a_long_part_scrolls_and_a_long_line_is_cut_short(browser: Browser, host: str) -> None:
-    rows = [["li", {"class": "list-row"}, f"Movement {n}"] for n in range(40)]
+    rows = [["li", {}, f"Movement {n}"] for n in range(40)]
     name = "A product whose name is far too long to fit on one line of a phone " * 3
     cells = [["td", {"class": "layout-truncate"}, name], ["td", {"class": "layout-end"}, "12"]]
     body = [
         ["ul", {"class": "list layout-scroll", "id": "history"}, *rows],
-        ["table", {"class": "table", "id": "stock"}, ["tbody", {}, ["tr", {}, *cells]]],
+        ["table", {"id": "stock"}, ["tbody", {}, ["tr", {}, *cells]]],
         [
             "div",
             {"class": "layout-scroll-x", "id": "steps"},
@@ -706,18 +798,11 @@ def test_a_long_part_scrolls_and_a_long_line_is_cut_short(browser: Browser, host
 
 
 def test_a_row_of_stats_fits_a_phone_with_its_numbers_whole(browser: Browser, host: str) -> None:
-    # Three and four numbers in a row, as the views guide asks, each as short as it says.
+    # Three and four numbers in one row, as the views guide asks, each as short as it says,
+    # at a phone's width and at a conversation's.
     def stats(row: str, numbers: list[tuple[str, str]]) -> list[Any]:
-        parts = [
-            [
-                "div",
-                {"class": "stat"},
-                ["div", {"class": "stat-title"}, title],
-                ["div", {"class": "stat-value"}, value],
-            ]
-            for title, value in numbers
-        ]
-        return ["div", {"class": "stats card-border", "id": row}, *parts]
+        parts = [["div", {}, ["dt", {}, title], ["dd", {}, value]] for title, value in numbers]
+        return ["dl", {"class": "stats", "id": row}, *parts]
 
     body = [
         stats("three", [("Over a year", "+€1.5M"), ("Costs", "€9.1k"), ("Balance", "+€32k")]),
@@ -725,16 +810,18 @@ def test_a_row_of_stats_fits_a_phone_with_its_numbers_whole(browser: Browser, ho
             "four", [("Sales", "€7.8k"), ("Costs", "€9.1k"), ("Stock", "€1.2k"), ("Margin", "42%")]
         ),
     ]
-    show(browser, host, {"board": screen("board", body)}, "board", width=380)
-    for row in ["three", "four"]:
-        found = browser.evaluate(f"""(() => {{
-          const row = {DOC}.getElementById('{row}');
-          const values = [...row.querySelectorAll('.stat-value')];
-          return [row.scrollWidth <= row.clientWidth,
-            row.getBoundingClientRect().right <= {DOC}.documentElement.clientWidth,
-            values.every((v) => v.scrollWidth <= v.clientWidth)];
-        }})()""")
-        assert found == [True, True, True], row
+    for width in [380, 390, 768]:
+        show(browser, host, {"board": screen("board", body)}, "board", width=width)
+        for row in ["three", "four"]:
+            found = browser.evaluate(f"""(() => {{
+              const row = {DOC}.getElementById('{row}');
+              const values = [...row.querySelectorAll('dd')];
+              const tops = new Set([...row.children].map((part) => part.offsetTop));
+              return [row.scrollWidth <= row.clientWidth,
+                row.getBoundingClientRect().right <= {DOC}.documentElement.clientWidth,
+                values.every((v) => v.scrollWidth <= v.clientWidth), tops.size];
+            }})()""")
+            assert found == [True, True, True, 1], (width, row)
 
 
 def test_a_part_shows_on_a_phone_or_from_480_pixels_wide(browser: Browser, host: str) -> None:
@@ -754,13 +841,13 @@ def test_a_part_shows_on_a_phone_or_from_480_pixels_wide(browser: Browser, host:
 
 
 def test_a_wide_table_scrolls_with_only_its_rows_names_pinned(browser: Browser, host: str) -> None:
-    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"]
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     head = ["tr", {}, ["th", {}, "Category"], *[["th", {}, month] for month in months]]
     rows = [
-        ["tr", {}, ["th", {}, name], *[["td", {}, f"€{n}00"] for n in range(7)]]
+        ["tr", {}, ["th", {}, name], *[["td", {}, f"€{n}00"] for n in range(12)]]
         for name in ["Food", "Rent"]
     ]
-    table = ["table", {"class": "table table-pin-cols"}, ["thead", {}, head], ["tbody", {}, *rows]]
+    table = ["table", {"class": "small"}, ["thead", {}, head], ["tbody", {}, *rows]]
     body = [["div", {"class": "layout-scroll-x", "id": "wide"}, table]]
     show(browser, host, {"board": screen("board", body)}, "board", 390)
     # Where each cell of the header and of the first row starts, from the scrolling box's left.
@@ -785,12 +872,12 @@ def test_a_filter_bar_lines_its_button_up_with_the_labelled_field(
     browser: Browser, host: str
 ) -> None:
     field = [
-        "fieldset",
-        {"class": "fieldset"},
-        ["legend", {"class": "fieldset-legend"}, "Category"],
-        ["select", {"class": "select", "name": "note", "id": "field"}, ["option", {}, "Food"]],
+        "label",
+        {"class": "layout-grow"},
+        "Category",
+        ["select", {"name": "note", "id": "field"}, ["option", {}, "Food"]],
     ]
-    button = ["button", {"class": "btn", "id": "button"}, "Show"]
+    button = ["button", {"class": "outline", "id": "button"}, "Show"]
     body = [["form", {"class": "layout-row layout-bottom", "data-view": ""}, field, button]]
     show(browser, host, {"board": screen("board", body)}, "board", 390)
     bottom = f"(id) => Math.round({DOC}.getElementById(id).getBoundingClientRect().bottom)"
@@ -833,7 +920,7 @@ def test_a_select_alone_in_a_view_form_lays_the_view_out_as_it_changes(
         return ["select", attributes, ["option", {}, "2026"], ["option", {}, "2025"]]
 
     alone = ["form", {"data-view": "", "data-args": '{"count": 2}'}, year("alone")]
-    shown = ["form", {"data-view": ""}, year("shown"), ["button", {"class": "btn"}, "Show"]]
+    shown = ["form", {"data-view": ""}, year("shown"), ["button", {"class": "outline"}, "Show"]]
     show(browser, host, {"board": screen("board", [alone, shown])}, "board", 390)
     # The select alone is as wide as its options; the one beside a button takes its column.
     width = f"(id) => {DOC}.getElementById(id).getBoundingClientRect().width"
@@ -1104,11 +1191,11 @@ def test_a_series_tone_gives_it_the_tone_s_colour_in_both_themes(
     for theme in ["light", "dark"]:
         set_theme(browser, theme)
         income, spending, savings, food = wait_for(browser, SERIES_COLOURS)
-        assert income == browser.evaluate(f"{PAGE_COLOUR}('--color-success')")
-        assert spending == browser.evaluate(f"{PAGE_COLOUR}('--color-error')")
-        # The neutral grey stands apart from the page, as daisyUI's near-black neutral
-        # wouldn't on the dark one.
-        page = browser.evaluate(f"{PAGE_COLOUR}('--color-base-100')")
+        assert income == browser.evaluate(f"{PAGE_COLOUR}('--cq-success')")
+        assert spending == browser.evaluate(f"{PAGE_COLOUR}('--cq-error')")
+        # The neutral grey stands apart from the page, as the near-black neutral of a solid
+        # fill wouldn't on the dark one.
+        page = browser.evaluate(f"{PAGE_COLOUR}('--cq-screen-bg')")
         assert sum(abs(a - b) for a, b in zip(savings, page, strict=True)) > 150
         assert food not in (income, spending, savings)
         neutral[theme] = savings
@@ -1253,7 +1340,7 @@ STYLE = f"""((selector, ...names) => {{
 def test_an_icon_takes_the_colour_and_size_of_its_text_in_both_themes(
     browser: Browser, host: str
 ) -> None:
-    button = ["button", {"class": "btn btn-primary"}, ["span", {"data-icon": "plus"}], " Ajouter"]
+    button = ["button", {}, ["span", {"data-icon": "plus"}], " Ajouter"]
     body = [["form", {"data-view": ""}, button]]
     show(browser, host, {"board": screen("board", body, icons={"plus": PLUS})}, "board")
     paths = browser.evaluate(
@@ -1277,7 +1364,7 @@ def test_an_icon_takes_the_colour_and_size_of_its_text_in_both_themes(
 def test_an_icon_alone_in_a_square_button_is_a_quarter_larger(browser: Browser, host: str) -> None:
     close = [
         "button",
-        {"class": "btn btn-square btn-sm", "aria-label": "Close"},
+        {"class": "icon small", "aria-label": "Close"},
         ["span", {"data-icon": "plus"}],
     ]
     body = [["form", {"data-view": ""}, close]]
@@ -1397,7 +1484,7 @@ def shown(first: int, last: int, rows: int) -> str:
 def press(browser: Browser, text: str) -> None:
     """Press the grid's button that reads or is labelled `text`, or tick its box labelled so."""
     found = browser.evaluate(f"""(() => {{
-      const all = [...{GRID}.querySelectorAll('button, label.label')];
+      const all = [...{GRID}.querySelectorAll('button, label.s-grid-choice')];
       const one = all.find((e) => e.textContent.trim() === {json.dumps(text)}
         || e.getAttribute('aria-label') === {json.dumps(text)});
       if (!one) return false;
@@ -1498,7 +1585,7 @@ def test_a_grid_sorts_searches_filters_and_pages_its_rows(browser: Browser, host
     assert [row[0] for row in browser.evaluate(GRID_ROWS)] == ["Shop 4", "Shop 40", "Shop 41"]
     assert browser.evaluate(GRID_SHOWN) == shown(1, 3, 3)
     # Rows that fit on one page show no page buttons.
-    assert browser.evaluate(f"{GRID}.querySelector('.s-grid-pager .join').offsetHeight") == 0
+    assert browser.evaluate(f"{GRID}.querySelector('.s-grid-pager .group').offsetHeight") == 0
     assert browser.evaluate(GRID_TOTALS)[3] == euros(amounts[4] + amounts[40] + amounts[41])
 
     # The filters open behind their button, and narrow the search's rows further.
@@ -1539,6 +1626,12 @@ def test_a_grid_sorts_searches_filters_and_pages_its_rows(browser: Browser, host
     assert browser.evaluate(f"{GRID}.querySelector('.s-grid-pager').offsetHeight") == 0
     browser.evaluate(f"{GRID}.querySelector('tbody button').click()")
     assert browser.evaluate(GRID_SHOWN) == shown(1, 25, 42)
+    # The grid is drawn with the classes a screen has, and its own: no daisyUI.
+    used = browser.evaluate(
+        f"[...new Set([...{GRID}.querySelectorAll('[class]')].flatMap((e) => [...e.classList]))]"
+    )
+    own = [name for name in used if not name.startswith(("s-", vocabulary.PREFIX))]
+    assert own and set(own) <= set(vocabulary.CLASSES), own
 
 
 def test_a_long_grid_goes_straight_to_its_first_and_last_pages(browser: Browser, host: str) -> None:
@@ -1645,7 +1738,7 @@ def test_a_grid_without_pages_or_tools_shows_every_row(browser: Browser, host: s
     assert browser.evaluate(f"{second}.querySelectorAll('button, input').length") == 0
 
 
-def test_a_compact_grid_is_as_tall_as_a_table_xs(browser: Browser, host: str) -> None:
+def test_a_compact_grid_is_as_tall_as_a_small_table(browser: Browser, host: str) -> None:
     grid = expenses_grid(12)
     # Without totals, as the plain table has no footer.
     columns = [{k: v for k, v in c.items() if k != "total"} for c in grid["columns"]]
@@ -1653,7 +1746,7 @@ def test_a_compact_grid_is_as_tall_as_a_table_xs(browser: Browser, host: str) ->
     cells = [[str(row[c["field"]]) for c in columns] for row in grid["rows"]]
     table = [
         "table",
-        {"class": "table table-xs"},
+        {"class": "small"},
         ["thead", ["tr", *[["th", c.get("header", c["field"])] for c in columns]]],
         ["tbody", *[["tr", *[["td", cell] for cell in row]] for row in cells]],
     ]
@@ -1709,7 +1802,7 @@ def test_a_wide_grid_scrolls_sideways_with_its_first_column_pinned(
 
 
 def test_a_long_grid_keeps_its_header_and_totals_in_sight(browser: Browser, host: str) -> None:
-    form = ["form", {"data-view": ""}, ["button", {"class": "btn"}, "Refresh"]]
+    form = ["form", {"data-view": ""}, ["button", {"class": "outline"}, "Refresh"]]
     body = [form, ["div", {"data-grid": json.dumps(expenses_grid(42))}]]
     show(browser, host, {"board": screen("board", body)}, "board", 390)
     wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
@@ -1832,6 +1925,10 @@ def test_a_grouped_grid_pins_its_titles_and_totals_each_group(browser: Browser, 
     body = [["div", {"data-grid": json.dumps(g)}] for g in (grid, compact, titled)]
     show(browser, host, {"board": screen("board", body)}, "board", 390)
     wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # The titles pin under the header once the script has measured it, as the frame is next
+    # drawn: a busy browser may not have drawn it yet.
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    wait_for(browser, f"{box}.style.getPropertyValue('--s-grid-head') !== ''")
     # Each group is a body of its own, titled, and its subtotal follows its last row. The page
     # counts rows of data alone: a group it cuts has its subtotal where it ends.
     assert browser.evaluate(f"{GRID}.querySelectorAll('tbody').length") == 2
@@ -1863,7 +1960,6 @@ def test_a_grouped_grid_pins_its_titles_and_totals_each_group(browser: Browser, 
                gap: cell.getBoundingClientRect().top - header.bottom, top: box.scrollTop}};
     }})()"""
     assert browser.evaluate(pinned) == {"title": "Income", "gap": 0, "top": 0}
-    box = f"{GRID}.querySelector('.s-grid-scroll')"
     browser.evaluate(f"{box}.scrollTop = 300")
     wait_for(browser, f"{box}.scrollTop === 300")
     after = browser.evaluate(pinned)
@@ -2099,28 +2195,23 @@ def test_a_stat_s_number_is_short_on_a_phone_and_whole_from_480_pixels(
         number = ["data", {"value": value, "data-format": form}]
         return [
             "div",
-            {"class": "stat"},
-            ["div", {"class": "stat-title"}, title],
-            ["div", {"class": "stat-value"}, number],
-            [
-                "div",
-                {"class": "stat-desc"},
-                "At cost ",
-                ["data", {"value": value, "data-format": form}],
-            ],
+            {},
+            ["dt", {}, title],
+            ["dd", {}, number],
+            ["dd", {}, "At cost ", ["data", {"value": value, "data-format": form}]],
         ]
 
     body = [
         [
-            "div",
-            {"class": "stats card-border", "id": "row"},
+            "dl",
+            {"class": "stats", "id": "row"},
             stat("Net worth", "1295870", "currency:EUR:1.0-0"),
             stat("Since January", "96000.5", "currency:EUR:+1.0-0"),
             stat("Over a year", "-3.6", "currency:EUR:+1.0-0"),
         ]
     ]
-    values = f"[...{DOC}.querySelectorAll('.stat-value')].map((v) => v.innerText)"
-    descs = f"[...{DOC}.querySelectorAll('.stat-desc')].map((v) => v.innerText)"
+    values = f"[...{DOC}.querySelectorAll('dd:first-of-type')].map((v) => v.innerText)"
+    descs = f"[...{DOC}.querySelectorAll('dd + dd')].map((v) => v.innerText)"
     show(browser, host, {"board": screen("board", body)}, "board", 390)
     # Below a thousand, a short number is the whole one: compact would only round it otherwise.
     assert browser.evaluate(values) == ["€1.3M", "+€96K", "-€4"]
@@ -2128,6 +2219,17 @@ def test_a_stat_s_number_is_short_on_a_phone_and_whole_from_480_pixels(
     assert browser.evaluate(descs) == ["At cost €1,295,870", "At cost +€96,001", "At cost -€4"]
     show(browser, host, {"board": screen("board", body)}, "board", 768)
     assert browser.evaluate(values) == ["€1,295,870", "+€96,001", "-€4"]
+    # A <data> elsewhere is whole on a phone too, in a <dd> of another list included.
+    other = [
+        [
+            "dl",
+            {},
+            ["dt", {}, "Net"],
+            ["dd", {}, ["data", {"value": "1295870", "data-format": "integer"}]],
+        ]
+    ]
+    show(browser, host, {"board": screen("board", other)}, "board", 390)
+    assert browser.evaluate(f"{DOC}.querySelector('dd').innerText") == "1,295,870"
 
 
 # A CSS colour as [red, green, blue], whatever notation it is in.
@@ -2148,7 +2250,7 @@ GRID_TONES = f"""(() => {{
     return [fields[at], {{
       text: cell.textContent,
       colour: {AS_RGB}(style(cell).color),
-      badge: badge && badge.className,
+      badge: badge && [badge.className, badge.dataset.variant],
       background: badge && {AS_RGB}(style(badge).backgroundColor),
     }}];
   }})));
@@ -2177,10 +2279,16 @@ def test_a_grid_colours_amounts_by_their_sign_and_states_as_soft_badges(
         ],
     }
     grid["columns"][1]["tone"] = "signed"
+    # Words in each tone, and plain, as a screen writes them: a cell's colours are theirs.
+    inks = [
+        ["span", {"id": "success", "data-variant": "success"}, "a"],
+        ["span", {"id": "error", "data-variant": "error"}, "b"],
+        ["span", {"id": "plain"}, "c"],
+    ]
     show(
         browser,
         host,
-        {"board": screen("board", [["div", {"data-grid": json.dumps(grid)}]])},
+        {"board": screen("board", [["div", {"data-grid": json.dumps(grid)}], *inks])},
         "board",
     )
     wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
@@ -2191,10 +2299,10 @@ def test_a_grid_colours_amounts_by_their_sign_and_states_as_soft_badges(
             f'params: {{theme: "{theme}"}}}})'
         )
         wait_for(browser, f"{DOC}.documentElement.dataset.theme === '{theme}'")
-        success = browser.evaluate(f"{PAGE_COLOUR}('--color-success')")
-        error = browser.evaluate(f"{PAGE_COLOUR}('--color-error')")
-        plain = browser.evaluate(f"{PAGE_COLOUR}('--color-base-content')")
-        page = browser.evaluate(f"{PAGE_COLOUR}('--color-base-100')")
+        success, error, plain = browser.evaluate(f"""['success', 'error', 'plain'].map(
+          (id) => {AS_RGB}(frame.contentWindow.getComputedStyle(
+            {DOC}.getElementById(id)).color))""")
+        page = browser.evaluate(f"{PAGE_COLOUR}('--cq-screen-bg')")
         *rows, totals = browser.evaluate(GRID_TONES)
         # Income in green, spending in red, zero plain, each number with its own minus.
         amounts = [(row["Amount"]["text"], row["Amount"]["colour"]) for row in rows]
@@ -2211,9 +2319,9 @@ def test_a_grid_colours_amounts_by_their_sign_and_states_as_soft_badges(
         # A state in the map is a soft badge of its tone, neutral a plain soft one, and the
         # others plain text. The cell's text is still its value.
         assert [row["Status"]["badge"] for row in rows] == [
-            "badge badge-soft badge-success",
-            "badge badge-soft badge-error",
-            "badge badge-soft",
+            ["badge", "success"],
+            ["badge", "error"],
+            ["badge", "neutral"],
             None,
         ]
         assert [row["Status"]["text"] for row in rows] == ["Paid", "Late", "Draft", "Sent"]
@@ -2404,7 +2512,7 @@ def test_a_grid_s_bar_clears_its_search_and_shows_each_filter_on(
     assert browser.evaluate(f"{chips}.getAttribute('aria-label')") == said["chips"]
     assert browser.evaluate(f"{chips}.offsetHeight") == 0
     press(browser, said["filters"])
-    assert browser.evaluate(f"{toggle}.classList.contains('btn-active')")
+    assert browser.evaluate(f"{toggle}.getAttribute('aria-expanded')") == "true"
     press(browser, "Rent")
     press(browser, "Food")
     start, end, contains = said["fields"]
@@ -2415,7 +2523,7 @@ def test_a_grid_s_bar_clears_its_search_and_shows_each_filter_on(
     # With the panel closed, each filter on shows as a chip, in the columns' order.
     press(browser, said["filters"])
     assert browser.evaluate(f"{GRID}.querySelector('.s-grid-panel').offsetHeight") == 0
-    assert not browser.evaluate(f"{toggle}.classList.contains('btn-active')")
+    assert browser.evaluate(f"{toggle}.getAttribute('aria-expanded')") == "false"
     remove = said["remove"]
     assert plain(GRID_CHIPS) == [[text, f"{remove} {text}"] for text in said["shown"]]
     assert browser.evaluate(f"{toggle}.textContent") == said["filters"]
@@ -2530,7 +2638,7 @@ def test_a_grid_writes_a_date_in_a_label_s_format_and_sorts_by_it(
 def test_a_grid_keeps_its_sort_and_search_when_the_view_is_laid_out_again(
     browser: Browser, host: str
 ) -> None:
-    form = ["form", {"data-view": ""}, ["button", {"class": "btn"}, "Refresh"]]
+    form = ["form", {"data-view": ""}, ["button", {"class": "outline"}, "Refresh"]]
     body = [form, ["div", {"data-grid": json.dumps(expenses_grid(42))}]]
     show(browser, host, {"board": screen("board", body)}, "board")
     wait_for(browser, "window.calls.length >= 1")

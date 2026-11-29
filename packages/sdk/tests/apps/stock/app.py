@@ -331,8 +331,8 @@ def to_reorder(ctx: QueryContext) -> list[Reorder]:
     ]
 
 
-# The screens. Each is a Jinja template of HTML, written with daisyUI's components and
-# Cliquet's layout- classes. Every value is escaped: data never becomes markup.
+# The screens. Each is a Jinja template of semantic HTML, with Cliquet's few classes and its
+# layout- classes. Every value is escaped: data never becomes markup.
 
 
 def _euros(amount: Decimal) -> str:
@@ -355,68 +355,61 @@ TILL = """
 <header>
   <h2>Till</h2>
 </header>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">This receipt</h3>
-    <form class="layout-stack layout-gap-3" data-view>
-      <div class="layout-grid layout-cols-3 layout-gap-3">
-        <fieldset class="fieldset layout-span-2">
-          <legend class="fieldset-legend">Product</legend>
-          <select class="select" name="sku" required>
-            <option value="" disabled selected>Choose a product</option>
-            {% for sku, name in names.items() %}
-            <option value="{{ sku }}">{{ name }}</option>
-            {% endfor %}
-          </select>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Units</legend>
-          <input class="input" type="number" name="quantity" value="1" min="1" required>
-        </fieldset>
-      </div>
-      <button class="btn btn-outline">Add to receipt</button>
-    </form>
-    {% if lines %}
-    <ul class="list">
-      {% for line in lines %}
-      <li class="list-row">
-        <span class="list-col-grow">{{ names[line.sku] }}</span>
-        <span class="badge badge-soft">{{ plural(line.quantity, "unit") }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">No product on this receipt yet.</p>
-    {% endif %}
-    <form class="layout-stack layout-gap-3" data-call="record_receipt"
-          data-args='{{ {"lines": lines} | tojson }}' data-then='{"lines": []}'>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">Receipt</legend>
-        <input class="input" name="receipt" placeholder="Such as R-0013" required>
-      </fieldset>
-      <button class="btn btn-primary" {% if not lines %}disabled{% endif %}>Record receipt</button>
-    </form>
-  </div>
+<section class="card">
+  <h3>This receipt</h3>
+  <form class="layout-stack layout-gap-3" data-view>
+    <div class="layout-grid layout-cols-3 layout-gap-3">
+      <label class="layout-span-2">Product
+        <select name="sku" required>
+          <option value="" disabled selected>Choose a product</option>
+          {% for sku, name in names.items() %}
+          <option value="{{ sku }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Units
+        <input type="number" name="quantity" value="1" min="1" required>
+      </label>
+    </div>
+    <button class="outline">Add to receipt</button>
+  </form>
+  {% if lines %}
+  <ul class="list">
+    {% for line in lines %}
+    <li>
+      <span class="layout-grow">{{ names[line.sku] }}</span>
+      <span class="badge" data-variant="neutral">{{ plural(line.quantity, "unit") }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No product on this receipt yet.</p>
+  {% endif %}
+  <form class="layout-stack layout-gap-3" data-call="record_receipt"
+        data-args='{{ {"lines": lines} | tojson }}' data-then='{"lines": []}'>
+    <label>Receipt
+      <input name="receipt" placeholder="Such as R-0013" required>
+    </label>
+    <button {% if not lines %}disabled{% endif %}>Record receipt</button>
+  </form>
 </section>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Sold today</h3>
-    {% if sold %}
-    <ul class="list">
-      {% for sale in sold %}
-      <li class="list-row">
-        <div class="list-col-grow">
-          <div>{{ sale.name }}</div>
-          <small class="text-base-content/60">Receipt {{ sale.receipt }}</small>
-        </div>
-        <span class="badge badge-soft">{{ sale.quantity }} sold</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">Nothing sold yet today.</p>
-    {% endif %}
-  </div>
+<section class="card">
+  <h3>Sold today</h3>
+  {% if sold %}
+  <ul class="list">
+    {% for sale in sold %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ sale.name }}</div>
+        <small class="muted">Receipt {{ sale.receipt }}</small>
+      </div>
+      <span class="badge" data-variant="neutral">{{ sale.quantity }} sold</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing sold yet today.</p>
+  {% endif %}
 </section>
 """
 
@@ -444,63 +437,61 @@ SHELVES = """
 <header>
   <h2>Shelves</h2>
 </header>
-<div class="stats card-border">
-  <div class="stat">
-    <div class="stat-title">Products</div>
-    <div class="stat-value">{{ levels | length }}</div>
+<dl class="stats">
+  <div>
+    <dt>Products</dt>
+    <dd>{{ levels | length }}</dd>
   </div>
-  <div class="stat">
-    <div class="stat-title">To reorder</div>
-    <div class="stat-value">{{ reorder | length }}</div>
+  <div>
+    <dt>To reorder</dt>
+    <dd>{{ reorder | length }}</dd>
   </div>
-  <div class="stat">
-    <div class="stat-title">Sold out</div>
-    <div class="stat-value">{{ sold_out }}</div>
+  <div>
+    <dt>Sold out</dt>
+    <dd>{{ sold_out }}</dd>
   </div>
-</div>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">To reorder</h3>
-    <p class="text-base-content/60">At or below their reorder point</p>
-    {% if reorder %}
-    <ul class="list">
-      {% for row in reorder %}
-      <li class="list-row">
-        <div class="list-col-grow">
-          <div>{{ row.name }}</div>
-          <small class="text-base-content/60">{{ row.sold_last_30_days }} sold in 30 days</small>
-        </div>
-        <span class="badge badge-warning badge-soft">{{ row.in_stock }} left</span>
-      </li>
-      {% endfor %}
-    </ul>
-    <a class="link link-primary" data-view="delivery">Receive a delivery</a>
-    {% else %}
-    <p class="text-base-content/60">Every product is above its reorder point.</p>
-    {% endif %}
-  </div>
+</dl>
+<section class="card">
+  <h3>To reorder</h3>
+  <p class="muted">At or below their reorder point</p>
+  {% if reorder %}
+  <ul class="list">
+    {% for row in reorder %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ row.name }}</div>
+        <small class="muted">{{ row.sold_last_30_days }} sold in 30 days</small>
+      </div>
+      <span class="badge" data-variant="warning">{{ row.in_stock }} left</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <a data-view="delivery">Receive a delivery</a>
+  {% else %}
+  <p class="muted">Every product is above its reorder point.</p>
+  {% endif %}
 </section>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">In stock</h3>
-    <form class="join" data-view>
-      <input class="input join-item" type="search" name="search" value="{{ search }}"
+<section class="card">
+  <h3>In stock</h3>
+  <form data-view>
+    <fieldset class="group">
+      <input type="search" name="search" value="{{ search }}"
              placeholder="Product name" aria-label="Find a product">
-      <button class="btn join-item">Find</button>
-    </form>
-    {% if shown %}
-    <table class="table">
-      <thead><tr><th>Product</th><th class="layout-end">Units</th></tr></thead>
-      <tbody>
-        {% for row in shown %}
-        <tr><td>{{ row.name }}</td><td class="layout-end">{{ row.quantity }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="text-base-content/60">No product matches “{{ search }}”.</p>
-    {% endif %}
-  </div>
+      <button class="outline">Find</button>
+    </fieldset>
+  </form>
+  {% if shown %}
+  <table>
+    <thead><tr><th>Product</th><th class="layout-end">Units</th></tr></thead>
+    <tbody>
+      {% for row in shown %}
+      <tr><td>{{ row.name }}</td><td class="layout-end">{{ row.quantity }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No product matches “{{ search }}”.</p>
+  {% endif %}
 </section>
 """
 
@@ -528,72 +519,65 @@ DELIVERY = """
 <header>
   <h2>Receive a delivery</h2>
 </header>
-<ul class="steps">
-  <li class="step step-primary">Invoice</li>
-  <li class="step {{ 'step-primary' if step != 'invoice' }}">Products</li>
-  <li class="step {{ 'step-primary' if step == 'done' }}">Recorded</li>
-</ul>
+<ol class="steps">
+  <li {% if step == 'invoice' %}aria-current="step"{% endif %}>Invoice</li>
+  <li {% if step == 'lines' %}aria-current="step"{% endif %}>Products</li>
+  <li {% if step == 'done' %}aria-current="step"{% endif %}>Recorded</li>
+</ol>
 {% if step == "invoice" %}
-<section class="card card-border">
-  <form class="card-body layout-stack layout-gap-3" data-view data-args='{"step": "lines"}'>
-    <h3 class="card-title">The invoice</h3>
-    <fieldset class="fieldset">
-      <legend class="fieldset-legend">Invoice number</legend>
-      <input class="input" name="invoice" value="{{ invoice }}" placeholder="Such as LI-2026-140"
+<section class="card">
+  <form class="layout-stack layout-gap-3" data-view data-args='{"step": "lines"}'>
+    <h3>The invoice</h3>
+    <label>Invoice number
+      <input name="invoice" value="{{ invoice }}" placeholder="Such as LI-2026-140"
              required>
-    </fieldset>
-    <button class="btn btn-primary">Next</button>
+    </label>
+    <button>Next</button>
   </form>
 </section>
 {% elif step == "lines" %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">The products on {{ invoice }}</h3>
-    {% if lines %}
-    <ul class="list">
-      {% for line in lines %}
-      <li class="list-row">
-        <span class="list-col-grow">{{ names[line.sku] }}</span>
-        <span class="badge badge-soft">{{ plural(line.quantity, "unit") }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">No product yet. Add each line of the invoice.</p>
-    {% endif %}
-    <form class="layout-stack layout-gap-3" data-view>
-      <div class="layout-grid layout-cols-3 layout-gap-3">
-        <fieldset class="fieldset layout-span-2">
-          <legend class="fieldset-legend">Product</legend>
-          <select class="select" name="sku" required>
-            <option value="" disabled selected>Choose a product</option>
-            {% for sku, name in names.items() %}
-            <option value="{{ sku }}">{{ name }}</option>
-            {% endfor %}
-          </select>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Units</legend>
-          <input class="input" type="number" name="quantity" value="1" min="1" required>
-        </fieldset>
-      </div>
-      <button class="btn btn-outline">Add line</button>
-    </form>
-    <form class="layout-row layout-between" data-call="receive_delivery"
-          data-args='{{ {"invoice": invoice, "lines": lines} | tojson }}'
-          data-then='{"step": "done"}'>
-      <a class="btn btn-ghost" data-view data-args='{"step": "invoice"}'>Back</a>
-      <button class="btn btn-primary" {% if not lines %}disabled{% endif %}>Record delivery</button>
-    </form>
-  </div>
+<section class="card">
+  <h3>The products on {{ invoice }}</h3>
+  {% if lines %}
+  <ul class="list">
+    {% for line in lines %}
+    <li>
+      <span class="layout-grow">{{ names[line.sku] }}</span>
+      <span class="badge" data-variant="neutral">{{ plural(line.quantity, "unit") }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No product yet. Add each line of the invoice.</p>
+  {% endif %}
+  <form class="layout-stack layout-gap-3" data-view>
+    <div class="layout-grid layout-cols-3 layout-gap-3">
+      <label class="layout-span-2">Product
+        <select name="sku" required>
+          <option value="" disabled selected>Choose a product</option>
+          {% for sku, name in names.items() %}
+          <option value="{{ sku }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Units
+        <input type="number" name="quantity" value="1" min="1" required>
+      </label>
+    </div>
+    <button class="outline">Add line</button>
+  </form>
+  <form class="layout-row layout-between" data-call="receive_delivery"
+        data-args='{{ {"invoice": invoice, "lines": lines} | tojson }}'
+        data-then='{"step": "done"}'>
+    <a class="button ghost" data-view data-args='{"step": "invoice"}'>Back</a>
+    <button {% if not lines %}disabled{% endif %}>Record delivery</button>
+  </form>
 </section>
 {% else %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Recorded</h3>
-    <p>{{ invoice }}: {{ plural(lines | length, "product") }} received. The stock is up to date.</p>
-    <a class="btn btn-outline" data-view="delivery">Receive another</a>
-  </div>
+<section class="card">
+  <h3>Recorded</h3>
+  <p>{{ invoice }}: {{ plural(lines | length, "product") }} received. The stock is up to date.</p>
+  <a class="button outline" data-view="delivery">Receive another</a>
 </section>
 {% endif %}
 """
@@ -630,49 +614,47 @@ def delivery(
 TAKINGS = """
 <header>
   <h2>Takings</h2>
-  <p class="text-base-content/60">Up to {{ today }}</p>
+  <p class="muted">Up to {{ today }}</p>
 </header>
-<nav role="tablist" class="tabs tabs-border">
+<nav role="tablist" aria-label="Month">
   {% for one in months %}
-  <a role="tab" class="tab {{ 'tab-active' if one == month }}" data-view
+  <a role="tab" aria-selected="{{ 'true' if one == month else 'false' }}" data-view
      data-args='{{ {"month": one} | tojson }}'>{{ month_name(one) }}</a>
   {% endfor %}
 </nav>
-<div class="stats card-border">
-  <div class="stat">
-    <div class="stat-title">Takings</div>
-    <div class="stat-value">{{ euros(total) }}</div>
-    <div class="stat-desc">{{ period }}</div>
+<dl class="stats">
+  <div>
+    <dt>Takings</dt>
+    <dd>{{ euros(total) }}</dd>
+    <dd>{{ period }}</dd>
   </div>
-  <div class="stat">
-    <div class="stat-title">Units sold</div>
-    <div class="stat-value">{{ units }}</div>
-    <div class="stat-desc">On {{ plural(receipts, "receipt") }}</div>
+  <div>
+    <dt>Units sold</dt>
+    <dd>{{ units }}</dd>
+    <dd>On {{ plural(receipts, "receipt") }}</dd>
   </div>
-</div>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">By product</h3>
-    <p class="text-base-content/60">The best sellers first</p>
-    {% if rows %}
-    <table class="table">
-      <thead>
-        <tr><th>Product</th><th class="layout-end">Sold</th><th class="layout-end">Takings</th></tr>
-      </thead>
-      <tbody>
-        {% for row in rows %}
-        <tr>
-          <td>{{ row.name }}</td>
-          <td class="layout-end">{{ row.quantity }}</td>
-          <td class="layout-end">{{ euros(row.revenue) }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="text-base-content/60">Nothing sold in {{ month_name(month) }}.</p>
-    {% endif %}
-  </div>
+</dl>
+<section class="card">
+  <h3>By product</h3>
+  <p class="muted">The best sellers first</p>
+  {% if rows %}
+  <table>
+    <thead>
+      <tr><th>Product</th><th class="layout-end">Sold</th><th class="layout-end">Takings</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.name }}</td>
+        <td class="layout-end">{{ row.quantity }}</td>
+        <td class="layout-end">{{ euros(row.revenue) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Nothing sold in {{ month_name(month) }}.</p>
+  {% endif %}
 </section>
 """
 
@@ -711,68 +693,62 @@ CATALOGUE = """
 <header>
   <h2>Catalogue</h2>
 </header>
-<div role="tablist" class="tabs tabs-border">
-  <input type="radio" name="section" class="tab" aria-label="Products" checked>
-  <div class="tab-content">
-    <ul class="list">
-      {% for product in products %}
-      <li class="list-row">
-        <div class="list-col-grow">
-          <div>{{ product.name }}</div>
-          <small class="text-base-content/60">Reorder at {{ product.reorder_at }} left</small>
-        </div>
-        <span class="badge badge-soft">{{ euros(product.price) }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
-  <input type="radio" name="section" class="tab" aria-label="Add a product">
-  <div class="tab-content">
-    <form class="layout-stack layout-gap-3" data-call="add_product">
-      <p class="text-base-content/60">It starts with no stock.</p>
-      <div class="layout-grid layout-cols-3 layout-gap-3">
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Sku</legend>
-          <input class="input" name="sku" placeholder="TEA-OOL" required>
-        </fieldset>
-        <fieldset class="fieldset layout-span-2">
-          <legend class="fieldset-legend">Name</legend>
-          <input class="input" name="name" placeholder="Such as Oolong tea 100 g" required>
-        </fieldset>
+<div role="tablist" aria-label="Section">
+  <button role="tab">Products</button>
+  <button role="tab">Add a product</button>
+  <button role="tab">Change a price</button>
+</div>
+<div role="tabpanel">
+  <ul class="list">
+    {% for product in products %}
+    <li>
+      <div class="layout-grow">
+        <div>{{ product.name }}</div>
+        <small class="muted">Reorder at {{ product.reorder_at }} left</small>
       </div>
-      <div class="layout-grid layout-cols-2 layout-gap-3">
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Price in euros</legend>
-          <input class="input" name="price" inputmode="decimal" placeholder="9.20" required>
-        </fieldset>
-        <fieldset class="fieldset">
-          <legend class="fieldset-legend">Reorder at</legend>
-          <input class="input" type="number" name="reorder_at" min="0" placeholder="10" required>
-        </fieldset>
-      </div>
-      <button class="btn btn-primary">Add product</button>
-    </form>
-  </div>
-  <input type="radio" name="section" class="tab" aria-label="Change a price">
-  <div class="tab-content">
-    <form class="layout-stack layout-gap-3" data-call="set_price">
-      <p class="text-base-content/60">Past sales keep the price they were sold at.</p>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">Product</legend>
-        <select class="select" name="sku" required>
-          <option value="" disabled selected>Choose a product</option>
-          {% for product in products %}
-          <option value="{{ product.sku }}">{{ product.name }} ({{ euros(product.price) }})</option>
-          {% endfor %}
-        </select>
-      </fieldset>
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">New price in euros</legend>
-        <input class="input" name="price" inputmode="decimal" placeholder="8.90" required>
-      </fieldset>
-      <button class="btn btn-primary">Change price</button>
-    </form>
-  </div>
+      <span class="badge" data-variant="neutral">{{ euros(product.price) }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+<div role="tabpanel">
+  <form class="layout-stack layout-gap-3" data-call="add_product">
+    <p class="muted">It starts with no stock.</p>
+    <div class="layout-grid layout-cols-3 layout-gap-3">
+      <label>Sku
+        <input name="sku" placeholder="TEA-OOL" required>
+      </label>
+      <label class="layout-span-2">Name
+        <input name="name" placeholder="Such as Oolong tea 100 g" required>
+      </label>
+    </div>
+    <div class="layout-grid layout-cols-2 layout-gap-3">
+      <label>Price in euros
+        <input name="price" inputmode="decimal" placeholder="9.20" required>
+      </label>
+      <label>Reorder at
+        <input type="number" name="reorder_at" min="0" placeholder="10" required>
+      </label>
+    </div>
+    <button>Add product</button>
+  </form>
+</div>
+<div role="tabpanel">
+  <form class="layout-stack layout-gap-3" data-call="set_price">
+    <p class="muted">Past sales keep the price they were sold at.</p>
+    <label>Product
+      <select name="sku" required>
+        <option value="" disabled selected>Choose a product</option>
+        {% for product in products %}
+        <option value="{{ product.sku }}">{{ product.name }} ({{ euros(product.price) }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>New price in euros
+      <input name="price" inputmode="decimal" placeholder="8.90" required>
+    </label>
+    <button>Change price</button>
+  </form>
 </div>
 """
 

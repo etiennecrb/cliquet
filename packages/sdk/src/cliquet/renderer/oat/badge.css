@@ -1,5 +1,8 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: every tone takes a badge, info and neutral included, in its soft
+   colours, with its text in the tone's ink; a link drawn as a badge isn't underlined; no
+   remove button in a badge, as a screen's buttons are in forms. */
 @layer components {
   .badge {
     display: inline-flex;
@@ -10,6 +13,7 @@
     font-size: var(--text-8);
     font-weight: var(--font-medium);
     text-wrap: nowrap;
+    text-decoration: none;
     line-height: var(--leading-normal);
     background-color: var(--primary);
     color: var(--primary-foreground);
@@ -21,41 +25,17 @@
       border: 1px solid var(--border);
     }
 
-    &[data-variant="secondary"] {
-      background-color: var(--secondary);
-      color: var(--secondary-foreground);
+    &[data-variant] {
+      color: var(--_variant-ink);
+      background-color: var(--_variant-tint);
     }
 
-    &:is([data-variant="success"], [data-variant="warning"], [data-variant="danger"]) {
-      color: var(--_variant-color);
-      background-color: light-dark(
-        color-mix(in srgb, var(--_variant-color) 10%, transparent),
-        color-mix(in srgb, var(--_variant-color) 30%, transparent)
-      );
+    &.outline[data-variant] {
+      background-color: transparent;
+      border-color: var(--_variant-color);
     }
 
     position: relative;
-
-    /* A nested button is a remove 'x', revealed on hover. */
-    button {
-      all: unset;
-      position: absolute;
-      right: 0;
-      padding-inline: var(--space-3) var(--space-2);
-      cursor: pointer;
-      opacity: 0;
-      pointer-events: none;
-      border-start-end-radius: inherit;
-      border-end-end-radius: inherit;
-      background-color: color-mix(in srgb, var(--muted) 60%, transparent);
-      transition: opacity var(--transition-fast);
-    }
-
-    &:hover button,
-    button:focus-visible {
-      opacity: 1;
-      pointer-events: auto;
-    }
   }
 
   a.badge:hover, a:hover .badge {
