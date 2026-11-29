@@ -42,7 +42,7 @@ from .trying import cut_note
 INSTRUCTIONS = """\
 The person may also build apps here. The builder's tools work on a draft and its preview: \
 nothing is live until publish_app. Start with read_guide("start"). try_call, try_view, \
-show_preview and take_screenshots use the preview, which start_preview starts; \
+show_preview and take_screenshots use the preview, which the first of them starts; \
 read_app_data, write_app_data and show_app_view use the live app's data. When the person has \
 data of their own, call ask_for_file; never retype it with write_file. Publish an app, delete \
 one, or discard a draft only once the person agreed: before a publish, show them what \
@@ -509,8 +509,8 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
 
     @tool(title="Start a preview", annotations=idempotent(WRITES))
     async def start_preview(app: App) -> dict[str, Any]:
-        """Run the draft on a copy of the current data, to try things. It replaces any running
-        preview and its data."""
+        """Start the preview again, on a new copy of the current data, in place of any running
+        preview and its data. The first try starts one: call this to start over."""
         return await run(core.start_preview, *owned(app))
 
     @tool(title="Stop a preview", annotations=idempotent(WRITES))

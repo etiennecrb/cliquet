@@ -47,7 +47,7 @@ needs_browser = pytest.mark.skipif(
 
 
 SALE = {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0900"}
-NO_PREVIEW = "No preview is running for shop. Call start_preview first."
+NO_PREVIEW = "The preview of shop ended during this call. Make it again: it starts a new one."
 COUNT_QUERY = '''
 
 @shop.query(roles=["owner", "staff"])
@@ -87,22 +87,20 @@ def test_try_call_shows_an_action_result(shop, builder: Builder) -> None:
     assert again["result"]["result"] == {"movements": movements + 1}
 
 
-def test_trying_needs_a_preview(shop, builder: Builder) -> None:
-    tries = [
-        lambda: builder.try_call("etienne", "shop", "stock", role="staff"),
-        lambda: builder.try_view("etienne", "shop", "till", STEPS, role="staff"),
-        lambda: builder.show_preview("etienne", "shop", "till", role="staff"),
-        lambda: builder.take_screenshots("etienne", "shop", role="staff"),
-    ]
-    for attempt in tries:
-        with pytest.raises(BuilderError) as error:
-            attempt()
-        assert str(error.value) == NO_PREVIEW
+def test_the_first_try_starts_the_preview(shop, builder: Builder) -> None:
+    files = ", ".join(f"data/{name}" for name in sorted(example_data()))
+    started = f"A preview of shop started, on a copy of the current data: {files}."
 
-    builder.start_preview("etienne", "shop")
+    first = builder.try_call("etienne", "shop", "stock", role="staff")
+    assert first["ok"] is True, first["text"]
+    assert first["notice"] == started
+    assert builder.previews.find("etienne", "shop") is not None
+    # The next try runs on the same preview, and says nothing of it.
+    assert "notice" not in builder.try_call("etienne", "shop", "stock", role="staff")
+
     builder.stop_preview("etienne", "shop")
-    with pytest.raises(BuilderError, match="start_preview"):
-        builder.try_call("etienne", "shop", "stock", role="staff")
+    _, notice = builder.show_preview("etienne", "shop", "till", role="staff")
+    assert notice == started
 
 
 def test_start_preview_says_what_it_runs_on(shop, builder: Builder) -> None:

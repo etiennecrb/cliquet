@@ -31,7 +31,7 @@ from .previews import (
 from .restoring import preview_note
 from .workshop import Build, Workshop, migration_changes
 
-NO_PREVIEW = "No preview is running for {app}. Call start_preview first."
+NO_PREVIEW = "The preview of {app} ended during this call. Make it again: it starts a new one."
 ENDED = "This preview has ended. Show the view again with show_preview."
 # What a click says on a screen laid out by code the draft no longer has. The person reads it.
 OUT_OF_DATE = (
@@ -111,7 +111,8 @@ class Trying:
         return {
             "app": app,
             "stopped": stopped,
-            "next": "The preview is closed. Call start_preview to start another."
+            "next": "The preview is closed. The next try starts another, on a copy of the "
+            "current data."
             if stopped
             else f"No preview was running for {app}.",
         }
@@ -350,13 +351,19 @@ class Trying:
         return session.build
 
     def _preview(self, login: str, app: str, what: str) -> tuple[PreviewSession, Build, str | None]:
-        """The app's preview, running the draft as it is now, and what to say after a tool
-        that used it: that the current data, or migrate.py, changed since it started."""
+        """The app's preview, running the draft as it is now, started on a copy of the current
+        data when none runs, and what to say after a tool that used it: that it started, or
+        that the current data, or migrate.py, changed since it did."""
         info, session = self._session(login, app)
+        started = None
         if session is None:
-            raise BuilderError(NO_PREVIEW.format(app=app))
+            started = _started(self.start_preview(login, app))
+            info, session = self._session(login, app)
+            if session is None:
+                raise BuilderError(NO_PREVIEW.format(app=app))
         build = self._follow(session, what, info)
-        return session, build, self._notice(session, info, login, app)
+        notices = (started, self._notice(session, info, login, app))
+        return session, build, " ".join(one for one in notices if one) or None
 
     @contextmanager
     def _on(self, session: PreviewSession, ended: str | None = None) -> Generator[None]:
@@ -424,6 +431,15 @@ class Trying:
 
     def _app_py(self, login: str, app: str) -> Path:
         return self.drafts.folder(login, app) / "app.py"
+
+
+def _started(answer: dict[str, Any]) -> str:
+    """What a tool says of the preview it started itself: on what data, and what a restore or
+    a migration did to that data."""
+    files = ", ".join(one["path"] for one in answer["files"]) or "no data files"
+    said = [f"A preview of {answer['app']} started, on a copy of the current data: {files}."]
+    said += [answer[key] for key in ("restore", "migration") if key in answer]
+    return " ".join(said)
 
 
 def acting_role(manifest: dict[str, Any], role: str | None) -> str | None:
