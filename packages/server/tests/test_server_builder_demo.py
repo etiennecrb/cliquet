@@ -125,35 +125,32 @@ def books(ctx: QueryContext) -> list[Book]:
 SHELF = """
 <header>
   <h2>Reading list</h2>
-  <p class="text-base-content/60">What you are reading, and what you finished</p>
+  <p class="muted">What you are reading, and what you finished</p>
 </header>
-<div class="stats card-border">
-  <div class="stat">
-    <div class="stat-title">Books</div>
-    <div class="stat-value">{{ books | length }}</div>
+<dl class="stats">
+  <div>
+    <dt>Books</dt>
+    <dd>{{ books | length }}</dd>
   </div>
-</div>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Books</h3>
-    {% if books %}
-    <ul class="list">
-      {% for book in books %}
-      <li class="list-row">
-        <span class="list-col-grow">{{ book.title }}</span>
-        <span class="badge badge-soft">{{ book.status }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">No book on the list yet.</p>
-    {% endif %}
-    <form class="layout-row" data-call="add_book">
-      <input class="input layout-grow" name="title" placeholder="A book" aria-label="A book"
-             required>
-      <button class="btn btn-primary">Add book</button>
-    </form>
-  </div>
+</dl>
+<section class="card">
+  <h3>Books</h3>
+  {% if books %}
+  <ul class="list">
+    {% for book in books %}
+    <li>
+      <span class="layout-grow">{{ book.title }}</span>
+      <span class="badge" data-variant="neutral">{{ book.status }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No book on the list yet.</p>
+  {% endif %}
+  <form class="layout-row" data-call="add_book">
+    <input class="layout-grow" name="title" placeholder="A book" aria-label="A book" required>
+    <button>Add book</button>
+  </form>
 </section>
 """
 

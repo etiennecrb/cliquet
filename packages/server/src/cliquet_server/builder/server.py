@@ -475,10 +475,10 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
 
     @tool(title="Find classes for a view", annotations=READS)
     async def find_classes(
-        text: Annotated[str, Field(description="Such as card, stat, badge or s-.")] = "",
+        text: Annotated[str, Field(description="Such as card, stats, badge or layout-.")] = "",
     ) -> str:
-        """List the classes a view may use whose name holds the text: daisyUI's and Cliquet's
-        layout- classes. A view refuses any other."""
+        """List the classes a view may use whose name holds the text, with what each does.
+        A view refuses any other."""
         return await run(core.find_classes, text)
 
     @tool(title="Find icons", annotations=READS)

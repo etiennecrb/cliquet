@@ -1,5 +1,9 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: a field keeps its distance only from the words of its label, so that
+   it lines up beside a button or alone; a group is any element, such as a <div> of
+   buttons or of links drawn as buttons, not only a <fieldset>; a fieldset has no margin; no `data-field`, which a screen
+   doesn't use. */
 @layer base {
   label {
     display: block;
@@ -18,7 +22,6 @@
   :where(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=submit], [type=reset], [type=button]), textarea, select) {
     font-family: var(--font-sans);
     width: 100%;
-    margin-block-start: var(--space-1);
     padding: var(--space-2) var(--space-3);
     font-size: var(--text-7);
     line-height: var(--leading-normal);
@@ -50,6 +53,11 @@
         box-shadow: 0 0 0 3px rgb(from var(--danger) r g b / 0.2);
       }
     }
+  }
+
+  label :where(input:not([type=checkbox], [type=radio]), textarea, select),
+  label[for] + :where(input:not([type=checkbox], [type=radio]), textarea, select) {
+    margin-block-start: var(--space-1);
   }
 
   textarea {
@@ -184,7 +192,6 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-medium);
     padding: var(--space-4);
-    margin-block-end: var(--space-4);
   }
 
   legend {
@@ -195,7 +202,7 @@
 }
 
 @layer components {
-  fieldset.group {
+  .group {
     display: flex;
     align-items: stretch;
     border: none;
@@ -210,7 +217,7 @@
       }
     }
 
-    & > :is(input, textarea, select, button) {
+    & > :is(input, textarea, select, button, a.button) {
       border-radius: 0;
       &:first-child {
         border-radius: var(--radius-medium) 0 0 var(--radius-medium);
@@ -243,32 +250,6 @@
       &:last-child {
         border-radius: 0 var(--radius-medium) var(--radius-medium) 0;
       }
-    }
-  }
-
-  [data-field] {
-    margin-block-end: var(--space-4);
-    flex-wrap: wrap;
-
-    /* Hint text that succeeds an input with aria-describedby */
-    [data-hint], .error {
-      font-size: var(--text-8);
-      font-weight: var(--font-normal);
-      color: var(--muted-foreground);
-      margin-block-start: var(--space-1);
-      display: block;
-      flex-basis: 100%;
-      min-inline-size: 100%;
-    }
-
-    .error {
-      display: none;
-    }
-
-    /* Reveal error on aria-invalid="error" */
-    &:is([aria-invalid="true"], :has([aria-invalid="true"])) .error {
-      display: block;
-      color: var(--danger);
     }
   }
 }

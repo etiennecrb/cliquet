@@ -1,31 +1,52 @@
-/* Cliquet's base styles: what a screen needs that daisyUI leaves to the page around it.
-   Element defaults go in daisyUI's own `base` layer, so that its components override them.
-   The few rules outside a layer are meant to win over daisyUI. */
+/* Cliquet's styles for a screen, after its fork of Oat: Oat's variables from Cliquet's design
+   tokens, the screen itself, Cliquet's own patterns (stats, list, steps, timeline, menu,
+   divider, kbd, status, indicator, a tone on text) and the parts the renderer draws, such as
+   a data grid. Element defaults go in Oat's `base` layer and patterns in its `components`
+   layer, after Oat's own. The few rules outside a layer are meant to win over every layer,
+   as the layout classes do. */
 
-/* The theme: Cliquet's design tokens, in tokens.css, as daisyUI's variables. A screen wears
-   the screen's surface and its default accent, or the app's, with the tones and the radii it
-   shares with the console and the website. Outside a layer, so that it wins over daisyUI's
-   own themes. */
-:root {
-  --color-base-100: var(--cq-screen-bg);
-  --color-base-200: var(--cq-screen-bg-2);
-  --color-base-300: var(--cq-screen-bg-3);
-  --color-base-content: var(--cq-screen-ink);
-  --color-primary: var(--cq-screen-accent);
-  --color-primary-content: var(--cq-screen-on-accent);
-  --color-neutral: var(--cq-neutral);
-  --color-neutral-content: var(--cq-on-neutral);
-  --color-info: var(--cq-info);
-  --color-info-content: var(--cq-on-info);
-  --color-success: var(--cq-success);
-  --color-success-content: var(--cq-on-success);
-  --color-warning: var(--cq-warning);
-  --color-warning-content: var(--cq-on-warning);
-  --color-error: var(--cq-error);
-  --color-error-content: var(--cq-on-error);
-  --radius-selector: var(--cq-radius-small);
-  --radius-field: var(--cq-radius-medium);
-  --radius-box: var(--cq-radius-large);
+/* The theme: Cliquet's design tokens, in tokens.css, as Oat's variables. A screen wears the
+   screen's surface and its default accent, or the app's, with the tones, the radii and the
+   fonts it shares with the console and the website. Each theme's values come from the
+   tokens' own blocks, so nothing here uses light-dark(). */
+@layer theme {
+  :root {
+    --background: var(--cq-screen-bg);
+    --foreground: var(--cq-screen-ink);
+    --card: var(--cq-screen-bg);
+    --card-foreground: var(--cq-screen-ink);
+    --primary: var(--cq-screen-accent);
+    --primary-foreground: var(--cq-screen-on-accent);
+    --muted: var(--cq-screen-bg-3);
+    --muted-foreground: var(--cq-screen-muted);
+    --faint: var(--cq-screen-bg-2);
+    --hover: color-mix(in oklab, var(--cq-screen-ink) 7%, transparent);
+    --border: var(--cq-screen-line);
+    --input: color-mix(in oklab, var(--cq-screen-ink) 22%, transparent);
+    --ring: var(--cq-screen-accent);
+    /* The tones, each with the text on it, and a solid fill dark enough for that text. */
+    --success: var(--cq-success);
+    --success-foreground: var(--cq-on-success);
+    --success-solid: color-mix(in oklab, var(--cq-success) var(--cq-screen-solid), black);
+    --warning: var(--cq-warning);
+    --warning-foreground: var(--cq-on-warning);
+    --danger: var(--cq-error);
+    --danger-foreground: var(--cq-on-error);
+    --danger-solid: color-mix(in oklab, var(--cq-error) var(--cq-screen-solid), black);
+    --info: var(--cq-info);
+    --info-foreground: var(--cq-on-info);
+    --info-solid: color-mix(in oklab, var(--cq-info) var(--cq-screen-solid), black);
+    --neutral: var(--cq-neutral);
+    --neutral-foreground: var(--cq-on-neutral);
+    --grey: var(--cq-chart-neutral);
+    --tint: var(--cq-screen-tint);
+    --tone-ink: var(--cq-screen-tone-ink);
+    --radius-small: var(--cq-radius-small);
+    --radius-medium: var(--cq-radius-medium);
+    --radius-large: var(--cq-radius-large);
+    --font-sans: var(--cq-font);
+    --font-mono: var(--cq-font-mono);
+  }
 }
 
 @layer base {
@@ -35,66 +56,276 @@
     flex-direction: column;
     gap: 1rem;
     padding: 1rem;
-    font-family: var(--cq-font);
-    font-size: 1rem;
-    line-height: 1.5;
-    color: var(--color-base-content);
-    background-color: var(--color-base-100);
+    color: var(--foreground);
+    background-color: var(--background);
     overflow-wrap: break-word;
-    -webkit-font-smoothing: antialiased;
   }
   @media (width < 480px) {
     .s-screen { padding: .75rem; }
   }
 
-  .s-screen :is(h1, h2, h3, h4) { font-weight: 600; line-height: 1.25; }
-  .s-screen h1 { font-size: 1.5rem; }
-  .s-screen h2 { font-size: 1.25rem; }
-  .s-screen h3 { font-size: 1.125rem; }
-  .s-screen h4 { font-size: 1rem; }
+  /* A heading and the line under it. */
+  .s-screen header { display: flex; flex-direction: column; gap: .125rem; }
 
-  /* A plain link looks like daisyUI's `link`. None has a real address: the script follows it. */
-  .s-screen a:not([class]) { text-decoration-line: underline; text-underline-offset: .15em; }
-  .s-screen a[role="link"] { cursor: pointer; }
-  .s-screen a[role="link"]:focus-visible {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 2px;
-    border-radius: 2px;
+  /* None has a real address: the script follows it. */
+  .s-screen a[role="link"], .s-screen a[role="tab"] { cursor: pointer; }
+
+  .s-screen pre { white-space: pre-wrap; }
+  .s-screen kbd {
+    font-family: var(--font-mono);
+    font-size: .8125em;
+    padding: 0 .375em;
+    background-color: var(--faint);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-small);
   }
 
-  /* A plain list keeps its bullets. daisyUI's lists, menus and steps style their own. */
-  .s-screen :is(ul, ol):not([class]):not(.menu *, .breadcrumbs *) { padding-inline-start: 1.25rem; }
-  .s-screen ul:not([class]):not(.menu *, .breadcrumbs *) { list-style: disc; }
-  .s-screen ol:not([class]):not(.menu *, .breadcrumbs *) { list-style: decimal; }
-  .s-screen li:not([class]) + li:not([class]) { margin-top: .25rem; }
-
-  /* A screen has no padding classes: a tab's panel gets its room here. */
-  .s-screen .tab-content { padding-top: .75rem; }
-  .s-screen :is(.tabs-box, .tabs-lift) > .tab-content { padding: .75rem; }
-
-  .s-screen :is(code, kbd, pre) {
-    font-family: var(--cq-font-mono);
-    font-size: .875em;
-  }
-  .s-screen pre { overflow-x: auto; white-space: pre-wrap; }
-  .s-screen hr { border-color: color-mix(in oklab, var(--color-base-content) 12%, transparent); }
-  .s-screen small { font-size: .875em; }
-  /* A table's figures line up, column by column. */
-  .s-screen table { font-variant-numeric: tabular-nums; }
+  /* A select or a date that lays its view out (`pickerOf` in screen.js) is as wide as its
+     options or its date: a compact choice, such as a year or a day, beside the heading or the
+     numbers it changes. */
+  .s-picker :is(select, input) { width: auto; }
 }
 
-/* daisyUI caps a field at 20rem: a screen is narrow, so a field takes its column. */
-.input, .select, .textarea { width: 100%; }
-/* A select or a date that lays its view out (`pickerOf` in screen.js) is as wide as its
-   options or its date: a compact choice, such as a year or a day, beside the heading or the
-   numbers it changes. */
-.s-picker .select, .s-picker .input { width: auto; }
-
-/* On a touch screen, fields and buttons are 44 pixels tall (daisyUI: 10 × --size-field),
-   and text in a field is big enough that a phone doesn't zoom in on it. */
+/* On a touch screen, fields and buttons are 44 pixels tall, and text in a field is big enough
+   that a phone doesn't zoom in on it. */
 @media (pointer: coarse) {
-  :root, [data-theme] { --size-field: .275rem; }
-  .input, .select, .textarea { font-size: 1rem; }
+  .s-screen :is(input:not([type=checkbox], [type=radio], [type=range]), select, button,
+                a.button) {
+    min-height: 2.75rem;
+  }
+  .s-screen :is(input, select, textarea) { font-size: 1rem; }
+}
+
+/* What the layout hides stays hidden, whatever display a layout class gives it: a tab's
+   panel, a grid's part. */
+.s-screen [hidden] { display: none !important; }
+
+@layer components {
+  /* Secondary text, such as the line under a title. */
+  .muted { color: var(--muted-foreground); }
+
+  /* A tone on text: a stat's number, a cell, a line, a word. Components with a tone of their
+     own take it their way. */
+  [data-variant]:not(.badge, .status, button, a.button, progress, [role="alert"],
+                     [role="status"]) {
+    color: var(--_variant-ink);
+  }
+
+  /* Numbers side by side: a <dl class="stats"> of <div>s, each a <dt>, its number in a <dd>,
+     and maybe a second <dd> that says more. They stay in one row on a phone too, each taking
+     less room there: the number is the size of a heading, and writes itself short (see
+     `writeNumber` in screen.js), so that `+€1.5M` fits three to a row, and a little smaller
+     four to a row. The second line may wrap, rather than push the row wider than the screen. */
+  dl.stats {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    max-width: 100%;
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-large);
+  }
+  dl.stats > div {
+    display: flex;
+    flex-direction: column;
+    gap: .125rem;
+    min-width: 0;
+    padding: var(--space-4) var(--space-5);
+  }
+  dl.stats > div + div { border-inline-start: 1px solid var(--border); }
+  dl.stats dt { font-size: var(--text-7); color: var(--muted-foreground); }
+  dl.stats dd:first-of-type {
+    font-size: 1.75rem;
+    font-weight: var(--font-semibold);
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  dl.stats dd + dd { font-size: var(--text-8); color: var(--muted-foreground); }
+  @media (width < 480px) {
+    dl.stats > div { padding: var(--space-3); }
+    dl.stats dd:first-of-type { font-size: 1.25rem; line-height: 1.75rem; }
+    dl.stats:has(> div:nth-child(4)) dd:first-of-type { font-size: 1.125rem; }
+  }
+
+  /* Cliquet's lists: their own marks, or none, and their own room between items. */
+  :is(ul, ol):is(.list, .steps, .timeline, .menu) { padding: 0; list-style: none; }
+  :is(.list, .steps, .timeline, .menu) > li { margin: 0; }
+
+  /* Rows read one at a time: each <li> a row, its parts side by side, a line between rows.
+     `layout-grow` marks the part that takes the room. */
+  :is(ul, ol).list { display: flex; flex-direction: column; }
+  .list > li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block: var(--space-3);
+  }
+  .list > li + li { border-top: 1px solid var(--border); }
+  .list > li:first-child { padding-top: 0; }
+  .list > li:last-child { padding-bottom: 0; }
+
+  /* The steps of a flow: each a number on a line, the steps before the current one and the
+     current one in the accent. */
+  :is(ul, ol).steps { display: flex; counter-reset: step; }
+  .steps > li {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 4.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .375rem;
+    text-align: center;
+    font-size: var(--text-7);
+    color: var(--muted-foreground);
+    counter-increment: step;
+  }
+  .steps > li::before {
+    content: counter(step);
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--radius-full);
+    background-color: var(--muted);
+    color: var(--foreground);
+    font-weight: var(--font-semibold);
+  }
+  .steps > li + li::after {
+    content: "";
+    position: absolute;
+    top: calc(.875rem - 1px);
+    inset-inline-end: 50%;
+    width: 100%;
+    height: 2px;
+    background-color: var(--muted);
+  }
+  .steps > li:is(:has(~ [aria-current="step"]), [aria-current="step"])::before {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .steps > li:is(:has(~ [aria-current="step"]), [aria-current="step"])::after {
+    background-color: var(--primary);
+  }
+  .steps > li[aria-current="step"] { color: var(--foreground); font-weight: var(--font-medium); }
+
+  /* What happened, in order: each <li> a <time> and its text, on a line of dots. A tone colours
+     an event's dot. */
+  :is(ul, ol).timeline { display: flex; flex-direction: column; }
+  .timeline > li {
+    position: relative;
+    padding-inline-start: 1.25rem;
+    padding-bottom: var(--space-3);
+  }
+  .timeline > li:last-child { padding-bottom: 0; }
+  .timeline > li::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: .4em;
+    width: .625rem;
+    height: .625rem;
+    border-radius: var(--radius-full);
+    background-color: var(--_variant-color, var(--primary));
+  }
+  .timeline > li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: calc(.3125rem - 1px);
+    top: 1.25em;
+    bottom: .125rem;
+    width: 2px;
+    background-color: var(--border);
+  }
+  .timeline > li[data-variant] { color: inherit; }
+  .timeline time { display: block; font-size: var(--text-8); color: var(--muted-foreground); }
+
+  /* Links or buttons in a column, such as in a popover: each takes the whole width. */
+  :is(ul, ol).menu { display: flex; flex-direction: column; gap: 1px; }
+  .menu > li > :is(a, button), .menu > li > form > button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-7);
+    font-weight: var(--font-normal);
+    color: var(--foreground);
+    text-decoration: none;
+    background-color: transparent;
+    border: 0;
+    border-radius: var(--radius-small);
+  }
+  .menu > li > :is(a, button):hover, .menu > li > form > button:hover:not(:disabled),
+  .menu [aria-current]:not([aria-current="false"]) {
+    background-color: var(--hover);
+    color: var(--foreground);
+  }
+
+  /* A line across, with words in its middle if it holds some. */
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--text-7);
+    color: var(--muted-foreground);
+  }
+  .divider::before, .divider::after {
+    content: "";
+    flex: 1 1 0;
+    height: 1px;
+    background-color: var(--border);
+  }
+  .divider:empty { gap: 0; }
+
+  /* A dot in a tone, beside the words it stands for. */
+  .status {
+    display: inline-block;
+    flex-shrink: 0;
+    width: .5rem;
+    height: .5rem;
+    border-radius: var(--radius-full);
+    background-color: var(--_variant-color, var(--grey));
+    vertical-align: .0625em;
+  }
+
+  /* A part with a badge or a status on its top corner, such as a count on a button. */
+  .indicator { position: relative; display: inline-flex; width: max-content; }
+  .indicator > :is(.badge, .status) {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    inset-inline-end: 0;
+    translate: 40% -40%;
+  }
+  .indicator > .badge { min-width: 1.25rem; padding-inline: .375rem; }
+
+  /* A table wider than a phone, in a layout-scroll-x, keeps the name that starts each row in
+     sight as it scrolls; one in a layout-scroll keeps its header in sight. A data grid pins
+     its own. */
+  .layout-scroll-x:not(.s-grid-scroll) > table tr > :first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background-color: var(--background);
+  }
+  .layout-scroll:not(.s-grid-scroll) > table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: var(--background);
+    box-shadow: inset 0 -1px 0 var(--border);
+  }
+  .layout-scroll.layout-scroll-x:not(.s-grid-scroll) > table thead tr > th:first-child {
+    z-index: 3;
+  }
 }
 
 /* The room the script makes for a chart's canvas: Chart.js fills it. */
@@ -104,13 +335,11 @@
 [data-chart] canvas { display: block; max-width: 100%; }
 
 /* An icon is 1em high, in the colour of the text around it, and sits on the line as a letter
-   would. In a button, daisyUI's gap keeps it from the words; a tab has no gap of its own, and
-   drops the space between them. A square or round button holds only its icon, whose 1em would
-   be as small as daisyUI's small text, so its icon is a quarter larger. */
+   would. In a button or a tab, the gap keeps it from the words. A button that holds only its
+   icon would show it as small as its small text, so its icon is a quarter larger. */
 [data-icon] { display: inline-flex; flex-shrink: 0; vertical-align: -.125em; }
 .s-icon { display: block; width: 1em; height: 1em; }
-.s-screen :is(.btn-square, .btn-circle) .s-icon { width: 1.25em; height: 1.25em; }
-.s-screen .tab:has(> [data-icon]) { gap: .375em; }
+.s-screen :is(button, a.button).icon .s-icon { width: 1.25em; height: 1.25em; }
 
 /* What the script hides from sight but not from screen readers, such as a chart's numbers. */
 .s-sr-only {
@@ -121,73 +350,61 @@
 /* A refusal shown in its form spans the form's width, in a grid or in a row. */
 .s-problem { grid-column: 1 / -1; flex-basis: 100%; }
 form > .s-problem { margin-top: .75rem; }
-:is(.card-body, .fieldset) > .s-problem { margin-top: 0; }
-.card > .s-problem { margin: 0 var(--card-p, 1.5rem) var(--card-p, 1.5rem); }
 
 /* A form whose call is running: its submitter shows a spinner, and nothing else takes a click. */
 form[aria-busy="true"] { cursor: progress; }
 form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events: none; }
 
-/* While a click on the screen works: daisyUI's running progress, as a slim bar along the top of
-   the frame, in the accent. It takes no room and no click, and the script shows it only once
-   the click works long enough to notice. */
+/* While a click on the screen works: a slim bar along the top of the frame, in the accent,
+   that runs. It takes no room and no click, and the script shows it only once the click
+   works long enough to notice. For less motion, it stands still. */
 .s-working {
   position: fixed; inset: 0 0 auto; z-index: 100; height: 2px; border-radius: 0;
-  pointer-events: none;
+  pointer-events: none; background: linear-gradient(90deg, transparent, var(--primary),
+    transparent) 0 0 / 40% 100% no-repeat;
+  animation: s-working 1.2s ease-in-out infinite;
 }
-/* daisyUI's stroke stands still, or in Firefox isn't drawn, for less motion: a solid bar. */
+.s-working::-webkit-progress-bar { background: transparent; }
+.s-working::-moz-progress-bar { background: transparent; }
+@keyframes s-working { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .s-working { background: var(--color-primary); }
+  .s-working { background: var(--primary); animation: none; }
 }
-
-/* A card's border, or a row of numbers', reads in both themes: daisyUI draws it in base-200,
-   barely darker than the card in the light theme and barely lighter in the dark one. In
-   daisyUI's own layer, after its rule, so that a border colour class still wins. */
-@layer daisyui.l1.l2 {
-  .card-border { border-color: color-mix(in oklab, var(--color-base-content) 15%, transparent); }
-}
-
-/* A list in a card lines up with the card's title: the card has its padding already. Outside
-   a layer, so that it wins over daisyUI's list. */
-.s-screen .card-body > .list > .list-row { padding-inline: 0; }
-.s-screen .card-body > .list > .list-row::after { inset-inline: 0; }
-
-/* Stats stay in one row on a phone, as the views guide asks, with each stat taking less room
-   there: its number is the size of a heading, so that `+€1.5M` fits three to a row, and a
-   little smaller four to a row. Its description may wrap, rather than push the row wider
-   than the screen. */
-@media (width < 480px) {
-  .s-screen .stats:not(.stats-vertical) > .stat { padding-inline: .75rem; }
-  .s-screen .stats:not(.stats-vertical) .stat-value { font-size: 1.25rem; line-height: 1.75rem; }
-  .s-screen .stats:not(.stats-vertical):has(> .stat:nth-child(4)) .stat-value {
-    font-size: 1.125rem;
-  }
-}
-.s-screen .stats { max-width: 100%; }
-.s-screen .stats .stat-desc { white-space: normal; }
-
-/* daisyUI's table-pin-cols pins every <th> to both edges, so a header's cells pile up as the
-   table scrolls. A wide table pins only the name that starts each row, on the left. */
-.s-screen .table-pin-cols tr > th:first-child { right: auto; }
-.s-screen .table-pin-cols tr > th:not(:first-child) { position: static; }
 
 /* A data grid, drawn by the script from data-grid: its search and Filters button, the chips of
    its filters on, the panel of its filters, a table that scrolls in its own box with its
    header row, its totals and its first column pinned, and its pages. Outside a layer, so that
-   hiding a part wins over a layout class's display. */
+   it wins over Oat's elements and hiding a part wins over a layout class's display. */
 [data-grid] { display: block; min-width: 0; }
 .s-grid {
-  --s-grid-line: color-mix(in oklab, var(--color-base-content) 12%, transparent);
-  --s-grid-muted: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  --s-grid-line: var(--border);
+  --s-grid-muted: var(--muted-foreground);
   display: flex; flex-direction: column; gap: .75rem; min-width: 0;
 }
-.s-grid [hidden] { display: none !important; }
 /* The search fills the bar, and the ghost Filters button stands a clear gap after it, so that
    the two never read as a field and its submit. */
 .s-grid-bar { display: flex; align-items: center; gap: 1rem; }
 .s-grid-bar .s-grid-search { flex: 1 1 auto; min-width: 0; }
+/* The search is one bordered box: its magnifier, its field and the button that empties it. */
+.s-grid-search, .s-grid-bound {
+  display: flex; align-items: center; gap: .5rem; padding: 0 .25rem 0 .75rem;
+  font-weight: var(--font-normal); background-color: var(--background);
+  border: 1px solid var(--input); border-radius: var(--radius-medium);
+}
+.s-grid-search:focus-within, .s-grid-bound:focus-within {
+  border-color: var(--ring); box-shadow: 0 0 0 3px rgb(from var(--ring) r g b / .25);
+}
+.s-grid :is(.s-grid-search, .s-grid-bound) > input {
+  flex: 1 1 auto; min-width: 0; margin: 0; padding: .3125rem 0; border: 0; background: none;
+  box-shadow: none; outline: none;
+}
+.s-grid-bound { padding-inline-end: .75rem; }
+.s-grid-bound > span { color: var(--muted-foreground); font-size: var(--text-8); }
 .s-grid-search > .s-icon { opacity: .5; }
 .s-grid-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* The Filters button reads as pressed while its panel is open. */
+.s-grid-toggle[aria-expanded="true"] { background-color: var(--hover); }
+.s-grid-count { padding-inline: .4375rem; }
 /* On a phone, the Filters button shows its icon and its count: its word stays for screen
    readers and a script's click, which reads the button's words. */
 @media (width < 480px) {
@@ -196,98 +413,103 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
     clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
   }
 }
-/* Each filter on, as a chip: a long one is cut short, and given whole as its title. */
+/* Each filter on, as a soft chip: a long one is cut short, and given whole as its title. */
 .s-grid-chips { display: flex; flex-wrap: wrap; gap: .375rem; }
-.s-grid-chip { max-width: 100%; }
+.s-screen .s-grid-chip {
+  --_hov: color-mix(in oklab, var(--primary) 22%, transparent);
+  max-width: 100%; color: var(--foreground); border-color: transparent;
+  background-color: color-mix(in oklab, var(--primary) 12%, transparent);
+}
 .s-grid-chip > span {
   min-width: 0; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .s-grid-panel {
   display: flex; flex-direction: column; gap: .5rem; padding: .75rem 1rem;
-  border: 1px solid var(--s-grid-line); border-radius: var(--radius-box);
+  border: 1px solid var(--s-grid-line); border-radius: var(--radius-large);
 }
 /* The filters flow in columns, so a long list of values to tick leaves no hole beside it. */
 .s-grid-fields { columns: 12rem; column-gap: 1.5rem; }
-.s-grid-fields > .fieldset { break-inside: avoid; padding-block: 0 .75rem; }
+.s-grid-fields > fieldset {
+  break-inside: avoid; display: flex; flex-direction: column; gap: .5rem;
+  padding: 0 0 .75rem; border: 0;
+}
+.s-grid-fields legend { padding: 0 0 .5rem; }
 .s-grid-choices { display: flex; flex-wrap: wrap; gap: .375rem 1rem; }
-.s-grid-choice { color: var(--color-base-content); cursor: pointer; }
-.s-grid-scroll { border: 1px solid var(--s-grid-line); border-radius: var(--radius-box); }
+.s-grid-choice { color: var(--foreground); cursor: pointer; }
+.s-grid-scroll { border: 1px solid var(--s-grid-line); border-radius: var(--radius-large); }
 /* A long grid scrolls down in its box too, so that its header stays in sight: a screen grows to
    its content in the host's page, so nothing in it can stay in sight as that page scrolls.
    The box keeps to a phone's screen, with the search above it and the pages below it. */
 .s-grid-scroll { max-height: 30rem; overflow-y: auto; }
 @media (min-width: 40rem) { .s-grid-scroll { max-height: 42rem; } }
-/* daisyUI pins every <th> to both sides too: only the first column's stays pinned sideways. */
-.s-screen .s-grid .table-pin-cols thead tr > th {
-  position: sticky; top: 0; left: auto; right: auto; z-index: 4;
-  background-color: var(--color-base-100); box-shadow: inset 0 -1px 0 var(--s-grid-line);
+.s-grid table { border-collapse: separate; border-spacing: 0; }
+.s-grid tbody tr { border: 0; }
+.s-grid tbody tr + tr > :is(th, td) { border-top: 1px solid var(--s-grid-line); }
+/* The header row and the totals stay in sight as the rows scroll under them. */
+.s-grid thead th {
+  position: sticky; top: 0; z-index: 4;
+  background-color: var(--background); box-shadow: inset 0 -1px 0 var(--s-grid-line);
 }
-.s-screen .s-grid .table-pin-cols tfoot tr > :is(th, td) {
-  position: sticky; bottom: 0; z-index: 4; background-color: var(--color-base-100);
+.s-grid tfoot :is(th, td) {
+  position: sticky; bottom: 0; z-index: 4; background-color: var(--background);
+}
+/* The first column, which names a row, stays in sight as the columns scroll sideways. */
+.s-grid tbody tr > th:first-child {
+  position: sticky; left: 0; z-index: 1; background-color: var(--background);
 }
 /* A group's title stays just under the header row while the group's rows scroll under it: the
    script measures the header into --s-grid-head. The header and the totals pass over it. */
-.s-screen .s-grid .table-pin-cols tr.s-grid-title > :is(th, td) {
+.s-grid tr.s-grid-title > :is(th, td) {
   position: sticky; top: var(--s-grid-head, 0); z-index: 2;
-  background-color: var(--color-base-100); box-shadow: inset 0 -1px 0 var(--s-grid-line);
+  background-color: var(--background); box-shadow: inset 0 -1px 0 var(--s-grid-line);
 }
-.s-grid tr.s-grid-title > th { font-weight: 600; color: var(--color-base-content); }
+.s-grid tr.s-grid-title > th { font-weight: 600; color: var(--foreground); }
 /* A title spans its row, and its words stay in sight as the columns scroll sideways: they are
    cut short as a cell's are, not by the first column. */
-.s-grid .table tbody tr.s-grid-title > th { max-width: none; overflow: visible; }
+.s-grid tbody tr.s-grid-title > th { max-width: none; overflow: visible; }
 .s-grid tr.s-grid-title > th > span {
   position: sticky; left: .75rem; display: inline-block; vertical-align: top;
   max-width: 20rem; overflow: hidden; text-overflow: ellipsis;
 }
-.s-grid .table-xs tr.s-grid-title > th > span { left: .5rem; }
+.s-grid table.small tr.s-grid-title > th > span { left: .5rem; }
 /* The cell where the header row, or a group's title, and the first column meet stays above
    both. */
-.s-screen .s-grid .table-pin-cols :is(thead, tfoot) tr > th:first-child { left: 0; z-index: 5; }
-.s-screen .s-grid .table-pin-cols tbody tr.s-grid-title > th:first-child {
-  left: 0; z-index: 3;
-}
-.s-screen .s-grid .table-pin-cols tbody tr > th:first-child { z-index: 1; }
-.s-grid-scroll:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.s-grid :is(thead, tfoot) tr > th:first-child { position: sticky; left: 0; z-index: 5; }
+.s-grid tbody tr.s-grid-title > th:first-child { left: 0; z-index: 3; }
 /* Each cell keeps to one line, and the table scrolls sideways: a long text is cut short. A
-   compact grid keeps the padding of daisyUI's table-xs. */
-.s-grid .table :is(th, td) { white-space: nowrap; }
-.s-grid .table:not(.table-xs) :is(th, td) { padding: .5rem .75rem; }
-.s-grid .table :is(tbody, tfoot) :is(th, td) {
+   compact grid keeps the padding of a small table. */
+.s-grid table :is(th, td) { white-space: nowrap; }
+.s-grid table:not(.small) :is(th, td) { padding: .5rem .75rem; }
+.s-grid table :is(tbody, tfoot) :is(th, td) {
   max-width: 20rem; overflow: hidden; text-overflow: ellipsis;
 }
 .s-grid tbody th { font-weight: inherit; }
 /* A group's subtotal reads as the totals do, where the group ends. */
-.s-grid :is(tfoot, .s-grid-subtotal) { color: var(--color-base-content); font-weight: 600; }
+.s-grid :is(tfoot, .s-grid-subtotal) { color: var(--foreground); font-weight: 600; }
 .s-grid :is(tfoot, .s-grid-subtotal) :is(th, td) { border-top: 1px solid var(--s-grid-line); }
 /* A row's indent sits its first cell in from the column's edge, by less in a compact grid. */
-.s-grid .table tbody th.s-grid-indent-1 { padding-inline-start: 2rem; }
-.s-grid .table tbody th.s-grid-indent-2 { padding-inline-start: 3.25rem; }
-.s-grid .table-xs tbody th.s-grid-indent-1 { padding-inline-start: 1.25rem; }
-.s-grid .table-xs tbody th.s-grid-indent-2 { padding-inline-start: 2rem; }
+.s-grid table tbody th.s-grid-indent-1 { padding-inline-start: 2rem; }
+.s-grid table tbody th.s-grid-indent-2 { padding-inline-start: 3.25rem; }
+.s-grid table.small tbody th.s-grid-indent-1 { padding-inline-start: 1.25rem; }
+.s-grid table.small tbody th.s-grid-indent-2 { padding-inline-start: 2rem; }
 .s-grid-total-word { font-weight: 400; color: var(--s-grid-muted); }
 /* The pinned first column keeps to part of a phone's width, and shows its edge once the rest
    scrolls under it. */
-.s-grid .table tr > :first-child { max-width: min(14rem, 45vw); }
-.s-grid-scrolled .table-pin-cols tr > th:first-child {
-  box-shadow: inset -1px 0 0 var(--s-grid-line);
-}
-.s-screen .s-grid-scrolled .table-pin-cols thead tr > th:first-child {
+.s-grid table tr > :first-child { max-width: min(14rem, 45vw); }
+.s-grid-scrolled table tr > th:first-child { box-shadow: inset -1px 0 0 var(--s-grid-line); }
+.s-grid-scrolled table thead tr > th:first-child {
   box-shadow: inset -1px 0 0 var(--s-grid-line), inset 0 -1px 0 var(--s-grid-line);
 }
 /* The table's rows let the shadow of its right edge show through, as more columns wait there. */
 .s-grid-scroll.s-grid-more {
   background: linear-gradient(to left,
-    color-mix(in oklab, var(--color-base-content) 14%, transparent), transparent)
+    color-mix(in oklab, var(--foreground) 14%, transparent), transparent)
     right / .875rem 100% no-repeat;
 }
 /* A header that sorts is as tall as its words, as a plain header is. */
-.s-grid-sort {
+.s-screen .s-grid-sort {
   display: inline-flex; align-items: center; gap: .375rem; padding: 0; border: 0;
-  vertical-align: top;
-  background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
-}
-.s-grid-sort:focus-visible {
-  outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: 2px;
+  vertical-align: top; border-radius: 2px; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
 }
 /* A header's arrow sits on the side away from where its column's values line up: after the
    words of a column read from the left, before those of a column of numbers. So the words line
@@ -306,12 +528,12 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
   transform: translateY(-.1em) rotate(-45deg);
 }
 .s-grid-sort:is(:hover, :focus-visible) .s-grid-arrow { opacity: .4; }
-.s-grid th[aria-sort]:not([aria-sort="none"]) { color: var(--color-base-content); }
+.s-grid th[aria-sort]:not([aria-sort="none"]) { color: var(--foreground); }
 .s-grid th[aria-sort]:not([aria-sort="none"]) .s-grid-arrow { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .s-grid-arrow { transition: opacity .15s; }
 }
-.s-grid .table td.s-grid-empty { max-width: none; white-space: normal; color: var(--s-grid-muted); }
+.s-grid table td.s-grid-empty { max-width: none; white-space: normal; color: var(--s-grid-muted); }
 .s-grid-pager {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: .5rem;

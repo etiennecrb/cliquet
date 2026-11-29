@@ -910,8 +910,8 @@ TONES = {"ok": "success", "ask_first": "warning", "no": "error"}
 VERDICT_LABELS = {"ok": "OK", "ask_first": "Ask first", "no": "No"}
 VERDICT_ICONS = {"ok": "circle-check", "ask_first": "triangle-exclamation-point", "no": "octagon-x"}
 ACCESS_LABELS = {"read": "Read", "read_write": "Read/write", "unknown": "Unknown"}
-ACCESS_TONES = {"read": "badge-info", "read_write": "badge-warning", "unknown": "badge-ghost"}
-TIER_TONES = {"production": "badge-error", "test": "badge-success", "unknown": "badge-ghost"}
+ACCESS_TONES = {"read": "info", "read_write": "warning", "unknown": "neutral"}
+TIER_TONES = {"production": "error", "test": "success", "unknown": "neutral"}
 
 
 def _address(url: str) -> str:
@@ -935,12 +935,12 @@ def _order(g: _Graph) -> list[str]:
 CATALOG = """
 <header>
   <h2>Environments</h2>
-  <p class="text-base-content/60">{{ subtitle }}</p>
+  <p class="muted">{{ subtitle }}</p>
 </header>
 {% if grid.rows %}
 <div data-grid='{{ grid | tojson }}' aria-label="Environments"></div>
 {% else %}
-<div class="alert alert-soft" role="status">
+<div role="status">
   <span data-icon="server"></span><span>No environment is recorded yet.</span>
 </div>
 {% endif %}
@@ -1006,160 +1006,153 @@ DETAILS = """
 <header>
   <h2>Details</h2>
 </header>
-<div class="alert alert-soft" role="status">
+<div role="status">
   <span data-icon="server"></span><span>No environment is recorded yet.</span>
 </div>
 {% else %}
 <header>
   <h2>{{ env.name }}</h2>
-  <p class="text-base-content/60">{{ customer }} · {{ env.kind }}</p>
+  <p class="muted">{{ customer }} · {{ env.kind }}</p>
 </header>
 <form data-view>
-  <select class="select" name="name" aria-label="Environment">
+  <select name="name" aria-label="Environment">
     {% for n in options %}
     <option value="{{ n }}" {% if n == env.name %}selected{% endif %}>{{ n }}</option>
     {% endfor %}
   </select>
 </form>
 {% if env.gaps %}
-<div class="alert alert-soft alert-warning" role="status">
+<div role="status" data-variant="warning">
   <span data-icon="clipboard-list"></span><span>Not recorded yet: {{ env.gaps | join(", ") }}</span>
 </div>
 {% endif %}
-<section class="card card-border">
-  <div class="card-body">
-    <p>{{ env.purpose }}</p>
-    <div class="layout-row layout-gap-1">
-      {% if env.lifecycle != "active" %}
-      <span class="badge badge-soft badge-warning">
-        <span data-icon="archive"></span> {{ env.lifecycle | capitalize }}</span>
-      {% endif %}
-      {% if env.deployment %}<span class="badge badge-ghost">{{ env.deployment }}</span>{% endif %}
-      {% if env.customer_users %}
-      <span class="badge badge-soft badge-info">
-        <span data-icon="users"></span> Customer users</span>
-      {% elif env.customer_users == false %}
-      <span class="badge badge-ghost"><span data-icon="lock"></span> Internal only</span>
-      {% endif %}
-    </div>
-    <table class="table table-sm">
-      <tbody>
-        <tr>
-          <th>Address</th>
-          <td>
-            {% if host %}<a class="link link-primary" href="https://{{ host }}">{{ host }}</a>
-            {% if extra %}<br><small class="text-base-content/60">{{ extra }}</small>{% endif %}
-            {% else %}{{ env.url or "—" }}{% endif %}
-          </td>
-        </tr>
-        {% if env.successor %}
-        <tr>
-          <th>Successor</th>
-          <td><a class="link link-primary" data-view
-                 data-args='{{ {"name": env.successor} | tojson }}'>{{ env.successor }}</a></td>
-        </tr>
-        {% endif %}
-        <tr><th>Slack</th><td>{{ env.slack_channel or "—" }}</td></tr>
-        {% if page %}
-        <tr><th>Wiki</th><td><a class="link link-primary" href="{{ page }}">Its page</a></td></tr>
-        {% endif %}
-      </tbody>
-    </table>
+<section class="card">
+  <p>{{ env.purpose }}</p>
+  <div class="layout-row layout-gap-1">
+    {% if env.lifecycle != "active" %}
+    <span class="badge" data-variant="warning">
+      <span data-icon="archive"></span> {{ env.lifecycle | capitalize }}</span>
+    {% endif %}
+    {% if env.deployment %}
+    <span class="badge" data-variant="neutral">{{ env.deployment }}</span>
+    {% endif %}
+    {% if env.customer_users %}
+    <span class="badge" data-variant="info">
+      <span data-icon="users"></span> Customer users</span>
+    {% elif env.customer_users == false %}
+    <span class="badge" data-variant="neutral"><span data-icon="lock"></span> Internal only</span>
+    {% endif %}
   </div>
+  <table class="small">
+    <tbody>
+      <tr>
+        <th>Address</th>
+        <td>
+          {% if host %}<a href="https://{{ host }}">{{ host }}</a>
+          {% if extra %}<br><small class="muted">{{ extra }}</small>{% endif %}
+          {% else %}{{ env.url or "—" }}{% endif %}
+        </td>
+      </tr>
+      {% if env.successor %}
+      <tr>
+        <th>Successor</th>
+        <td><a data-view
+               data-args='{{ {"name": env.successor} | tojson }}'>{{ env.successor }}</a></td>
+      </tr>
+      {% endif %}
+      <tr><th>Slack</th><td>{{ env.slack_channel or "—" }}</td></tr>
+      {% if page %}
+      <tr><th>Wiki</th><td><a href="{{ page }}">Its page</a></td></tr>
+      {% endif %}
+    </tbody>
+  </table>
 </section>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title"><span data-icon="shield"></span> Guardrails</h3>
-    <ul class="list">
-      {% for g in rails %}
-      <li class="list-row">
-        <span class="text-{{ g.tone }}"><span data-icon="{{ g.icon }}"></span></span>
-        <div class="list-col-grow">
-          <div class="layout-row layout-between layout-gap-2">
-            <strong>{{ g.label }}</strong>
-            <span class="badge badge-sm badge-soft badge-{{ g.tone }} layout-nowrap">
-              {{ g.verdict }}</span>
-          </div>
-          {% for r in g.reasons %}
-          <p class="text-base-content/60"><small>{{ r }}</small></p>
+<section class="card">
+  <h3><span data-icon="shield"></span> Guardrails</h3>
+  <ul class="list">
+    {% for g in rails %}
+    <li>
+      <span data-variant="{{ g.tone }}"><span data-icon="{{ g.icon }}"></span></span>
+      <div class="layout-grow">
+        <div class="layout-row layout-between layout-gap-2">
+          <strong>{{ g.label }}</strong>
+          <span class="badge layout-nowrap" data-variant="{{ g.tone }}">{{ g.verdict }}</span>
+        </div>
+        {% for r in g.reasons %}
+        <p class="muted"><small>{{ r }}</small></p>
+        {% endfor %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+<section class="card">
+  <h3><span data-icon="waypoints"></span> Connections</h3>
+  {% if env.connections or env.engine %}
+  <ul class="list">
+    {% if env.engine %}
+    <li>
+      <span class="muted"><span data-icon="cpu"></span></span>
+      <div class="layout-grow">
+        <strong>{{ env.engine }}</strong>
+        <p class="muted"><small>Rules engine</small></p>
+        {% if env.engine_shared_with %}
+        <div class="layout-row layout-gap-1">
+          <small class="muted">Shared with</small>
+          {% for p in env.engine_shared_with %}
+          <a class="badge" data-variant="neutral" data-view
+             data-args='{{ {"name": p} | tojson }}'>{{ p }}</a>
           {% endfor %}
         </div>
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
-</section>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title"><span data-icon="waypoints"></span> Connections</h3>
-    {% if env.connections or env.engine %}
-    <ul class="list">
-      {% if env.engine %}
-      <li class="list-row">
-        <span class="text-base-content/60"><span data-icon="cpu"></span></span>
-        <div class="list-col-grow">
-          <strong>{{ env.engine }}</strong>
-          <p class="text-base-content/60"><small>Rules engine</small></p>
-          {% if env.engine_shared_with %}
-          <div class="layout-row layout-gap-1">
-            <small class="text-base-content/60">Shared with</small>
-            {% for p in env.engine_shared_with %}
-            <a class="badge badge-sm badge-ghost" data-view
-               data-args='{{ {"name": p} | tojson }}'>{{ p }}</a>
-            {% endfor %}
-          </div>
-          {% endif %}
-        </div>
-        <span class="badge badge-sm badge-ghost">Calls</span>
-      </li>
-      {% endif %}
-      {% for c in env.connections %}
-      <li class="list-row">
-        <span class="text-base-content/60"><span data-icon="plug"></span></span>
-        <div class="list-col-grow layout-stack layout-gap-1">
-          <strong>{{ c.system }}</strong>
-          <small class="text-base-content/60">
-            {{- c.owner }}{% if c.protocols %} · {{ c.protocols | join(", ") }}{% endif %}
-            {%- if c.note %} · {{ c.note }}{% endif %}</small>
-          <div class="layout-row layout-gap-1">
-            <span class="badge badge-sm badge-soft {{ tier_tones[c.tier] }}">
-              {{ c.tier | capitalize }}</span>
-            <span class="badge badge-sm badge-soft {{ access_tones[c.access] }}">
-              {{ access_labels[c.access] }}</span>
-          </div>
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">No connection recorded.</p>
+        {% endif %}
+      </div>
+      <span class="badge" data-variant="neutral">Calls</span>
+    </li>
     {% endif %}
-    {% if env.integration_notes %}
-    <p class="text-base-content/60"><small>{{ env.integration_notes }}</small></p>
-    {% endif %}
-  </div>
+    {% for c in env.connections %}
+    <li>
+      <span class="muted"><span data-icon="plug"></span></span>
+      <div class="layout-grow layout-stack layout-gap-1">
+        <strong>{{ c.system }}</strong>
+        <small class="muted">
+          {{- c.owner }}{% if c.protocols %} · {{ c.protocols | join(", ") }}{% endif %}
+          {%- if c.note %} · {{ c.note }}{% endif %}</small>
+        <div class="layout-row layout-gap-1">
+          <span class="badge" data-variant="{{ tier_tones[c.tier] }}">
+            {{ c.tier | capitalize }}</span>
+          <span class="badge" data-variant="{{ access_tones[c.access] }}">
+            {{ access_labels[c.access] }}</span>
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No connection recorded.</p>
+  {% endif %}
+  {% if env.integration_notes %}
+  <p class="muted"><small>{{ env.integration_notes }}</small></p>
+  {% endif %}
 </section>
 {% if feeds %}
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title"><span data-icon="arrow-left-right"></span> Feeds</h3>
-    <table class="table table-sm">
-      <thead>
-        <tr>
-          <th>Feed</th><th class="layout-center">Live</th><th class="layout-center">Nightly</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for f in feeds %}
-        <tr>
-          <td>{{ f.name }}</td>
-          <td class="layout-center">{{ "Yes" if f.live else "—" }}</td>
-          <td class="layout-center">{{ "Yes" if f.reconciliation else "—" }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+<section class="card">
+  <h3><span data-icon="arrow-left-right"></span> Feeds</h3>
+  <table class="small">
+    <thead>
+      <tr>
+        <th>Feed</th><th class="layout-center">Live</th><th class="layout-center">Nightly</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in feeds %}
+      <tr>
+        <td>{{ f.name }}</td>
+        <td class="layout-center">{{ "Yes" if f.live else "—" }}</td>
+        <td class="layout-center">{{ "Yes" if f.reconciliation else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
 </section>
 {% endif %}
 {% endif %}

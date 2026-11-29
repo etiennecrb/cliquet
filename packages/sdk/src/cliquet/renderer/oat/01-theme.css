@@ -1,61 +1,29 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: the colours, the radii and the fonts come from Cliquet's design tokens,
+   which cliquet.css maps onto these variables for each theme, so none is set here and
+   nothing uses light-dark(); Oat's `--accent`, the grey of a hovered part, is `--hover`, as
+   Cliquet's accent is the app's colour; the text sizes are fixed; a variant is one of
+   Cliquet's tones, info and neutral included, each with the colour of a solid fill, the text
+   on it, and of its text on the page; no variable that nothing reads. */
 @layer theme {
   :root {
-    color-scheme: light dark;
-
-    --background: light-dark(#fff, #09090b);
-    --foreground: light-dark(#262626, #e5e5e5);
-    --card: light-dark(#fff, #18181b);
-    --card-foreground: light-dark(#262626, #e5e5e5);
-    --primary: light-dark(#262626, #e5e5e5);
-    --primary-foreground: light-dark(#fafafa, #18181b);
-    --secondary: light-dark(#f4f4f5, #27272a);
-    --secondary-foreground: light-dark(#262626, #fafafa);
-    --muted: light-dark(#f4f4f5, #27272a);
-    --muted-foreground: light-dark(#71717a, #a1a1aa);
-    --faint: light-dark(#fafafa, #1e1e21);
-    --faint-foreground: light-dark(#a1a1aa, #71717a);
-    --accent: light-dark(#f4f4f5, #27272a);
-    --danger: light-dark(#d32f2f, #f4807b);
-    --danger-foreground: light-dark(#fafafa, #18181b);
-    --success: light-dark(#008032, #6cc070);
-    --success-foreground: light-dark(#fafafa, #18181b);
-    --warning: light-dark(#a65b00, #f0a030);
-    --warning-foreground: #09090b;
-    --border: light-dark(#e4e4e7, #303036);
-    --input: light-dark(#e4e4e7, #3f3f46);
-    --ring: light-dark(#71717a, #a1a1aa);
-
-    /* ==================== */
     --space-1: 0.25rem;
     --space-2: 0.5rem;
     --space-3: 0.75rem;
     --space-4: 1rem;
     --space-5: 1.25rem;
     --space-6: 1.5rem;
-    --space-8: 2rem;
-    --space-10: 2.5rem;
-    --space-12: 3rem;
-    --space-14: 3.5rem;
-    --space-16: 4rem;
-    --space-18: 4.5rem;
 
-    --radius-small: 0.125rem;
-    --radius-medium: 0.25rem;
-    --radius-large: 0.5rem;
     --radius-full: 9999px;
 
     --bar-height: 0.5rem;
 
-    --font-sans: system-ui, sans-serif;
-    --font-mono: ui-monospace, Consolas, monospace;
-
-    --text-1: clamp(1.75rem, 1.5rem + 1.1vw, 2.25rem);
-    --text-2: clamp(1.5rem, 1.3rem + 0.8vw, 1.875rem);
-    --text-3: clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem);
-    --text-4: clamp(1.125rem, 1.05rem + 0.3vw, 1.25rem);
-    --text-5: 1.125rem;
+    --text-1: 1.5rem;
+    --text-2: 1.25rem;
+    --text-3: 1.125rem;
+    --text-4: 1rem;
+    --text-5: 1rem;
     --text-6: 1rem;
     --text-7: 0.875rem;
     --text-8: 0.75rem;
@@ -66,29 +34,49 @@
     --font-normal: 400;
     --font-medium: 500;
     --font-semibold: 600;
-    --font-bold: 600;
 
     --shadow-small: 0 1px 2px rgb(0 0 0 / 0.06);
     --shadow-medium: 0 1px 2px rgb(0 0 0 / 0.08), 0 3px 6px -2px rgb(0 0 0 / 0.12);
-    --shadow-large: 0 2px 4px -1px rgb(0 0 0 / 0.1), 0 10px 20px -8px rgb(0 0 0 / 0.22);
 
     --transition-fast: 120ms cubic-bezier(0.4, 0, 0.2, 1);
     --transition: 300ms cubic-bezier(0.32, 0.72, 0, 1);
-
-    --z-dropdown: 50;
-    --z-modal: 200;
   }
 
-  /* Map [data-variant] to its color. This is shared by multiple components (alert, badge, toast etc.) */
+  /* Map [data-variant] to its tone: its colour, a solid fill and the text on it. This is
+     shared by every component that takes one (alert, badge, button, progress, status), and by
+     text, which takes its ink: the tone, its lightness scaled until it reads on the page. */
   [data-variant="success"] {
     --_variant-color: var(--success);
+    --_variant-solid: var(--success-solid);
+    --_variant-on: var(--success-foreground);
   }
 
   [data-variant="warning"] {
     --_variant-color: var(--warning);
+    --_variant-solid: var(--warning);
+    --_variant-on: var(--warning-foreground);
   }
 
-  :is([data-variant="danger"], [data-variant="error"]) {
+  [data-variant="error"] {
     --_variant-color: var(--danger);
+    --_variant-solid: var(--danger-solid);
+    --_variant-on: var(--danger-foreground);
+  }
+
+  [data-variant="info"] {
+    --_variant-color: var(--info);
+    --_variant-solid: var(--info-solid);
+    --_variant-on: var(--info-foreground);
+  }
+
+  [data-variant="neutral"] {
+    --_variant-color: var(--grey);
+    --_variant-solid: var(--neutral);
+    --_variant-on: var(--neutral-foreground);
+  }
+
+  [data-variant] {
+    --_variant-ink: oklch(from var(--_variant-color) calc(l * var(--tone-ink)) c h);
+    --_variant-tint: color-mix(in oklab, var(--_variant-color) var(--tint), transparent);
   }
 }

@@ -1,32 +1,31 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: an alert is a `role="status"` too, for a message that isn't a
+   problem; every tone takes one, info and neutral included, in its soft colours, with its
+   text in the tone's ink; a card's corners and a little less padding,
+   for a phone. */
 @layer components {
-  [role="alert"] {
+  :is([role="alert"], [role="status"]) {
     position: relative;
     display: flex;
+    align-items: center;
     gap: var(--space-3);
-    padding: var(--space-4) var(--space-6);
+    padding: var(--space-3) var(--space-4);
     background-color: var(--background);
     border: 1px solid var(--border);
-    border-radius: var(--radius-medium);
+    border-radius: var(--radius-large);
     font-size: var(--text-7);
-    border-left-width: var(--space-2);
+    border-left-width: var(--space-1);
     border-left-color: var(--border);
 
     &[data-variant] {
-      border-width: 0 0 0 var(--space-2);
-    }
-
-    &:is([data-variant="error"], [data-variant="danger"], [data-variant="success"], [data-variant="warning"]) {
-      color: var(--_variant-color);
+      border-width: 0 0 0 var(--space-1);
+      color: var(--_variant-ink);
       border-left-color: var(--_variant-color);
-      background-color: light-dark(
-        color-mix(in srgb, var(--_variant-color) 8%, transparent),
-        color-mix(in srgb, var(--_variant-color) 20%, transparent)
-      );
+      background-color: var(--_variant-tint);
 
       & a {
-        color: var(--_variant-color);
+        color: var(--_variant-ink);
       }
     }
   }

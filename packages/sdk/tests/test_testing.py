@@ -62,9 +62,9 @@ def count(ctx: QueryContext) -> int:
 
 BOARD = \"\"\"
 <h2>{{ total }} notes</h2>
-<ul class="list">{% for note in found %}<li class="list-row">{{ note }}</li>{% endfor %}</ul>
+<ul class="list">{% for note in found %}<li>{{ note }}</li>{% endfor %}</ul>
 {% if owner %}
-<form data-call="add" data-args='{"text": "more"}'><button class="btn">Add</button></form>
+<form data-call="add" data-args='{"text": "more"}'><button>Add</button></form>
 {% endif %}
 \"\"\"
 

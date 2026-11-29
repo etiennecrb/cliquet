@@ -1994,11 +1994,11 @@ PARTS = """
 <div class="layout-row layout-between layout-top layout-nowrap layout-gap-3">
   <header>
     <h2>{{ title }}</h2>
-    {% if subtitle %}<p class="text-base-content/60">{{ subtitle }}</p>{% endif %}
+    {% if subtitle %}<p class="muted">{{ subtitle }}</p>{% endif %}
   </header>
   {% if years %}
   <form data-view>
-    <select class="select select-sm" name="year" aria-label="Year">
+    <select name="year" aria-label="Year">
       {% for y in years %}
       <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>
       {% endfor %}
@@ -2009,9 +2009,9 @@ PARTS = """
 {% endmacro %}
 {% macro choice(items, label) %}
 <div class="layout-scroll-x">
-  <nav role="tablist" class="tabs tabs-box tabs-sm layout-nowrap" aria-label="{{ label }}">
+  <nav role="tablist" aria-label="{{ label }}">
     {% for t in items %}
-    <a role="tab" class="tab {{ 'tab-active' if t.active }}" data-view
+    <a role="tab" aria-selected="{{ 'true' if t.active else 'false' }}" data-view
        data-args='{{ t.args | tojson }}'>{{ t.label }}</a>
     {% endfor %}
   </nav>
@@ -2021,18 +2021,18 @@ PARTS = """
 <data value="{{ amount }}" data-format="currency:EUR:{{ '+' if signed else '' }}1.0-0"></data>
 {%- endmacro %}
 {% macro stat(title, amount, desc="", tone="", signed=False) %}
-<div class="stat">
-  <div class="stat-title">{{ title }}</div>
-  <div class="stat-value {{ tone }}">{{ euros(amount, signed) }}</div>
-  {% if caller is defined %}<div class="stat-desc">{{ caller() }}</div>
-  {% elif desc %}<div class="stat-desc">{{ desc }}</div>{% endif %}
+<div>
+  <dt>{{ title }}</dt>
+  <dd{% if tone %} data-variant="{{ tone }}"{% endif %}>{{ euros(amount, signed) }}</dd>
+  {% if caller is defined %}<dd>{{ caller() }}</dd>
+  {% elif desc %}<dd>{{ desc }}</dd>{% endif %}
 </div>
 {% endmacro %}
 """
 
 EMPTY = """
 <header><h2>{{ title }}</h2></header>
-<div role="status" class="alert alert-soft">
+<div role="status">
   <span data-icon="inbox"></span><span>The ledger has no entries yet.</span>
 </div>
 """
@@ -2041,41 +2041,35 @@ BUDGET = (
     PARTS
     + """
 {{ header("Budget", span, years, year) }}
-<div class="stats card-border">
+<dl class="stats">
   {{ stat("Income", cur.income, money(cur.income / cur.months) ~ " a month") }}
   {{ stat("Spending", cur.expenses, money(cur.expenses / cur.months) ~ " a month") }}
   {{ stat("Saved", cur.savings,
           (pct(cur.savings / cur.income, False) ~ " of income") if cur.income > 0 else "",
-          tone='text-success' if cur.savings >= 0 else 'text-error', signed=True) }}
+          tone='success' if cur.savings >= 0 else 'error', signed=True) }}
+</dl>
+<div role="tablist" aria-label="Section">
+  <button role="tab">Months</button>
+  <button role="tab">Split</button>
+  <button role="tab">Trend</button>
 </div>
-<div role="tablist" class="tabs tabs-border">
-  <input type="radio" name="budget_section" class="tab" aria-label="Months" checked>
-  <div class="tab-content">
-    <div class="layout-stack layout-gap-4">
-      <div data-chart='{{ chart | tojson }}'></div>
-      <div data-grid='{{ month_grid | tojson }}' aria-label="Months of {{ year }}"></div>
-    </div>
-  </div>
-  <input type="radio" name="budget_section" class="tab" aria-label="Split">
-  <div class="tab-content">
-    <div class="layout-stack layout-gap-4">
-      {% if donut.labels %}
-      <div data-chart='{{ donut | tojson }}'></div>
-      {% else %}
-      <p class="text-base-content/60">No spending, {{ span }}.</p>
-      {% endif %}
-      <div data-grid='{{ compare | tojson }}'
-           aria-label="Income and spending against the year before"></div>
-    </div>
-  </div>
-  <input type="radio" name="budget_section" class="tab" aria-label="Trend">
-  <div class="tab-content">
-    <div class="layout-stack layout-gap-4">
-      {{ choice(period_tabs, "Period compared") }}
-      <div data-chart='{{ trend | tojson }}'></div>
-      <div data-grid='{{ trend_grid | tojson }}' aria-label="Monthly averages, year by year"></div>
-    </div>
-  </div>
+<div role="tabpanel" class="layout-stack layout-gap-4">
+  <div data-chart='{{ chart | tojson }}'></div>
+  <div data-grid='{{ month_grid | tojson }}' aria-label="Months of {{ year }}"></div>
+</div>
+<div role="tabpanel" class="layout-stack layout-gap-4">
+  {% if donut.labels %}
+  <div data-chart='{{ donut | tojson }}'></div>
+  {% else %}
+  <p class="muted">No spending, {{ span }}.</p>
+  {% endif %}
+  <div data-grid='{{ compare | tojson }}'
+       aria-label="Income and spending against the year before"></div>
+</div>
+<div role="tabpanel" class="layout-stack layout-gap-4">
+  {{ choice(period_tabs, "Period compared") }}
+  <div data-chart='{{ trend | tojson }}'></div>
+  <div data-grid='{{ trend_grid | tojson }}' aria-label="Monthly averages, year by year"></div>
 </div>
 """
 )
@@ -2362,7 +2356,7 @@ TRANSACTIONS = (
 {% if grid.rows %}
 <div data-grid='{{ grid | tojson }}' aria-label="Transactions of {{ year }}"></div>
 {% else %}
-<p class="text-base-content/60">No income or spending in {{ year }}.</p>
+<p class="muted">No income or spending in {{ year }}.</p>
 {% endif %}
 """
 )
@@ -2438,13 +2432,13 @@ WEALTH = (
     PARTS
     + """
 {{ header("Net worth", "On " ~ date(today)) }}
-<div class="stats card-border">
+<dl class="stats">
   {% call stat("Net worth", now.net) %}At cost {{ euros(now.net_cost) }}{% endcall %}
   {{ stat("Since January", ytd, pct(ytd_pct),
-          tone='text-success' if ytd >= 0 else 'text-error', signed=True) }}
+          tone='success' if ytd >= 0 else 'error', signed=True) }}
   {{ stat("Over a year", yoy, pct(yoy_pct),
-          tone='text-success' if yoy >= 0 else 'text-error', signed=True) }}
-</div>
+          tone='success' if yoy >= 0 else 'error', signed=True) }}
+</dl>
 <div class="layout-row layout-between layout-gap-2">
   {{ choice(span_tabs, "Span") }}
   {{ choice(basis_tabs, "Valued") }}
@@ -2651,14 +2645,14 @@ ASSETS = (
   {{ choice(basis_tabs, "Valued") }}
 </div>
 {% if not grid.rows %}
-<p class="text-base-content/60">Nothing earned or spent on an asset in this period.</p>
+<p class="muted">Nothing earned or spent on an asset in this period.</p>
 {% else %}
-<div class="stats card-border">
+<dl class="stats">
   {{ stat("Return", total.result,
-          tone='text-success' if total.result >= 0 else 'text-error', signed=True) }}
+          tone='success' if total.result >= 0 else 'error', signed=True) }}
   {{ stat("Income", total.income) }}
   {{ stat("Costs", total.costs) }}
-</div>
+</dl>
 <div data-grid='{{ grid | tojson }}' aria-label="Each asset's return"></div>
 {% endif %}
 """

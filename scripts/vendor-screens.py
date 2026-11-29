@@ -1,5 +1,6 @@
-"""Copy daisyUI and Chart.js into the SDK, for the page that draws every screen, and daisyUI
-into the server, for its own pages, and into the website.
+"""Copy Chart.js into the SDK, for the page that draws every screen, and daisyUI into the SDK,
+for the builder's panels, into the server, for its own pages, and into the website. Screens
+are drawn by Cliquet's fork of Oat, in the SDK's `renderer/oat/`, which this script leaves alone.
 
 Run it again only to upgrade one of them, from the packages npm publishes:
 

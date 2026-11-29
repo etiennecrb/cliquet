@@ -1,6 +1,6 @@
 # Views: an app's screens
 
-Read this guide whole before writing a view, and follow its "Design rules". Use `find_classes` to look up a component's classes.
+Read this guide whole before writing a view, and follow its "Design rules". A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `find_classes` lists.
 
 Set the app's `language` to the language its screens are written in, as `read_guide("app")` says. Without it, a French app's data grids, numbers and dates are in English.
 
@@ -12,7 +12,7 @@ A view is drawn on the app's web page, and in a conversation where the client sh
 
 Every example has views. Read the closest before writing yours:
 
-- `read_example("meeting-rooms", "app.py")`: one view per job. `week` is a table of rooms by day on a wide screen and a list of days on a phone. `day` puts a Book button on each room and Cancel on the caller's bookings. `find_room` is a search whose answer lists the free rooms with a Book button each, then why each other room can't. The admin also has `administration`, with tabs, whose Edit and Add a room buttons lay it out again as a form.
+- `read_example("meeting-rooms", "app.py")`: one view per job. `week` is a table of rooms by day on a wide screen and a list of days on a phone. `day` puts a Book button on each room and Cancel on the caller's bookings. `find_room` is a search whose answer lists the free rooms with a Book button each, then why each other room can't. The admin also has `administration`, with tabs, whose Edit and Add a room links lay it out again as a form.
 - `read_example("environments", "app.py")`: `catalog` is a data grid to sort, search and filter. `details` shows one record, chosen with a select: badges, a small table of facts, verdicts with their reasons, and lists.
 - `read_example("ledger", "app.py")`: three numbers, then tabs of charts and grids: `budget` with a year select and link tabs for a period, `wealth` and `assets` with link tabs to switch between market value and cost, and `transactions`, a year's postings in a data grid.
 
@@ -32,41 +32,49 @@ A good screen is calm and obvious: a person sees what it is for, finds what they
 
 - **Say when.** Numbers say what period they cover: "Spent in November", "So far, to 9 November", "Entries up to 9 November 2026".
 - **Show what an action did,** on the same screen: after a sale, "Sold today" lists it. The view is laid out again after each call, so this comes by itself.
-- **Nothing to show:** `{% if rows %}…{% else %}<p class="text-base-content/60">Nothing sold yet today.</p>{% endif %}`. For an app with no data yet, show the header and an `alert`.
+- **Nothing to show:** `{% if rows %}…{% else %}<p class="muted">Nothing sold yet today.</p>{% endif %}`. For an app with no data yet, show the header and a `<div role="status">`.
 - **Words for the person:** month names, currency signs and plain labels, not `2026-06`, `TEA-SEN` or `in_stock`.
 
 ### Hierarchy
 
-- **The top:** `<header><h2>Takings</h2><p class="text-base-content/60">Up to 9 November</p></header>`. The line under the title gives context, such as the period or the date of the values, or there is none. Never explain the screen there, and add no footnotes or explanatory text anywhere: the assistant explains the app from its code. An empty state or a status line isn't explanation: it says what the screen shows, or what happened.
-- **Then the numbers that matter:** two to four `stat`s in one `stats`, in one row, on a phone too: stacked, three numbers would fill a phone's first screen. A `stat-desc` is one short line, such as "€4,644 a month": a third of a phone wraps a longer one onto three lines. Keep them short: `€7,846`, not `€7,845.50`. Write a stat's number as a `<data>`, and the renderer writes it short on a phone and whole from 480 pixels wide: `<div class="stat-value"><data value="{{ net }}" data-format="currency:EUR:1.0-0"></data></div>` reads €1.3M on a phone and €1,295,870 wider. On a phone, `+€1.5M` fits three to a row: `currency:EUR:+1.0-0` writes a gain with its sign.
-- **One card per subject,** with a `card-title`, and a `text-base-content/60` line under it if it needs one.
-- **Rows for things read one at a time,** such as what to reorder: a name on the left, its detail under it in `<small class="text-base-content/60">`, a number or a badge on the right.
+- **The top:** `<header><h2>Takings</h2><p class="muted">Up to 9 November</p></header>`. The line under the title gives context, such as the period or the date of the values, or there is none. Never explain the screen there, and add no footnotes or explanatory text anywhere: the assistant explains the app from its code. An empty state or a status line isn't explanation: it says what the screen shows, or what happened.
+- **Then the numbers that matter:** two to four numbers in one `<dl class="stats">`, in one row, on a phone too: stacked, three numbers would fill a phone's first screen. Each is a `<div>` of a `<dt>`, its name, a `<dd>`, its number, and maybe a second `<dd>`, one short line such as "€4,644 a month": a third of a phone wraps a longer one onto three lines. Keep them short: `€7,846`, not `€7,845.50`. Write a number as a `<data>`, and the renderer writes it short on a phone and whole from 480 pixels wide: `<dd><data value="{{ net }}" data-format="currency:EUR:1.0-0"></data></dd>` reads €1.3M on a phone and €1,295,870 wider. On a phone, `+€1.5M` fits three to a row: `currency:EUR:+1.0-0` writes a gain with its sign.
+
+```html
+<dl class="stats">
+  <div><dt>Spent</dt><dd><data value="{{ spent }}" data-format="currency:EUR:1.0-0"></data></dd><dd>So far, to 9 November</dd></div>
+  <div><dt>Saved</dt><dd data-variant="success"><data value="{{ saved }}" data-format="currency:EUR:+1.0-0"></data></dd></div>
+</dl>
+```
+
+- **One card per subject:** a `<section class="card">` with a heading first, `<h3>`, and a `muted` line under it if it needs one.
+- **Rows for things read one at a time,** such as what to reorder: a `<ul class="list">`, each `<li>` a row with a name on the left, its detail under it in `<small class="muted">`, and a number or a badge on the right.
 - **A data grid for a list of records people explore,** such as every expense or every order, which they sort, search and filter.
 - **A table for a statement with a fixed structure,** such as takings by product or a balance sheet: groups, subtotals, an order that means something, figures people compare down a column. Three columns fit a phone: a name and one or two short values.
-- **A wider table when people also compare across,** such as months side by side. It scrolls sideways with each row's name in sight: put it in `<div class="layout-scroll-x">`, give it `table-pin-cols`, and start each row with a `<th>` that names it. Put the columns people look at most right after the name, as a phone shows them without scrolling. Keep figures short and on one line with `layout-nowrap`, and let text wrap: a title kept on one line can push the last column off a wide screen.
+- **A wider table when people also compare across,** such as months side by side. It scrolls sideways with each row's name in sight: put it straight in `<div class="layout-scroll-x">`, which keeps its first column in sight, and start each row with a `<th>` that names it. Put the columns people look at most right after the name, as a phone shows them without scrolling. Keep figures short and on one line with `layout-nowrap`, and let text wrap: a title kept on one line can push the last column off a wide screen.
 
 ```html
 <div class="layout-scroll-x">
-  <table class="table table-pin-cols">
+  <table>
     <thead><tr><th>Category</th><th class="layout-end">Jan</th><th class="layout-end">Feb</th>…</tr></thead>
     <tbody><tr><th>Food</th><td class="layout-end layout-nowrap">€412</td>…</tr></tbody>
   </table>
 </div>
 ```
 
-A long one scrolls both ways in one box, to keep its header in sight too: `<div class="layout-scroll layout-scroll-x"><table class="table table-pin-rows table-pin-cols">`. The table's own `<div>` must hold `layout-scroll-x`, so never nest it in a second one.
+A long one scrolls both ways in one box, its header in sight too: `<div class="layout-scroll layout-scroll-x"><table>`. The table's own `<div>` must hold `layout-scroll-x`, so never nest it in a second one.
 
-- **Forms:** a label on every field, one `btn-primary`, and `required` on the fields the call needs.
+- **Forms:** a `<label>` on every field, one main button, and `required` on the fields the call needs. A `<button>` is filled in the app's accent: the form's main one. Give the others `class="outline"` or `class="ghost"`.
 - **Help people choose before they act.** When a form's action may be refused, such as a booking, let the screen ask first: a search lays the view out with what would pass, each with its own button, and why each other choice wouldn't, from the same query an agent calls.
 - **An icon goes with words.** It helps a person find a button or a row, and the words say what it does. An icon stands alone only in a small button everyone knows, such as close (`x`) or delete (`trash`), with its `aria-label`. Use few: one per button or heading at most, and the same icon for the same thing across the app.
 
 ### The accent
 
-Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It becomes daisyUI's `primary`: main buttons, active tabs and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `check_app` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. The app's `icon` shows on its tile: see the app guide.
+Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It fills main buttons and badges, colours links, focus rings and the current step, and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `check_app` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. Colours that mean something are tones, below, the same in every app. The app's `icon` shows on its tile: see the app guide.
 
 ## A complete view
 
-A view is a function that returns a `Screen`: an HTML template, written with [Jinja](https://jinja.palletsprojects.com/) against [daisyUI](https://daisyui.com/components/)'s components, and the values it shows. It needs nothing in the block at the top of `app.py`: Cliquet brings Jinja, daisyUI and the renderer.
+A view is a function that returns a `Screen`: an HTML template, written with [Jinja](https://jinja.palletsprojects.com/) against Cliquet's vocabulary, and the values it shows. It needs nothing in the block at the top of `app.py`: Cliquet brings Jinja, its styles and the renderer.
 
 This one belongs to an app, `board`, with an action `add` and a query `tasks`:
 
@@ -77,26 +85,23 @@ OVERVIEW = """
 <header>
   <h2>Board</h2>
 </header>
-<section class="card card-border">
-  <div class="card-body">
-    <h3 class="card-title">Tasks</h3>
-    {% if tasks %}
-    <ul class="list">
-      {% for task in tasks %}<li class="list-row">{{ task }}</li>{% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-base-content/60">Nothing left to do.</p>
-    {% endif %}
-    {% if owner %}
-    <form class="layout-stack layout-gap-3" data-call="add">
-      <fieldset class="fieldset">
-        <legend class="fieldset-legend">New task</legend>
-        <input class="input" name="task" placeholder="Such as Water the plants" required>
-      </fieldset>
-      <button class="btn btn-primary">Add</button>
-    </form>
-    {% endif %}
-  </div>
+<section class="card">
+  <h3>Tasks</h3>
+  {% if tasks %}
+  <ul class="list">
+    {% for task in tasks %}<li>{{ task }}</li>{% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing left to do.</p>
+  {% endif %}
+  {% if owner %}
+  <form class="layout-stack layout-gap-3" data-call="add">
+    <label>New task
+      <input name="task" placeholder="Such as Water the plants" required>
+    </label>
+    <button>Add</button>
+  </form>
+  {% endif %}
 </section>
 """
 
@@ -148,11 +153,11 @@ Forms make every call. Nothing happens until the person clicks or submits: no ca
 What the renderer does, in every app:
 
 - **Names.** Each field's `name` is an argument of the tool it calls. Fields arrive as text and are converted by the tool's schema: a number field becomes a number. An empty optional field is left out, so its default applies.
-- **While a call runs,** a slim bar slides along the top of the screen, and the button that sent it is disabled and shows that it works. Build no loading state of your own. Each submit gets its own `app_request_id`, so a call retried after a lost connection isn't made twice.
+- **While a call runs,** a slim bar slides along the top of the screen, and the button that sent it is disabled and shows a spinner. Build no loading state of your own. Each submit gets its own `app_request_id`, so a call retried after a lost connection isn't made twice.
 - **A refusal shows inside the form that caused it,** in the action's own words. Write refusals for a person: "Receipt R-0012 was already recorded on 13 November".
 - **After a success,** that form clears and the view is laid out again, once, with its arguments changed by `data-then`, then by `data-then-result`, which wins on the same argument.
 - **The result's fields.** `data-then-result` maps view arguments to top-level fields of the result. `book` returns the `Booking` it made, so `data-then-result='{"booking": "id"}'` lays the view out with that booking's id, to say it is booked. An action that returns a model, such as `-> Booking`, offers its fields, and so does `-> Booking | None`. Any other result, such as a `str` or a list, is one value: name it `"result"`. A field that is null or missing clears its argument, so the view's default applies: a `None` result clears every one. The check refuses a field the result doesn't have, an argument the view doesn't take, and `data-then-result` on an action that returns `None` or on a `data-view` form.
-- **Every layout keeps what the person changed,** after a call or a `data-view`: the open tab, ticked boxes, open `<details>`, a data grid's sort, search and filters, and what they typed in other forms, unless the new layout changed it. So radio tabs need no argument of their own.
+- **Every layout keeps what the person changed,** after a call or a `data-view`: the open tab, ticked boxes, open `<details>`, a data grid's sort, search and filters, and what they typed in other forms, unless the new layout changed it. So tabs need no argument of their own.
 - **Only actions.** A form calls an action. What a query answers, the view calls itself and lays out: to show another month or another search, lay the view out again with `data-view`. The built-in tools, such as `app_history`, are for agents. A screen gets only the fields of an action's result it names in `data-then-result`, as the view's arguments: after a call, the view is laid out again from the data.
 - **No file.** A form can't send a file: an action whose argument is a `File` is for agents, who ask the person for it with `app_ask_for_file` (see "A file the person uploads" in `read_guide("app")`). The check refuses a form that calls one whose file is required, or that names its file in a field or in `data-args`. A form may call one whose file is optional, `File | None = None`, without it.
 - **Roles.** Lay out a form only for the roles that may use its tool, with `{% if %}`. A screen that offers a role a tool it may not use is refused for that role.
@@ -174,12 +179,12 @@ def till(
 ```html
 <form class="layout-stack layout-gap-3" data-view>
   <!-- a select named sku, an input named quantity -->
-  <button class="btn btn-outline">Add to receipt</button>
+  <button class="outline">Add to receipt</button>
 </form>
 <form class="layout-stack layout-gap-3" data-call="record_receipt"
       data-args='{{ {"lines": lines} | tojson }}' data-then='{"lines": []}'>
   <!-- an input named receipt -->
-  <button class="btn btn-primary" {% if not lines %}disabled{% endif %}>Record receipt</button>
+  <button {% if not lines %}disabled{% endif %}>Record receipt</button>
 </form>
 ```
 
@@ -189,8 +194,8 @@ The same holds for a chosen week (`week` in the meeting rooms), a year and a per
 
 ```html
 <thead><tr>
-  <th><a class="link" data-view data-args='{"sort": "name"}'>Product</a></th>
-  <th class="layout-end"><a class="link" data-view data-args='{"sort": "quantity"}'>Units</a></th>
+  <th><a data-view data-args='{"sort": "name"}'>Product</a></th>
+  <th class="layout-end"><a data-view data-args='{"sort": "quantity"}'>Units</a></th>
 </tr></thead>
 ```
 
@@ -198,11 +203,11 @@ The same holds for a chosen week (`week` in the meeting rooms), a year and a per
 
 ```html
 {% for tool in tools %}
-<li class="list-row">
-  <span class="list-col-grow">{{ tool.name }}</span>
+<li>
+  <span class="layout-grow">{{ tool.name }}</span>
   {% if tool.out %}
   <form data-call="record_return" data-args='{{ {"tool": tool.name} | tojson }}'>
-    <button class="btn btn-sm btn-outline">Bring back</button>
+    <button class="outline small">Bring back</button>
   </form>
   {% endif %}
 </li>
@@ -211,9 +216,9 @@ The same holds for a chosen week (`week` in the meeting rooms), a year and a per
 
 ## Layout and components
 
-A screen uses daisyUI's classes and Cliquet's own layout classes, which start with `layout-`. Any other class is refused, Tailwind's included, with the class to use instead. `find_classes("stat")` lists the classes whose name holds `stat`, by component.
+A screen is semantic HTML. Cliquet draws each element as it is: a `<button>` is a button, a `<table>` a table, a `<label>` names the field it holds, a `<details>` opens and closes. A few classes add Cliquet's patterns, such as `stats` and `list`, and Cliquet's layout classes, which start with `layout-`, lay the parts out. A tone is an attribute, `data-variant`. Any other class is refused, daisyUI's and Tailwind's included, with what to write instead. `find_classes("list")` lists the classes whose name holds `list`, with where each goes.
 
-**Cliquet's layout classes.** daisyUI has components but no layout: these fill the gap. They all start with `layout-`, which no class of daisyUI's does.
+**Cliquet's layout classes.** They lay a screen's parts out, and all start with `layout-`.
 
 | Class | What it does |
 | --- | --- |
@@ -226,41 +231,65 @@ A screen uses daisyUI's classes and Cliquet's own layout classes, which start wi
 | `layout-between` | Spread a row's parts to both ends. |
 | `layout-end`, `layout-center` | Gather a row's parts at the end or in the middle. On a table cell or a line of text, align its text: `<td class="layout-end">` for an amount. |
 | `layout-top`, `layout-baseline`, `layout-bottom` | Align a row's parts at the top, on their text, or at the bottom, such as a button beside a labelled field. |
-| `layout-grow`, `layout-fill`, `layout-nowrap` | Take the room left, take the whole width, keep on one line. |
-| `layout-truncate` | Keep a line of text to one line, cut short with "…", such as a long name in a `list-row` or a `<td>`. Put the whole text in `title` if the person may need it. |
-| `layout-scroll` | Keep a long part to 20rem, and scroll the rest: a history, a log, a `chat`. For a table, put it in a `<div class="layout-scroll">`, and add daisyUI's `table-pin-rows` to the table to keep its header in sight. |
-| `layout-scroll-x` | Scroll a wide part sideways, such as many `steps` or a `layout-row layout-nowrap` of badges. |
+| `layout-grow`, `layout-fill`, `layout-nowrap` | Take the room left, such as a list row's name, take the whole width, keep on one line. |
+| `layout-truncate` | Keep a line of text to one line, cut short with "…", such as a long name in a list row or a `<td>`. Put the whole text in `title` if the person may need it. |
+| `layout-scroll` | Keep a long part to 20rem, and scroll the rest: a history, a log. A `<table>` straight in it keeps its header in sight. |
+| `layout-scroll-x` | Scroll a wide part sideways, such as many steps or a `layout-row layout-nowrap` of badges. A `<table>` straight in it keeps its first column in sight. |
 | `layout-lines` | Keep the line breaks of a text a person typed, such as a note or an address: `<p class="layout-lines">{{ order.note }}</p>`. |
 | `layout-only-wide`, `layout-only-narrow` | Show a part only from 480 pixels wide, or only below: `<span class="layout-only-wide">Quantity</span><span class="layout-only-narrow">Qty</span>`. They take no `sm:` or `md:`. A stat's number needs neither: its `<data>` does it, as "Hierarchy" above says. |
 
 A screen grows with its content, so it scrolls with the conversation. Use `layout-scroll` only for a part a person scrolls through, never for the main thing: a screenshot shows only its first 20rem.
 
-The layout classes take `sm:` (from 480 pixels wide) and `md:` (from 640): `layout-stack sm:layout-row`. So do daisyUI's responsive ones, such as `card sm:card-side`. A screen is drawn 380 to 700 pixels wide, so `lg:`, `xl:` and `2xl:` would never apply: they are refused.
+The layout classes take `sm:` (from 480 pixels wide) and `md:` (from 640): `layout-stack sm:layout-row`. No other class does. A screen is drawn 380 to 700 pixels wide, so `lg:`, `xl:` and `2xl:` would never apply: they are refused.
 
-**Text** needs no class of Cliquet's to look right. Secondary text is daisyUI's `text-base-content/60`, and its colours `text-primary`, `text-success`, `text-warning` and `text-error` say what a number means. HTML has the rest: `<small>`, `<strong>`, `<h2>` to `<h4>`. A table's figures line up by themselves.
+**Text** needs no class to look right: `<h2>` to `<h4>`, `<p>`, `<small>`, `<strong>`, `<code>`, `<kbd>`, `<mark>`. Secondary text is `muted`: `<p class="muted">`. A table's figures line up by themselves.
 
-**daisyUI's components that suit a screen.** Their documentation is at [daisyui.com/components](https://daisyui.com/components/).
+**Tones.** A colour that means something is a tone, in `data-variant`: `success`, `warning`, `error`, `info` or `neutral`, the grey of something plain. On text, such as a number, a `<dd>` or a `<td>`, it colours the text: `<dd data-variant="success">`. On a badge, an alert, a button, a status dot or a `<progress>`, it gives that part the tone's colours. A tone reads in the light and dark themes. `data-variant` takes nothing else: the app's accent is the default, so it needs none.
 
-- **Card:** `<section class="card card-border"><div class="card-body"><h3 class="card-title">…</h3>…</div></section>`.
-- **Numbers:** `<div class="stats card-border"><div class="stat"><div class="stat-title">Spent</div><div class="stat-value"><data value="{{ spent }}" data-format="currency:EUR:1.0-0"></data></div><div class="stat-desc">So far, to 9 November</div></div>…</div>`. How many, in one row, and how short: see "Hierarchy" above.
-- **A number in its format:** an empty `<data value="{{ cost }}" data-format="currency:EUR:1.0-0"></data>`, wherever text goes, such as `<p>At cost <data …></data></p>`. The renderer writes the value in its format, as a grid writes a cell, in the app's language: `number`, `integer`, `percent` (0.12 is 12%) or `currency:XXX`, with the digits and the sign "Charts" below describes. `value` is a plain number, as Jinja writes an int, a float or a `Decimal`, and `data-format` is required. Lay a `<data>` out only when it has a number, with `{% if %}`. In a `stat-value` it is short on a phone, as €1.3M, and whole from 480 pixels wide; everywhere else it is whole.
-- **List:** `<ul class="list"><li class="list-row"><div class="list-col-grow">…</div><span class="badge">…</span></li></ul>`. `list-col-grow` marks the part that takes the room. For things read one at a time.
+**The parts.**
+
+- **Card:** `<section class="card"><h3>Stock</h3>…</section>`, a box for one subject, its heading first. A card spaces its parts by itself.
+- **Numbers:** `<dl class="stats">`, as "Hierarchy" above shows. How many, in one row, and how short: see there.
+- **A number in its format:** an empty `<data value="{{ cost }}" data-format="currency:EUR:1.0-0"></data>`, wherever text goes, such as `<p>At cost <data …></data></p>`. The renderer writes the value in its format, as a grid writes a cell, in the app's language: `number`, `integer`, `percent` (0.12 is 12%) or `currency:XXX`, with the digits and the sign "Charts" below describes. `value` is a plain number, as Jinja writes an int, a float or a `Decimal`, and `data-format` is required. Lay a `<data>` out only when it has a number, with `{% if %}`. As the number of a `stats`, in its first `<dd>`, it is short on a phone, as €1.3M, and whole from 480 pixels wide; everywhere else it is whole.
+- **List:** `<ul class="list"><li><div class="layout-grow">Sencha<br><small class="muted">12 left</small></div><span class="badge" data-variant="warning">Low</span></li></ul>`. Each `<li>` is a row of its parts, a line between rows. `layout-grow` marks the part that takes the room. For things read one at a time.
 - **Data grid:** `<div data-grid='{{ grid | tojson }}'></div>`, for a list of records people explore: see Data grids, below.
-- **Table:** `<table class="table">` with `<thead>` and `<tbody>`. Numbers in `<td class="layout-end">`, the header too. For a statement with a fixed structure: groups, subtotals, an order that means something. A phone shows three columns: a wider table scrolls sideways, as "Hierarchy" above says.
-- **Field:** `<fieldset class="fieldset"><legend class="fieldset-legend">Receipt</legend><input class="input" name="receipt"></fieldset>`. Also `select`, `textarea`, `checkbox`, `toggle`, `radio` and `range`. A field fills its column.
-- **Filter bar:** a labelled field and its button in one row. The legend pushes the field down, so line them up at the bottom: `<form class="layout-row layout-bottom" data-view><fieldset class="fieldset"><legend class="fieldset-legend">Search</legend><input class="input" name="q"></fieldset><button class="btn">Search</button></form>`. Without a legend, use `join`: `<form class="join" data-view><input class="input join-item" name="q" aria-label="Search"><button class="btn join-item">Search</button></form>`. A filter bar of pickers only needs no button: see below.
-- **Pickers that lay the view out:** a `<form data-view>` with no button, whose every field is a named picker, a `<select>` or an `<input type="date">`, lays the view out again as soon as the person picks, with all its fields and `data-args` added, as for any `data-view` form. One gesture makes the choice: `<form data-view><select class="select" name="year" aria-label="Year"><option selected>2026</option><option>2025</option></select></form>`, or the meeting rooms' day picker, `<form data-view><input class="input" type="date" name="day" value="2026-11-28" aria-label="Day" required></form>`. Put several in one form for a filter bar of a category and a day. A date picked in the calendar is laid out at once. Typing one makes a valid date at each digit, so a typed date is laid out once it has been still for half a second. An empty or invalid date, such as one outside `min` and `max`, lays nothing out. Each picker is as wide as its options or its date. Not `time`, `datetime-local`, `month` or `week`: give those a button. For a view's argument, such as a year, use link tabs for a few options and a select for more: tabs past four or five overflow a phone.
-- **Button:** `btn`, with `btn-primary` for the form's main button, `btn-outline` or `btn-ghost` for the others, and `btn-sm` in a row.
-- **Icon:** an empty `<span data-icon="plus"></span>`, with the name of one of Lucide's icons, which `find_icons` finds by a word, such as `find_icons("plus")`. Cliquet draws it, 1em high in the colour of the text around it, so it fits a button, a list row, a link tab (`<a role="tab">`) or a heading: `<button class="btn btn-primary"><span data-icon="plus"></span> Add</button>`. A value may name it, `data-icon="{{ row.icon }}"`, and the name is checked when the view is laid out. A button that shows only an icon names itself for screen readers with `aria-label`: `<button class="btn btn-square btn-ghost btn-sm" aria-label="Close"><span data-icon="x"></span></button>`. In a `btn-square` or a `btn-circle`, the icon is a quarter larger, so it reads alone.
-- **Badge, status and alert:** `badge badge-soft`, `badge-warning`, `badge-success`; `alert alert-soft`, `alert-warning` with `role="status"`. daisyUI's neutral is near-black in both themes, a colour for a background: a solid `badge-neutral` or `btn-neutral` reads, and so does `btn-soft btn-neutral`, but `text-neutral`, `link-neutral` and a soft, outline, dash or ghost neutral badge or button, or a `btn-link btn-neutral`, vanish in the dark theme. A grey badge is `badge badge-soft` or `badge badge-ghost`, and muted text is `text-base-content/70`. A `-content` colour, such as `text-primary-content`, is for text on its own colour only: inside `bg-primary`, or a solid `btn-primary` or `badge-primary`.
-- **Tabs that keep their place:** radio inputs, which need no call. `<div role="tablist" class="tabs tabs-border"><input type="radio" name="section" class="tab" aria-label="Products" checked><div class="tab-content">…</div>…</div>`. Each content comes straight after its tab, in one `tabs` tablist whose radios share a name of their own and one `checked`. A `tab-content` takes colours only: a class that sets its display, such as `card` or `layout-stack`, shows it under every tab, so put that on a `<div>` inside it.
-- **Tabs that change the view's arguments:** links, such as a month at a time. `<nav role="tablist" class="tabs tabs-border"><a role="tab" class="tab tab-active" data-view data-args='{"month": "2026-11"}'>November</a>…</nav>`. For a few options, put `tabs tabs-box` in a `layout-scroll-x`; for more, use a select that lays the view out: see pickers, above.
-- **Steps:** `<ul class="steps"><li class="step step-primary">Invoice</li>…</ul>`.
-- **More:** `collapse` and `<details>`, `dropdown`, `join` (a field and its button side by side), `divider`, `progress`, `tooltip` with `data-tip`, `kbd`, `link`, `loading`, `skeleton`, `timeline`, `menu`, `breadcrumbs`.
-- **`<details>` stays open.** Every layout keeps an open `<details>` open, so a menu in one stays open after a choice. Use a select or link tabs for a choice the screen acts on.
-- **A `dropdown` or a `tooltip` is cut off** inside `stats` or a part that scrolls, such as `layout-scroll` or `layout-scroll-x`: put it outside. A `tooltip` opens only on hover, so never on a phone: never put in one what a person needs to read.
+- **Table:** `<table>` with `<thead>` and `<tbody>`, and `class="small"` for short rows. Numbers in `<td class="layout-end">`, the header too. For a statement with a fixed structure: groups, subtotals, an order that means something. A phone shows three columns: a wider table scrolls sideways, as "Hierarchy" above says.
+- **Field:** a `<label>` around the field and its words: `<label>Receipt <input name="receipt"></label>`, or `<label for="receipt">` before a field with that `id`. Also `<select>`, `<textarea>`, `<input type="checkbox">` with its words after it in its label, a switch, `<input type="checkbox" role="switch">`, radios in a `<fieldset>` whose `<legend>` names the choice, and `<input type="range">`. A field fills its column.
+- **Filter bar:** a labelled field and its button in one row, lined up at the bottom: `<form class="layout-row layout-bottom" data-view><label class="layout-grow">Search <input name="q"></label><button class="outline">Search</button></form>`. Without words above the field, join them in a `group`: `<form data-view><fieldset class="group"><input name="q" aria-label="Search"><button class="outline">Search</button></fieldset></form>`. A filter bar of pickers only needs no button: see below.
+- **Pickers that lay the view out:** a `<form data-view>` with no button, whose every field is a named picker, a `<select>` or an `<input type="date">`, lays the view out again as soon as the person picks, with all its fields and `data-args` added, as for any `data-view` form. One gesture makes the choice: `<form data-view><select name="year" aria-label="Year"><option selected>2026</option><option>2025</option></select></form>`, or the meeting rooms' day picker, `<form data-view><input type="date" name="day" value="2026-11-28" aria-label="Day" required></form>`. Put several in one form for a filter bar of a category and a day. A date picked in the calendar is laid out at once. Typing one makes a valid date at each digit, so a typed date is laid out once it has been still for half a second. An empty or invalid date, such as one outside `min` and `max`, lays nothing out. Each picker is as wide as its options or its date. Not `time`, `datetime-local`, `month` or `week`: give those a button. For a view's argument, such as a year, use link tabs for a few options and a select for more: tabs past four or five overflow a phone.
+- **Button:** a `<button>` is filled in the accent, as a form's main button. `class="outline"` or `class="ghost"` for the others, `small` in a row, and `icon` for one that shows only an icon. `data-variant="error"` fills it in a tone, such as for Delete. A link that looks like a button is `<a class="button" data-view="…">`, with the same classes.
+- **Icon:** an empty `<span data-icon="plus"></span>`, with the name of one of Lucide's icons, which `find_icons` finds by a word, such as `find_icons("plus")`. Cliquet draws it, 1em high in the colour of the text around it, so it fits a button, a list row, a tab or a heading: `<button><span data-icon="plus"></span> Add</button>`. A value may name it, `data-icon="{{ row.icon }}"`, and the name is checked when the view is laid out. A button that shows only an icon names itself for screen readers with `aria-label`: `<button class="ghost small icon" aria-label="Close"><span data-icon="x"></span></button>`. In an `icon` button, the icon is a quarter larger, so it reads alone.
+- **Badge:** `<span class="badge">New</span>`, filled in the accent; `class="badge outline"`; or a tone's soft colours, `<span class="badge" data-variant="success">Paid</span>`, and a grey one with `data-variant="neutral"`.
+- **Alert:** `<div role="status" data-variant="warning"><span data-icon="calendar-off"></span><span>The office is closed.</span></div>`, a message in a tone's soft colours, or plain without one. `role="alert"` is for a problem a screen reader reads at once. A refusal shows in its form by itself.
+- **Status:** `<span class="status" data-variant="success"></span> Online`, a dot in a tone, beside the words it stands for.
+- **Tabs:** sections of one screen, switched without a call. A `role="tablist"` of `<button role="tab">`, followed straight by one `role="tabpanel"` for each tab, in order: Cliquet's renderer pairs them, shows the first, or the one with `aria-selected="true"`, and moves along them with the arrow keys. A panel takes any class, such as `layout-stack`.
 
-A modal, a drawer, a dock, a toast, a file input, a calendar and a theme controller can't work on a screen, and are refused with what to use instead.
+```html
+<div role="tablist" aria-label="Section">
+  <button role="tab">Products</button>
+  <button role="tab">Add a product</button>
+</div>
+<div role="tabpanel" class="layout-stack">…</div>
+<div role="tabpanel" class="layout-stack">…</div>
+```
+
+- **Link tabs:** tabs that change the view's arguments, such as a month at a time: `<nav role="tablist" aria-label="Month"><a role="tab" aria-selected="true" data-view data-args='{"month": "2026-11"}'>November</a>…</nav>`. They have no panels: the view is laid out again. Put them in a `layout-scroll-x`; past four or five, use a select that lays the view out: see pickers, above.
+- **Steps:** `<ol class="steps"><li>Invoice</li><li aria-current="step">Lines</li><li>Recorded</li></ol>`. The steps before the current one read as done.
+- **Timeline:** `<ol class="timeline"><li><time datetime="2026-11-09">9 November</time> Ordered</li>…</ol>`, what happened, in order. A tone on an `<li>` colours its dot.
+- **Menu and popover:** a button that opens a menu over the screen, closed by a click elsewhere or Escape. The menu sits under its button, or above it near the bottom of the frame.
+
+```html
+<button class="outline small" popovertarget="more">More</button>
+<ul class="menu" popover id="more">
+  <li><a data-view="history">History</a></li>
+  <li><form data-call="archive"><button>Archive</button></form></li>
+</ul>
+```
+
+- **More:** `<details>` and `<summary>`, for a part that opens; `<div class="divider">or</div>`, a line with words; `<kbd>`; `<progress value="3" max="5">` and `<meter>`; and `indicator`, a part with a badge on its corner: `<span class="indicator"><a class="button outline" data-view="inbox">Inbox</a><span class="badge">3</span></span>`.
+- **`<details>` stays open.** Every layout keeps an open `<details>` open, so a menu in one stays open after a choice. Use a select or link tabs for a choice the screen acts on.
+
+A modal, a drawer or a sidebar, a toast, a file input or an upload, a calendar and a theme controller can't work on a screen, and are refused with what to use instead.
 
 ## Charts
 
@@ -418,7 +447,7 @@ grid = {
 - The bar above the table holds the search box, with a button that clears it, and the Filters button, with how many filters are on in a badge. Each filter on shows under the bar as a chip, such as "Category: Food, Rent", that removes it, so a filter shows while its panel is closed. On a phone, the Filters button shows only its icon and the badge.
 - Send the rows in the order people read first, such as the latest first: the grid shows that order until a header is clicked.
 - `tools` lists the tools a grid shows: any of `"sort"`, `"search"`, `"filters"` and `"pages"`, or `[]` for none. It shows exactly those, however many rows it has. Without `tools`, a grid of 10 rows or fewer only sorts, and a longer one has every tool. A grid without `"pages"` shows every row in its scrolling box, with no count under it.
-- `"density": "compact"` gives a grid the short rows and small text of `table table-xs`; `"normal"` is the default. A small table of figures, such as 12 months or ten asset classes, wants `"tools": ["sort"]` and `"density": "compact"`: it reads at a glance, and sits beside the app's other compact tables.
+- `"density": "compact"` gives a grid the short rows and small text of a `<table class="small">`; `"normal"` is the default. A small table of figures, such as 12 months or ten asset classes, wants `"tools": ["sort"]` and `"density": "compact"`: it reads at a glance, and sits beside the app's other compact tables.
 - A grid holds at most 5,000 rows. For more, narrow them in the view, such as to a month, with an argument to choose another.
 - Put nothing inside the `<div>`, and no `<table>` around it. Its `aria-label` names the table for screen readers.
 - The grid's own words, such as Search, Filters and "1–25 of 42", and its numbers and dates are in the app's `language`: a `month:short` column reads `Jan` in English, `janv.` in French. Write the headers in the same language.
@@ -459,13 +488,15 @@ grid = {
 
 `check_app`, the tests and the server lay out every view and check it. Each refusal says what to write instead. The ones agents meet most:
 
-- a Tailwind class (`flex`, `gap-4`, `mt-2`, `w-full`, `text-sm`): use Cliquet's `layout-` classes, daisyUI's text colours, or `<small>` and `<strong>`;
-- `lg:`, `xl:` or `2xl:`: use `sm:` or `md:`;
-- a mix that can't be read in the dark theme, such as `badge-soft badge-neutral` or `text-neutral`, and a `-content` text colour, such as `text-primary-content`, off its own colour;
-- a field without a label: a placeholder isn't one, as it goes when the person types;
-- two `btn-primary` in one form, a form without a submit button (but a `data-view` form whose every field is a named select or date), a button outside a form;
+- a daisyUI class (`btn btn-primary`, `card-body`, `stat-value`, `badge-success`, `tab-content`): write the element, and the class or the `data-variant` the refusal names;
+- a Tailwind class (`flex`, `gap-4`, `mt-2`, `w-full`, `text-sm`): use Cliquet's `layout-` classes, `muted`, or `<small>` and `<strong>`;
+- `lg:`, `xl:` or `2xl:`, or `sm:` or `md:` on a class that isn't a layout one;
+- a class on an element it doesn't go on, such as `stats` on a `<div>`, and a `data-variant` that isn't a tone;
+- a field without a label: a placeholder isn't one, as it goes when the person types, and a `<legend>` names a group of choices, not one field;
+- two main buttons in one form, a form without a submit button (but a `data-view` form whose every field is a named select or date), and a button outside a form, other than a tab or a popover's button;
+- a tablist of buttons not followed straight by one tab panel per tab, a panel no tablist shows, a link tab without `data-view`, and a popover no button opens;
 - a field whose `name` isn't an argument of the form's tool, or a required argument that neither a field nor `data-args` gives;
-- a table of more than three columns that doesn't scroll with its rows' names pinned;
+- a table of more than three columns that isn't straight in a `layout-scroll-x`, or whose rows don't start with a `<th>`;
 - a form calling an action the role may not use, a query or a built-in tool in `data-call`, a view in `data-call`, or an action in `data-view`;
 - `{{ }}` inside a tag outside quotes, a tool named by a value, `style`, `on…` attributes, `<script>`, `<img>`, `<svg>`, and a link that isn't to a web or mail address;
 - an icon whose name isn't one of Lucide's, a `<span data-icon>` with something inside, and a button or a link that shows only an icon without `aria-label`;

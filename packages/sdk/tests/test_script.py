@@ -243,9 +243,9 @@ from cliquet import App, QueryContext, Screen
 links = App("links", files=["site.txt"])
 
 SUPPLIER = \"\"\"
-<p>See the <a class="link" href="{{ site }}/catalogue">Catalogue</a>.</p>
-<p>And the <a class="link link-primary" href="{{ site }}/prices">price list</a>.</p>
-<a class="btn" href="{{ site }}/order">Order form</a>
+<p>See the <a href="{{ site }}/catalogue">Catalogue</a>.</p>
+<p>And the <a href="{{ site }}/prices">price list</a>.</p>
+<a class="button" href="{{ site }}/order">Order form</a>
 \"\"\"
 
 
@@ -348,11 +348,10 @@ days = App("days", files=["day.txt"])
 
 DAY = \"\"\"
 <form class="layout-stack" data-call="remember">
-  <fieldset class="fieldset">
-    <legend class="fieldset-legend">Due</legend>
-    <input class="input" type="date" name="day" value="2026-11-01" required>
-  </fieldset>
-  <button class="btn btn-primary">Remember</button>
+  <label>Due
+    <input type="date" name="day" value="2026-11-01" required>
+  </label>
+  <button>Remember</button>
 </form>
 \"\"\"
 
@@ -372,7 +371,7 @@ def due(ctx: QueryContext) -> Screen:
 AGENDA = \"\"\"
 <h2>{{ day }}</h2>
 <form data-view>
-  <input class="input" type="date" name="day" value="{{ day }}" aria-label="Day" required>
+  <input type="date" name="day" value="{{ day }}" aria-label="Day" required>
 </form>
 \"\"\"
 
@@ -485,11 +484,11 @@ notes = App("notes", files=["notes.txt"])
 NOTES = \"\"\"
 <ul class="list">
   {% for note in notes %}
-  <li class="list-row">
+  <li>
     <span data-icon="sticky-note"></span>
-    <span class="list-col-grow">{{ note }}</span>
+    <span class="layout-grow">{{ note }}</span>
     <form data-call="clear" data-args='{{ {"note": note} | tojson }}'>
-      <button class="btn btn-square btn-ghost btn-sm" aria-label="Clear {{ note }}">
+      <button class="icon ghost small" aria-label="Clear {{ note }}">
         <span data-icon="x"></span>
       </button>
     </form>
@@ -497,8 +496,8 @@ NOTES = \"\"\"
   {% endfor %}
 </ul>
 <form class="layout-row" data-call="add">
-  <input class="input" name="note" aria-label="Note" placeholder="New note…">
-  <button class="btn">Add</button>
+  <input name="note" aria-label="Note" placeholder="New note…">
+  <button>Add</button>
 </form>
 \"\"\"
 
@@ -564,14 +563,14 @@ months = App("months", files=["months.txt"])
 
 PICKER = \"\"\"
 <form class="layout-row" data-view>
-  <label class="select">
-    <span class="label">Month</span>
+  <label>
+    <span>Month</span>
     <select name="month">
       <option value="2026-10">October 2026</option>
       <option value="2026-11">November 2026</option>
     </select>
   </label>
-  <button class="btn">Show the month</button>
+  <button class="outline">Show the month</button>
 </form>
 \"\"\"
 

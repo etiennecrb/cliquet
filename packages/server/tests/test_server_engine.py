@@ -369,7 +369,7 @@ def test_a_forbidden_screen_is_refused(tmp_path: Path) -> None:
     assert sent["op"] == "view" and sent["arguments"] == {"month": "2026-11"}
 
     # The runtime checks it, wherever the app's code ran: a sandbox may answer anything.
-    button = ["button", {"class": "btn"}, "Set"]
+    button = ["button", {"class": "outline"}, "Set"]
     owner_only = {"arguments": {}, "body": [["form", {"data-call": "set_price"}, button]]}
     published(tmp_path / "shop")
     engine, _ = made([{"result": script}, {"result": owner_only}, {"result": owner_only}])

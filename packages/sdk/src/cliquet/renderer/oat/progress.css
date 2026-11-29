@@ -1,5 +1,6 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: a progress bar takes a tone's colour with `data-variant`. */
 @layer base {
   progress, meter {
     appearance: none;
@@ -26,6 +27,14 @@
     &::-moz-progress-bar {
       background-color: var(--primary);
       border-radius: var(--radius-full);
+    }
+
+    &[data-variant]::-webkit-progress-value {
+      background-color: var(--_variant-color);
+    }
+
+    &[data-variant]::-moz-progress-bar {
+      background-color: var(--_variant-color);
     }
   }
 

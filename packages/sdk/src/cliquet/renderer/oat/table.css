@@ -1,17 +1,15 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: no `.table` box, as `layout-scroll-x` scrolls a wide table; a row's
+   name, a <th> in the body or the footer, is in the text's colour, and only the header's
+   are muted; a `small` table has short rows; the figures line up; no hover on rows, which
+   a click doesn't open. */
 @layer base {
-  /* Container to get horizontal scroll on small screens. */
-  .table {
-    min-width: 320px;
-    width: 100%;
-    overflow-x: auto;
-  }
-
   table {
     border-collapse: collapse;
     width: 100%;
     font-size: var(--text-7);
+    font-variant-numeric: tabular-nums;
   }
 
   thead {
@@ -30,6 +28,9 @@
     padding: var(--space-3) var(--space-2);
     text-align: start;
     font-weight: var(--font-medium);
+  }
+
+  thead th {
     color: var(--muted-foreground);
   }
 
@@ -37,16 +38,15 @@
     padding: var(--space-3) var(--space-2);
   }
 
+  table.small :is(th, td) {
+    padding: var(--space-1) var(--space-2);
+  }
+
   tbody tr {
     border-bottom: 1px solid var(--border);
-    transition: background-color var(--transition-fast);
 
     &:last-child {
       border-bottom: none;
-    }
-
-    &:hover {
-      background-color: rgb(from var(--muted) r g b / 0.5);
     }
   }
 }

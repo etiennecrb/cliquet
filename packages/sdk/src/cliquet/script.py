@@ -45,7 +45,7 @@ function (kind, text, pickers) {
       const l = id && doc.getElementById(id);
       if (l) out.push(l.innerText);
     }
-    // daisyUI's own pattern: a fieldset whose legend names its one field.
+    // A fieldset whose legend names its field, as each of a data grid's filters does.
     const set = el.closest("fieldset");
     const legend = set && [...set.children].find((c) => c.tagName === "LEGEND");
     if (legend) out.push(legend.innerText);

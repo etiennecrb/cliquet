@@ -1,12 +1,25 @@
 /* From Oat 1.1.0 (https://oat.ink, npm @knadh/oat), upstream commit
-   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file. */
+   9e9338096548347644b5c4c5f800e5af058440fe. MIT: see LICENSE beside this file.
+   Cliquet's changes: a card lays its parts out in a column, as a screen does; a
+   little less padding, less still on a phone; its headings are the size of an <h3>. */
 @layer components {
   .card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
     background-color: var(--card);
     color: var(--card-foreground);
     border: 1px solid var(--border);
-    border-radius: var(--radius-medium);
+    border-radius: var(--radius-large);
     box-shadow: var(--shadow-small);
-    padding: var(--space-6);
+    padding: var(--space-5);
+
+    :is(h2, h3, h4) {
+      font-size: var(--text-3);
+    }
+
+    @media (width < 480px) {
+      padding: var(--space-4);
+    }
   }
 }

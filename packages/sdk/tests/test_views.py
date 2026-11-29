@@ -90,17 +90,19 @@ def count(ctx: QueryContext) -> Count:
 
 OVERVIEW = \"\"\"
 <h2>{{ total }} tasks for {{ who }}</h2>
-<form class="join" data-view>
-  <input class="input join-item" name="containing" value="{{ containing }}" aria-label="Find">
-  <button class="btn join-item">Find</button>
+<form data-view>
+  <fieldset class="group">
+    <input name="containing" value="{{ containing }}" aria-label="Find">
+    <button class="outline">Find</button>
+  </fieldset>
 </form>
 <ul class="list">
-  {% for task in found %}<li class="list-row">{{ task }}</li>{% endfor %}
+  {% for task in found %}<li>{{ task }}</li>{% endfor %}
 </ul>
 {% if owner %}
 <form class="layout-row" data-call="add" data-then='{"containing": ""}'>
-  <label class="input layout-grow">Task <input name="task" required></label>
-  <button class="btn btn-primary">Add</button>
+  <label class="layout-grow">Task <input name="task" required></label>
+  <button>Add</button>
 </form>
 {% endif %}
 \"\"\"
@@ -309,7 +311,7 @@ def test_check_views_lays_out_every_view_for_every_role(tmp_path: Path) -> None:
 # Data never becomes markup
 
 
-HOSTILE = '<form data-call="app_revert"><button class="btn">Undo</button></form><b>x</b>'
+HOSTILE = '<form data-call="app_revert"><button>Undo</button></form><b>x</b>'
 
 
 def test_a_value_is_always_text(tmp_path: Path) -> None:
@@ -318,11 +320,11 @@ def test_a_value_is_always_text(tmp_path: Path) -> None:
     screen = runtime.view(READER, "overview")
     # The note is one text node, as written: no form, no button, nothing the reader may click.
     (items,) = [n for n in screen["body"] if isinstance(n, list) and n[0] == "ul"]
-    assert ["li", {"class": "list-row"}, HOSTILE] in items[2:]
+    assert ["li", {}, HOSTILE] in items[2:]
     assert "app_revert" not in screen["tools"]
     shown = runtime.view(READER, "overview", {"containing": '" data-call="add'})
     (form,) = [n for n in shown["body"] if isinstance(n, list) and n[0] == "form"][:1]
-    assert form[1] == {"class": "join", "data-view": ""}
+    assert form[1] == {"data-view": ""}
     runtime.close()
 
 
@@ -496,50 +498,44 @@ def found(html: str, role: str | None = "staff") -> str:
     return "\n".join(wrong + check(body, {}, MANIFEST, role, "till")[0])
 
 
-_TAB = '<input type="radio" name="t" class="tab" aria-label="A" checked>'
-_CONTENT = '<div class="tab-content">a</div>'
+_TABLIST = '<div role="tablist"><button role="tab">A</button><button role="tab">B</button></div>'
+_PANEL = '<div role="tabpanel">a</div>'
+_LINKS = (
+    '<nav role="tablist"><a role="tab" aria-selected="true" data-view="takings">Takings</a>'
+    '<a role="tab" data-view data-args=\'{"receipt": "1"}\'>Till</a></nav>'
+)
 
 
-def _tabs(inside: str, classes: str = "tabs tabs-border") -> str:
-    """A tablist around these tabs and contents."""
-    return f'<div role="tablist" class="{classes}">{inside}</div>'
+def test_tabs_pair_their_panels_by_position_and_link_tabs_lay_the_view_out() -> None:
+    # A panel takes any class: the renderer hides it, whatever its display.
+    panel = '<div role="tabpanel" class="layout-stack card">b</div>'
+    in_form = f'<form data-call="price">{_TABLIST}{_PANEL}{panel}<button>Save</button></form>'
+    assert found(_TABLIST + _PANEL + panel + _LINKS + in_form, "owner") == ""
 
 
-def test_radio_tabs_as_daisyui_draws_them_pass() -> None:
-    second = _TAB.replace('label="A" checked', 'label="B"')
-    coloured = (
-        '<div class="tab-content bg-base-100 border-base-300">'
-        '<div class="layout-stack">b</div></div>'
-    )
-    label = '<label class="tab"><input type="radio" name="v" aria-label="C" checked>C</label>'
-    links = (
-        '<nav role="tablist" class="tabs tabs-border"><a role="tab" class="tab tab-active" '
-        'data-view="takings">Takings</a></nav>'
-    )
-    # Text between a tab and its content is no element, so daisyUI's `+` skips it.
-    first = _tabs(f"{_TAB}text{_CONTENT}{second}{coloured}", "tabs tabs-box layout-stack")
-    assert found(first + _tabs(label + _CONTENT, "tabs tabs-lift") + links, "owner") == ""
-
-
-def test_a_class_mix_that_reads_in_both_themes_passes() -> None:
+def test_a_screen_s_classes_say_what_they_are_and_tones_read_in_both_themes() -> None:
     allowed = (
-        '<span class="badge badge-soft">9:00</span><span class="badge badge-warning badge-soft">'
-        'Low</span><span class="badge badge-neutral">New</span><span class="badge badge-ghost">'
-        'Old</span><p class="text-base-content/70">a</p><p class="text-warning">b</p>'
-        '<form data-view><button class="btn btn-soft btn-neutral">Show</button>'
-        '<button class="btn btn-outline">Back</button></form>'
-        '<div class="bg-neutral layout-stack"><p class="text-neutral-content">c</p></div>'
-        '<span class="badge badge-error"><span class="text-error-content/80">d</span></span>'
-        '<div class="alert alert-info" role="status"><span class="text-info-content">e</span>'
-        "</div>"
+        '<span class="badge">New</span><span class="badge outline">9:00</span>'
+        '<span class="badge" data-variant="warning">Low</span><p class="muted">a</p>'
+        '<p data-variant="success">b</p><dl class="stats"><div><dt>Sold</dt><dd>3</dd>'
+        '<dd data-variant="error">down</dd></div></dl>'
+        '<form data-view><button class="outline small">Show</button>'
+        '<button class="ghost">Back</button><button data-variant="error">Delete</button></form>'
+        '<div role="status" data-variant="info"><span>e</span></div>'
+        '<ul class="list"><li><span class="layout-grow">x</span></li></ul>'
+        '<ol class="steps"><li>One</li><li aria-current="step">Two</li></ol>'
+        '<ol class="timeline"><li data-variant="success"><time>9 Nov</time> Paid</li></ol>'
+        '<div class="divider">or</div><span class="status" data-variant="neutral"></span>'
+        '<span class="indicator"><a class="button outline" data-view="till">Till</a>'
+        '<span class="badge">3</span></span><progress value="1" max="3" data-variant="info">'
+        "</progress>"
+        '<button class="outline small" popovertarget="more">More</button>'
+        '<ul class="menu" popover id="more"><li><a data-view="till">Till</a></li></ul>'
     )
     assert found(allowed) == ""
 
 
-_PICKER = (
-    '<fieldset class="fieldset"><legend class="fieldset-legend">Lines</legend>'
-    '<select class="select" name="lines"><option>a</option></select></fieldset>'
-)
+_PICKER = '<label>Lines <select name="lines"><option>a</option></select></label>'
 
 
 def _then_result(call: str, then_result: str) -> str:
@@ -635,7 +631,7 @@ def test_the_screen_says_what_each_action_s_result_offers() -> None:
 def test_a_view_form_whose_one_field_is_a_select_needs_no_button() -> None:
     assert found(f"<form data-view>{_PICKER}</form>") == ""
     assert "has no submit button" in found(f'<form data-call="record">{_PICKER}</form>')
-    two = '<input class="input" name="receipt" aria-label="r">'
+    two = '<input name="receipt" aria-label="r">'
     assert "has no submit button" in found(f"<form data-view>{_PICKER}{two}</form>")
     unnamed = _PICKER.replace(' name="lines"', "")
     assert "has no submit button" in found(f"<form data-view>{unnamed}</form>")
@@ -643,7 +639,7 @@ def test_a_view_form_whose_one_field_is_a_select_needs_no_button() -> None:
 
 def test_a_view_form_of_pickers_needs_no_button() -> None:
     def typed(kind: str) -> str:
-        return f'<input class="input" type="{kind}" name="lines" aria-label="When" required>'
+        return f'<input type="{kind}" name="lines" aria-label="When" required>'
 
     assert found(f"<form data-view>{typed('date')}</form>") == ""
     # A filter bar of several pickers is sent as any of them changes.
@@ -663,16 +659,14 @@ def test_a_view_form_of_pickers_needs_no_button() -> None:
 def test_a_clean_screen_passes() -> None:
     assert (
         found(
-            '<section class="card card-border"><div class="card-body layout-stack">'
-            '<h3 class="card-title">Receipt</h3>'
+            '<section class="card"><h3>Receipt</h3>'
             '<form class="layout-stack layout-gap-3" data-call="record" '
             "data-args='{\"lines\": []}' "
             "data-then='{\"lines\": []}'>"
-            '<fieldset class="fieldset"><legend class="fieldset-legend">Receipt</legend>'
-            '<input class="input" name="receipt" required></fieldset>'
-            '<button class="btn btn-primary">Record</button></form>'
-            '<a class="link" href="https://example.com/help">Help</a>'
-            "</div></section>"
+            '<label>Receipt <input name="receipt" required></label>'
+            '<button>Record</button><button type="reset" class="ghost">Clear</button></form>'
+            '<a href="https://example.com/help">Help</a>'
+            "</section>"
         )
         == ""
     )
@@ -691,8 +685,24 @@ def test_a_clean_screen_passes() -> None:
         ('<p class="flex gap-4">a</p>', "Use layout-row (a row) or layout-stack"),
         ('<p class="mt-2">a</p>', "has no margins or padding"),
         ('<p class="lg:card-horizontal">a</p>', "never applies"),
-        ('<p class="modal">a</p>', "doesn't work on a screen"),
-        ('<p class="btn-primry">a</p>', "Did you mean 'btn-primary'?"),
+        ('<p class="modal">a</p>', "A modal covers a frame that grows with its content"),
+        ('<p class="toast">a</p>', "a refusal shows in its form by itself"),
+        ('<p class="drawer-side">a</p>', "A sidebar or a drawer lays out a whole page"),
+        ('<p class="file-input">a</p>', "A screen takes no files"),
+        ('<p class="otline">a</p>', "Did you mean 'outline'?"),
+        ('<button class="btn btn-primary">a</button>', "class 'btn-primary' is daisyUI's"),
+        ('<div class="stats"><div class="stat">1</div></div>', 'Write <dl class="stats">'),
+        ('<p class="stats">a</p>', "stats goes on <dl>"),
+        ('<dl class="stats"><dt>A</dt><dd>1</dd></dl>', "each number is a <div> holding"),
+        ('<span class="badge badge-success">a</span>', 'Use data-variant="success".'),
+        ('<p class="text-base-content/60">a</p>', "Use muted."),
+        ('<label class="fieldset-legend">a</label>', "Write a <label> around the field"),
+        ('<p data-variant="danger">a</p>', "isn't a tone. It is one of success"),
+        ('<p data-variant="primary">a</p>', "Leave it out: the accent is the default."),
+        ('<div popover="manual" id="m">a</div><button popovertarget="m">m</button>', "no value"),
+        ('<button popovertarget="m">m</button>', "names no element with popover"),
+        ('<div popover id="m">a</div>', "no button opens it"),
+        ("<div popover>a</div>", "has popover but no id"),
         ('<p data-foo="1">a</p>', "data-foo isn't one of Cliquet's"),
         ("<button>a</button>", "is outside any form, so it does nothing"),
         ('<input name="x" aria-label="x">', "is outside any form"),
@@ -725,9 +735,8 @@ def test_a_clean_screen_passes() -> None:
             "data-then sets month, which till doesn't take",
         ),
         (
-            '<form data-view><button class="btn btn-primary">a</button>'
-            '<button class="btn btn-primary">b</button></form>',
-            "a form has one main button",
+            '<form data-view><button>a</button><button data-variant="error">b</button></form>',
+            "has 2 main buttons, each filled in its colour: a form has one",
         ),
         ('<form data-view><input type="hidden" name="lines"></form>', "has no submit button"),
         ('<form data-view><button type="button">a</button></form>', "does nothing"),
@@ -743,7 +752,7 @@ def test_a_clean_screen_passes() -> None:
         ("<div>a", "is never closed"),
         ("<div/>", "write <div></div>"),
         ('<div data-chart=\'{"kind": "pie"}\'></div>', "a chart's kind is one of"),
-        ('<p class="s-muted">a</p>', "isn't daisyUI's or Cliquet's"),
+        ('<p class="s-muted">a</p>', "isn't one of Cliquet's"),
         ('<p class="text-right">a</p>', "Use layout-end"),
         ('<ul class="overflow-y-auto max-h-64">a</ul>', "Use layout-scroll,"),
         ('<p class="max-h-64">a</p>', "use layout-scroll to keep a long one to 20rem"),
@@ -758,49 +767,53 @@ def test_a_clean_screen_passes() -> None:
         ('<p class="sr-only">a</p>', "Name it with aria-label instead"),
         ('<p class="absolute top-0">a</p>', "A screen places nothing by position"),
         ('<p class="hover:text-accent">a</p>', "takes no hover: variant"),
-        (_tabs(_TAB + _CONTENT, "layout-row"), "is a tab outside a tablist with class tabs"),
-        (_tabs(_TAB + "<div>a</div>"), "isn't followed straight by its"),
-        (_tabs(_TAB) + _CONTENT, "isn't straight after its tab, inside a tablist"),
-        (_tabs(_TAB + "<p>a</p>" + _CONTENT), "holds only each tab and its"),
+        ('<button role="tab">A</button>', "is a tab outside a tablist"),
+        ('<div role="tablist"><p>a</p></div>', "holds only its tabs"),
+        (_TABLIST + _PANEL, "so it must be followed straight by 2 elements"),
+        (_TABLIST + _PANEL + "<p>a</p>" + _PANEL, "1 follow it"),
+        (_PANEL, "isn't one of the panels that follow straight"),
+        (_TABLIST + _PANEL + _PANEL + _PANEL, "isn't one of the panels that follow straight"),
+        ('<nav role="tablist"><a role="tab">A</a></nav>', "is a link tab without data-view"),
         (
-            _tabs(_TAB + _CONTENT + _TAB.replace('"t"', '"u"').replace(" checked", "") + _CONTENT),
-            "don't share one name",
-        ),
-        (_tabs(_TAB + _CONTENT) + _tabs(_TAB + _CONTENT), '2 tablists share the radio name "t"'),
-        (_tabs(_TAB.replace(" checked", "") + _CONTENT), "no tabs of <div"),
-        (_tabs(_TAB + _CONTENT + _TAB + _CONTENT), "2 tabs of <div"),
-        (
-            _tabs(_TAB + '<div class="tab-content card md:layout-stack">a</div>'),
-            "card and md:layout-stack set its display",
+            '<div role="tablist"><button role="tab">A</button><a role="tab" data-view>B</a></div>',
+            "are buttons or links, not both",
         ),
         (
-            '<span class="badge badge-soft badge-neutral">9:00</span>',
-            '<span class="badge badge-soft badge-neutral">: badge-soft with badge-neutral '
-            "colours its text with daisyUI's neutral, near-black in both themes, so it can't be "
-            'read in the dark theme. Write class="badge badge-soft" instead',
+            _TABLIST.replace("<button", '<button aria-selected="true"') + _PANEL + _PANEL,
+            '2 tabs of <div> have aria-selected="true"',
         ),
-        ('<p class="md:badge-outline badge-neutral">a</p>', 'Write class="badge badge-ghost"'),
-        ('<p class="text-neutral/70">a</p>', 'Write class="text-base-content/70"'),
-        ('<a class="link link-neutral" href="https://example.com">a</a>', 'class="link" instead'),
-        (
-            '<p class="text-primary-content">a</p>',
-            "text-primary-content is the colour for text on primary, so on another background "
-            "it can't be read in one theme. Use it only inside bg-primary or a solid btn-primary",
-        ),
-        (
-            '<div class="bg-info"><span class="badge badge-soft badge-error">'
-            '<span class="sm:text-error-content/80">a</span></span></div>',
-            "sm:text-error-content/80 is the colour for text on error",
-        ),
-        (
-            '<form data-view><button class="btn btn-primary btn-link">'
-            '<span class="text-primary-content">a</span></button></form>',
-            "text-primary-content is the colour for text on primary",
-        ),
+        ('<div role="tablist"><span role="tab">A</span></div>', "a tab is a <button>"),
+        ('<p class="sm:badge">a</p>', "badge has no sm: variant"),
     ],
 )
 def test_the_check_refuses_what_an_agent_gets_wrong(html: str, wanted: str) -> None:
     assert wanted in found(html)
+
+
+def test_a_form_has_one_button_filled_in_its_colour() -> None:
+    two = "has 2 main buttons"
+    # A menu draws its buttons as plain rows, in a form or holding one: none is filled.
+    menu = '<ul class="menu"><li><button>Edit</button></li><li><button>Copy</button></li></ul>'
+    assert "main buttons" not in found(f"<form data-view><button>Show</button>{menu}</form>")
+    days = "<button>Monday</button><button>Tuesday</button>"
+    in_menu = f'<ul class="menu"><li><form data-view>{days}</form></li></ul>'
+    assert "main buttons" not in found(in_menu)
+    # A list is no menu: its buttons are filled.
+    listed = menu.replace('class="menu"', 'class="list"')
+    assert "has 3 main buttons" in found(f"<form data-view><button>Show</button>{listed}</form>")
+    # The fork fills a reset button as any other, and an outline or a ghost one never.
+    assert two in found('<form data-view><button>a</button><button type="reset">b</button></form>')
+    plain = '<button type="reset" class="ghost">b</button><button class="outline">c</button>'
+    assert "main buttons" not in found(f"<form data-view><button>a</button>{plain}</form>")
+
+
+def test_a_tab_of_neither_kind_is_told_what_a_tab_is() -> None:
+    divs = '<div role="tablist"><div role="tab">A</div><div role="tab">B</div></div>'
+    problems = found(divs)
+    assert "<div>: a tab is a <button>, which shows its panel, or an <a>" in problems
+    assert "not both" not in problems
+    mixed = '<div role="tablist"><button role="tab">A</button><a role="tab" data-view>B</a>'
+    assert "are buttons or links, not both" in found(f'{mixed}<div role="tab">C</div></div>')
 
 
 def test_a_note_keeps_its_line_breaks_only_where_the_screen_asks() -> None:
@@ -832,13 +845,14 @@ def test_a_field_is_labelled_in_any_of_the_usual_ways() -> None:
     form = "<form data-view>{}<button>Go</button></form>"
     for field in [
         '<label for="l">Lines</label><input id="l" name="lines">',
-        '<label class="input">Lines <input name="lines"></label>',
+        '<label>Lines <input name="lines"></label>',
         '<input name="lines" aria-label="Lines">',
-        '<fieldset class="fieldset"><legend class="fieldset-legend">Lines</legend>'
-        '<input class="input" name="lines"></fieldset>',
     ]:
         assert found(form.format(field)) == "", field
     assert "has no label" in found(form.format('<input name="lines" placeholder="Lines">'))
+    # A legend names a group of choices, not one field.
+    legend = '<fieldset><legend>Lines</legend><input name="lines"></fieldset>'
+    assert "has no label" in found(form.format(legend))
 
 
 def test_a_chart_is_held_to_cliquet_s_format() -> None:
@@ -1356,19 +1370,16 @@ def test_a_grid_column_writes_its_dates_in_a_label_s_format() -> None:
 def test_a_wide_table_scrolls_with_its_rows_names_pinned() -> None:
     head = "<thead><tr><th></th>" + "<th>Jan</th>" * 6 + "</tr></thead>"
     row = "<tr><th>Food</th>" + "<td>1</td>" * 6 + "</tr>"
-    table = f'<table class="table table-pin-cols">{head}<tbody>{row}</tbody></table>'
+    table = f'<table class="small">{head}<tbody>{row}</tbody></table>'
     scrolls = '<div class="layout-scroll-x">{}</div>'
+    # The scrolling box pins the first column by itself: the table needs no class for it.
     assert found(scrolls.format(table)) == ""
     # A long and wide table scrolls both ways, its header and its names pinned.
-    pinned = table.replace("table-pin-cols", "table-pin-cols table-pin-rows")
-    assert found(f'<div class="layout-scroll layout-scroll-x">{pinned}</div>') == ""
+    assert found(f'<div class="layout-scroll layout-scroll-x">{table}</div>') == ""
     alone = found(table)
     assert "a table has 7 columns, and a phone shows 3" in alone
     assert '<div class="layout-scroll-x">' in alone
-    assert "table-pin-cols" not in alone
     assert "keep it to a name and one or two values" in alone
-    unpinned = table.replace(" table-pin-cols", "")
-    assert "give it daisyUI's table-pin-cols" in found(scrolls.format(unpinned))
     unnamed = table.replace("<th>Food</th>", "<td>Food</td>")
     assert "start each row with a <th>" in found(scrolls.format(unnamed))
 
@@ -1378,14 +1389,13 @@ VIEW_FORM = '<form data-view class="layout-row">{}</form>'
 
 def test_an_icon_is_a_name_from_cliquet_s_set() -> None:
     clean = [
-        '<button class="btn btn-primary"><span data-icon="plus"></span> Ajouter</button>',
-        '<button class="btn btn-square btn-ghost" aria-label="Close">'
-        '<span data-icon="x"></span></button>',
-        '<a class="btn" data-view><span data-icon="refresh-cw"></span> Refresh</a>',
+        '<button><span data-icon="plus"></span> Ajouter</button>',
+        '<button class="icon ghost" aria-label="Close"><span data-icon="x"></span></button>',
+        '<a class="button outline" data-view><span data-icon="refresh-cw"></span> Refresh</a>',
     ]
     assert found(VIEW_FORM.format("".join(clean))) == ""
     assert found('<h2><span data-icon="package"></span> Stock</h2>') == ""
-    row = '<li class="list-row"><span data-icon="tag"></span>Tea</li>'
+    row = '<li><span data-icon="tag"></span>Tea</li>'
     assert found(f'<ul class="list">{row}</ul>') == ""
     assert "Did you mean plus" in found('<h2><span data-icon="plsu"></span> Add</h2>')
     assert "Find one with find_icons" in found('<span data-icon=""></span>')
@@ -1394,7 +1404,7 @@ def test_an_icon_is_a_name_from_cliquet_s_set() -> None:
 
 
 def test_a_number_is_written_by_the_renderer_in_its_format() -> None:
-    amount = '<div class="stat-value"><data value="{}" data-format="{}"></data></div>'
+    amount = '<p>Net <data value="{}" data-format="{}"></data></p>'
     for value in ("1295870", "-3.6", "1295870.00", "1E+6", "2e-3", ".5", "0"):
         assert found(amount.format(value, "currency:EUR:1.0-0")) == "", value
     for form in ("number", "integer", "percent", "currency:EUR", *SIGNED):
@@ -1436,14 +1446,14 @@ def test_a_screen_of_wrong_icon_names_stays_quick_to_check() -> None:
 
 
 def test_an_icon_alone_in_a_button_or_a_link_needs_a_name() -> None:
-    alone = found(VIEW_FORM.format('<button class="btn btn-square"><span data-icon="x"></span>'))
+    alone = found(VIEW_FORM.format('<button class="icon"><span data-icon="x"></span>'))
     assert "shows only an icon" in alone and 'aria-label="Close"' in alone
-    link = found('<a class="btn" data-view><span data-icon="refresh-cw"></span></a>')
+    link = found('<a class="button" data-view><span data-icon="refresh-cw"></span></a>')
     assert "shows only an icon" in link
-    named = '<button class="btn" aria-labelledby="t"><span data-icon="x"></span></button>'
+    named = '<button aria-labelledby="t"><span data-icon="x"></span></button>'
     assert found(VIEW_FORM.format(named) + '<p id="t">Close</p>') == ""
     # A button with words of its own, or with no icon, has its name already.
-    assert found(VIEW_FORM.format('<button class="btn">Go</button>')) == ""
+    assert found(VIEW_FORM.format("<button>Go</button>")) == ""
 
 
 def test_an_icon_named_by_a_value_is_checked_when_the_view_is_laid_out() -> None:
@@ -1513,10 +1523,10 @@ def test_a_raw_block_holds_no_value() -> None:
 
 def test_only_a_few_unknown_classes_get_a_hint() -> None:
     # A hint searches every class: a screen with thousands of mistakes stays quick to check.
-    classes = " ".join(f"btn-primarx{number}" for number in range(40))
+    classes = " ".join(f"outlinx{number}" for number in range(40))
     problems = found(f'<p class="{classes}">a</p>')
     assert problems.count("Did you mean") == 20
-    assert problems.count("isn't daisyUI's or Cliquet's") == 40
+    assert problems.count("isn't one of Cliquet's") == 40
 
 
 def test_the_server_checks_what_a_sandbox_answered() -> None:
@@ -1557,21 +1567,121 @@ def test_the_server_checks_what_a_sandbox_answered() -> None:
         assert screen["language"] == language
 
 
-def test_the_vocabulary_comes_from_daisyui_s_stylesheet() -> None:
+# The classes a stylesheet styles: what follows a dot, outside a comment and a url(), which may
+# hold a drawing whose address has dots of its own.
+_STYLED = re.compile(r"\.([a-z][a-z0-9-]*)")
+_NOT_RULES = re.compile(r"/\*.*?\*/|url\([^)]*\)", re.DOTALL)
+
+
+def test_the_vocabulary_s_classes_are_the_ones_the_stylesheets_style() -> None:
+    oat = vocabulary.oat_css()
+    ours = views.cliquet_css()
+    styled = set(_STYLED.findall(_NOT_RULES.sub("", oat + ours)))
+    # The renderer's own classes start with `s-`, and a grid's cell takes a layout one.
+    own = {name for name in styled if name.startswith(("s-", vocabulary.PREFIX))}
+    assert styled - own == set(vocabulary.CLASSES)
     names = vocabulary.classes()
-    assert {"card", "card-border", "stats", "stat-value", "btn-primary", "list-row"} <= names
-    assert {
-        "sm:stats-horizontal",
-        "md:layout-cols-3",
-        "layout-stack",
-        "text-base-content/60",
-    } <= names
-    # Cliquet's prefix is its own: no class of daisyUI's starts with it.
-    assert not any(n.rpartition(":")[2].startswith("layout-") for n in vocabulary.daisyui_classes())
+    assert {"card", "stats", "badge", "outline", "md:layout-cols-3", "layout-stack"} <= names
     assert not any(name.startswith(("lg:", "xl:", "2xl:")) for name in names)
-    assert "modal" not in names and "toast" not in names and "stack" in names
-    css = vocabulary.daisyui_css()
-    assert "@media (width>=480px)" in css and "(width>=1024px)" not in css
+    # Only the layout classes take a breakpoint.
+    assert all(name.rpartition(":")[2].startswith("layout-") for name in names if ":" in name)
+    # Each class's elements are ones a screen may use.
+    places = [tags for tags, _ in vocabulary.CLASSES.values()]
+    assert all(tags is None or tags <= set(vocabulary.ELEMENTS) for tags in places)
+    # The fork's files are all in the page, and only Cliquet's script runs: no Oat script.
+    folder = Path(vocabulary.__file__).parent / "renderer" / "oat"
+    assert {path.stem for path in folder.glob("*.css")} == set(vocabulary.OAT_FILES)
+    assert not list(folder.glob("*.js"))
+
+
+def test_every_daisyui_class_the_examples_used_gets_a_hint() -> None:
+    # The classes of daisyUI's that screens used before the fork, each refused with what to
+    # write instead, never with a guess.
+    used = [
+        "btn",
+        "btn-primary",
+        "btn-outline",
+        "btn-ghost",
+        "btn-sm",
+        "btn-square",
+        "btn-circle",
+        "btn-link",
+        "join",
+        "join-item",
+        "card",
+        "card-body",
+        "card-title",
+        "card-border",
+        "stats",
+        "stat",
+        "stat-title",
+        "stat-value",
+        "stat-desc",
+        "list",
+        "list-row",
+        "list-col-grow",
+        "table",
+        "table-sm",
+        "table-xs",
+        "table-pin-cols",
+        "table-pin-rows",
+        "tabs",
+        "tabs-border",
+        "tabs-box",
+        "tabs-sm",
+        "tab",
+        "tab-active",
+        "tab-content",
+        "badge",
+        "badge-soft",
+        "badge-sm",
+        "badge-ghost",
+        "badge-primary",
+        "badge-warning",
+        "badge-success",
+        "badge-info",
+        "badge-error",
+        "alert",
+        "alert-soft",
+        "alert-warning",
+        "alert-success",
+        "fieldset",
+        "fieldset-legend",
+        "input",
+        "input-sm",
+        "select",
+        "select-sm",
+        "checkbox",
+        "toggle",
+        "link",
+        "link-hover",
+        "link-primary",
+        "text-primary",
+        "text-warning",
+        "text-success",
+        "text-error",
+        "text-base-content/60",
+        "text-base-content/70",
+        "steps",
+        "step",
+        "step-primary",
+        "divider",
+        "loading",
+        "dropdown",
+        "collapse",
+        "tooltip",
+        "kbd",
+        "timeline",
+        "menu",
+        "breadcrumbs",
+        "skeleton",
+    ]
+    for name in used:
+        problem = vocabulary.class_problem(name)
+        if name in vocabulary.CLASSES:
+            continue
+        assert problem is not None and "daisyUI's" in problem, name
+        assert "Did you mean" not in problem, name
 
 
 # Screens as MCP Apps
@@ -1630,7 +1740,8 @@ def test_a_view_is_a_tool_drawn_by_the_renderer(
 def test_the_renderer_page_loads_nothing() -> None:
     page = views.renderer_html()
     assert page.startswith("<!doctype html>")
-    assert "daisyUI 5.8.1" in page and "window.CLIQUET_VOCABULARY" in page
+    assert "From Oat 1.1.0" in page and "window.CLIQUET_VOCABULARY" in page
+    assert "daisyUI" not in page
     assert "<script src" not in page and "<link" not in page and "@import" not in page
     # The vocabulary, Chart.js, the bridge to the host and the renderer's own script.
     assert page.count("</script>") == 4

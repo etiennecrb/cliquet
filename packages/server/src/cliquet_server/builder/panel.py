@@ -23,6 +23,25 @@ from cliquet_server.parts import PART
 
 from .files import TOO_BIG
 
+# The panels are drawn with daisyUI, until they move to the screens' fork of Oat: Cliquet's
+# design tokens as daisyUI's variables, and a column of parts, as a screen is.
+THEME = """\
+:root{--color-base-100:var(--cq-screen-bg);--color-base-200:var(--cq-screen-bg-2);
+--color-base-300:var(--cq-screen-bg-3);--color-base-content:var(--cq-screen-ink);
+--color-primary:var(--cq-screen-accent);--color-primary-content:var(--cq-screen-on-accent);
+--color-success:var(--cq-success);--color-success-content:var(--cq-on-success);
+--color-warning:var(--cq-warning);--color-warning-content:var(--cq-on-warning);
+--color-error:var(--cq-error);--color-error-content:var(--cq-on-error);
+--color-info:var(--cq-info);--color-info-content:var(--cq-on-info);
+--radius-selector:var(--cq-radius-small);--radius-field:var(--cq-radius-medium);
+--radius-box:var(--cq-radius-large)}
+.s-screen{display:flex;flex-direction:column;gap:1rem;padding:1rem;font-family:var(--cq-font);
+line-height:1.5;color:var(--color-base-content);background-color:var(--color-base-100);
+-webkit-font-smoothing:antialiased}
+.s-screen :is(h1,h2){font-weight:600;line-height:1.25}
+.s-screen code{font-family:var(--cq-font-mono);font-size:.875em}
+"""
+
 # What the panel changes of a screen's look, `.s-screen`: closer parts and smaller titles.
 STYLE = """\
 body{margin:0;background:var(--color-base-100)}
@@ -128,7 +147,7 @@ def _panel(title: str, body: str, script: str, settings: dict[str, Any]) -> str:
     network."""
     assets = files("cliquet_server.builder") / "assets"
     scripts = [views.bridge_js(), (assets / "panel.js").read_text(), (assets / script).read_text()]
-    styles = [vocabulary.daisyui_css(), views.tokens_css(), views.cliquet_css(), STYLE]
+    styles = [vocabulary.daisyui_css(), views.tokens_css(), THEME, STYLE]
     return views.trusted_page(title, styles, body, settings, scripts)
 
 
