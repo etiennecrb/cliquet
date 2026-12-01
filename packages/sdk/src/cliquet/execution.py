@@ -11,13 +11,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
-type Kind = Literal["AssertionError", "PermissionError", "TypeError", "ValueError"]
+type Kind = Literal["AssertionError", "NotImplementedError", "TypeError", "ValueError"]
 """The built-in exceptions a call may raise in the program, which can catch them."""
 
 REFUSED: Final[Kind] = "AssertionError"
 """An app refused an action: its rules, or its code. The program names it `Refused`."""
-DENIED: Final[Kind] = "PermissionError"
-"""The caller's role may not make that call. The program names it `Denied`."""
+DENIED: Final[Kind] = "NotImplementedError"
+"""The caller's role may not make that call. The program names it `Denied`. Not
+`PermissionError`, which the interpreter raises itself when a program opens a file."""
 WRONG_ARGUMENTS: Final[Kind] = "TypeError"
 """The call's arguments don't fit its function."""
 CANT: Final[Kind] = "ValueError"
