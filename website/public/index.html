@@ -461,8 +461,9 @@
         <details>
           <summary>How is the app's code kept isolated?</summary>
           <div class="faq-a">
-            <p>An app's code never runs inside Cliquet's server. It runs in a sandbox, a separate virtual machine for each owner, hardened in these ways:</p>
+            <p>An app's code never runs inside Cliquet's server. It runs in a sandbox, a small virtual machine apart from the server, hardened in these ways:</p>
             <ul>
+              <li><b>A user for each owner.</b> Each owner's code runs as its own user, walled off from the others': it can't read or change their code, or see what it is doing.</li>
               <li><b>No network.</b> Once its packages are installed, the sandbox can reach no host at all. App code can't send your data anywhere.</li>
               <li><b>Locked packages.</b> The server resolves an app's libraries, checks each package against its hash, and installs them offline. Only prebuilt packages are allowed, so no package's code runs at install time.</li>
               <li><b>No secrets.</b> No key or token of the server ever reaches a sandbox.</li>

@@ -1,8 +1,10 @@
 import base64
+import contextlib
 import gzip
 import json
 import logging
 import re
+from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,9 +24,11 @@ from cliquet_server.executor import (
     CaptureFailed,
     LocalExecutor,
     SandboxClient,
+    SandboxConnection,
     SandboxError,
     SandboxFault,
     UnknownVersion,
+    WrongShard,
     make_executor,
     sandbox_environment,
     wait_until_healthy,
@@ -32,7 +36,7 @@ from cliquet_server.executor import (
 from cliquet_server.settings import Settings, SettingsError
 from cliquet_server.sprites import SpritesExecutor
 
-from .server_helpers import SDK, example_code, example_data, template_code
+from .server_helpers import SDK, example_code, example_data, sent, template_code
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC).isoformat()
 
@@ -53,6 +57,50 @@ def test_the_token_and_the_headers_are_sent() -> None:
     client.close()
     assert seen[0].headers["x-sandbox-token"] == "secret"
     assert seen[0].headers["authorization"] == "Bearer x"
+
+
+def test_every_request_names_the_owner_by_their_id_and_the_shard() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/test"):
+            return httpx.Response(200, json={"passed": True, "output": ""})
+        return httpx.Response(200, json={})
+
+    client = client_for(handler, "secret", owner_id=42, shard="cliquet-shard-1")
+    client.health()
+    client.run("ann", "shop", "v1", {"op": "query"})
+    client.test("ann", "shop", "v1")
+    client.delete_app("ann", "shop")
+    client.remove_owner("ann")
+    client.close()
+    assert [request.headers["x-sandbox-owner-id"] for request in seen] == ["42"] * 5
+    assert [request.headers["x-sandbox-shard"] for request in seen] == ["cliquet-shard-1"] * 5
+    # The removal is the sandbox's own call for it, by the owner's login.
+    assert (seen[-1].method, seen[-1].url.path) == ("DELETE", "/owners/ann")
+    # A client told neither sends neither: a sandbox with one owner needs none.
+    seen.clear()
+    plain = client_for(handler, "secret")
+    plain.health()
+    plain.close()
+    assert "x-sandbox-owner-id" not in seen[0].headers
+    assert "x-sandbox-shard" not in seen[0].headers
+
+
+def test_a_sandbox_that_is_another_shard_is_said_and_looked_for() -> None:
+    refusal = {"error": "this sandbox is shard a, and the request names shard b: nothing was done."}
+    lost: list[str] = []
+    client = client_for(
+        lambda request: httpx.Response(421, json=refusal), lost=lambda: lost.append("lost")
+    )
+    with pytest.raises(WrongShard, match="meant for another one") as error:
+        client.run("ann", "shop", "v1", {"op": "query"})
+    # Cliquet's own words, which any caller may read, and worth another call once the server
+    # has found the right sandbox.
+    assert isinstance(error.value, SandboxFault) and error.value.passes
+    assert "shard a" not in str(error.value)
+    assert lost == ["lost"]
 
 
 def test_json_goes_gzipped_and_a_gzipped_answer_is_read() -> None:
@@ -135,20 +183,59 @@ def test_a_client_pointed_at_another_sandbox_speaks_to_it_with_its_token() -> No
         seen.append((request.url.host, tokens, request.headers.get("authorization")))
         return httpx.Response(200, json={"ok": True})
 
-    client = SandboxClient(
+    connection = SandboxConnection(
         "https://old.example",
         "old-token",
         headers={"Authorization": "Bearer org"},
         transport=httpx.MockTransport(handler),
     )
+    client = SandboxClient(connection)
     client.health()
-    client.point_at("https://new.example", "new-token")
+    connection.point_at("https://new.example", "new-token")
     client.health()
     assert seen == [
         ("old.example", ["old-token"], "Bearer org"),
         ("new.example", ["new-token"], "Bearer org"),
     ]
     client.close()
+    # A client on a connection others share leaves it open, and makes no more calls.
+    assert not connection.http.is_closed
+    with pytest.raises(RuntimeError, match="closed"):
+        client.health()
+    connection.close()
+
+
+def test_owners_who_share_a_connection_each_name_themselves_and_follow_it() -> None:
+    seen: list[tuple[str, list[str], list[str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        shards = request.headers.get_list("x-sandbox-shard")
+        seen.append((request.url.host, shards, request.headers.get_list("x-sandbox-owner-id")))
+        return httpx.Response(200, json={"ok": True})
+
+    connection = SandboxConnection(
+        "https://one.example", "token", shard="shard-one", transport=httpx.MockTransport(handler)
+    )
+    ann = SandboxClient(connection, owner_id=7)
+    bob = SandboxClient(connection, owner_id=8)
+    ann.health()
+    bob.health()
+    connection.point_at("https://two.example", "token", "shard-two")
+    ann.health()
+    # The same Sprite set up again keeps its shard.
+    connection.point_at("https://two.example", "other-token")
+    bob.health()
+    assert seen == [
+        ("one.example", ["shard-one"], ["7"]),
+        ("one.example", ["shard-one"], ["8"]),
+        ("two.example", ["shard-two"], ["7"]),
+        ("two.example", ["shard-two"], ["8"]),
+    ]
+    # One owner's client closed, the other's goes on.
+    ann.close()
+    bob.health()
+    assert len(seen) == 5
+    connection.close()
 
 
 def test_a_dropped_connection_is_tried_again() -> None:
@@ -481,8 +568,8 @@ def test_make_executor(tmp_path: Path, database: Database) -> None:
 
 def test_a_client_can_speak_over_a_unix_socket(tmp_path: Path) -> None:
     client = SandboxClient("http://sandbox", "secret", socket=str(tmp_path / "sandbox.sock"))
-    assert str(client._client.base_url) == "http://sandbox"
-    assert client._client.headers["x-sandbox-token"] == "secret"
+    assert str(client._connection.http.base_url) == "http://sandbox"
+    assert sent(client)["x-sandbox-token"] == "secret"
     client.close()
 
 
@@ -497,8 +584,7 @@ def test_a_client_says_each_call_and_wakes_a_stopped_sandbox(
         httpx.Response(200, json={"ok": True}),
     ]
     asked: list[httpx.Request] = []
-    calls: list[int] = []
-    woken: list[int] = []
+    said: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         asked.append(request)
@@ -507,17 +593,23 @@ def test_a_client_says_each_call_and_wakes_a_stopped_sandbox(
             raise answer
         return answer
 
+    @contextlib.contextmanager
+    def calls() -> Generator[None]:
+        said.append("began")
+        yield
+        said.append("ended")
+
     client = SandboxClient(
         "http://sandbox",
         "a-token",
         transport=httpx.MockTransport(handler),
-        on_call=lambda: calls.append(1),
-        wake=lambda: woken.append(1),
+        calls=calls,
+        wake=lambda: said.append("woken"),
     )
     assert client.health() == {"ok": True}
     assert len(asked) == 2
-    assert calls == [1]
-    assert woken == [1]
+    # One call, with its wake and its retry inside it.
+    assert said == ["began", "woken", "ended"]
     client.close()
 
 
@@ -637,6 +729,41 @@ def test_a_wheel_that_can_t_be_had_is_not_the_app_s_fault() -> None:
     with pytest.raises(SandboxError, match="timed out") as error:
         client.put_version("s", "shop", "0" * 16, {"app.py": b"code"})
     assert not isinstance(error.value, BuildProblems)
+
+
+def test_a_platform_forgotten_meanwhile_does_not_fail_the_lock() -> None:
+    locked_for: list[tuple[str, str]] = []
+
+    class Recorded(Wheels):
+        def lock(self, files: Any, python: str, platform_: str) -> Locked:
+            locked_for.append((python, platform_))
+            return Locked(b"lock", ())
+
+    class Repointed(SandboxConnection):
+        """Pointed at another sandbox, by another owner's client, right after each read of
+        its platform."""
+
+        @property
+        def platform(self) -> tuple[str, str] | None:
+            found, self._platform = self._platform, None
+            return found
+
+        @platform.setter
+        def platform(self, value: tuple[str, str] | None) -> None:
+            self._platform = value
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"ok": True, "python": "3.14", "platform": "p"})
+        return httpx.Response(200, json={"manifest": {"files": []}, "lock": ""})
+
+    connection = Repointed("http://sandbox", transport=httpx.MockTransport(handler))
+    connection.platform = ("3.13", "known")
+    client = SandboxClient(connection, wheels=Recorded(default_cache()))
+    # Locked for the platform it read, then for the one the sandbox says once it is gone.
+    for _ in range(2):
+        client.put_version("s", "shop", "0" * 16, {"app.py": b"code"})
+    assert locked_for == [("3.13", "known"), ("3.14", "p")]
 
 
 def test_what_the_sandbox_printed_is_app_text() -> None:

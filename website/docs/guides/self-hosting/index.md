@@ -12,7 +12,7 @@ Cliquet's server is open source, and app.cliquet.dev runs the same code. You can
 A Cliquet server is one process on one machine:
 
 - **Its data** lives on one volume: a database, `server.db`, with the people, shares and tokens, and a git repository for each app.
-- **Each owner's apps** run in a sandbox of their own, never in the server: a Fly Sprite, or a Docker container on a host of your own. See [Sandboxes](sandboxes.md).
+- **Apps' code** runs in a sandbox, never in the server: a Fly Sprite, which owners can share, or a Docker container for each owner on a host of your own. See [Sandboxes](sandboxes.md).
 - **People sign in** through an OpenID Connect provider. These guides use Auth0 as the example: see [Sign-in](sign-in.md).
 
 [Cliquet's repository](https://github.com/etiennecrb/cliquet) holds two images, in `docker/`: the server's, `server.Dockerfile`, and the sandbox's, `sandbox.Dockerfile`, for Docker containers. Your deployment's configuration and secrets stay with your deployment, never in the repository.

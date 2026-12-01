@@ -217,6 +217,86 @@ def test_the_command_says_why_it_failed(
     )
 
 
+WHAT_THE_SERVER_DOES = (
+    "A running server sees it within a minute. It holds the Sprite's new calls back, waits "
+    "for the ones running to end, then sets it up, which takes a minute or two. With no "
+    "server running, the next start does it."
+)
+
+
+def test_forgetting_a_sandbox_on_sprites_asks_for_the_whole_sprite_and_says_who_shares_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CLIQUET_EXECUTOR", "sprites")
+    monkeypatch.setenv("CLIQUET_SPRITES_TOKEN", "a-token")
+    monkeypatch.setenv("CLIQUET_SPRITES_OWNERS_PER_SPRITE", "3")
+    settings = Settings.from_env()
+    database = db.open_database(settings.data_dir, settings.database_url)
+    for owner in ("ann", "bob", "cyd"):
+        database.assign_shard(owner, "cliquet-shard-one", "token", shared_by=3)
+    database.assign_shard("dee", "cliquet-shard-two", "token", shared_by=3)
+    database.assign_shard("eve", "cliquet-shard-two", "token", shared_by=3)
+    database.assign_shard("fay", "cliquet-fay", "token")
+    database.close()
+
+    assert main(["forget-sandbox", "bob"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Asked for the Sprite cliquet-shard-one to be set up again. 2 other owners share it "
+        "with bob: the apps of all 3 wait while it is set up, and each is built again at its "
+        "next call.",
+        WHAT_THE_SERVER_DOES,
+    ]
+    assert main(["forget-sandbox", "dee"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "Asked for the Sprite cliquet-shard-two to be set up again. Another owner shares it "
+        "with dee: the apps of all 2 wait while it is set up, and each is built again at its "
+        "next call."
+    )
+    assert main(["forget-sandbox", "fay"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Asked for the Sprite cliquet-fay to be set up again. Only fay is assigned to it.",
+        WHAT_THE_SERVER_DOES,
+    ]
+    assert main(["forget-sandbox", "nobody"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "nobody is assigned to no Sprite, so there is nothing to forget: their next call "
+        "sets one up."
+    ]
+    # Nothing was removed: each Sprite is marked, for the server to set up again, and keeps
+    # everyone assigned to it.
+    database = db.open_database(settings.data_dir, settings.database_url)
+    try:
+        marked = database.forgotten_shards()
+        assert [(shard.name, shard.logins) for shard in marked] == [
+            ("cliquet-shard-one", ("ann", "bob", "cyd")),
+            ("cliquet-shard-two", ("dee", "eve")),
+            ("cliquet-fay", ("fay",)),
+        ]
+    finally:
+        database.close()
+
+
+def test_forgetting_a_sandbox_elsewhere_removes_its_record_until_the_server_restarts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CLIQUET_EXECUTOR", "docker")
+    settings = Settings.from_env()
+    database = db.open_database(settings.data_dir, settings.database_url)
+    database.save_sandbox(db.SandboxInfo("ann", "cliquet-ann", "/sockets/ann", "t", "sdk", NOW))
+    database.close()
+    assert main(["forget-sandbox", "ann"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Forgot the sandbox for ann. Restart the server: until then, it keeps using it."
+    ]
+    database = db.open_database(settings.data_dir, settings.database_url)
+    try:
+        assert database.sandbox("ann") is None and database.shards() == []
+    finally:
+        database.close()
+
+
 def _an_account_to_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     """ann, with an app never published, its draft, and her builds in the local sandbox."""
     monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))

@@ -15,7 +15,7 @@ Cliquet lets your AI assistant build and deploy an app for your process and its 
 - **An app is one short Python file:** its data, the actions that change it, the queries that read it, the screens people use, and its invariants, the rules every change must keep.
 - **Every change is checked, then kept in git.** An action runs on a copy of the data, every invariant runs on the result, and the change is committed or refused with the reasons. History, undo and export come from git.
 - **People and agents share the app.** People use its screens in a browser, on a phone or inside their assistant, and agents call its tools over MCP. Each has a role, and the same rules hold for both.
-- **App code never runs in the server.** On the hosted service, it runs in a sandbox of its own for each owner, with no network, and the server checks everything a sandbox sends back.
+- **App code never runs in the server.** On the hosted service, it runs in a sandbox with no network, a small virtual machine apart from the server. Each owner's code runs there as its own user, walled off from the others', and the server checks everything a sandbox sends back.
 
 ## What an app looks like
 

@@ -3,46 +3,78 @@ import logging
 import os
 import re
 import secrets
+import shutil
+import subprocess
 import tarfile
-import threading
 import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import httpx
 import pytest
 
+from cliquet.launcher import SERVICE, UID_BASE, USER_PREFIX, launcher_script, sudoers_rule
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
 from cliquet_server.apps import Apps, StartFault
-from cliquet_server.db import Database, SandboxInfo
+from cliquet_server.db import LOGIN, Database, SandboxInfo, Shard
 from cliquet_server.executor import (
     ExecResult,
     SandboxAway,
     SandboxClient,
     SandboxError,
     SandboxFault,
+    SdkArchive,
+    WrongShard,
     sdk_archive,
 )
+from cliquet_server.identity import login_problem
 from cliquet_server.limiter import Once
 from cliquet_server.settings import Settings, SettingsError
 from cliquet_server.sprites import (
     BUILD_POLICY,
     COLD_AFTER,
+    LAUNCHER,
+    LAUNCHER_PATH,
+    LAUNCHER_STATE,
+    OWNERS,
     RESOURCES_POLICY,
+    SERVICE_HOME,
+    SETUP,
     SETUP_POLICY,
+    START_SANDBOX,
+    SUDOERS,
     WAKE_TIMEOUT,
     SpritesApi,
     SpritesExecutor,
     parse_exec,
+    shared_name,
 )
 
-from .server_helpers import PROBE_APP, SDK, example_code, example_data, one_unexpected, sdk_copy
+from .server_helpers import (
+    PROBE_APP,
+    SDK,
+    SPRITES_NOW,
+    FakeSandboxes,
+    FakeSprites,
+    checked,
+    example_code,
+    example_data,
+    host,
+    one_unexpected,
+    ready_sandbox,
+    sdk_copy,
+    sent,
+    sprite_url,
+    sprites_executor,
+    walls_probe,
+)
 
-NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
+NOW = SPRITES_NOW
+# Every Sprite's sandbox is faked: a test against a real Sprite sets `real`.
+pytestmark = pytest.mark.usefixtures("sandboxes")
 
 
 def test_parse_exec() -> None:
@@ -143,133 +175,98 @@ def test_the_archive_is_the_sdk_alone() -> None:
     assert not any("__pycache__" in name for name in names)
 
 
-class FakeApi:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, Any]] = []
-        self.setup_code = 0
-        self.setup_output = ""
-        self.policies: dict[str, Any] = {}
-        self.policies_of: dict[tuple[str, str], Any] = {}
-        self.broken: str | None = None
-        self.altered: str | None = None
-        # The state `get` answers, and whether it fails: an unknown state either way.
-        self.state: str | None = None
-        self.get_fails = False
-        # Whether Sprites has no such Sprite, as after it was destroyed by hand.
-        self.missing = False
-        # A control plane that answers a page, which Sprites' JSON reader refuses.
-        self.get_answers = True
-
-    def get(self, name: str, timeout: float = 60.0) -> dict[str, Any] | None:
-        self.calls.append(("get", name))
-        if self.get_fails:
-            raise SandboxError(f"Sprites answered 500 to GET /v1/sprites/{name}")
-        if not self.get_answers:
-            raise ValueError("Sprites answered a page that isn't JSON")
-        if self.missing:
-            return None
-        sprite = {"name": name, "url": "https://sprite.example"}
-        return sprite if self.state is None else {**sprite, "status": self.state}
-
-    def create(self, name: str) -> dict[str, Any]:
-        self.calls.append(("create", name))
-        return {"url": "https://sprite.example"}
-
-    def destroy(self, name: str) -> None:
-        self.calls.append(("destroy", name))
-
-    def exec(self, name: str, command: list[str], **kwargs: Any) -> ExecResult:
-        self.calls.append(("exec", command))
-        if command[0] == "bash":
-            return ExecResult(self.setup_code, self.setup_output, "")
-        return ExecResult(0, "", "")
-
-    def write(self, name: str, path: str, content: bytes) -> None:
-        self.calls.append(("write", path))
-
-    def set_policy(self, name: str, kind: str, body: dict[str, Any]) -> None:
-        self.calls.append(("set_policy", (kind, body)))
-        if kind == self.broken:
-            raise SandboxError(f"Sprites answered 500 to POST /v1/sprites/{name}/policy/{kind}")
-        self.policies[kind] = body
-        self.policies_of[(name, kind)] = body
-
-    def policy(self, name: str, kind: str) -> dict[str, Any]:
-        self.calls.append(("policy", kind))
-        if kind == self.altered:
-            return {"rules": []}
-        return self.policies_of.get((name, kind), {})
-
-    def close(self) -> None:
-        self.calls.append(("close", ""))
-
-
-def executor_with(
-    api: FakeApi, database: Database, sdk_root: Path = SDK, **kwargs: Any
-) -> SpritesExecutor:
-    made = SpritesExecutor(
-        cast(SpritesApi, api),
-        database,
-        "the-sprites-token",
-        sdk_root=sdk_root,
-        clock=lambda: NOW,
-        **kwargs,
+def test_the_setup_scripts_are_bash_and_install_what_the_walls_need(tmp_path: Path) -> None:
+    for name, script in (("setup", SETUP), ("start", START_SANDBOX), ("launcher", LAUNCHER)):
+        path = tmp_path / name
+        path.write_text(script)
+        checked = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+        assert checked.returncode == 0, f"{name}: {checked.stderr}"
+        assert script.startswith("#!/bin/bash\n") and script.endswith("\n")
+    # The setup stops at its first failure, and takes the shard as its one argument.
+    assert "set -euo pipefail" in SETUP and "shard=$1" in SETUP
+    for step in (
+        # The Sprite's own user is root's equal: its home is closed to the owners.
+        'chmod 0700 "$sent"',
+        # The sandbox's user, its home, and the token, which only it reads.
+        'useradd --system --user-group --no-create-home --home-dir "$home"',
+        "--shell /usr/sbin/nologin cliquet",
+        'install -d -o cliquet -g cliquet -m 0700 "$home"',
+        'install -o cliquet -g cliquet -m 0600 "$sent/sandbox-token" "$home/token"',
+        # What every owner reads and none writes: uv, Python, the SDK, the venv, the browser.
+        'install -d -o root -g root -m 0755 "$installed" "$installed/bin"',
+        'install -o root -g root -m 0755 "$uv" "$installed/bin/uv"',
+        "export UV_PYTHON_INSTALL_DIR=$installed/python",
+        "uv python install 3.14",
+        'tar -xzf "$sent/cliquet-sdk.tar.gz" -C "$installed/sdk" --no-same-owner',
+        'uv venv --python 3.14 "$installed/venv"',
+        "--compile-bytecode",
+        '"$installed/venv/bin/python" -m compileall -q "$installed/sdk/src"',
+        "PLAYWRIGHT_BROWSERS_PATH=$installed/browsers",
+        "playwright install --with-deps chromium",
+        # The launcher, root's, and the one rule that lets the sandbox's user run it.
+        'install -o root -g root -m 0755 "$sent/cliquet-launcher" /opt/cliquet/bin/launcher',
+        'install -o root -g root -m 0440 "$sent/cliquet-sudoers" /etc/sudoers.d/cliquet.new',
+        "visudo -cf /etc/sudoers.d/cliquet.new",
+        "mv -f /etc/sudoers.d/cliquet.new /etc/sudoers.d/cliquet",
+        # Nothing there is left for an owner's user to write, a lock file of uv's included.
+        'chmod -R go-w "$installed"',
+        # The shard the Sprite is told it is.
+        """printf '%s\\n' "$shard" > "$installed/shard\"""",
+        "/opt/cliquet/bin/launcher setup",
+    ):
+        assert step in SETUP, step
+    # The launcher lists the folders every user may write in once everything is installed,
+    # and the token the server sent is gone from where it arrived.
+    assert SETUP.index("playwright install") < SETUP.index("/opt/cliquet/bin/launcher setup")
+    assert SETUP.index("visudo -cf") < SETUP.index("mv -f /etc/sudoers.d")
+    assert 'rm -f "$sent/sandbox-token"' in SETUP.split("launcher setup")[1]
+    # The sandbox starts as its own user, through sudo, with the launcher and its shard.
+    for line in (
+        'if [ "$(id -un)" != cliquet ]; then',
+        "exec sudo -n -u cliquet /opt/cliquet/bin/start-sandbox",
+        "export CLIQUET_SDK_PATH=/opt/cliquet/sdk",
+        "export PLAYWRIGHT_BROWSERS_PATH=/opt/cliquet/browsers",
+        "export PATH=/opt/cliquet/bin:/usr/local/bin:/usr/bin:/bin",
+        "export UV_CACHE_DIR=/var/lib/cliquet/service/uv-cache",
+        "token=$(cat /var/lib/cliquet/service/token)",
+        "shard=$(cat /opt/cliquet/shard)",
+        "exec /opt/cliquet/venv/bin/python -m cliquet.cli sandbox --host 0.0.0.0 --port 8080",
+        "--root /var/lib/cliquet/service/sandbox --launcher /opt/cliquet/bin/launcher "
+        '--shard "$shard"',
+    ):
+        assert line in START_SANDBOX, line
+    # The launcher keeps each owner's folder where every owner passes, and its state apart.
+    assert (
+        launcher_script(Path("/var/lib/cliquet/apps"), Path("/var/lib/cliquet/state"), "cliquet")
+        == LAUNCHER
     )
-    return made
+    assert "apps=/var/lib/cliquet/apps\n" in LAUNCHER and "for masked in /.sprite;" in LAUNCHER
+    assert sudoers_rule(Path("/opt/cliquet/bin/launcher"), "cliquet") == SUDOERS
+    assert SUDOERS == "cliquet ALL=(root) NOPASSWD: /opt/cliquet/bin/launcher\n"
 
 
-@pytest.fixture(autouse=True)
-def no_health_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    import cliquet_server.sprites as sprites
-
-    monkeypatch.setattr(sprites, "wait_until_healthy", lambda client: None)
-
-
-class FakeHealth:
-    """The sandbox's `/health` answer, faked: no test reaches a Sprite's URL."""
-
-    def __init__(self, real: Callable[..., dict[str, Any]]) -> None:
-        self._real = real
-        self.answer: Any = {"ok": True, "worker": False}
-        self.error: SandboxError | None = None
-        self.timeouts: list[float | None] = []
-
-    def __call__(self, client: SandboxClient, *args: Any, **kwargs: Any) -> Any:
-        if self.answer is None:
-            return self._real(client, *args, **kwargs)
-        self.timeouts.append(kwargs.get("timeout"))
-        if self.error is not None:
-            raise self.error
-        return dict(self.answer) if isinstance(self.answer, dict) else self.answer
+@pytest.mark.skipif(shutil.which("visudo") is None, reason="needs visudo")
+def test_the_sudo_rule_is_one_sudo_reads(tmp_path: Path) -> None:
+    rule = tmp_path / "cliquet"
+    rule.write_text(SUDOERS)
+    rule.chmod(0o440)
+    checked = subprocess.run(["visudo", "-cf", str(rule)], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
-@pytest.fixture(autouse=True)
-def fake_health(monkeypatch: pytest.MonkeyPatch) -> FakeHealth:
-    """Fake every sandbox's `/health`: a test that needs the real one clears `answer`."""
-    fake = FakeHealth(SandboxClient.health)
-
-    def health(client: SandboxClient, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return fake(client, *args, **kwargs)
-
-    monkeypatch.setattr(SandboxClient, "health", health)
-    return fake
-
-
-def ready_sandbox(owner: str = "etienne") -> SandboxInfo:
-    """A sandbox row as this version of the server set it up before, at its own SDK."""
-    return SandboxInfo(
-        owner,
-        f"cliquet-{owner}",
-        "https://sprite.example",
-        "sandbox-token",
-        sdk_code_hash(SDK),
-        NOW,
-    )
+def test_a_shared_sprite_s_name_is_no_login_s_and_no_other_database_s() -> None:
+    names = {shared_name("cliquet-") for _ in range(50)}
+    assert len(names) == 50
+    for name in names:
+        tail = name.removeprefix("cliquet-")
+        assert re.fullmatch(r"shard-[0-9a-f]{34}", tail)
+        # No login is that long, so no owner's own Sprite, `<prefix><login>`, has the name.
+        assert login_problem(tail) is not None and not LOGIN.fullmatch(tail)
 
 
 def test_a_new_owner_gets_a_sprite(database: Database) -> None:
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     client = executor.sandbox("etienne")
     kinds = [call[0] for call in api.calls]
     assert kinds == [
@@ -280,9 +277,7 @@ def test_a_new_owner_gets_a_sprite(database: Database) -> None:
         "policy",
         "policy",
         "exec",
-        "write",
-        "write",
-        "write",
+        *["write"] * 6,
         "exec",
         "exec",
         "set_policy",
@@ -291,17 +286,72 @@ def test_a_new_owner_gets_a_sprite(database: Database) -> None:
     info = database.sandbox("etienne")
     assert info is not None
     assert info.name == "cliquet-etienne"
-    assert info.url == "https://sprite.example"
+    assert info.url == sprite_url("cliquet-etienne")
     assert info.ready_at == NOW
     assert info.sdk == sdk_code_hash(SDK)
-    assert client._client.headers["authorization"] == "Bearer the-sprites-token"
-    assert client._client.headers["x-sandbox-token"] == info.token
+    assert sent(client)["authorization"] == "Bearer the-sprites-token"
+    assert sent(client)["x-sandbox-token"] == info.token
+    executor.close()
+
+
+def test_a_sprite_is_set_up_by_root_and_told_its_shard(database: Database) -> None:
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
+    client = executor.sandbox("etienne")
+    # What the setup installs arrives in the home of the Sprite's own user.
+    assert [path for kind, path in api.calls if kind == "write"] == [
+        "/home/sprite/cliquet-sdk.tar.gz",
+        "/home/sprite/sandbox-token",
+        "/home/sprite/cliquet-launcher",
+        "/home/sprite/cliquet-sudoers",
+        "/home/sprite/cliquet-start-sandbox",
+        "/home/sprite/cliquet-setup.sh",
+    ]
+    ran = [command for kind, command in api.calls if kind == "exec"]
+    # Root runs the setup, with the Sprite's name as its shard, then the Sprite's service
+    # starts the sandbox, which becomes its own user.
+    assert ran[1] == ["sudo", "-n", "bash", "/home/sprite/cliquet-setup.sh", "cliquet-etienne"]
+    assert ran[2][:4] == ["sprite-env", "services", "create", "cliquet-sandbox"]
+    assert ran[2][4:8] == ["--cmd", "/bin/bash", "--args", "/opt/cliquet/bin/start-sandbox"]
+    # Every call names the owner by their ID, and the shard.
+    person = database.person_by_login("etienne")
+    assert person is not None
+    assert sent(client)["x-sandbox-owner-id"] == str(person.id)
+    assert sent(client)["x-sandbox-shard"] == "cliquet-etienne"
+    executor.close()
+
+
+@pytest.mark.parametrize("said", ["no launcher", "another shard", "nothing of them"])
+def test_a_sprite_without_its_walls_or_its_shard_is_refused(
+    database: Database, sandboxes: FakeSandboxes, said: str
+) -> None:
+    api = FakeSprites()
+    if said == "no launcher":
+        sandboxes.launcher = False
+    elif said == "another shard":
+        sandboxes.shard = "cliquet-someone-else"
+    else:
+        sandboxes.answer = ["an", "older", "sandbox"]
+    executor = sprites_executor(api, database)
+    with pytest.raises(SandboxFault, match="doesn't say that it is that shard") as refused:
+        executor.sandbox("etienne")
+    assert "user of their own" in str(refused.value)
+    # It is not ready, and no version was put: the network is cut only for one that is used.
+    shard = database.shard("etienne")
+    assert shard is not None and shard.ready_at is None
+    assert ("set_policy", ("network", BUILD_POLICY)) not in api.calls
+    # The next call sets it up anew, under the same name.
+    sandboxes.launcher, sandboxes.shard, sandboxes.answer = True, None, {"ok": True}
+    executor.sandbox("etienne")
+    assert api.made() == ["cliquet-etienne", "cliquet-etienne"]
+    again = database.shard("etienne")
+    assert again is not None and again.id == shard.id and again.ready_at == NOW
     executor.close()
 
 
 def test_a_sprite_gets_its_policies_first(database: Database) -> None:
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     executor.sandbox("etienne")
     first_use = next(i for i, call in enumerate(api.calls) if call[0] in ("write", "exec"))
     before = api.calls[:first_use]
@@ -321,13 +371,14 @@ def test_a_sprite_gets_its_policies_first(database: Database) -> None:
 
 def test_a_ready_sandbox_is_used_as_it_is(database: Database) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     client = executor.sandbox("etienne")
     # The wake probe reads the Sprite's state, and nothing is made or destroyed for it.
     assert api.calls == [("get", "cliquet-etienne")]
-    assert client._client.headers["authorization"] == "Bearer the-sprites-token"
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["authorization"] == "Bearer the-sprites-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
+    assert host(client) == "cliquet-etienne.sprites.example"
     executor.close()
 
 
@@ -335,19 +386,19 @@ def test_a_ready_sandbox_is_used_as_it_is(database: Database) -> None:
 def test_a_health_answer_that_is_not_one_does_not_fail_the_call(
     database: Database,
     caplog: pytest.LogCaptureFixture,
-    fake_health: FakeHealth,
+    sandboxes: FakeSandboxes,
     answer: Any,
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
-    fake_health.answer = answer
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    sandboxes.answer = answer
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
     assert lines[0].endswith("didn't say whether its worker ran")
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
     executor.close()
 
 
@@ -357,15 +408,15 @@ def test_a_health_answer_that_is_not_one_does_not_fail_the_call(
 def test_a_sprite_that_may_be_cold_says_its_state_and_its_wake(
     database: Database,
     caplog: pytest.LogCaptureFixture,
-    fake_health: FakeHealth,
+    sandboxes: FakeSandboxes,
     worker: bool,
     said: str,
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "cold"
-    fake_health.answer = {"ok": True, "worker": worker}
-    executor = executor_with(api, database)
+    sandboxes.answer = {"ok": True, "worker": worker}
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
@@ -373,45 +424,46 @@ def test_a_sprite_that_may_be_cold_says_its_state_and_its_wake(
     assert re.fullmatch(rf"sandbox cliquet-etienne: cold, awake in \d+\.\d s, {said}", lines[0])
     assert ("get", "cliquet-etienne") in api.calls
     # The probe waits less than a call does: the caller waits behind it.
-    assert fake_health.timeouts == [WAKE_TIMEOUT]
+    assert sandboxes.timeouts == [WAKE_TIMEOUT]
     executor.close()
 
 
 def test_a_probe_follows_the_last_use_of_the_sandbox(
-    database: Database, caplog: pytest.LogCaptureFixture, fake_health: FakeHealth
+    database: Database, caplog: pytest.LogCaptureFixture, sandboxes: FakeSandboxes
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "cold"
     now = time.monotonic()
-    executor = executor_with(api, database, wakes=Once(COLD_AFTER, clock=lambda: now))
+    executor = sprites_executor(api, database, wakes=Once(COLD_AFTER, clock=lambda: now))
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         executor.sandbox("etienne")
-        # A call just after asks nothing: the owner is known warm.
+        # A call just after asks nothing: the Sprite is known warm.
         executor.sandbox("etienne")
     assert len(api.calls) == 1
-    assert fake_health.timeouts == [WAKE_TIMEOUT]
+    assert sandboxes.timeouts == [WAKE_TIMEOUT]
     # Past the window, the next call looks again.
     now += COLD_AFTER + 1
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         executor.sandbox("etienne")
     assert len(api.calls) == 2
-    assert fake_health.timeouts == [WAKE_TIMEOUT, WAKE_TIMEOUT]
+    assert sandboxes.timeouts == [WAKE_TIMEOUT, WAKE_TIMEOUT]
     assert len(caplog.records) == 2
     executor.close()
 
 
 def test_a_new_sprite_logs_no_wake_line(
-    database: Database, caplog: pytest.LogCaptureFixture, fake_health: FakeHealth
+    database: Database, caplog: pytest.LogCaptureFixture, sandboxes: FakeSandboxes
 ) -> None:
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         executor.sandbox("etienne")
         executor.sandbox("etienne")
-    # A Sprite just set up was just used, so nothing reads its state or asks it anything.
+    # A Sprite just set up was just used, so nothing reads its state or probes its wake: the
+    # one question it was asked is whether it is its shard, with its walls.
     assert not any(call[0] == "get" for call in api.calls)
-    assert fake_health.timeouts == []
+    assert sandboxes.timeouts == [None]
     assert not any("awake" in record.getMessage() for record in caplog.records)
     executor.close()
 
@@ -420,34 +472,33 @@ def test_a_new_sprite_logs_no_wake_line(
 def test_an_unknown_sprite_state_is_said_and_the_call_goes_on(
     database: Database,
     caplog: pytest.LogCaptureFixture,
-    fake_health: FakeHealth,
     state_read: str,
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.get_fails = True
     api.get_answers = state_read != "unreadable"
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
     assert lines[0].startswith("sandbox cliquet-etienne: state unknown, awake in ")
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
     executor.close()
 
 
 def test_a_sprite_that_sprites_no_longer_has_is_set_up_again(
-    database: Database, caplog: pytest.LogCaptureFixture, fake_health: FakeHealth
+    database: Database, caplog: pytest.LogCaptureFixture, sandboxes: FakeSandboxes
 ) -> None:
     # Destroyed by hand, or the token now names another organisation: Sprites answers 404.
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.missing = True
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         client = executor.sandbox("etienne")
-    # The probe finds it gone, then the owner's lock asks again, so that it is set up once.
+    # The probe finds it gone, then the Sprite's lock asks again, so that it is set up once.
     assert api.calls[:4] == [
         ("get", "cliquet-etienne"),
         ("get", "cliquet-etienne"),
@@ -458,11 +509,11 @@ def test_a_sprite_that_sprites_no_longer_has_is_set_up_again(
     assert info is not None
     assert info.ready_at == NOW
     assert info.token != "sandbox-token"
-    assert client._client.headers["x-sandbox-token"] == info.token
+    assert sent(client)["x-sandbox-token"] == info.token
     warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
     assert warnings == ["sandbox cliquet-etienne: Sprites no longer has it, setting it up again"]
-    # A missing Sprite has no wake to probe.
-    assert fake_health.timeouts == []
+    # A missing Sprite has no wake to probe: the new one is asked what it is, once.
+    assert sandboxes.timeouts == [None]
     # The new Sprite is used as it is from then on.
     api.calls.clear()
     assert executor.sandbox("etienne") is client
@@ -474,10 +525,10 @@ def test_a_sprite_destroyed_while_in_use_is_set_up_again_at_the_next_probe(
     database: Database,
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "warm"
     now = time.monotonic()
-    executor = executor_with(api, database, wakes=Once(COLD_AFTER, clock=lambda: now))
+    executor = sprites_executor(api, database, wakes=Once(COLD_AFTER, clock=lambda: now))
     first = executor.sandbox("etienne")
     api.missing = True
     # Within the probe's window, nothing is read: the client stays.
@@ -489,78 +540,108 @@ def test_a_sprite_destroyed_while_in_use_is_set_up_again_at_the_next_probe(
     assert ("create", "cliquet-etienne") in api.calls
     info = database.sandbox("etienne")
     assert info is not None
-    assert first._client.headers["x-sandbox-token"] == info.token != "sandbox-token"
+    assert sent(first)["x-sandbox-token"] == info.token != "sandbox-token"
     executor.close()
-
-
-def checked(owner: str = "etienne") -> None:
-    """Wait for the background look for the owner's Sprite to end, if one runs."""
-    for thread in threading.enumerate():
-        if thread.name == f"sprite check {owner}":
-            thread.join(timeout=30)
-            assert not thread.is_alive()
 
 
 def test_a_call_that_can_t_reach_the_sprite_has_it_looked_for(database: Database) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "warm"
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     client = executor.sandbox("etienne")
     api.missing = True
     # What a started app's call does when the Sprite doesn't answer as a sandbox.
     assert client._lost is not None
     client._lost()
-    checked()
+    checked("cliquet-etienne")
     assert ("create", "cliquet-etienne") in api.calls
     assert executor.sandbox("etienne") is client
     info = database.sandbox("etienne")
     assert info is not None
-    assert client._client.headers["x-sandbox-token"] == info.token != "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == info.token != "sandbox-token"
     # A call failing again soon after looks for nothing more.
     made = api.calls.count(("create", "cliquet-etienne"))
     client._lost()
-    checked()
+    checked("cliquet-etienne")
     assert api.calls.count(("create", "cliquet-etienne")) == made
     executor.close()
 
 
 def test_a_sprite_that_is_there_is_kept_when_a_call_fails(database: Database) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "warm"
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     client = executor.sandbox("etienne")
     assert client._lost is not None
     client._lost()
-    checked()
+    checked("cliquet-etienne")
     assert ("create", "cliquet-etienne") not in api.calls
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
+    executor.close()
+
+
+@pytest.mark.parametrize("said", ["another shard", "no launcher"])
+def test_a_sprite_that_answers_as_another_sandbox_is_set_up_again(
+    database: Database, sandboxes: FakeSandboxes, caplog: pytest.LogCaptureFixture, said: str
+) -> None:
+    # The server's route is stale: the Sprite at the address it holds refused a call as meant
+    # for another shard, as a Sprite set up for another server does.
+    database.save_sandbox(ready_sandbox())
+    api = FakeSprites()
+    api.state = "warm"
+    executor = sprites_executor(api, database)
+    client = executor.sandbox("etienne")
+    if said == "another shard":
+        sandboxes.shard = "cliquet-someone-else"
+    else:
+        sandboxes.launcher = False
+    health, sandboxes.health = sandboxes.health, lambda client, timeout: answered(client, timeout)
+
+    def answered(asking: Any, timeout: float | None) -> Any:
+        found = health(asking, timeout)
+        # The Sprite made anew answers as itself.
+        sandboxes.shard, sandboxes.launcher = None, True
+        return found
+
+    assert client._lost is not None
+    with caplog.at_level(logging.WARNING, logger="cliquet_server.sprites"):
+        client._lost()
+        checked("cliquet-etienne")
+    assert [record.getMessage() for record in caplog.records] == [
+        "sandbox cliquet-etienne: it answers as another sandbox, setting it up again"
+    ]
+    assert api.made() == ["cliquet-etienne"]
+    # The same client speaks to the new one, with its new token.
+    info = database.sandbox("etienne")
+    assert info is not None
+    assert sent(client)["x-sandbox-token"] == info.token != "sandbox-token"
     executor.close()
 
 
 def test_a_deleted_account_s_sprite_is_not_looked_for(database: Database) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
+    api = FakeSprites()
     api.state = "warm"
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     client = executor.sandbox("etienne")
     executor.destroy("etienne")
     api.missing = True
     assert client._lost is not None
     client._lost()
-    checked()
+    checked("cliquet-etienne")
     assert ("create", "cliquet-etienne") not in api.calls
     executor.close()
 
 
 def test_a_probe_that_gets_no_answer_does_not_fail_the_call(
-    database: Database, caplog: pytest.LogCaptureFixture, fake_health: FakeHealth
+    database: Database, caplog: pytest.LogCaptureFixture, sandboxes: FakeSandboxes
 ) -> None:
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
-    fake_health.error = SandboxAway("the sandbox took more than 10 seconds")
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    sandboxes.error = SandboxAway("the sandbox took more than 10 seconds")
+    executor = sprites_executor(api, database)
     with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
@@ -569,22 +650,24 @@ def test_a_probe_that_gets_no_answer_does_not_fail_the_call(
     assert lines[0].endswith(
         "the sandbox took more than 10 seconds. The caller's own call wakes it."
     )
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
     executor.close()
 
 
 def test_a_new_sdk_means_a_new_sprite(database: Database) -> None:
     old = SandboxInfo("etienne", "cliquet-etienne", "https://sprite.example", "keep-me", "old", NOW)
     database.save_sandbox(old)
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     executor.sandbox("etienne")
     kinds = [call[0] for call in api.calls]
     assert kinds[:2] == ["destroy", "create"]
     assert ("set_policy", ("network", SETUP_POLICY)) in api.calls
     assert api.policies["network"] == BUILD_POLICY
+    # It keeps its token: a server that still runs the SDK before goes on speaking to it.
     info = database.sandbox("etienne")
     assert info is not None and info.token == "keep-me" and info.ready_at == NOW
+    assert info.url == sprite_url("cliquet-etienne")
     executor.close()
 
 
@@ -602,16 +685,16 @@ def test_only_new_sdk_code_means_a_new_sprite(
 ) -> None:
     # Set up for this SDK, which a deploy then changes.
     database.save_sandbox(ready_sandbox())
-    api = FakeApi()
-    executor = executor_with(api, database, sdk_root=sdk_copy(tmp_path, changed))
+    api = FakeSprites()
+    executor = sprites_executor(api, database, sdk_root=sdk_copy(tmp_path, changed))
     executor.sandbox("etienne")
     assert (("create", "cliquet-etienne") not in api.calls) == kept
     executor.close()
 
 
 def test_a_ready_sprite_named_with_another_prefix_is_set_up_again(database: Database) -> None:
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     wanted = sdk_code_hash(SDK)
     ready = SandboxInfo("etienne", "other-etienne", "https://sprite.example", "t", wanted, NOW)
     database.save_sandbox(ready)
@@ -623,8 +706,8 @@ def test_a_ready_sprite_named_with_another_prefix_is_set_up_again(database: Data
 def test_an_old_sprite_named_with_another_prefix_is_removed(database: Database) -> None:
     old = SandboxInfo("etienne", "other-etienne", "https://sprite.example", "keep-me", "old", NOW)
     database.save_sandbox(old)
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     executor.sandbox("etienne")
     assert api.calls[:3] == [
         ("destroy", "other-etienne"),
@@ -633,6 +716,7 @@ def test_an_old_sprite_named_with_another_prefix_is_removed(database: Database) 
     ]
     info = database.sandbox("etienne")
     assert info is not None and info.name == "cliquet-etienne"
+    assert [shard.name for shard in database.shards()] == ["cliquet-etienne"]
     executor.close()
 
 
@@ -650,8 +734,8 @@ def test_the_archive_is_built_once_for_every_owner(
     monkeypatch.setattr(executor_module, "sdk_archive", counted)
     ready = ready_sandbox("ready")
     database.save_sandbox(ready)
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database, sdk=SdkArchive(SDK))
     owners = ["etienne", "camille", "ready"]
     with ThreadPoolExecutor(len(owners)) as pool:
         list(pool.map(executor.sandbox, owners))
@@ -662,22 +746,37 @@ def test_the_archive_is_built_once_for_every_owner(
     executor.close()
 
 
+def test_a_ready_sprite_builds_no_archive(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cliquet_server.executor as executor_module
+
+    def refused(root: Path) -> bytes:
+        pytest.fail("the archive was built for a Sprite that was ready")
+
+    monkeypatch.setattr(executor_module, "sdk_archive", refused)
+    database.save_sandbox(ready_sandbox())
+    executor = sprites_executor(FakeSprites(), database, sdk=SdkArchive(SDK))
+    executor.sandbox("etienne")
+    executor.close()
+
+
 @pytest.mark.parametrize("problem", ["broken", "altered"])
 @pytest.mark.parametrize("kind", ["network", "resources"])
 def test_a_policy_that_fails_leaves_no_sandbox(database: Database, problem: str, kind: str) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     setattr(api, problem, kind)
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     with pytest.raises(SandboxError, match=kind):
         executor.sandbox("etienne")
     info = database.sandbox("etienne")
-    assert info is None or info.ready_at is None
+    assert info is not None and info.ready_at is None
     assert not any(call[0] in ("write", "exec") for call in api.calls)
     executor.close()
 
 
 def test_a_build_policy_that_fails_leaves_no_sandbox(database: Database) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     real = api.set_policy
 
     def set_policy(name: str, kind: str, body: dict[str, Any]) -> None:
@@ -686,76 +785,95 @@ def test_a_build_policy_that_fails_leaves_no_sandbox(database: Database) -> None
         real(name, kind, body)
 
     api.set_policy = set_policy  # type: ignore[method-assign]
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     with pytest.raises(SandboxError, match="network"):
         executor.sandbox("etienne")
     info = database.sandbox("etienne")
-    assert info is None or info.ready_at is None
+    assert info is not None and info.ready_at is None
     executor.close()
 
 
-def test_destroying_an_owner_s_sandbox_removes_its_sprites_and_sets_up_none(
-    database: Database,
+def test_destroying_an_owner_s_sandbox_removes_its_sprite_and_sets_up_none(
+    database: Database, sandboxes: FakeSandboxes
 ) -> None:
-    # A Sprite named with another prefix goes too, as at a setup.
+    # The Sprite its record names goes, whatever its prefix was then.
     old = ready_sandbox()
     database.save_sandbox(SandboxInfo("etienne", "other-etienne", old.url, "t", old.sdk, NOW))
-    api = FakeApi()
-    executor = executor_with(api, database)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
     executor.destroy("etienne")
-    assert api.calls == [("destroy", "other-etienne"), ("destroy", "cliquet-etienne")]
+    assert api.calls == [("destroy", "other-etienne")]
+    assert database.shards() == [] and database.sandbox("etienne") is None
     # The client of one set up is closed and forgotten: the next call sets one up again.
     client = executor.sandbox("etienne")
     api.calls.clear()
     executor.destroy("etienne")
     assert api.calls == [("destroy", "cliquet-etienne")]
-    assert client._client.is_closed
+    assert client._closed
+    assert database.shards() == []
     assert executor.sandbox("etienne") is not client
-    # With no record and no Sprite, it destroys by name, and makes nothing.
+    # With no record, the Sprite named for them goes: one whose record was forgotten.
     api.calls.clear()
     executor.destroy("sam")
     assert api.calls == [("destroy", "cliquet-sam")]
+    # A Sprite of one's own is destroyed whole, so it is asked to remove nobody.
+    assert sandboxes.removals == []
     with pytest.raises(ValueError, match="not a login"):
         executor.destroy("../etienne")
     executor.close()
 
 
 def test_a_sprite_set_up_for_a_deleted_account_is_destroyed(database: Database) -> None:
-    api = FakeApi()
-    executor = executor_with(api, database)
-    real = database.save_sandbox
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
+    real = database.shard_set_up
 
-    def deleted_meanwhile(info: SandboxInfo) -> None:
+    def deleted_meanwhile(shard_id: int, url: str, sdk: str, now: datetime) -> Shard | None:
+        # As the command line's own executor does, beside the server's.
         database.close_account("etienne", NOW)
-        real(info)
+        sprites_executor(FakeSprites(), database).destroy("etienne")
+        return real(shard_id, url, sdk, now)
 
     database.create_app("etienne", "shop", NOW)
-    database.save_sandbox = deleted_meanwhile  # type: ignore[method-assign]
+    database.shard_set_up = deleted_meanwhile  # type: ignore[method-assign]
     with pytest.raises(SandboxFault, match="account was deleted"):
         executor.sandbox("etienne")
     assert api.calls[-1] == ("destroy", "cliquet-etienne")
-    assert database.sandbox("etienne") is None
+    assert database.sandbox("etienne") is None and database.shards() == []
+    executor.close()
+
+
+def test_a_deleted_account_gets_no_sprite(database: Database) -> None:
+    database.create_app("etienne", "shop", NOW)
+    database.close_account("etienne", NOW)
+    api = FakeSprites()
+    executor = sprites_executor(api, database)
+    with pytest.raises(SandboxFault, match="account was deleted, so no sandbox is set up"):
+        executor.sandbox("etienne")
+    assert api.calls == [] and database.shards() == []
     executor.close()
 
 
 def test_a_failed_setup_is_said(database: Database) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     api.setup_code = 1
     api.setup_output = "it went boom"
-    executor = executor_with(api, database)
+    executor = sprites_executor(api, database)
     with pytest.raises(SandboxError, match="boom"):
         executor.sandbox("etienne")
-    assert database.sandbox("etienne") is None
+    # Its record names the Sprite that was made, and says it isn't ready.
+    info = database.sandbox("etienne")
+    assert info is not None and (info.name, info.ready_at) == ("cliquet-etienne", None)
     executor.close()
 
 
 def test_a_failed_setup_is_logged_once_as_unexpected(
     settings: Settings, database: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     api.setup_code = 1
     api.setup_output = "it went boom"
-    apps = Apps(settings, database, executor_with(api, database), clock=lambda: NOW)
+    apps = Apps(settings, database, sprites_executor(api, database), clock=lambda: NOW)
     with pytest.raises(SandboxError, match="boom"), apps.sandbox("etienne"):
         pass
     record = one_unexpected(caplog)
@@ -772,11 +890,11 @@ def test_a_sprites_call_that_raises_is_logged_once_as_unexpected(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     # Sprites answers a Sprite without its URL: not a `SandboxError`, but Cliquet's failure all
     # the same, told in Cliquet's own words.
     monkeypatch.setattr(api, "create", lambda name: {})
-    apps = Apps(settings, database, executor_with(api, database), clock=lambda: NOW)
+    apps = Apps(settings, database, sprites_executor(api, database), clock=lambda: NOW)
     with (
         pytest.raises(StartFault, match=r"the server failed to start it \(KeyError\)"),
         apps.sandbox("etienne"),
@@ -790,13 +908,13 @@ def test_a_sprites_call_that_raises_is_logged_once_as_unexpected(
 def test_a_sandbox_that_doesn_t_start_at_boot_is_logged_once_as_unexpected(
     settings: Settings, database: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
-    api = FakeApi()
+    api = FakeSprites()
     api.setup_code = 1
     api.setup_output = "it went boom"
     # An owner whose sandbox an older SDK set up: the warm-up sets it up again.
     database.save_sandbox(SandboxInfo("sam", "cliquet-sam", "http://sam", "t", "a" * 64, NOW))
     database.note_apps_used("sam", NOW)
-    apps = Apps(settings, database, executor_with(api, database), clock=lambda: NOW)
+    apps = Apps(settings, database, sprites_executor(api, database), clock=lambda: NOW)
     for owner in apps.warm_up():
         owner.result(timeout=60)
     record = one_unexpected(caplog)
@@ -817,13 +935,23 @@ real_sprite = pytest.mark.skipif(
 """Each test with it creates a `cliquet-test-…` Sprite, and destroys it even when it fails."""
 
 
-@real_sprite
-def test_a_real_sprite_runs_an_app(database: Database, fake_health: FakeHealth) -> None:
-    import base64
+def _shown_steps() -> logging.Handler:
+    """Show the executor's steps to whoever reads a real Sprite's run."""
     import sys
 
-    # This test needs the sandbox's own answer, not the fake one.
-    fake_health.answer = None
+    steps = logging.getLogger("cliquet_server.sprites")
+    shown = logging.StreamHandler(sys.stdout)
+    steps.addHandler(shown)
+    steps.setLevel(logging.INFO)
+    return shown
+
+
+@real_sprite
+def test_a_real_sprite_runs_an_app(database: Database, sandboxes: FakeSandboxes) -> None:
+    import base64
+
+    # This test needs the sandbox's own answers, not the fake ones.
+    sandboxes.real = True
 
     token = os.environ["CLIQUET_SPRITES_TOKEN"]
     prefix = f"cliquet-test-{secrets.token_hex(4)}-"
@@ -831,13 +959,13 @@ def test_a_real_sprite_runs_an_app(database: Database, fake_health: FakeHealth) 
     executor = SpritesExecutor(api, database, token, prefix=prefix, sdk_root=SDK)
     name = f"{prefix}etienne"
     started = time.monotonic()
-    steps = logging.getLogger("cliquet_server.sprites")
-    shown = logging.StreamHandler(sys.stdout)
-    steps.addHandler(shown)
-    steps.setLevel(logging.INFO)
+    shown = _shown_steps()
     try:
         client = executor.sandbox("etienne")
         print(f"setup took {time.monotonic() - started:.1f}s")
+        # An owner alone on a Sprite has the walls too: their code never runs as the sandbox.
+        health = client.health()
+        assert (health["launcher"], health["shard"]) == (True, name)
         code = example_code()
         version = version_id(code)
         built = client.put_version("etienne", "shop", version, code)
@@ -890,9 +1018,113 @@ def test_a_real_sprite_runs_an_app(database: Database, fake_health: FakeHealth) 
         assert again.sandbox("etienne").health()["ok"] is True
         again.close()
     finally:
-        steps.removeHandler(shown)
+        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
         try:
             api.destroy(name)
+        finally:
+            executor.close()
+
+
+@real_sprite
+def test_a_real_sprite_keeps_two_owners_apart(database: Database, sandboxes: FakeSandboxes) -> None:
+    import json
+
+    sandboxes.real = True
+    token = os.environ["CLIQUET_SPRITES_TOKEN"]
+    # A shared Sprite's name is random after the prefix: no two runs pick the same.
+    prefix = "cliquet-test-"
+    api = SpritesApi(token)
+    executor = SpritesExecutor(
+        api, database, token, prefix=prefix, owners_per_sprite=2, sdk_root=SDK
+    )
+    shown = _shown_steps()
+
+    def ask(client: SandboxClient, login: str, query: str, **arguments: Any) -> Any:
+        request = {
+            "op": "query",
+            "caller": {"id": login, "role": None},
+            "now": NOW.isoformat(),
+            "name": query,
+            "arguments": arguments,
+            "files": {},
+        }
+        answer = client.run(login, "probe", version, request)
+        assert "result" in answer, answer
+        return answer["result"]
+
+    try:
+        ann = executor.sandbox("ann")
+        bob = executor.sandbox("bob")
+        shard = database.shard("ann")
+        assert shard is not None and shard.logins == ("ann", "bob")
+        name = shard.name
+        assert name.startswith("cliquet-test-shard-")
+        ann_id, bob_id = (shard.owner_id(login) for login in ("ann", "bob"))
+        assert ann_id is not None and bob_id is not None
+        health = ann.health()
+        assert (health["launcher"], health["shard"]) == (True, name)
+
+        walls = walls_probe()
+        probe = {"app.py": walls.PROBE_APP.replace("@SECRET@", f"{SERVICE_HOME}/token").encode()}
+        version = version_id(probe)
+        for login, client in (("ann", ann), ("bob", bob)):
+            client.put_version(login, "probe", version, probe)
+        # Each leaves a mark in every place all users may usually write in.
+        left = {
+            "from-ann": ask(ann, "ann", "leave", mark="from-ann"),
+            "from-bob": ask(bob, "bob", "leave", mark="from-bob"),
+        }
+
+        # Bob's worker is warm: ann's app now tries every wall around it.
+        service = api.exec(name, ["pgrep", "-o", "-u", SERVICE, "-f", "cliquet.cli sandbox"])
+        assert service.code == 0, "the sandbox doesn't run as its own user"
+        address = api.exec(name, ["hostname", "-I"]).stdout.split()
+        found = ask(
+            ann,
+            "ann",
+            "look",
+            other=f"{OWNERS}/{bob_id}",
+            apps=OWNERS,
+            state=LAUNCHER_STATE,
+            sprite="/.sprite",
+            own=f"{OWNERS}/{ann_id}/probe/{version}",
+            port=8080,
+            address=address[0] if address else "192.0.2.1",
+            service=int(service.stdout.split()[0]),
+            launcher=LAUNCHER_PATH,
+        )
+        print(f"what ann's app found: {json.dumps(found, indent=2)}")
+        # What depends on the Sprite's kernel and its sudo is printed, not checked.
+        walls.check_walls(found, left, uid=UID_BASE + ann_id, secrets=[shard.token], exact=False)
+
+        # The Sprite refuses a call meant for another shard.
+        stale = SandboxClient(
+            shard.url,
+            shard.token,
+            owner_id=ann_id,
+            shard=f"{name}-another",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(WrongShard):
+            ask(stale, "ann", "leave", mark="stale")
+        stale.close()
+
+        # Removing ann leaves bob's apps working, on the same Sprite, and nothing of ann.
+        executor.destroy("ann")
+        assert api.get(name) is not None
+        assert api.exec(name, ["getent", "passwd", f"{USER_PREFIX}{ann_id}"]).code != 0
+        assert api.exec(name, ["sudo", "-n", "test", "-e", f"{OWNERS}/{ann_id}"]).code != 0
+        assert "from-bob" in ask(bob, "bob", "leave", mark="from-bob")["/tmp"]
+        after = database.shard("bob")
+        assert after is not None and after.logins == ("bob",) and database.shard("ann") is None
+        # Removing the last owner destroys the Sprite.
+        executor.destroy("bob")
+        assert api.get(name) is None and database.shards() == []
+    finally:
+        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
+        try:
+            for made in database.shards():
+                api.destroy(made.name)
         finally:
             executor.close()
 

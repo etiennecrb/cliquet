@@ -1,4 +1,7 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -16,6 +19,7 @@ from cliquet_server.db import (
     TokenLimit,
     may,
 )
+from cliquet_server.settings import Settings
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
 
@@ -122,6 +126,245 @@ def test_one_sandbox_per_owner(database: Database) -> None:
     database.delete_sandbox("sam")
     assert database.sandbox("sam") is None
     database.delete_sandbox("sam")
+
+
+def _people(database: Database, *logins: str) -> dict[str, int]:
+    """Make a person for each login, and give their IDs."""
+    return {
+        login: database.person_for("issuer", login, f"{login}@example.com", login, NOW).id
+        for login in logins
+    }
+
+
+def test_an_owner_is_assigned_to_a_sandbox_of_their_own_by_default(database: Database) -> None:
+    ids = _people(database, "ann", "bob")
+    ann = database.assign_shard("ann", "cliquet-ann", "t-ann")
+    assert (ann.name, ann.token, ann.url, ann.sdk, ann.ready_at) == (
+        "cliquet-ann",
+        "t-ann",
+        "",
+        "",
+        None,
+    )
+    assert (ann.shared, ann.forgotten_at, ann.owners) == (False, None, ((ids["ann"], "ann"),))
+    assert ann.owner_id("ann") == ids["ann"] and ann.owner_id("bob") is None
+    # Asked again, they keep the one they have: the name and token offered are left.
+    assert database.assign_shard("ann", "another", "another") == ann
+    bob = database.assign_shard("bob", "cliquet-bob", "t-bob")
+    assert bob.id != ann.id and bob.logins == ("bob",)
+    assert database.sandbox_logins() == ["ann", "bob"]
+    # The same rows an executor with one sandbox per owner reads.
+    assert database.sandbox("ann") == SandboxInfo("ann", "cliquet-ann", "", "t-ann", "", None)
+
+
+def test_owners_fill_a_shared_sandbox_before_another_is_made(database: Database) -> None:
+    ids = _people(database, "ann", "bob", "cyd", "dee")
+    first = database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    assert first.shared and first.logins == ("ann",)
+    second = database.assign_shard("bob", "shard-2", "t2", shared_by=2)
+    assert second.id == first.id and second.name == "shard-1" and second.token == "t1"
+    assert second.owners == ((ids["ann"], "ann"), (ids["bob"], "bob"))
+    # It is full: the next owner gets a new one, which the one after joins.
+    third = database.assign_shard("cyd", "shard-3", "t3", shared_by=2)
+    assert third.id != first.id and third.name == "shard-3"
+    assert database.assign_shard("dee", "shard-4", "t4", shared_by=2).id == third.id
+    assert [shard.logins for shard in database.shards()] == [("ann", "bob"), ("cyd", "dee")]
+    assert database.shard("bob") == second
+    assert database.shard("nobody") is None
+
+
+def test_owners_assigned_at_once_by_two_processes_fill_one_sandbox(
+    database: Database, settings: Settings
+) -> None:
+    # The command line opens the database beside the server, and each assigns owners.
+    logins = ["ann", "bob", "cyd", "dee", "eve", "fay"]
+    _people(database, *logins)
+    beside = Database(settings.database_url)
+    ready = threading.Barrier(len(logins))
+
+    def assign(number: int) -> None:
+        ready.wait(timeout=30)
+        one = database if number % 2 else beside
+        one.assign_shard(logins[number], f"shard-{number}", "token", shared_by=3)
+
+    try:
+        with ThreadPoolExecutor(len(logins)) as pool:
+            list(pool.map(assign, range(len(logins))))
+    finally:
+        beside.close()
+    # Everyone is assigned, and no sandbox holds more than its seats. Each process fills one
+    # before it makes another, but two may each make one at the same moment.
+    shards = database.shards()
+    assert sorted(login for shard in shards for login in shard.logins) == logins
+    assert all(1 <= len(shard.owners) <= 3 for shard in shards)
+    assert all(shard.shared for shard in shards)
+
+
+def test_a_seat_taken_meanwhile_by_another_process_is_looked_for_again(
+    database: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cliquet_server.db as db
+
+    _people(database, "ann", "bob", "cyd")
+    shard = database.assign_shard("ann", "shard-1", "t1", shared_by=3)
+    beside = Database(settings.database_url)
+    real = db._free_seat
+    given: list[int | None] = []
+
+    def taken_meanwhile(session: Any, sandbox_id: int, shared_by: int) -> int | None:
+        seat = real(session, sandbox_id, shared_by)
+        given.append(seat)
+        if len(given) == 1:
+            # The command line assigns cyd between bob's read and his write: to that seat.
+            assert beside.assign_shard("cyd", "unused", "unused", shared_by=3).id == shard.id
+        return seat
+
+    monkeypatch.setattr(db, "_free_seat", taken_meanwhile)
+    try:
+        bob = database.assign_shard("bob", "unused", "unused", shared_by=3)
+    finally:
+        beside.close()
+    # Bob was given the seat cyd took, then the next one, in the same sandbox.
+    assert given == [1, 1, 2]
+    assert bob.id == shard.id and sorted(bob.logins) == ["ann", "bob", "cyd"]
+    assert database.assign_shard("dee", "shard-2", "t2", shared_by=3).id != shard.id
+
+
+def test_a_sandbox_of_one_s_own_is_never_shared(database: Database) -> None:
+    _people(database, "ann", "bob", "cyd")
+    own = database.assign_shard("ann", "cliquet-ann", "t-ann")
+    # Sharing is on: a new owner joins no sandbox made for one owner, however much room.
+    shared = database.assign_shard("bob", "shard-1", "t1", shared_by=20)
+    assert shared.id != own.id and shared.shared
+    # Sharing is off again: a new owner joins no shared one, however much room.
+    alone = database.assign_shard("cyd", "cliquet-cydd", "t-cyd")
+    assert alone.id not in (own.id, shared.id) and not alone.shared
+
+
+def test_an_owner_leaves_a_sandbox_which_goes_once_nobody_is_left(database: Database) -> None:
+    ids = _people(database, "ann", "bob")
+    shard = database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    database.assign_shard("bob", "unused", "unused", shared_by=2)
+    left = database.unassign_shard("ann")
+    assert left is not None and left.id == shard.id and left.owners == ((ids["bob"], "bob"),)
+    assert database.shard("ann") is None and database.unassign_shard("ann") is None
+    # Someone is assigned to it: it stays.
+    database.drop_shard(shard.id)
+    assert [one.id for one in database.shards()] == [shard.id]
+    left = database.unassign_shard("bob")
+    assert left is not None and left.owners == ()
+    # Nobody is: its record stays until its sandbox was destroyed, then goes.
+    assert [one.id for one in database.shards()] == [shard.id]
+    database.drop_shard(shard.id)
+    assert database.shards() == []
+    database.drop_shard(shard.id)
+
+
+def test_a_sandbox_nobody_is_left_on_is_taken_again_by_its_name(database: Database) -> None:
+    _people(database, "ann")
+    first = database.assign_shard("ann", "cliquet-ann", "t1")
+    database.unassign_shard("ann")
+    # A removal that stopped before its sandbox was destroyed: the record still names it.
+    again = database.assign_shard("ann", "cliquet-ann", "t2")
+    assert again.id == first.id and again.token == "t1" and again.logins == ("ann",)
+
+
+def test_a_sandbox_is_dropped_with_its_owners_when_it_is_folded(database: Database) -> None:
+    _people(database, "ann", "bob")
+    shard = database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    database.assign_shard("bob", "unused", "unused", shared_by=2)
+    database.drop_shard(shard.id, with_owners=True)
+    assert database.shards() == [] and database.sandbox_logins() == []
+    # Each is assigned again at their next call.
+    assert database.assign_shard("bob", "shard-2", "t2", shared_by=2).logins == ("bob",)
+
+
+def test_a_sandbox_is_ready_once_set_up_until_it_is_asked_again(database: Database) -> None:
+    _people(database, "ann", "bob")
+    shard = database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    database.assign_shard("bob", "unused", "unused", shared_by=2)
+    ready = database.shard_set_up(shard.id, "https://shard-1", "sdk-1", NOW)
+    assert ready is not None and ready.logins == ("ann", "bob")
+    assert (ready.url, ready.sdk, ready.ready_at) == ("https://shard-1", "sdk-1", NOW)
+    assert database.forgotten_shards() == []
+    # Asked for through either owner, it is the one sandbox that is marked.
+    marked = database.forget_shard("bob", NOW + timedelta(minutes=1))
+    assert marked is not None and marked.id == shard.id and marked.logins == ("ann", "bob")
+    assert marked.forgotten_at == NOW + timedelta(minutes=1) and marked.ready_at == NOW
+    assert database.forgotten_shards() == [marked]
+    assert database.forget_shard("nobody", NOW) is None
+    # Being set up again, it is neither ready nor asked for; set up, it is ready.
+    database.shard_torn_down(shard.id, "t2")
+    torn = database.shard("ann")
+    assert torn is not None and (torn.ready_at, torn.forgotten_at, torn.token) == (None, None, "t2")
+    assert database.forgotten_shards() == []
+    database.forget_shard("ann", NOW)
+    again = database.shard_set_up(shard.id, "https://new", "sdk-2", NOW)
+    assert again is not None and (again.url, again.forgotten_at) == ("https://new", None)
+    # One removed meanwhile is said to be gone.
+    database.drop_shard(shard.id, with_owners=True)
+    assert database.shard_set_up(shard.id, "https://new", "sdk-2", NOW) is None
+    database.shard_torn_down(shard.id, "t3")
+
+
+def test_a_sandbox_of_one_s_own_goes_with_its_owner(database: Database) -> None:
+    _people(database, "ann", "bob")
+    database.save_sandbox(SandboxInfo("ann", "cliquet-ann", "u", "t", "sdk", NOW))
+    database.forget_shard("ann", NOW)
+    # Written anew, it is the one that was asked for.
+    database.save_sandbox(SandboxInfo("ann", "cliquet-ann", "u2", "t", "sdk", NOW))
+    assert database.forgotten_shards() == []
+    database.delete_sandbox("ann")
+    assert database.shards() == []
+    # A shared one stays for those left on it.
+    shard = database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    database.assign_shard("bob", "unused", "unused", shared_by=2)
+    database.delete_sandbox("ann")
+    assert [one.logins for one in database.shards()] == [("bob",)]
+    database.delete_sandbox("bob")
+    assert database.shards() == []
+    assert database.shard_at(shard.id) is None
+
+
+def test_an_owner_s_sandbox_of_their_own_leaves_a_shared_one_to_the_others(
+    database: Database,
+) -> None:
+    # As after an operator moved from shared Sprites to Docker: each owner's own container is
+    # kept apart from the row the others are still assigned to, which nobody rewrites.
+    ids = _people(database, "ann", "bob")
+    shared = database.assign_shard("ann", "cliquet-shard-1", "t1", shared_by=2)
+    database.assign_shard("bob", "unused", "unused", shared_by=2)
+    database.shard_set_up(shared.id, "https://shard-1", "sdk", NOW)
+    own = database.save_sandbox(SandboxInfo("ann", "cliquet-ann", "/sock/ann", "t2", "sdk", NOW))
+    assert own.id != shared.id and not own.shared and own.owners == ((ids["ann"], "ann"),)
+    assert database.sandbox("ann") == SandboxInfo(
+        "ann", "cliquet-ann", "/sock/ann", "t2", "sdk", NOW
+    )
+    left = database.shard("bob")
+    assert left is not None and left.id == shared.id and left.logins == ("bob",)
+    assert (left.name, left.url, left.token) == ("cliquet-shard-1", "https://shard-1", "t1")
+    # Its own is written again in place; the last one off a shared row leaves no record.
+    database.save_sandbox(SandboxInfo("ann", "cliquet-ann", "/sock/ann", "t3", "sdk", NOW))
+    assert database.shard("ann") == database.shard_at(own.id)
+    database.save_sandbox(SandboxInfo("bob", "cliquet-bob", "/sock/bob", "t4", "sdk", NOW))
+    assert database.shard_at(shared.id) is None
+    assert [one.name for one in database.shards()] == ["cliquet-ann", "cliquet-bob"]
+
+
+def test_a_deleted_account_is_assigned_to_no_sandbox_and_keeps_the_one_it_had(
+    database: Database,
+) -> None:
+    ids = _people(database, "ann", "bob")
+    database.assign_shard("ann", "shard-1", "t1", shared_by=2)
+    database.close_account("ann", NOW)
+    database.close_account("bob", NOW)
+    # ann's stays until it confirms she was removed from it: a deletion that stopped finds it.
+    kept = database.shard("ann")
+    assert kept is not None and kept.owner_id("ann") == ids["ann"]
+    assert database.deleted_logins_with_rows() == ["ann"]
+    with pytest.raises(AccountDeleted, match="use another login"):
+        database.assign_shard("bob", "shard-2", "t2", shared_by=2)
+    assert database.shard("bob") is None
 
 
 def test_owners_are_listed_by_their_last_use(database: Database) -> None:

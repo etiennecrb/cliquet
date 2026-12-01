@@ -27,6 +27,7 @@ def every_variable(data_dir: Path) -> dict[str, str]:
         "CLIQUET_SECRET_KEY": "a-secret-key-that-is-at-least-32-characters",
         "CLIQUET_SPRITES_TOKEN": "the-sprites-token",
         "CLIQUET_SPRITES_PREFIX": "test-",
+        "CLIQUET_SPRITES_OWNERS_PER_SPRITE": "20",
         "CLIQUET_SANDBOX_IMAGE": "example-sandbox:v1",
         "CLIQUET_SANDBOX_PREFIX": "test-",
         "CLIQUET_SANDBOX_SOCKETS": str(data_dir / "socks"),
@@ -56,6 +57,8 @@ def test_settings_have_defaults() -> None:
     assert settings.secret_key is None
     assert settings.sprites_token is None
     assert settings.sprites_prefix == "cliquet-"
+    # Each owner has a Sprite of their own until the operator lets them share one.
+    assert settings.sprites_owners_per_sprite == 1
     assert settings.sandbox_image == "cliquet-sandbox:latest"
     assert settings.sandbox_prefix == "cliquet-"
     assert settings.sandbox_sockets == settings.data_dir / "sockets"
@@ -87,6 +90,7 @@ def test_settings_read_the_environment(tmp_path: Path) -> None:
     assert settings.sprites_token is not None
     assert settings.sprites_token.get_secret_value() == "the-sprites-token"
     assert settings.sprites_prefix == "test-"
+    assert settings.sprites_owners_per_sprite == 20
     assert settings.sandbox_image == "example-sandbox:v1"
     assert settings.sandbox_prefix == "test-"
     assert settings.sandbox_sockets == (tmp_path / "data" / "socks").resolve()
@@ -136,6 +140,20 @@ def test_settings_warm_up_between_a_day_and_ten_years() -> None:
         Settings.from_env({"CLIQUET_WARM_DAYS": "0"})
     with pytest.raises(SettingsError, match="CLIQUET_WARM_DAYS"):
         Settings.from_env({"CLIQUET_WARM_DAYS": "1000000000"})
+
+
+def test_a_sprite_serves_between_one_owner_and_a_thousand() -> None:
+    for wrong in ("0", "-1", "1001", "many"):
+        with pytest.raises(SettingsError, match="CLIQUET_SPRITES_OWNERS_PER_SPRITE"):
+            Settings.from_env({"CLIQUET_SPRITES_OWNERS_PER_SPRITE": wrong})
+    assert (
+        Settings.from_env({"CLIQUET_SPRITES_OWNERS_PER_SPRITE": "1000"}).sprites_owners_per_sprite
+        == 1000
+    )
+    # An empty variable is unset, as a Compose file that lists it with no value leaves it.
+    assert (
+        Settings.from_env({"CLIQUET_SPRITES_OWNERS_PER_SPRITE": ""}).sprites_owners_per_sprite == 1
+    )
 
 
 def test_the_docker_executor_is_allowed_on_any_address(tmp_path: Path) -> None:

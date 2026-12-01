@@ -15,6 +15,7 @@ import tarfile
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -25,10 +26,11 @@ import cliquet
 from cliquet.errors import SafeError, report
 from cliquet.files import LOCK, declared_problem
 from cliquet.limits import MAX_ANSWER, TEST_OUTPUT
+from cliquet.sandbox import OWNER_ID_HEADER, SHARD_HEADER
 from cliquet.scaffold import local_sdk, sdk_code_hash, sdk_files
 from cliquet.screenshot import Theme
 from cliquet.wheels import Locked, WheelError, Wheels, WheelUnavailable, default_cache
-from cliquet_server.db import LOGIN, AccountDeleted, Database, SandboxInfo
+from cliquet_server.db import LOGIN, AccountDeleted, Database, Shard
 from cliquet_server.sdk import server_sdk
 from cliquet_server.settings import Settings
 
@@ -41,6 +43,8 @@ _TEST_TIMEOUT = 330
 _PICTURE_TIMEOUT = 200
 _SCRIPT_TIMEOUT = 140
 _TIMEOUT = 30
+# Removing an owner stops their workers and looks over the sandbox's disk for their files.
+_REMOVE_TIMEOUT = 330
 
 # What the server takes from a sandbox at most, besides a whole answer (`MAX_ANSWER`) and
 # test output (`TEST_OUTPUT`): a lock file, pictures, and error messages.
@@ -109,6 +113,11 @@ class SandboxAway(SandboxFault):
     """The sandbox can't be reached, or took too long: a call made again may work."""
 
     passes = True
+
+
+class WrongShard(SandboxAway):
+    """The sandbox answered that it is another shard than the one the call named: the server
+    has its address for owners it placed elsewhere, or it was set up for another server."""
 
 
 class CaptureFailed(SandboxError):
@@ -206,39 +215,101 @@ def png_height(png: bytes) -> int:
     return int.from_bytes(png[20:24])
 
 
-class SandboxClient:
-    """Speaks a sandbox's HTTP API, over a URL or a unix socket."""
+class SandboxConnection:
+    """The way to one sandbox, over a URL or a unix socket: its address, its token, and with
+    `shard`, the shard every request names, which a sandbox told its shard checks.
+
+    The clients of the owners a sandbox serves may share one: one pool of connections, and
+    one reading of the platform the sandbox runs on. `point_at` sends their later calls to
+    another sandbox.
+    """
 
     def __init__(
         self,
         url: str,
         token: str | None = None,
         *,
+        shard: str | None = None,
         headers: Mapping[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
-        wheels: Wheels | None = None,
         socket: str | None = None,
-        on_call: Callable[[], None] | None = None,
-        on_done: Callable[[], None] | None = None,
-        wake: Callable[[], None] | None = None,
-        lost: Callable[[], None] | None = None,
     ) -> None:
         sent = dict(headers or {})
         if token:
             sent["X-Sandbox-Token"] = token
+        if shard is not None:
+            sent[SHARD_HEADER] = shard
         if socket is not None:
             # A container over a unix socket: the sandbox is at no address at all.
             url = "http://sandbox"
             transport = transport or httpx.HTTPTransport(uds=socket)
-        self._client = httpx.Client(base_url=url, headers=sent, transport=transport)
+        self.http = httpx.Client(base_url=url, headers=sent, transport=transport)
         self._transport = transport
         self._socket = socket
+        # The sandbox's Python and platform, as it says, once a version is locked for it.
+        self.platform: tuple[str, str] | None = None
+
+    def point_at(self, url: str, token: str, shard: str | None = None) -> None:
+        """Send every later call to the sandbox at `url`, with `token` and for `shard`, as
+        when a Sprite was set up again: every client that shares this connection follows it.
+        Only over a URL."""
+        if self._socket is not None:
+            raise ValueError("a client over a socket can't be pointed at another sandbox")
+        headers = httpx.Headers(self.http.headers)
+        headers["X-Sandbox-Token"] = token  # in place of the old one, whatever its case
+        if shard is not None:
+            headers[SHARD_HEADER] = shard
+        # The old client isn't closed: a call may still be under way on it, and it goes with
+        # its last user.
+        self.http = httpx.Client(base_url=url, headers=headers, transport=self._transport)
+        self.platform = None
+
+    def close(self) -> None:
+        """Close the HTTP connections."""
+        self.http.close()
+
+
+class SandboxClient:
+    """Speaks a sandbox's HTTP API, over a URL or a unix socket, or over a connection that
+    the clients of the sandbox's other owners share: `token`, `shard`, `headers`, `transport`
+    and `socket` are then the connection's, and closing the client leaves it open.
+
+    With `owner_id`, every request names that owner by their ID, as a sandbox that runs each
+    owner's apps as a user of their own needs. With `shard`, every request names the shard it
+    is meant for, which a sandbox told its shard checks.
+    """
+
+    def __init__(
+        self,
+        url: str | SandboxConnection,
+        token: str | None = None,
+        *,
+        owner_id: int | None = None,
+        shard: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        transport: httpx.BaseTransport | None = None,
+        wheels: Wheels | None = None,
+        socket: str | None = None,
+        calls: Callable[[], AbstractContextManager[object]] | None = None,
+        wake: Callable[[], None] | None = None,
+        lost: Callable[[], None] | None = None,
+    ) -> None:
+        self._shared = isinstance(url, SandboxConnection)
+        self._connection = (
+            url
+            if isinstance(url, SandboxConnection)
+            else SandboxConnection(
+                url, token, shard=shard, headers=headers, transport=transport, socket=socket
+            )
+        )
+        # What only this client's requests carry: the owner they are for.
+        self._headers = {} if owner_id is None else {OWNER_ID_HEADER: str(owner_id)}
+        self._closed = False
         self._wheels = wheels
-        self._platform: tuple[str, str] | None = None
-        # A sandbox someone else may stop between calls: the caller says each one happened, and
-        # asks for a wake when the sandbox stops answering.
-        self._on_call = on_call
-        self._on_done = on_done
+        # A sandbox someone else may stop between calls: each call runs in what `calls` gives,
+        # which knows when it begins and ends, and asks for a wake when the sandbox stops
+        # answering.
+        self._calls = calls or contextlib.nullcontext
         self._wake = wake
         # Told when a call can't reach the sandbox, or gets an answer that isn't the sandbox's,
         # so that whoever made it can look for it: it may be gone. It must return at once.
@@ -273,17 +344,20 @@ class SandboxClient:
     def _locked(self, files: dict[str, bytes]) -> Locked:
         """The version's lock and wheels, for the sandbox's own platform."""
         assert self._wheels is not None
-        if self._platform is None:
+        connection = self._connection
+        # Read once: another owner's client may point the connection elsewhere meanwhile.
+        platform = connection.platform
+        if platform is None:
             health = self.health()
-            python, platform = health.get("python"), health.get("platform")
-            if not isinstance(python, str) or not isinstance(platform, str):
+            python, name = health.get("python"), health.get("platform")
+            if not isinstance(python, str) or not isinstance(name, str):
                 raise SandboxFault(
                     "the sandbox doesn't say its platform: it is too old for this server"
                 )
-            self._platform = (python, platform)
+            platform = connection.platform = (python, name)
         try:
             with _LOCKS_AT_ONCE:
-                return self._wheels.lock(files, *self._platform)
+                return self._wheels.lock(files, *platform)
         except WheelError as error:
             raise BuildProblems([str(error)]) from error
 
@@ -398,21 +472,16 @@ class SandboxClient:
         """Remove the app and its workers from the sandbox."""
         self._call("DELETE", f"/apps/{login}/{app}", timeout=_TIMEOUT)
 
-    def close(self) -> None:
-        """Close the HTTP connection."""
-        self._client.close()
+    def remove_owner(self, login: str) -> None:
+        """Remove the owner from the sandbox, with all it keeps of them: their workers, their
+        versions and, where each owner has one, their user. One it doesn't know is fine."""
+        self._call("DELETE", f"/owners/{login}", timeout=_REMOVE_TIMEOUT)
 
-    def point_at(self, url: str, token: str) -> None:
-        """Send every later call to the sandbox at `url`, with `token`, as when its owner's
-        Sprite was set up again: whoever holds this client follows it. Only over a URL."""
-        if self._socket is not None:
-            raise ValueError("a client over a socket can't be pointed at another sandbox")
-        headers = httpx.Headers(self._client.headers)
-        headers["X-Sandbox-Token"] = token  # in place of the old one, whatever its case
-        # The old client isn't closed: a call may still be under way on it, and it goes with
-        # its last user.
-        self._client = httpx.Client(base_url=url, headers=headers, transport=self._transport)
-        self._platform = None
+    def close(self) -> None:
+        """Make no more calls, and close the HTTP connection unless others share it."""
+        self._closed = True
+        if not self._shared:
+            self._connection.close()
 
     def _call(
         self,
@@ -424,9 +493,7 @@ class SandboxClient:
         params: Mapping[str, str] | None = None,
         content: bytes | None = None,
     ) -> Any:
-        if self._on_call is not None:
-            self._on_call()
-        try:
+        with self._calls():
             delay = 0.2
             for attempt in range(3):
                 try:
@@ -458,9 +525,6 @@ class SandboxClient:
                         self._lost()
                     raise
             raise AssertionError("unreachable")
-        finally:
-            if self._on_done is not None:
-                self._on_done()
 
     def _send(
         self,
@@ -472,14 +536,16 @@ class SandboxClient:
         content: bytes | None = None,
     ) -> tuple[int, bytes]:
         """Send one request, and read its answer up to `MAX_ANSWER` bytes."""
-        headers: dict[str, str] = {}
+        if self._closed:
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+        headers = dict(self._headers)
         if json is not None:
             # The JSON goes gzipped, as the sandbox's answers come: a version's files are its bulk.
             raw = json_module.dumps(json, separators=(",", ":"), allow_nan=False).encode()
             content = gzip.compress(raw, compresslevel=6, mtime=0)
-            headers = {"content-type": "application/json", "content-encoding": "gzip"}
+            headers |= {"content-type": "application/json", "content-encoding": "gzip"}
         # One client for the whole call, though `point_at` may change it meanwhile.
-        client = self._client
+        client = self._connection.http
         request = client.build_request(
             method, path, params=params, content=content, headers=headers, timeout=timeout
         )
@@ -519,13 +585,16 @@ class Executor(Protocol):
         ...
 
     def sweep(self, owners: set[str]) -> None:
-        """Remove what this executor left for owners the server no longer has."""
+        """As the server starts: remove what this executor left for owners the server no
+        longer has, and bring its sandboxes in line with the settings. It never holds the
+        start up for long."""
         ...
 
     def destroy(self, owner: str) -> None:
         """Destroy this owner's sandbox and all it keeps, and forget its client, under the
-        owner's lock: a setup that runs waits, then its own record is refused. It never sets
-        a sandbox up, or wakes one, and a sandbox that isn't there is fine."""
+        owner's lock: a setup that runs waits, then its own record is refused. Where owners
+        share a sandbox, the owner is removed from theirs, which is destroyed once nobody is
+        left on it. It never sets a sandbox up, and a sandbox that isn't there is fine."""
         ...
 
     def close(self) -> None:
@@ -599,16 +668,16 @@ class LocalExecutor:
         """Nothing: one sandbox serves every owner."""
 
     def destroy(self, owner: str) -> None:
-        """Remove the owner's apps from the one sandbox, which serves every owner: their
-        workers stop, and their builds go. A sandbox that isn't running isn't started."""
+        """Remove the owner from the one sandbox, which serves every owner: their workers
+        stop, and their builds go. A sandbox that isn't running isn't started, and their
+        folder is removed all the same."""
         folder = self.root / "apps" / owned(owner)
         with self._lock:
             client, process = self._client, self._process
             if client is not None and process is not None and process.poll() is None:
-                for app in sorted(folder.iterdir()) if folder.is_dir() else []:
-                    # The sandbox stops their workers, then removes their folder.
-                    with contextlib.suppress(SandboxError):
-                        client.delete_app(owner, app.name)
+                # The sandbox stops their workers, then removes their folder.
+                with contextlib.suppress(SandboxError):
+                    client.remove_owner(owner)
             shutil.rmtree(folder, ignore_errors=True)
 
     def close(self) -> None:
@@ -645,17 +714,23 @@ DELETED = "the owner's account was deleted, so the sandbox set up for it was des
 
 
 def save_or_destroy(
-    database: Database, info: SandboxInfo, client: SandboxClient, destroy: Callable[[], None]
-) -> None:
-    """Keep the record of the owner's sandbox just set up or woken, or, when the account was
-    deleted meanwhile, close its client, `destroy` what was set up and raise `SandboxFault`.
-    Expects the owner's lock."""
+    save: Callable[[], Shard | None], destroy: Callable[[], None], owner: str | None = None
+) -> Shard:
+    """Keep the record of a sandbox just set up or woken with `save`, and return it as kept.
+
+    When an account was deleted meanwhile, `destroy` what was set up and raise `SandboxFault`:
+    `save` raised `AccountDeleted`, or found the record gone with its last owner's account.
+    When it no longer has `owner`, whose account was deleted while others stay on it, that is
+    said too, and nothing destroyed. Expects the owner's lock, or the sandbox's."""
     try:
-        database.save_sandbox(info)
-    except AccountDeleted as error:
-        client.close()
+        saved = save()
+    except AccountDeleted:
+        saved = None
+    if saved is not None and (owner is None or saved.owner_id(owner) is not None):
+        return saved
+    if saved is None or not saved.owners:
         destroy()
-        raise SandboxFault(DELETED) from error
+    raise SandboxFault(DELETED)
 
 
 def sandbox_environment(token: str, sdk_root: Path | None = None) -> dict[str, str]:
@@ -685,6 +760,7 @@ def make_executor(settings: Settings, database: Database) -> Executor:
                 database,
                 token,
                 prefix=settings.sprites_prefix,
+                owners_per_sprite=settings.sprites_owners_per_sprite,
                 sdk_root=sdk,
                 wheels=wheels,
             )
@@ -728,6 +804,11 @@ def _answer(status: int, content: bytes) -> Any:
             raise BuildProblems([cut(error)])
     if status == 401:
         raise SandboxFault("the sandbox refused the token")
+    if status == 421:
+        raise WrongShard(
+            "the sandbox answered that the call was meant for another one, and did nothing. "
+            "The server looks for the right one: try again in a minute."
+        )
     text = content[:300].decode(errors="replace")
     raise SandboxError(f"the sandbox answered {status}: {text}")
 
@@ -835,28 +916,39 @@ def sdk_archive(root: Path) -> bytes:
 
 
 class SdkArchive:
-    """The SDK's archive and the hash of its code, built once: the same for every owner.
+    """The hash of the SDK's code, and its archive, each made once and only when first asked
+    for: the same for every owner.
 
     A sandbox is set up again only when the hash changes, so a change to the SDK's other
-    files, such as the renderer's, leaves every sandbox as it is.
+    files, such as the renderer's, leaves every sandbox as it is, and the archive is built
+    only once one is set up.
     """
 
     def __init__(self, root: Path | None = None) -> None:
         self._root = root
-        self._built: tuple[bytes, str] | None = None
+        self._hash: str | None = None
+        self._archive: bytes | None = None
         self._guard = threading.Lock()
 
-    def get(self) -> tuple[bytes, str]:
-        """The archive of the SDK in `root`, or in this server's checkout, and its hash."""
+    def hash(self) -> str:
+        """The hash of the code of the SDK in `root`, or in this server's checkout."""
         with self._guard:
-            if self._built is None:
-                root = self._root or local_sdk()
-                if root is None:
-                    raise SandboxFault(
-                        "the server must run from a checkout of Cliquet to set up a sandbox"
-                    )
-                self._built = (sdk_archive(root), sdk_code_hash(root))
-            return self._built
+            if self._hash is None:
+                self._hash = sdk_code_hash(self._sdk())
+            return self._hash
+
+    def archive(self) -> bytes:
+        """The archive of the SDK in `root`, or in this server's checkout."""
+        with self._guard:
+            if self._archive is None:
+                self._archive = sdk_archive(self._sdk())
+            return self._archive
+
+    def _sdk(self) -> Path:
+        root = self._root or local_sdk()
+        if root is None:
+            raise SandboxFault("the server must run from a checkout of Cliquet to set up a sandbox")
+        return root
 
 
 def encoded(files: dict[str, bytes]) -> dict[str, str]:

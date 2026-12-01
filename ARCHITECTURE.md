@@ -33,7 +33,9 @@ The main architectural decisions behind Cliquet, each with its reason. How each 
 
 ## The sandbox
 
-- **App code never runs in the server's process.** It runs in a sandbox of its own for each owner, which is the boundary between owners. The sandbox has no network once set up and none of the server's secrets. The one exception is the local executor, for a person running their own apps on their own machine.
+- **App code never runs in the server's process.** It runs in a sandbox, a Fly Sprite or a Docker container, which is the boundary around the server and its secrets. The sandbox has no network once set up and none of the server's secrets. The one exception is the local executor, for a person running their own apps on their own machine.
+- **Between owners, the boundary is their own Unix user and namespaces, in a Sprite several may share.** One Sprite per owner doesn't scale, in price or in number, and most owners are idle. In a Sprite, the sandbox service runs as its own user. A root-owned launcher starts each owner's code as that owner's user, in its own network, mount, PID and IPC namespaces. An owner's code can't read or change another owner's code, see its processes, or reach the service, its token, the network or the Sprite's own controls. A Docker container holds one owner.
+- **Sharing a Sprite gives up the wall of a machine per owner.** The kernel, CPU, memory and disk are shared, so a kernel exploit in one owner's app reaches the others'. The sandbox service and the launcher are trusted to keep owners apart: a breach of either exposes every owner on that Sprite, and a forged write for any app called there would be committed. Reaching the Sprite's memory limit restarts it for every owner on it, so warm workers are capped per owner and per Sprite. A setting gives the owners per Sprite, one by default.
 - **The server trusts nothing a sandbox sends back.** App code can take over its sandbox, so the server checks roles itself, and checks every file, size, screen and error that comes back.
 
 ## Screens

@@ -71,7 +71,8 @@ class Accounts:
         if self.inputs is not None:
             self.inputs.drop(login)
         # Published or not: each app goes with its preview, draft and repository, its row
-        # last. The sandbox is left alone, since the whole of it goes next.
+        # last. The sandbox is left alone, since all it keeps of the owner goes next: the
+        # whole of it, or the owner alone from one that others share.
         for info in self.database.apps(login):
             if self.builder is not None:
                 self.builder.remove_app(login, info.name, in_sandbox=False)
@@ -79,7 +80,8 @@ class Accounts:
                 self.apps.delete(login, info.name, in_sandbox=False)
         self.apps.executor.destroy(login)
         # The folders under the login go after the sandbox: until then they say, with the
-        # sandbox's record, that something is left, even under an executor that keeps none.
+        # sandbox's record, that something is left, even under an executor that keeps none,
+        # or one that removed its record once the sandbox confirmed the owner was gone.
         for folder in self._folders(login):
             shutil.rmtree(folder, ignore_errors=True)
         self.database.delete_sandbox(login)

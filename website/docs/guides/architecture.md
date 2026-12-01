@@ -84,11 +84,15 @@ Once an app is published, its data changes only through its actions, or through 
 
 ## The sandbox
 
-The *sandbox* is where an app's code runs. Cliquet never runs an app's code on the server, which holds everyone's data. Each call goes to the sandbox of the app's owner instead. On app.cliquet.dev, each owner has their own sandbox, a small virtual machine called a Fly Sprite, and no one else's code runs in it.
+The *sandbox* is where an app's code runs. Cliquet never runs an app's code on the server, which holds everyone's data. Each call goes to a sandbox instead. On app.cliquet.dev, a sandbox is a small virtual machine called a Fly Sprite, apart from the server.
+
+Several owners may share one Sprite. In it, each owner's code runs as a user of its own, walled off from the others'. It can't read or change another owner's code, see what that code is doing, or reach the Sprite's own controls.
+
+Owners who share a Sprite share its processor, its memory and its disk, and the system under them. A flaw in that system, or in the part of Cliquet that keeps owners apart there, could let one owner's code reach what the others' apps handle there. The server stays apart from the Sprite either way.
 
 The sandbox holds the apps' code, never their data. For each call, Cliquet sends the app only its own files, and takes back the files it changed. Cliquet then checks the answer as if the code could have gone wrong: only the app's own files, sizes within limits, and screens checked again. Roles are checked before any code runs.
 
-Within one owner's sandbox, there is no wall between that owner's apps: one app could read another's code, but never its data. A query or a screen gets its files read-only.
+There is no wall between one owner's apps: one app could read another's code, but never its data. A query or a screen gets its files read-only.
 
 ### No network
 
@@ -110,4 +114,4 @@ A refusal is not an error. When a change breaks a rule or an action refuses it, 
 
 ## On your own server
 
-A server you run yourself can give each owner a Docker container instead of a Sprite: no network, a read-only system, and a user of its own. A container shares the host's kernel, which a Sprite doesn't. A server can also run apps with no sandbox, for your own apps on your own machine, but never on a public URL. See [Sandboxes](self-hosting/sandboxes.md).
+A server you run yourself chooses how many owners share a Sprite, and can give each owner a Sprite of their own. It can also give each owner a Docker container instead: no network, a read-only system, and a user of its own. A container shares the host's kernel, which a Sprite doesn't. A server can also run apps with no sandbox, for your own apps on your own machine, but never on a public URL. See [Sandboxes](self-hosting/sandboxes.md).
