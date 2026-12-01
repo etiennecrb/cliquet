@@ -97,10 +97,9 @@ class Record:
     def add_call(self, action: str, commit: str, arguments: dict[str, Any]) -> None:
         """Remember a call that committed on the branch. Its arguments are kept while they
         fit in what an answer shows: once one call's don't, no later call keeps its own."""
-        text = json.dumps(arguments, ensure_ascii=False, default=str, sort_keys=True)
+        text = arguments_text(arguments)
         call: dict[str, Any] = {"action": action, "commit": commit}
-        fits = all("arguments" in one for one in self.calls)
-        if fits and sum(len(one["arguments"]) for one in self.calls) + len(text) <= SHOWN:
+        if fits([one.get("arguments") for one in self.calls], text):
             call["arguments"] = text
         self.calls.append(call)
 
@@ -112,6 +111,18 @@ class Record:
     def ended_until(self) -> datetime:
         """When the record of an ended transaction is removed."""
         return datetime.fromisoformat(self.ended_at or self.began) + KEPT
+
+
+def arguments_text(arguments: dict[str, Any]) -> str:
+    """A call's arguments as JSON, as how much of them is kept is counted."""
+    return json.dumps(arguments, ensure_ascii=False, default=str, sort_keys=True)
+
+
+def fits(kept: list[str | None], text: str) -> bool:
+    """Whether a call's arguments, as `arguments_text`, are kept after earlier calls that
+    kept theirs as `kept`, None for those that didn't: while they fit in what an answer shows,
+    and once one call's don't, no later call keeps its own."""
+    return None not in kept and sum(len(one) for one in kept if one) + len(text) <= SHOWN
 
 
 class Records:

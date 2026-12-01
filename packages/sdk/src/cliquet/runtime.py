@@ -9,19 +9,34 @@ in a sandbox. The runtime relies on the manifest, and otherwise only calls the e
 import hashlib
 import json
 import re
+import secrets
 import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import asdict
-from datetime import datetime
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
+from cliquet.execution import (
+    DENIED,
+    REFUSED,
+    WRONG_ARGUMENTS,
+    Answer,
+    Call,
+    Failed,
+    Interpreter,
+    Lost,
+    Program,
+    Raised,
+    Returned,
+)
 from cliquet.inputs import Claim, Input
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
@@ -35,6 +50,7 @@ from cliquet.store import (
     ACTION,
     AGENT,
     CALLER,
+    CALLS,
     CODE,
     FULL_ID,
     NULL_ID,
@@ -45,13 +61,30 @@ from cliquet.store import (
     TRANSACTION,
     UNDO,
     Entry,
+    GitFailed,
     GitStore,
     Moved,
     StoreError,
+    calls_value,
     trailer_value,
 )
-from cliquet.tools import CHANGE, DATA_VERSION, MAX_REMARK, REQUEST_ID, REVERT, UNCHANGED, access
+from cliquet.tools import (
+    ASK_FOR_FILE,
+    BUILT_IN,
+    CHANGE,
+    DATA_VERSION,
+    EXECUTE,
+    HISTORY_LIMIT,
+    MAX_REMARK,
+    REQUEST_ID,
+    REVERT,
+    UNCHANGED,
+    access,
+    listed,
+    reserved,
+)
 from cliquet.tools import REMARK as REMARK_ARGUMENT
+from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.views import in_transaction
 from cliquet.worker import (
     Changes,
@@ -64,6 +97,9 @@ from cliquet.worker import (
     json_length,
     undo_files,
 )
+
+# A write's run on a copy of the data, at a time: what an action, an undo or an edit does.
+type _Run = Callable[[dict[str, bytes], datetime], Changes | Refusal]
 
 # How many times a write is tried when someone else commits at the same moment.
 _ATTEMPTS = 3
@@ -115,6 +151,93 @@ class TooLarge(Exception):
             f"{self.caller_text()} It was {self.size:,} bytes. If {self.query} reads data "
             "that grows, give it an argument that narrows it, such as a period or a limit."
         )
+
+
+@dataclass(frozen=True)
+class Executed:
+    """A program that ran to its end, and what it kept."""
+
+    value: Any
+    """Its last expression, as JSON values."""
+    commit: str | None
+    """The commit that kept its change: None when it changed nothing, or ran read-only."""
+    files: list[str]
+    """The data files its change changed."""
+    calls: list[dict[str, Any]]
+    """The action calls that changed the data, in order, as its history entry lists them: each
+    `{"action": name, "arguments": {...}}`, its arguments None once they were too long to
+    keep. A call that was refused, or changed nothing, isn't listed."""
+    version: str
+    """The version of the data it left, or read when it kept nothing: `app_data_version`."""
+    runs: int
+    """How many times it ran: more when the data moved meanwhile, or the sandbox lost it."""
+
+
+@dataclass(frozen=True)
+class NotKept:
+    """A program stopped by an exception it didn't catch, or by a limit: nothing is kept."""
+
+    failed: Failed
+    """The exception's kind and message, its line and the line's text, and the call whose
+    answer raised it, if one did."""
+    calls: list[dict[str, Any]]
+    """The action calls it made that changed its copy of the data, none of them kept, as
+    `Executed.calls` lists them."""
+
+
+class _DataMoved(Exception):
+    """Someone committed since a program's run began: it stops, and runs again."""
+
+
+# What a program is refused with after `_ATTEMPTS` runs, each stopped by someone's commit.
+KEPT_CHANGING = (
+    f"The data kept changing while the program ran, so it ran {_ATTEMPTS} times and nothing "
+    "was kept. Run it again, or later."
+)
+# What an action call answers in a read-only program.
+READ_ONLY = (
+    "This program runs read_only, so it can't change data, and {name} wasn't called. Run it "
+    "without read_only to change data."
+)
+# What a program is told of what comes in a later version: file arguments, transactions, and
+# Cliquet's arguments on one call.
+NO_FILES_YET = (
+    "{name} takes a file as {argument}, which a program can't pass yet, so it wasn't called. "
+    "Call {name} on its own with the reference app_ask_for_file gives."
+)
+NO_TRANSACTIONS_YET = (
+    "A program can't use transactions yet, so {name} wasn't called. Make the calls on their "
+    "own, outside a program, to make them in a transaction."
+)
+NO_FILES_AT_ALL_YET = (
+    "A program can't pass files yet, so {name} wasn't called. Call it, then the action that "
+    "takes the file, on their own."
+)
+PROGRAM_ARGUMENTS = (
+    "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
+    "pass them with it, and call {name} without them."
+)
+# The built-in tools a program reaches as functions of the app.
+PROGRAM_BUILT_INS = ("app_history", "app_changes_since", REVERT)
+# Where a program's run keeps its calls' commits: one branch per run, named by when it began.
+_PROGRAMS = "refs/app/programs/"
+_PROGRAM_REF = re.compile(re.escape(_PROGRAMS) + r"p-([0-9]{1,12})-[0-9a-f]{16}")
+# How long a program's branch is kept after it began and after its last commit, unless its run
+# is live in this process: past it, the run that left it is taken as stopped.
+_PROGRAM_IDLE = timedelta(hours=1)
+# The branches of the runs live in this process, by their repository's git folder.
+_LIVE: set[tuple[Path, str]] = set()
+_LIVE_LOCK = threading.Lock()
+
+
+@dataclass
+class _ProgramRun:
+    """One run of a program: the commit it began from, its branch (None for a read-only run,
+    which writes nothing), and the action calls that changed its data."""
+
+    base: str | None
+    branch: str | None
+    calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Runtime:
@@ -272,9 +395,16 @@ class Runtime:
         data it read, which `call` takes as `if_unchanged_since`: the id of the commit it read,
         the live one or the transaction's (see `data_version`)."""
         self._check_query(caller, query)
-        state, files = self._data(caller, transaction)
+        state = self._state(caller, transaction)
+        return self._query_at(caller, query, arguments, state), data_version(state)
+
+    def _query_at(
+        self, caller: Caller, query: str, arguments: dict[str, Any], state: str | None
+    ) -> Any:
+        """Run a query the caller may use on the data at `state`, as `query_json` does."""
+        files = self.store.read_declared(state, self._files)
         data = self.engine.query_json(caller, self._now(), query, arguments, files, state)
-        return _bounded(query, data), data_version(state)
+        return _bounded(query, data)
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
@@ -421,6 +551,264 @@ class Runtime:
         files = self.store.read_declared(self.store.head(), self._files)
         return self.engine.check(self._now(), files).refusal
 
+    # Programs
+
+    def execute(
+        self,
+        caller: Caller,
+        program: Program,
+        interpreter: Interpreter,
+        *,
+        person: str,
+        read_only: bool = False,
+        request_id: str | None = None,
+        remark: str | None = None,
+        if_unchanged_since: str | None = None,
+        agent: str | None = None,
+    ) -> Executed | NotKept | Outcome:
+        """Run an agent's program over the app's functions as `caller`, in the sandbox of
+        `person`, and keep what it changes as one commit, or nothing.
+
+        It runs on a branch of its own, from the current commit. Each action call runs as
+        `call` runs one, every invariant checked, and commits on that branch, holding the
+        write lock only meanwhile; each query, and the history, read that branch. A refusal,
+        a call the role may not make and wrong arguments are exceptions the program may
+        catch; anything else, such as the app's code failing, goes on to the caller of
+        `execute`, and nothing is kept.
+
+        When it ends, its change is kept as one commit on the commit it began from, whose
+        history entry lists its calls, so one undo reverses it all. An uncaught exception or
+        a limit keeps nothing: the answer is `NotKept`. If someone commits meanwhile, it runs
+        again from the start on the new data, up to `_ATTEMPTS` runs, then is refused; so it
+        does when the sandbox lost it (`Lost`). With `if_unchanged_since`, it runs only on
+        that version, and is refused with `CHANGED` on any other, as a write is.
+
+        `read_only` runs it on the current version, with no branch and no lock, and an action
+        call raises `Denied`. A `request_id` already kept answers its commit again,
+        `replayed`, without running: the program's value isn't stored. `remark` and `agent`
+        are kept on the commit, as for a write.
+        """
+        self._authorize(caller, None, "programs")
+        trailers = _trailers(request_id, remark, agent)
+        version = _version(if_unchanged_since)
+        if not read_only:
+            self._sweep_programs()
+        lost: Lost | None = None
+        for runs in range(1, _ATTEMPTS + 1):
+            base = self.store.head()
+            known = None if read_only else request_id
+            answered = self._answered(caller, EXECUTE, known, version, base)
+            if answered is not None:
+                return answered
+            run = _ProgramRun(base, None if read_only else self._program_branch(base))
+            try:
+                ended = interpreter.run(person, program, partial(self._answer, caller, run))
+                if isinstance(ended, Failed):
+                    return NotKept(ended, run.calls)
+                if read_only:
+                    return Executed(ended.value, None, [], [], data_version(base), runs)
+                return self._keep(caller, run, ended.value, trailers, runs)
+            except Lost as error:
+                lost = error
+            except _DataMoved, Moved:
+                lost = None
+            finally:
+                if run.branch is not None:
+                    self._end_program_branch(run.branch)
+        if lost is not None:
+            raise lost
+        return Refusal(message=CHANGED if version is not None else KEPT_CHANGING)
+
+    def _answer(self, caller: Caller, run: _ProgramRun, call: Call) -> Answer:
+        """Answer one call of a program's run. Raises `_DataMoved` when someone committed
+        since the run began, and anything a call can't answer, such as the app failing."""
+        name, arguments = call.function, dict(call.arguments)
+        if run.branch is not None:
+            self._check_base(run)
+        if call.namespace != "app":
+            return Raised(WRONG_ARGUMENTS, f"There is no {call.namespace}: call app's functions.")
+        theirs = [key for key in arguments if reserved(key)]
+        if TRANSACTION_ARGUMENT in theirs:
+            return Raised(WRONG_ARGUMENTS, NO_TRANSACTIONS_YET.format(name=name))
+        if theirs:
+            names = listed(theirs)
+            return Raised(WRONG_ARGUMENTS, PROGRAM_ARGUMENTS.format(names=names, name=name))
+        try:
+            if name in self._actions:
+                return self._program_action(caller, run, name, arguments)
+            if name in self._queries:
+                self._check_query(caller, name)
+                return Returned(self._query_at(caller, name, arguments, self._program_state(run)))
+            if name in PROGRAM_BUILT_INS:
+                return self._program_built_in(caller, run, name, arguments)
+        except Refused as error:
+            return Raised(REFUSED, error.message)
+        except Denied as error:
+            return Raised(DENIED, str(error))
+        except (InvalidArguments, OldData) as error:
+            return Raised(WRONG_ARGUMENTS, str(error))
+        except TooLarge as error:
+            # The caller asked for too much: the same kind as wrong arguments, since narrower
+            # ones are the way out. Its size is told only to the owner, so never here.
+            return Raised(WRONG_ARGUMENTS, error.caller_text())
+        if name == ASK_FOR_FILE:
+            return Raised(WRONG_ARGUMENTS, NO_FILES_AT_ALL_YET.format(name=name))
+        if name in BUILT_IN:
+            return Raised(WRONG_ARGUMENTS, NO_TRANSACTIONS_YET.format(name=name))
+        return Raised(WRONG_ARGUMENTS, f"There is no function app.{name}: see describe_app.")
+
+    def _program_action(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """Run an action on a program's branch, as `call` runs one."""
+        spec = self._actions[name]
+        self._authorize(caller, spec["roles"], f"the action {name!r}")
+        argument = spec.get("file_argument")
+        if isinstance(argument, str) and arguments.get(argument) is not None:
+            return Raised(WRONG_ARGUMENTS, NO_FILES_YET.format(name=name, argument=argument))
+
+        def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
+            return self.engine.run_action(caller, now, name, arguments, files)
+
+        outcome = self._program_write(caller, run, name, write, {}, arguments)
+        return outcome if isinstance(outcome, Raised) else Returned(outcome.result)
+
+    def _program_built_in(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """Answer a program's call of a built-in tool, on its branch. The versions
+        `app_changes_since` answers are versions that outlive the run (`_kept_version`)."""
+        tool = BUILT_IN[name]
+        problem = tool.problem(access(self.manifest, caller.role), arguments)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem)
+        given = {key: value for key, value in arguments.items() if value is not None}
+        self._authorize(caller, None, "the history")
+        state = self._program_state(run)
+        if name == "app_history":
+            limit = given.get("limit", HISTORY_LIMIT)
+            entries = self._history(caller, state, limit, given.get("since"))
+            return Returned(_bounded(name, [history_entry(entry) for entry in entries]))
+        if name == "app_changes_since":
+            query, since = given["query"], given["since"]
+            more = given.get("arguments", {})
+            self._check_changes(caller, query, more)
+            changes = self._changes_since(caller, query, more, since, state)
+            # The run's own commits are never kept: a version it would name is its base's.
+            for key in ("then", "now"):
+                changes[key] = self._kept_version(run, changes[key])
+            return Returned(changes)
+        try:
+            write, trailers, kept = self._undo(caller, given["commit"], state)
+        except StoreError as error:
+            if isinstance(error, GitFailed):
+                raise
+            return Raised(WRONG_ARGUMENTS, str(error))
+        outcome = self._program_write(caller, run, REVERT, write, trailers, kept)
+        if isinstance(outcome, Raised):
+            return outcome
+        return Returned({"commit": outcome.commit, "files": outcome.files})
+
+    def _program_write(
+        self,
+        caller: Caller,
+        run: _ProgramRun,
+        label: str,
+        write: _Run,
+        trailers: dict[str, str],
+        arguments: dict[str, Any],
+    ) -> Committed | Raised:
+        """Run a write on a program's branch, holding the write lock only meanwhile, and
+        remember it as one of its calls if it changed the data. A refusal, or any write in a
+        read-only run, is the exception the program gets."""
+        if run.branch is None:
+            return Raised(DENIED, READ_ONLY.format(name=label))
+        with self._locked() as now:
+            self._check_base(run)
+            outcome = self._attempts(caller, label, now, write, trailers, None, run.branch, None)
+        if isinstance(outcome, Refusal):
+            return Raised(REFUSED, outcome.message or str(outcome))
+        if outcome.commit is not None:
+            run.calls.append({"action": label, "arguments": arguments})
+        return outcome
+
+    def _keep(
+        self,
+        caller: Caller,
+        run: _ProgramRun,
+        value: Any,
+        trailers: dict[str, str],
+        runs: int,
+    ) -> Executed:
+        """Keep a finished run's change as one commit on the commit it began from. Raises
+        `_DataMoved` if someone committed since."""
+        # Only this run moves its branch: its last commit is read once, without the lock.
+        tip = self._program_state(run)
+        files = [] if tip is None else self.store.changed(run.base, tip)
+        if tip is None or not files:
+            return Executed(value, None, [], [], data_version(run.base), runs)
+        calls = _kept_calls(run.calls)
+        with self._locked() as now:
+            self._check_base(run)
+            self.store.check_clean()
+            lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
+            message = _message(EXECUTE, caller, lines)
+            commit = self.store.squash(run.base, tip, message, caller.id, now)
+            self.store.advance(commit, run.base)
+        return Executed(value, commit, files, calls, commit, runs)
+
+    def _check_base(self, run: _ProgramRun) -> None:
+        """Raise `_DataMoved` if someone committed since a program's run began."""
+        if self.store.head() != run.base:
+            raise _DataMoved
+
+    def _kept_version(self, run: _ProgramRun, commit: str | None) -> str | None:
+        """A commit a program's run read, as a version that outlives it: `commit` itself when
+        the data it began from holds it, else the version it began from, from which nothing
+        the run changed is missed."""
+        if commit is None or commit == run.base:
+            return commit
+        if run.base is not None and self.store.is_ancestor(commit, run.base):
+            return commit
+        return run.base
+
+    def _program_state(self, run: _ProgramRun) -> str | None:
+        """The commit a program's run reads: its branch's last, or the one it began from."""
+        if run.branch is None:
+            return run.base
+        return self.store.head(run.branch) or run.base
+
+    def _program_branch(self, base: str | None) -> str:
+        """Make a branch for a program's run from `base`, and mark it live in this process.
+        With no data yet, the branch is made by its first commit."""
+        name = f"{_PROGRAMS}p-{int(self._now().timestamp())}-{secrets.token_hex(8)}"
+        # Made before it is marked live: a sweep meanwhile spares it, named as begun now.
+        if base is not None:
+            self.store.branch(name, base)
+        with _LIVE_LOCK:
+            _LIVE.add((self.store.git_dir, name))
+        return name
+
+    def _end_program_branch(self, name: str) -> None:
+        """Drop a program's branch: what it kept, its run kept on HEAD."""
+        try:
+            self.store.drop(name)
+        finally:
+            with _LIVE_LOCK:
+                _LIVE.discard((self.store.git_dir, name))
+
+    def _sweep_programs(self) -> None:
+        """Drop the branches left by runs that stopped without dropping theirs, as when the
+        process stopped: those not live in this process, and idle for `_PROGRAM_IDLE`."""
+        now = self._now()
+        with _LIVE_LOCK:
+            live = {name for git_dir, name in _LIVE if git_dir == self.store.git_dir}
+        for name, tip in self.store.tips(_PROGRAMS).items():
+            found = _PROGRAM_REF.fullmatch(name)
+            began = datetime.fromtimestamp(int(found[1]), UTC) if found else tip.time
+            if name not in live and max(began, tip.time) + _PROGRAM_IDLE <= now:
+                self.store.drop(name)
+
     # History
 
     def history(
@@ -435,7 +823,12 @@ class Runtime:
         (see `_then`), as for `changes_since`. With a `transaction`, the history of its
         branch."""
         self._authorize(caller, None, "the history")
-        head = self._state(caller, transaction)
+        return self._history(caller, self._state(caller, transaction), limit, since)
+
+    def _history(
+        self, caller: Caller, head: str | None, limit: int, since: str | None
+    ) -> list[Entry]:
+        """The caller's changes in `head`'s history, as `history` lists them."""
         then = None if since is None else self._then(since, head)[0]
         if head is None:
             return []
@@ -466,6 +859,14 @@ class Runtime:
         version does.
         """
         self._authorize(caller, None, "the history")
+        self._check_changes(caller, query, arguments)
+        return self._changes_since(
+            caller, query, arguments, since, self._state(caller, transaction)
+        )
+
+    def _check_changes(self, caller: Caller, query: object, arguments: object) -> None:
+        """Raise `InvalidArguments` or `Denied` unless `changes_since` may run `query` with
+        `arguments` for the caller."""
         if not isinstance(query, str):
             raise InvalidArguments("query must be the name of one of your queries")
         if not isinstance(arguments, dict):
@@ -477,8 +878,18 @@ class Runtime:
             # The same answer for a query the app lacks and one the role may not use, so a
             # member isn't told which queries the app has.
             raise Denied(f"{query} is not one of your queries: {', '.join(yours) or 'none'}")
+
+    def _changes_since(
+        self,
+        caller: Caller,
+        query: str,
+        arguments: dict[str, Any],
+        since: str,
+        head: str | None,
+    ) -> dict[str, Any]:
+        """What changed in a query's answer since `since`, in `head`'s history, as
+        `changes_since` says, once `_check_changes` let the call through."""
         now = self._now()
-        head = self._state(caller, transaction)
         then, shown = self._then(since, head)
         current = self.store.read_declared(head, self._files)
         old = current if then == head else self.store.read_declared(then, self._files)
@@ -547,7 +958,26 @@ class Runtime:
         one of its branch's history, and the undo a call of the transaction.
         """
         self._authorize(caller, None, "the history")
-        visible = self._visible(caller, commit, self._state(caller, transaction))
+        run, trailers, arguments = self._undo(caller, commit, self._state(caller, transaction))
+        return self._write(
+            caller,
+            REVERT,
+            run,
+            trailers,
+            request_id,
+            transaction,
+            arguments,
+            remark,
+            agent=agent,
+        )
+
+    def _undo(
+        self, caller: Caller, commit: str, head: str | None
+    ) -> tuple[_Run, dict[str, str], dict[str, Any]]:
+        """What undoes `commit`, one of `head`'s changes the caller may undo: the write, its
+        trailers and the arguments a transaction keeps of it. Raises `Denied` or `StoreError`
+        when the caller can't undo it."""
+        visible = self._visible(caller, commit, head)
         entry = None if visible is None else visible[1]
         if entry is None:
             if self._whose(caller):
@@ -556,26 +986,32 @@ class Runtime:
             if visible is None:
                 raise StoreError(f"{commit} is not in this app's history. {listed}")
             raise StoreError(f"{commit} didn't change this app's data. {listed}")
-        spec = self._actions.get(entry.action or "")
-        roles = spec["roles"] if spec else self._writer_roles()
-        self._authorize(caller, roles, f"undoing {entry.action or 'this change'}")
+        self._authorize(caller, self._undo_roles(entry), f"undoing {entry.action or 'this change'}")
         parent = self.store.parent(entry.commit)
         before = self.store.read_declared(parent, self._files)
         after = self.store.read_declared(entry.commit, self._files)
-        trailers = {REVERTS: entry.commit}
-        return self._write(
-            caller,
-            REVERT,
-            lambda files, _now: self.engine.apply(
+
+        def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
+            return self.engine.apply(
                 caller, REVERT, files, undo_files(files, before, after, entry.commit)
-            ),
-            trailers,
-            request_id,
-            transaction,
-            {"commit": entry.commit},
-            remark,
-            agent=agent,
-        )
+            )
+
+        return run, {REVERTS: entry.commit}, {"commit": entry.commit}
+
+    def _undo_roles(self, entry: Entry) -> list[str] | None:
+        """The roles that may undo a change: those that may call its action, and for a kept
+        program, every action it called that the app still has. Any role that writes for a
+        change of Cliquet's own, or of an action the app no longer has. None for any role."""
+        actions = [entry.action or ""]
+        if entry.action == EXECUTE and entry.calls:
+            actions = [str(call.get("action")) for call in entry.calls]
+        specs = [self._actions[name] for name in actions if name in self._actions]
+        if not specs:
+            return self._writer_roles()
+        limited = [spec["roles"] for spec in specs if spec["roles"] is not None]
+        if not limited:
+            return None
+        return [role for role in self.manifest["roles"] if all(role in r for r in limited)]
 
     def _whose(self, caller: Caller) -> str | None:
         """Whose changes the caller sees: their own, by their id as a commit's trailer
@@ -607,7 +1043,7 @@ class Runtime:
         self,
         caller: Caller,
         label: str,
-        run: Callable[[dict[str, bytes], datetime], Changes | Refusal],
+        run: _Run,
         trailers: dict[str, str] | None = None,
         request_id: str | None = None,
         transaction: str | None = None,
@@ -616,18 +1052,7 @@ class Runtime:
         unchanged_since: str | None = None,
         agent: str | None = None,
     ) -> Outcome:
-        trailers = dict(trailers or {})
-        if request_id is not None:
-            if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
-                raise InvalidArguments(
-                    f"{REQUEST_ID} must be 1 to 200 letters, digits or . _ : / + = -"
-                )
-            trailers[REQUEST] = request_id
-        kept = _remark(remark)
-        if kept is not None:
-            trailers[REMARK] = kept
-        if agent:
-            trailers[AGENT] = agent
+        trailers = {**(trailers or {}), **_trailers(request_id, remark, agent)}
         version = _version(unchanged_since)
         with self._locked() as now:
             if transaction is None:
@@ -646,7 +1071,7 @@ class Runtime:
         caller: Caller,
         label: str,
         now: datetime,
-        run: Callable[[dict[str, bytes], datetime], Changes | Refusal],
+        run: _Run,
         trailers: dict[str, str],
         request_id: str | None,
         ref: str,
@@ -661,12 +1086,9 @@ class Runtime:
         for attempt in range(1, _ATTEMPTS + 1):
             try:
                 base = self.store.head(ref)
-                if request_id is not None:
-                    done = self._already_done(caller, label, request_id, base)
-                    if done is not None:
-                        return done
-                if version is not None and version != data_version(base):
-                    return Refusal(message=CHANGED)
+                answered = self._answered(caller, label, request_id, version, base)
+                if answered is not None:
+                    return answered
                 return self._attempt(caller, label, now, run, trailers, ref, base)
             except Moved:
                 # Someone committed outside Cliquet meanwhile. Actions have no other
@@ -674,6 +1096,24 @@ class Runtime:
                 if attempt == _ATTEMPTS:
                     raise
         raise AssertionError("unreachable")
+
+    def _answered(
+        self,
+        caller: Caller,
+        label: str,
+        request_id: str | None,
+        version: str | None,
+        base: str | None,
+    ) -> Outcome | None:
+        """What a write on `base` answers without running: the outcome of the request id it
+        already made, or `CHANGED` when `base` isn't the version it was decided on."""
+        if request_id is not None:
+            done = self._already_done(caller, label, request_id, base)
+            if done is not None:
+                return done
+        if version is not None and version != data_version(base):
+            return Refusal(message=CHANGED)
+        return None
 
     def _already_done(
         self, caller: Caller, label: str, request_id: str, base: str | None
@@ -698,7 +1138,7 @@ class Runtime:
         caller: Caller,
         label: str,
         now: datetime,
-        run: Callable[[dict[str, bytes], datetime], Changes | Refusal],
+        run: _Run,
         trailers: dict[str, str],
         ref: str,
         base: str | None,
@@ -835,6 +1275,26 @@ def _parse_time(since: object) -> datetime:
     return when
 
 
+def history_entry(entry: Entry) -> dict[str, Any]:
+    """A change as `app_history` answers it. `app` is the blob id of the app.py that checked
+    it: kept in git, not useful to a caller."""
+    return {key: value for key, value in asdict(entry).items() if key != "app"}
+
+
+def _kept_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A program's calls as its history entry keeps them: each with its arguments while they
+    fit in what an answer shows, as a transaction's are; once one call's don't, no later call
+    keeps its own."""
+    kept: list[dict[str, Any]] = []
+    shown: list[str | None] = []
+    for call in calls:
+        text = tx.arguments_text(call["arguments"])
+        fits = tx.fits(shown, text)
+        shown.append(text if fits else None)
+        kept.append({"action": call["action"], "arguments": call["arguments"] if fits else None})
+    return kept
+
+
 def data_version(commit: str | None) -> str:
     """The version of the data at `commit`, as a caller is given it: the commit's full id,
     or git's `NULL_ID` before the first. A caller's version is compared with it here, and never
@@ -854,6 +1314,25 @@ def _version(given: object) -> str | None:
             "lower-case hexadecimal characters: call the query again and pass the one it gives"
         )
     return given
+
+
+def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str, str]:
+    """The trailers a write keeps of what its caller sent: its request id, its remark and the
+    agent that made it. Raises `InvalidArguments` for a request id or a remark of the wrong
+    form."""
+    trailers = {}
+    if request_id is not None:
+        if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+            raise InvalidArguments(
+                f"{REQUEST_ID} must be 1 to 200 letters, digits or . _ : / + = -"
+            )
+        trailers[REQUEST] = request_id
+    kept = _remark(remark)
+    if kept is not None:
+        trailers[REMARK] = kept
+    if agent:
+        trailers[AGENT] = agent
+    return trailers
 
 
 def _remark(remark: object) -> str | None:

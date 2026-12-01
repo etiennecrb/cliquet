@@ -8,6 +8,7 @@ files on disk and the index entries of the data folder brought up to date.
 
 import fcntl
 import functools
+import json
 import logging
 import math
 import os
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from cliquet.files import declares, is_pattern
 from cliquet.tools import PUBLISH, REVERT
@@ -50,6 +52,8 @@ RESTORES = "App-Restores"
 # The name of the API token that made a change, as it was then: its person's own words, read
 # only by that person and the app's owner.
 AGENT = "App-Agent"
+# The action calls of a kept program, in order, as JSON on one line with no space (`calls_value`).
+CALLS = "App-Calls"
 # Each trailer's name before Sundry was renamed Cliquet. History written then still reads:
 # every trailer is read under both names.
 _FORMERLY = {CODE: "Sundry-App"}
@@ -85,6 +89,7 @@ _TRAILERS = (
     VERSION,
     RESTORES,
     AGENT,
+    CALLS,
 )
 # Where a folder's record lives: the commit its files and their index entries last matched,
 # so a write cut off after its commit is finished even once HEAD moved on. One ref per folder
@@ -134,6 +139,9 @@ class Entry:
     # The publish whose version a publish restores, if it restores one.
     restores: str | None = None
     agent: str | None = None
+    # A kept program's action calls, in order: each `{"action": name, "arguments": {...}}`,
+    # its arguments None once they were too long to keep. None for any other change.
+    calls: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -286,9 +294,19 @@ class GitStore:
         `when`: a transaction kept at `when`, its calls `tip`'s history since `base`. HEAD's
         first parents read it as one change made then, and each of its calls stays its own
         commit. It moves no ref."""
-        tree = f"{tip}^{{tree}}"
-        parents = ["-p", base, "-p", tip]
-        args = [*_DURABLE, "commit-tree", tree, *parents, "-m", message]
+        return self._commit_tree(tip, [base, tip], message, author, when)
+
+    def squash(self, base: str | None, tip: str, message: str, author: str, when: datetime) -> str:
+        """A commit of `tip`'s data whose only parent is `base`, dated `when`: a program's
+        calls, `tip`'s history since `base`, kept as one ordinary change. It moves no ref."""
+        return self._commit_tree(tip, [] if base is None else [base], message, author, when)
+
+    def _commit_tree(
+        self, tip: str, parents: list[str], message: str, author: str, when: datetime
+    ) -> str:
+        """A commit of `tip`'s tree with these parents, dated `when`. It moves no ref."""
+        listed = [arg for parent in parents for arg in ("-p", parent)]
+        args = [*_DURABLE, "commit-tree", f"{tip}^{{tree}}", *listed, "-m", message]
         return self._git(*args, env=_commit_env(author, when)).strip()
 
     def kept_by(self, base: str, tip: str) -> str | None:
@@ -418,17 +436,7 @@ class GitStore:
         target = self.head(ref)
         if target is None:
             raise StoreError(f"there is no {ref}")
-        names = self._git(
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            base or self._empty_tree,
-            target,
-            "--",
-            self.prefix,
-        )
-        files = tuple(self._file(name) for name in names.split("\0") if name)
+        files = tuple(self.changed(base, target))
         moved = self._run(
             *_DURABLE, "update-ref", "-m", f"cliquet: advance to {ref}", "HEAD", target, base or ""
         )
@@ -504,6 +512,20 @@ class GitStore:
         if record.returncode != 0:
             text = (record.stderr or record.stdout).decode(errors="replace").strip()
             _log.warning("could not record %s in %s: %s", commit, self.root, text)
+
+    def changed(self, base: str | None, target: str) -> list[str]:
+        """The data files that differ between two commits, `base` None for no data yet."""
+        names = self._git(
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            base or self._empty_tree,
+            target,
+            "--",
+            self.prefix,
+        )
+        return [self._file(name) for name in names.split("\0") if name]
 
     @functools.cached_property
     def _empty_tree(self) -> str:
@@ -700,7 +722,7 @@ class GitStore:
         for record in out.split(_RECORD)[1:]:
             fields = record.split(_FIELD)
             commit, time, subject, action, caller, role, reverts, app, request = fields[:9]
-            transaction, remark, version, restores, agent, names = fields[9:15]
+            transaction, remark, version, restores, agent, calls, names = fields[9:16]
             entries.append(
                 Entry(
                     commit=commit,
@@ -719,6 +741,7 @@ class GitStore:
                     version=version.strip() or None,
                     restores=restores.strip() or None,
                     agent=agent.strip() or None,
+                    calls=_calls(calls),
                 )
             )
         if whose is not None:
@@ -747,6 +770,29 @@ def _action(action: str, reverts: str, version: str) -> str | None:
     if reverts.strip():
         return REVERT
     return PUBLISH if version.strip() else action.strip() or None
+
+
+def calls_value(calls: list[dict[str, Any]]) -> str:
+    """A program's calls as its commit's `App-Calls` trailer holds them: JSON on one line,
+    whose every space is escaped, so a trailer's single spaces leave it as it is."""
+    text = json.dumps(calls, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
+    # With these separators, a space can only be inside a string, where it is never part of
+    # an escape: `\u0020` reads as the same space.
+    return text.replace(" ", "\\u0020")
+
+
+def _calls(value: str) -> list[dict[str, Any]] | None:
+    """The calls an `App-Calls` trailer holds, or None when there is none, or it isn't a
+    list of calls."""
+    if not value.strip():
+        return None
+    try:
+        calls = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(calls, list) or not all(isinstance(call, dict) for call in calls):
+        return None
+    return calls
 
 
 def _commit_env(author: str, when: datetime) -> dict[str, str]:
