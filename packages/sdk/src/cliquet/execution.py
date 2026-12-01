@@ -34,8 +34,8 @@ class Namespace:
     name: str
     stubs: str | None
     """Python stubs the program is type-checked against before it runs, which name its
-    functions. None for functions looked up as they are called, unchecked, such as those of
-    a draft the program may change while it runs."""
+    functions. None for functions looked up as they are called, such as those of a draft the
+    program may change while it runs: the type check takes the namespace as `Any`."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,8 @@ class Call:
     namespace: str
     function: str
     arguments: dict[str, Any]
-    """Keyword arguments only, as JSON values."""
+    """Keyword arguments only, as JSON values. A call with positional arguments never
+    reaches the server: the program gets a `TypeError` saying to name them."""
     line: int
     """The line of the program that made the call, from 1."""
 
@@ -111,6 +112,9 @@ class Failed:
     """Where it stopped, from 1: None when no line is to blame."""
     source: str | None
     """That line's text."""
+    call: Call | None = None
+    """The call whose answer raised the exception that stopped the program: None when the
+    program's own code raised it, or a limit stopped it."""
 
 
 type Ended = Finished | Failed
