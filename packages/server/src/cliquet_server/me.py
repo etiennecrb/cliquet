@@ -52,7 +52,7 @@ from cliquet_server.arguments import (
 from cliquet_server.builder import Builder
 from cliquet_server.builder.panel import file_panel_html, file_panel_uri
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
-from cliquet_server.builder.server import SANDBOX_RUNS, BuildersOnly, add_builder
+from cliquet_server.builder.server import BuildersOnly, add_builder
 from cliquet_server.callers import PersonLimits, api_token, caller, counted_as, draws_screens
 from cliquet_server.db import AppInfo, PersonInfo
 from cliquet_server.endpoints import (
@@ -746,13 +746,11 @@ def make_me(
     # The builder's tools, for a builder, after the person's.
     built = frozenset[str]()
     if builder is not None:
-        built = add_builder(mcp, apps, builder) | add_access_tools(mcp, apps)
+        built = add_builder(mcp, apps, builder, limits) | add_access_tools(mcp, apps)
         mcp.add_middleware(BuildersOnly(apps, built, BUILDER_INSTRUCTIONS))
     if limits is not None:
         elsewhere = dict.fromkeys(built, "the builder")
-        counted = PersonLimits(
-            limits, "your apps", partial(counted_as, apps), SANDBOX_RUNS, elsewhere
-        )
+        counted = PersonLimits(limits, "your apps", partial(counted_as, apps), elsewhere)
         mcp.add_middleware(counted)
     return mcp
 

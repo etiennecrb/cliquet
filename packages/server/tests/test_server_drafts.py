@@ -504,6 +504,17 @@ def test_delete_app(shop, builder: Builder) -> None:
     assert builder.apps.database.app("etienne", "shop") is None
 
 
+def test_the_delete_step_takes_only_an_app_never_published(shop, builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+
+    assert builder.delete_draft_app("etienne", "tasks") == {"app": "tasks", "deleted": True}
+    assert builder.apps.database.app("etienne", "tasks") is None
+    assert not builder.drafts.exists("etienne", "tasks")
+    with pytest.raises(BuilderError, match="only delete_app does"):
+        builder.delete_draft_app("etienne", "shop")
+    assert builder.apps.database.app("etienne", "shop") is not None
+
+
 def test_an_owner_only_sees_their_own(shop, builder: Builder) -> None:
     with pytest.raises(BuilderError, match="no app named shop"):
         builder.read_file("sam", "shop", "app.py")

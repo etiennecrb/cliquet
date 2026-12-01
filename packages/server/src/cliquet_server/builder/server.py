@@ -2,6 +2,7 @@
 who may build: `add_builder` adds them to a FastMCP server, and `BuildersOnly` keeps them to
 those people."""
 
+import inspect
 import json
 from collections.abc import Callable, Collection, Sequence
 from functools import partial, wraps
@@ -22,21 +23,21 @@ from cliquet import views
 from cliquet.errors import described, report_unexpected, shortened
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
-from cliquet.tools import MAX_APP_NAME
 from cliquet_server.apps import Apps, AppStarting, SandboxStarting
 from cliquet_server.arguments import App, Arguments, Role
 from cliquet_server.callers import caller, draws_screens, token_newcomer
 from cliquet_server.db import Right, may
-from cliquet_server.executor import png_height
+from cliquet_server.executor import Picture, png_height
+from cliquet_server.limiter import Limits
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
 from cliquet_server.tooling import DESTROYS, READS, WRITES, answer, idempotent
 
 from .core import Builder, Example, Topic
 from .errors import BuilderError
-from .files import MAX_READ_CHARS, MAX_READ_LINES, READ_LINES, LineRange
 from .panel import panel_html, panel_uri, panel_uris
-from .trying import cut_note
+from .steps import STEPS, Step, View, admit, admit_try
+from .trying import ViewTried, cut_note
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
@@ -51,17 +52,6 @@ check_app says it changes."""
 # What a person who may not build is told when they call one of the builder's tools.
 NOT_A_BUILDER = "Building apps isn't open to you on this server: ask its operator."
 
-# The arguments several of the builder's tools share. A path is one `check_path` takes.
-DraftPath = Annotated[
-    str, Field(description="app.py, instructions.md, tests/<name>.py, migrate.py or data/<name>.")
-]
-View = Annotated[str, Field(description="A view's name.")]
-# A try_view's steps, as the views guide tells them.
-STEPS = (
-    'Each is {"click": label}, {"fill": label, "with": text}, '
-    '{"choose": label, "option": text} or {"wait": ms}.'
-)
-
 
 # What each tool does, by `cliquet_server.tooling`'s hints. A tool that may remove what the
 # person keeps, a draft's file, the live version or its data, is destructive. A preview is a
@@ -75,22 +65,6 @@ def builder_enabled(settings: Settings) -> bool:
     return settings.dev_login is not None or settings.auth == "oidc"
 
 
-# The tools that run in the owner's sandbox long enough to count against its runs per hour:
-# each builds the draft, runs its tests, or draws in the sandbox's browser. Trying a call on a
-# running preview is a call like any other.
-SANDBOX_RUNS = (
-    "publish_app",
-    "check_app",
-    "start_preview",
-    "run_tests",
-    "take_screenshots",
-    "try_view",
-)
-# The tools that run in the owner's sandbox: refused once the month's sandbox time is used.
-# The others, deleting an app included, read and write the server's own files.
-IN_SANDBOX = frozenset((*SANDBOX_RUNS, "try_call", "show_preview", "preview_call"))
-
-
 class BuildersOnly(Middleware):
     """Show and run the builder's tools, `tools`, and its panels only for a person who
     may build, as the database says at each request, and append the builder's instructions
@@ -99,8 +73,8 @@ class BuildersOnly(Middleware):
 
     Each call of a builder's tool has one deadline for every start it waits for,
     `Apps.builder_wait` from when it begins: a call that waits for its sandbox, then for its
-    app, still answers before an MCP client gives up on it. One that runs in the owner's
-    sandbox, `IN_SANDBOX`, is refused once the month's sandbox time that holds it is used.
+    app, still answers before an MCP client gives up on it. Each step it makes in the owner's
+    sandbox is let in by `steps.admit`, as it starts.
     """
 
     def __init__(self, apps: Apps, tools: Collection[str], instructions: str) -> None:
@@ -192,9 +166,6 @@ class BuildersOnly(Middleware):
         person = caller(self.apps)
         if not may(person, Right.BUILD):
             raise ToolError(NOT_A_BUILDER)
-        over = self.apps.over_budget(person.login) if context.message.name in IN_SANDBOX else None
-        if over is not None:
-            raise ToolError(str(over))
         with self.apps.builder_call():
             return await call_next(context)
 
@@ -248,6 +219,8 @@ def builder_tool(
             except Exception as error:
                 raise crashed(name, error) from None
 
+        # A made function's own, which `wraps` leaves behind: see `add_builder`'s steps.
+        answered.__annotations__ = dict(function.__annotations__)
         described = " ".join((options.get("description") or function.__doc__ or "").split())
         made = Tool.from_function(
             answered, output_schema=output_schema, **{**options, "description": described}
@@ -258,86 +231,110 @@ def builder_tool(
     return named
 
 
-def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
+def add_builder(
+    mcp: FastMCP, apps: Apps, core: Builder, limits: Limits | None = None
+) -> frozenset[str]:
     """Add the builder's tools and its upload panel to `mcp`, and give the tools' names, for
     `BuildersOnly` to keep them to the people who may build. The server draws screens with the
-    renderer it serves itself."""
+    renderer it serves itself. With `limits`, each step that runs in the owner's sandbox counts
+    against their runs per hour."""
     names: set[str] = set()
     tool = partial(builder_tool, mcp, names)
 
     owned = partial(owned_app, apps)
 
-    async def run(action: Any, *args: Any) -> Any:
+    async def run(action: Any, *args: Any, **kwargs: Any) -> Any:
         """Run a `Builder` method in one of the builder's own worker threads."""
-        call = partial(action, *args)
+        call = partial(action, *args, **kwargs)
         return await anyio.to_thread.run_sync(call, limiter=apps.builder_calls)
 
     def noticed(content: list[Any], notice: str | None) -> list[Any]:
         """A preview tool's content, then what to say about the preview, if anything."""
         return [*content, notice] if notice is not None else content
 
-    @tool(title="Read an app's overview", annotations=READS)
-    async def read_app_overview(app: App) -> dict[str, Any]:
-        """Describe one app: its web pages, MCP addresses, tools, rules, members, versions,
-        latest changes and latest errors."""
-        return await run(core.read_app_overview, *owned(app))
+    def in_sandbox(login: str, app: str | None = None) -> None:
+        """Let a call that isn't a step of its own into the owner's sandbox: a try on `app`'s
+        preview is a run when it starts the preview, and a screen's call never is."""
+        if app is None:
+            admit(apps, limits, login, runs=False)
+        else:
+            admit_try(core, limits, login, app)
 
-    @tool(title="Read a change", annotations=READS)
-    async def read_change(
-        app: App,
-        commit: Annotated[
-            str, Field(description="Its full commit, from read_app_overview's latest_changes.")
-        ],
-    ) -> dict[str, Any]:
-        """Read what one change did to the live app's data files: each one's diff."""
-        return await run(core.read_change, *owned(app), commit)
+    def shown_pictures(app: str, given: dict[str, Any], made: Any) -> ToolResult:
+        """What take_screenshots answers: each picture after the line that names it."""
+        shots: list[Picture] = made[0]
+        role, theme = given["role"], given["theme"]
+        content: list[Any] = []
+        dark = _in_theme(theme)
+        for picture in shots:
+            kind = "as wide as a conversation" if picture.width >= 500 else "as wide as a phone"
+            note = cut_note(
+                app, picture.view, role, picture.width, theme, picture.height, picture.shown
+            )
+            line = f"{picture.view}, {kind} ({picture.width} pixels){dark}: {note}"
+            content.append(line.rstrip())
+            content.append(Image(data=picture.png, format="png"))
+        content.append(
+            "Look at each screenshot. If something looks wrong, fix the view and take them again."
+            + ("" if dark else ' Before you publish, take them once with theme="dark" too.')
+        )
+        return ToolResult(content=blocks(noticed(content, made[1])))
 
-    @tool(title="Read an app's error", annotations=READS)
-    async def read_error(
-        app: App, error: Annotated[str, Field(description="Its id, such as e-1a2b3c4d5e6f.")]
-    ) -> dict[str, Any]:
-        """Read one error of the published app, with its traceback: a call its code failed, or
-        a start."""
-        return await run(core.read_error, *owned(app), error)
+    def shown_click(app: str, given: dict[str, Any], tried: ViewTried) -> ToolResult:
+        """What try_view answers: what the clicks did, then the view's picture."""
+        view, role, width, theme = (given[key] for key in ("view", "role", "width", "theme"))
+        text = [_try_view_text(view, role, width, theme, given["steps"], tried)]
+        text += [cut_note(app, view, role, width, theme, tried.height, png_height(tried.png))]
+        text = noticed([line for line in text if line], tried.notice)
+        return ToolResult(content=blocks(["\n".join(text), Image(data=tried.png, format="png")]))
 
-    @tool(title="Create an app", annotations=idempotent(WRITES))
-    async def create_app(
-        app: Annotated[
-            str,
-            Field(
-                description=f"Such as reading-list: at most {MAX_APP_NAME} lower case letters, "
-                "digits, - or _, starting with a letter."
-            ),
-        ],
-    ) -> dict[str, Any]:
-        """Start a new app from the small template."""
-        return await run(core.create_app, *owned(app))
+    # How a step's tool answers what it made, when not as it is.
+    shown: dict[str, Callable[[str, dict[str, Any], Any], Any]] = {
+        "screenshot": shown_pictures,
+        "click": shown_click,
+    }
 
-    @tool(title="List an app's files", annotations=READS)
-    async def list_files(app: App) -> dict[str, Any]:
-        """The draft's files with their sizes, and the live data files."""
-        return await run(core.list_files, *owned(app))
+    def step_tool(step: Step) -> None:
+        """Add the tool that makes `step`: it takes the app, unless the step needs none, then
+        the step's own arguments."""
+        assert step.tool is not None
 
-    @tool(
-        title="Read an app's file",
-        annotations=READS,
-        description=f"Read a file from line `offset`, counted from 1: {READ_LINES:,} lines by "
-        f"default, {MAX_READ_LINES:,} at most, and {MAX_READ_CHARS:,} characters at most. A "
-        "published app's data file is read from the live app, any other file from the draft.",
-    )
-    async def read_file(
-        app: App,
-        path: DraftPath,
-        offset: Annotated[int, Field(ge=1)] = 1,
-        limit: Annotated[int, Field(ge=1, le=MAX_READ_LINES)] = READ_LINES,
-    ) -> dict[str, Any]:
-        """Read lines of a file."""
-        return await run(core.read_file, *owned(app), path, offset, limit)
+        async def made(**given: Any) -> Any:
+            if step.on_app:
+                login, app = owned(given.pop("app"))
+            else:
+                # Only the steps that act on an app reach the sandbox.
+                assert not step.sandbox
+                login, app = "", ""
+            if step.sandbox:
+                admit(apps, limits, login, runs=True)
+            result = await run(step.run, core, login, app, **given)
+            answer = shown.get(step.name)
+            return result if answer is None else answer(app, given, result)
 
-    @tool(title="Write a draft's file", annotations=idempotent(DESTROYS))
-    async def write_file(app: App, path: DraftPath, content: str) -> dict[str, Any]:
-        """Create or replace a draft's file."""
-        return await run(core.write_file, *owned(app), path, content)
+        app = inspect.Parameter("app", inspect.Parameter.KEYWORD_ONLY, annotation=App)
+        parameters = [app] if step.on_app else []
+        signature = inspect.signature(step.run)
+        for one in list(signature.parameters.values())[3:]:
+            parameters.append(one.replace(kind=inspect.Parameter.KEYWORD_ONLY))
+        returns = signature.return_annotation
+        made.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
+            parameters, return_annotation=returns
+        )
+        made.__annotations__ = {one.name: one.annotation for one in parameters} | {
+            "return": returns
+        }
+        made.__name__ = step.tool.name
+        tool(
+            name=step.tool.name,
+            title=step.tool.title,
+            annotations=step.tool.annotations,
+            description=step.does,
+        )(made)
+
+    for step in STEPS.values():
+        if step.tool is not None:
+            step_tool(step)
 
     @mcp.resource(
         panel_uri(),
@@ -395,66 +392,6 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
             text = f"{taken['received']:,} of {size:,} bytes received."
         return answer(text, taken)
 
-    @tool(title="Edit a draft's file", annotations=DESTROYS)
-    async def edit_file(
-        app: App,
-        path: str,
-        new: Annotated[str, Field(description="Empty removes `old` or the lines.")],
-        old: str = "",
-        replace_all: bool = False,
-        first_line: Annotated[int | None, Field(ge=1)] = None,
-        last_line: Annotated[int | None, Field(ge=1)] = None,
-        first_text: str | None = None,
-        last_text: str | None = None,
-        size: Annotated[
-            int | None, Field(description="The file's size in bytes, from read_file.")
-        ] = None,
-    ) -> dict[str, Any]:
-        """Replace the exact text `old` by `new` in a draft's file, or lines first_line to
-        last_line, given with first_text and last_text, their whole text as read_file gave it."""
-        lines = None
-        if (
-            first_line is not None
-            and last_line is not None
-            and first_text is not None
-            and last_text is not None
-        ):
-            lines = LineRange(first_line, last_line, first_text, last_text)
-        elif any(given is not None for given in (first_line, last_line, first_text, last_text)):
-            raise ToolError(
-                "A range of lines takes first_line, last_line, first_text and last_text: the "
-                "whole text of its first and last lines, as read_file returned them."
-            )
-        return await run(
-            core.edit_file,
-            *owned(app),
-            path,
-            old,
-            new,
-            replace_all,
-            lines,
-            size,
-        )
-
-    @tool(title="Delete a draft's file", annotations=idempotent(DESTROYS))
-    async def delete_file(app: App, path: str) -> dict[str, Any]:
-        """Remove a file from the draft."""
-        return await run(core.delete_file, *owned(app), path)
-
-    @tool(title="Discard a draft", annotations=idempotent(DESTROYS))
-    async def discard_draft(app: App) -> dict[str, Any]:
-        """Throw away the changes that aren't published: the draft is the live version again."""
-        return await run(core.discard_draft, *owned(app))
-
-    @tool(title="Restore an earlier version", annotations=idempotent(WRITES))
-    async def restore_version(
-        app: App,
-        version: Annotated[str, Field(description="A version or commit from read_app_overview.")],
-    ) -> dict[str, Any]:
-        """Put an earlier version's code in the draft, to try and publish: see
-        read_guide("publishing")."""
-        return await run(core.restore_version, *owned(app), version)
-
     @tool(title="Delete an app", annotations=idempotent(DESTROYS))
     async def delete_app(
         app: App, confirm: Annotated[str, Field(description="The app's name again.")]
@@ -473,95 +410,6 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
         """List an example's files, or read the one at `path`."""
         return await run(core.read_example, example, path)
 
-    @tool(title="Find classes for a view", annotations=READS)
-    async def find_classes(
-        text: Annotated[str, Field(description="Such as card, stats, badge or layout-.")] = "",
-    ) -> str:
-        """List the classes a view may use whose name holds the text, with what each does.
-        A view refuses any other."""
-        return await run(core.find_classes, text)
-
-    @tool(title="Find icons", annotations=READS)
-    async def find_icons(
-        text: Annotated[str, Field(description="A word, such as film, money or delete.")],
-    ) -> str:
-        """List Lucide's icons whose name or tags hold the text, for App(..., icon=...) or a
-        view's data-icon."""
-        return await run(core.find_icons, text)
-
-    @tool(title="Publish an app", annotations=DESTROYS)
-    async def publish_app(
-        app: App,
-        remark: Annotated[
-            str, Field(min_length=1, max_length=200, description="One line for the app's history.")
-        ],
-    ) -> dict[str, Any]:
-        """Make the draft live if every check passes, the tests too, which can take minutes. It
-        runs migrate.py on the live data, ends the preview, and starts the draft again from the
-        new version. It only changes the app on this Cliquet server."""
-        return await run(core.publish_app, *owned(app), remark)
-
-    @tool(title="Check a draft", annotations=idempotent(WRITES))
-    async def check_app(app: App) -> dict[str, Any]:
-        """Build the draft, check its definition, its data and its views, and say what
-        publishing changes. It runs no tests: run_tests does."""
-        return await run(core.check_app, *owned(app))
-
-    @tool(title="Start a preview", annotations=idempotent(WRITES))
-    async def start_preview(app: App) -> dict[str, Any]:
-        """Start the preview again, on a new copy of the current data, in place of any running
-        preview and its data. The first try starts one: call this to start over."""
-        return await run(core.start_preview, *owned(app))
-
-    @tool(title="Stop a preview", annotations=idempotent(WRITES))
-    async def stop_preview(app: App) -> dict[str, Any]:
-        """Stop the app's preview, and throw its copy of the data away."""
-        return await run(core.stop_preview, *owned(app))
-
-    @tool(title="Take screenshots of views", annotations=idempotent(WRITES))
-    async def take_screenshots(
-        app: App,
-        role: Role = None,
-        view: Annotated[str | None, Field(description="One view only.")] = None,
-        theme: Theme = "light",
-    ) -> ToolResult:
-        """Take screenshots of each of the draft's views on the preview, at two widths."""
-        login, app = owned(app)
-        shots, notice = await run(core.take_screenshots, login, app, role, view, theme)
-        content: list[Any] = []
-        dark = _in_theme(theme)
-        for picture in shots:
-            kind = "as wide as a conversation" if picture.width >= 500 else "as wide as a phone"
-            note = cut_note(
-                app, picture.view, role, picture.width, theme, picture.height, picture.shown
-            )
-            line = f"{picture.view}, {kind} ({picture.width} pixels){dark}: {note}"
-            content.append(line.rstrip())
-            content.append(Image(data=picture.png, format="png"))
-        content.append(
-            "Look at each screenshot. If something looks wrong, fix the view and take them again."
-            + ("" if dark else ' Before you publish, take them once with theme="dark" too.')
-        )
-        return ToolResult(content=blocks(noticed(content, notice)))
-
-    @tool(title="Try a view on the preview", annotations=WRITES)
-    async def try_view(
-        app: App,
-        view: View,
-        steps: Annotated[list[dict[str, Any]], Field(description=STEPS)],
-        role: Role = None,
-        width: Annotated[int, Field(ge=320, le=1280, description="In pixels.")] = 768,
-        theme: Theme = "light",
-    ) -> ToolResult:
-        """Click through a draft view, then make its actions again on the preview, which
-        keeps what they change."""
-        login, app = owned(app)
-        tried = await run(core.try_view, login, app, view, steps, role, width, theme)
-        text = [_try_view_text(view, role, width, theme, steps, tried)]
-        text += [cut_note(app, view, role, width, theme, tried.height, png_height(tried.png))]
-        text = noticed([line for line in text if line], tried.notice)
-        return ToolResult(content=blocks(["\n".join(text), Image(data=tried.png, format="png")]))
-
     @tool(title="Try a call on the preview", annotations=WRITES)
     async def try_call(
         app: App,
@@ -573,6 +421,7 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
     ) -> dict[str, Any]:
         """Call one of the app's actions or queries on the preview, which keeps what it changes."""
         login, app = owned(app)
+        in_sandbox(login, app)
         return await run(core.try_call, login, app, tool, arguments, role)
 
     @tool(
@@ -585,6 +434,7 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
     ) -> CallToolResult:
         """Show a draft's view to the person in the conversation, on the preview."""
         login, app = owned(app)
+        in_sandbox(login, app)
         shown, notice = await run(core.show_preview, login, app, view, role, arguments)
         if not draws_screens():
             text = (
@@ -618,6 +468,7 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
         # One call from the view, on the preview it was shown on, as the role it was shown
         # as: `tool` is the app tool it calls, or the view it lays out again.
         login = caller(apps).login
+        in_sandbox(login)
         result = await run(core.preview_call, login, preview, app_py, tool, arguments, role)
         text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
         if result.is_error:
@@ -625,13 +476,6 @@ def add_builder(mcp: FastMCP, apps: Apps, core: Builder) -> frozenset[str]:
         return ToolResult(
             content=list(result.content), structured_content=result.structured_content
         )
-
-    @tool(title="Run a draft's tests", annotations=idempotent(WRITES))
-    async def run_tests(
-        app: App, only: Annotated[str | None, Field(description="A pytest -k expression.")] = None
-    ) -> dict[str, Any]:
-        """Run the draft's tests and return their output."""
-        return await run(core.run_tests, *owned(app), only)
 
     return frozenset(names)
 
