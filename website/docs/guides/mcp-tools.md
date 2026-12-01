@@ -9,7 +9,7 @@ This reference lists the MCP tools an agent gets from Cliquet: the tools at your
 
 ## Tools at your MCP server URL
 
-At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then calls the app's tools, built-in ones included, through `read_app_data`, `write_app_data` and `show_app`.
+At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then calls the app's tools, built-in ones included, through `read_app_data`, `write_app_data` and `show_app`, or runs a [program](../agents.md#programs) over the app's functions with `execute`.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and the tools of your role, each with its description and arguments |
 | `read_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that only reads, such as a query |
 | `write_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that changes data: an action |
+| `execute` | `app`, `code`, `role`, `read_only`, `app_request_id`, `app_remark`, `app_if_unchanged_since` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. It answers the program's `result`, the `app_data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out, whose buttons call `write_app_data` for an action and `show_app` for another screen |
 | `accept_share` | `app` | Accepts every role of an app shared with you. Agents call it only when you ask |
 | `decline_share` | `app` | Declines every role of an app shared with you: the share goes. Agents call it only when you ask |
@@ -70,6 +71,8 @@ When you're given the right to build, or lose it, your assistant sees the builde
 ## Tools at an app's own URL
 
 At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. It gets the app's own actions, queries and screens for the token's role, as tools named after them, such as `book`, and the app's [built-in tools](#built-in-tools). There is no app to open first.
+
+It also gets `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. For now, only the app's owner gets it, except on a server you run on your own machine.
 
 ## Built-in tools
 
@@ -171,9 +174,9 @@ Cliquet adds these optional arguments to an app's own tools. They don't change w
 
 | Argument | On | Description |
 | --- | --- | --- |
-| `app_remark` | Every action, and `app_revert` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
-| `app_request_id` | Every action, and `app_revert` | A unique id for the call. A call sent again with the same id, such as after a lost connection, isn't made twice: it answers the first call's commit |
-| `app_if_unchanged_since` | Every action | The version of the data the change depends on. If the data changed since, the change is refused without running |
+| `app_remark` | Every action, `app_revert` and `app_execute` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
+| `app_request_id` | Every action, `app_revert` and `app_execute` | A unique id for the call. A call sent again with the same id, such as after a lost connection, isn't made twice: it answers the first call's commit |
+| `app_if_unchanged_since` | Every action, and `app_execute` | The version of the data the change depends on. If the data changed since, the change is refused without running |
 | `app_transaction` | Every action, query and screen, `app_history`, `app_changes_since` and `app_revert`, for a role that can change data | The transaction the call belongs to |
 
 ## Answers

@@ -22,6 +22,7 @@ from cliquet_server.me import (
     DESCRIBE,
     LIST,
     READ,
+    RUN,
     SHOW,
     SHOW_VIEW,
     UPLOAD_FILE,
@@ -238,7 +239,19 @@ TOOLS = {
 # Only the screens and the builder's panels call these: the model never sees them.
 APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE, SHOW_VIEW}
 # The person's endpoint's own tools, which a builder sees before the builder's.
-ME_TOOLS = {LIST, DESCRIBE, READ, WRITE, SHOW, SHOW_VIEW, ACCEPT, DECLINE, ASK_FILE, UPLOAD_FILE}
+ME_TOOLS = {
+    LIST,
+    DESCRIBE,
+    READ,
+    WRITE,
+    RUN,
+    SHOW,
+    SHOW_VIEW,
+    ACCEPT,
+    DECLINE,
+    ASK_FILE,
+    UPLOAD_FILE,
+}
 
 
 def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
@@ -299,9 +312,9 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # What a model reads of each tool before its first call, in bytes: its name, title,
 # description and input schema, never the host's own `_meta`. Every conversation carries them
 # all, so details go in the guides and in the answers.
-# The person's tools are everyone's, a user's who never builds too: about 5.5 KB, of which
-# ask_for_app_file is 0.65 KB.
-MAX_ME_TOOLS_SIZE = 5_700
+# The person's tools are everyone's, a user's who never builds too: about 7.2 KB, of which
+# ask_for_app_file is 0.65 KB and execute 1.6 KB.
+MAX_ME_TOOLS_SIZE = 7_400
 # The builder's tools that a model calls, besides the person's: about 16.4 KB.
 MAX_BUILDER_TOOLS_SIZE = 16_500
 

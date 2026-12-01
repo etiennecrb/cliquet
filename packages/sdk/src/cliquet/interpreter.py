@@ -44,6 +44,8 @@ NO_CLOCK: Final = (
     "the app for the time, or for what you need, with one of its functions."
 )
 """What a program that reads the clock or asks for a random number is told."""
+NOTHING_RAN: Final = "Nothing ran: fix the program, then send it again."
+"""How the refusal of a program its type check refused ends: no call was made."""
 
 # What a program asks the host for when it reads the clock or draws a random number: each
 # fails with `NO_CLOCK`. Every other request, such as a file's or the environment's, gets Monty's
@@ -294,7 +296,7 @@ def _not_fitting(error: pydantic_monty.MontyTypingError, code: str) -> Failed:
     syntax = any(one.get("code") == "invalid-syntax" for one in errors)
     source = _source_line(code, first)
     source = None if source is None else source.strip()
-    message = "\n".join(said) + "\nNothing ran: fix the program, then send it again."
+    message = "\n".join(said) + f"\n{NOTHING_RAN}"
     return Failed("SyntaxError" if syntax else "TypeError", message, first, source)
 
 

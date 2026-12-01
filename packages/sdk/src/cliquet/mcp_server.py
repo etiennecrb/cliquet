@@ -21,7 +21,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
-from cliquet import __version__, tools, views
+from cliquet import __version__, programs, tools, views
 from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import (
@@ -35,6 +35,8 @@ from cliquet.errors import (
     shown,
     with_article,
 )
+from cliquet.execution import Interpreter, Lost, Program
+from cliquet.functions import app_functions
 from cliquet.inputs import Claim, Inputs
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
 from cliquet.runtime import (
@@ -49,7 +51,15 @@ from cliquet.runtime import (
 )
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
-from cliquet.tools import DATA_VERSION, REMARK, REQUEST_ID, STEPS, TRANSACTION, UNCHANGED
+from cliquet.tools import (
+    DATA_VERSION,
+    EXECUTE,
+    REMARK,
+    REQUEST_ID,
+    STEPS,
+    TRANSACTION,
+    UNCHANGED,
+)
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
 from cliquet.worker import WrongArguments
 
@@ -107,9 +117,13 @@ class AppServer:
         icons: list[types.Icon] | None = None,
         website_url: str | None = None,
         files: Inputs | None = None,
+        interpreter: Interpreter | None = None,
+        person: str | None = None,
     ) -> None:
         """Serve `runtime` for `caller`. A server that keeps the errors of the app's code for
-        the app's owner gives `keep_error`. `agent`, the name of the API token the caller
+        the app's owner gives `keep_error`. `interpreter` runs the programs `app_execute` takes,
+        in the sandbox of `person`, the caller's login, by default their id: a server without
+        it has no `app_execute`. `agent`, the name of the API token the caller
         connected with, is kept with each change, for the history. `admit`, when given, lets
         each call of its MCP clients through, or refuses it: not the calls made with `call`.
         A call over MCP runs in a worker thread that `limiter` lends, else in anyio's default
@@ -118,6 +132,8 @@ class AppServer:
         action: a server without it takes no file."""
         self.runtime = runtime
         self.files = files
+        self.interpreter = interpreter
+        self.person = person or caller.id
         self.limiter = limiter
         self.caller = caller
         self._keep_error = keep_error
@@ -139,6 +155,8 @@ class AppServer:
         self._built_ins = {tool.name: tool for tool in tools.built_ins(self._access)}
         # Every view is drawn by one page, Cliquet's renderer, served as an MCP App.
         self._renderer = views.renderer_uri() if self._views else None
+        # What a program of this caller's may call, and the text that says it.
+        self.functions = None if interpreter is None else app_functions(manifest, caller.role)
         self._greeted = False
         self.tools = self._build_tools()
         # What each of the app's own tools takes, by its schema: with the arguments Cliquet adds.
@@ -155,7 +173,9 @@ class AppServer:
             # SDK before titles has none.
             title=manifest.get("title"),
             description=_summary(manifest),
-            instructions=_instructions(manifest, caller, instructions, self._access),
+            instructions=_instructions(
+                manifest, caller, instructions, self._access, programs=interpreter is not None
+            ),
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
             on_list_resources=self._list_resources if self._views else None,
@@ -204,6 +224,17 @@ class AppServer:
                     input_schema=self._inputs(view["input_schema"]),
                     annotations=_READ,
                     meta={"ui": {"resourceUri": self._renderer}},
+                )
+            )
+        if self.functions is not None:
+            listed.append(
+                types.Tool(
+                    name=EXECUTE,
+                    title="Run a program",
+                    description=programs.description(self.functions.text),
+                    input_schema=programs.input_schema(self._access.writes),
+                    # It may call any action the role may, a destructive one too.
+                    annotations=_DESTROY,
                 )
             )
         for tool in self._built_ins.values():
@@ -488,6 +519,8 @@ class AppServer:
                     self.runtime.check_transaction(self.caller, transaction)
                 return _no_screen(view)
             return _screen(view, self.runtime.view(self.caller, name, arguments, transaction))
+        if name == EXECUTE and self.interpreter is not None:
+            return self._execute(arguments, self.interpreter)
         tool = self._built_ins.get(name)
         if tool is None:
             return None
@@ -498,6 +531,53 @@ class AppServer:
         given = {key: value for key, value in arguments.items() if value is not None}
         handler: _Handler = getattr(self, tool.handler)
         return handler(given, transaction)
+
+    def _execute(self, arguments: dict[str, Any], interpreter: Interpreter) -> types.CallToolResult:
+        """Run a program over the app's functions for this caller, in their own sandbox."""
+        assert self.functions is not None
+        code = arguments.pop(programs.CODE, None)
+        read_only = arguments.pop(programs.READ_ONLY, None)
+        request_id = arguments.pop(REQUEST_ID, None)
+        remark = arguments.pop(REMARK, None)
+        unchanged = arguments.pop(UNCHANGED, None)
+        if TRANSACTION in arguments:
+            raise WrongArguments(
+                f"A program can't run in a transaction yet, so it didn't run. Make the calls on "
+                f"their own, each with `{TRANSACTION}`, to make them in one."
+            )
+        if arguments:
+            takes = list(programs.input_schema(self._access.writes)["properties"])
+            raise WrongArguments(tools.unknown_text(EXECUTE, sorted(arguments), takes))
+        if not isinstance(code, str) or not code.strip():
+            raise WrongArguments(f"{EXECUTE} takes the program as `code`, its Python text.")
+        if not isinstance(read_only, bool | None):
+            raise WrongArguments("read_only must be true or false.")
+        program = Program(code, (self.functions.namespace,), programs.LIMITS)
+        try:
+            outcome = self.runtime.execute(
+                self.caller,
+                program,
+                interpreter,
+                person=self.person,
+                read_only=bool(read_only),
+                request_id=request_id,
+                remark=remark,
+                if_unchanged_since=unchanged,
+                agent=self.agent,
+            )
+        except Lost:
+            return _error(
+                "Not done: the sandbox lost the program each time it ran, so nothing was kept. "
+                "Send it again in a minute."
+            )
+        if isinstance(outcome, Refusal):
+            return _outcome(outcome, has_result=False)
+        said = programs.answer(outcome, bool(read_only))
+        if said.data is None:
+            return _error(said.text)
+        return types.CallToolResult(
+            content=_text(compact(said.data)) + _text(said.text), structured_content=said.data
+        )
 
     def _claims(self, action: str, arguments: dict[str, Any]) -> dict[str, Claim]:
         """What a call of `action` claims for its file argument: the reference it was given,
@@ -799,10 +879,15 @@ def _summary(manifest: dict[str, Any]) -> str:
 
 
 def _instructions(
-    manifest: dict[str, Any], caller: Caller, app_text: str, access: tools.Access
+    manifest: dict[str, Any],
+    caller: Caller,
+    app_text: str,
+    access: tools.Access,
+    *,
+    programs: bool = False,
 ) -> str:
     """The server's instructions: the app's own text, then how the built-in tools work,
-    saying only what the caller's are."""
+    saying only what the caller's are, and, with `programs`, that `app_execute` runs one."""
     who = caller.id + (f", with the role {caller.role}" if caller.role else "")
     told = [tool.instructions(access) for tool in tools.built_ins(access)]
     about = "\n\n".join(
@@ -814,6 +899,15 @@ def _instructions(
             "call changes nothing: read the reasons, fix the cause, and call again.",
             "When you retry a call after a timeout or a lost connection, send the same "
             f"`{REQUEST_ID}`, so it isn't done twice.",
+            *(
+                [
+                    f"For a job of several calls, run one short Python program with "
+                    f"`{EXECUTE}`: its description gives the app's functions, and what its "
+                    "actions change is kept as one change."
+                ]
+                if programs
+                else []
+            ),
             *(
                 [
                     f"Give every change `{REMARK}`, one line kept for good in the history: "
