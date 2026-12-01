@@ -161,6 +161,30 @@ Some apps take a file you have, such as your bank's export. Your assistant never
 
 A file is at most 5 MB. Its reference works once, for you alone, and ends an hour after the file came. Cliquet doesn't keep the file after that call: the app keeps what it reads from it, as one of its changes.
 
+## Programs
+
+For a job of many calls, such as moving every booking of a week to another room, your assistant can send one short Python program instead of one call per booking. The program calls the app's actions and queries as functions, such as `app.move(booking="B-0007", room="pine")`, and answers with what it did:
+
+```python
+moved, stuck = [], []
+for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
+    try:
+        app.move(booking=booking["id"], room="oak")
+        moved.append(booking["id"])
+    except Refused as refused:
+        stuck.append({"booking": booking["id"], "why": str(refused)})
+{"moved": moved, "stuck": stuck}
+```
+
+- **Checked as it runs.** Each action is checked against the app's rules, as a call on its own is. A refusal is an error the program can catch, so it goes on, and tells you which bookings didn't move.
+- **Kept whole, or not at all.** What the program changes is one change in the history, which lists each of its calls. One [undo](history.md#undo-a-change) takes it all back. A program stopped by an error it didn't catch keeps nothing.
+- **Run again when the data moved.** If someone changes the data while it runs, it runs again from the start, on the new data.
+- **Walled off.** It runs in your own sandbox, with no files, network or clock. It reaches the data only through the app's functions your role may use.
+
+A program has a minute of its own time, 1 GB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `app_execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
+
+For now, only an app's owner can run programs on it, except on a server you run on your own machine. A member's assistant calls the app's tools one at a time.
+
 ## API tokens
 
 An *API token* is a secret key that lets an agent act as you without signing in. You make one only once your email is verified, as [Verify your email](index.md#verify-your-email) says. Use one for:

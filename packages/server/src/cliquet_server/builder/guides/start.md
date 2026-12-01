@@ -1,6 +1,6 @@
 # Building a Cliquet app
 
-A Cliquet app keeps a small dataset under rules. It is one Python file, `app.py`: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents use the app as MCP tools. Its screens give people a quick look, often inside their assistant.
+A Cliquet app keeps a small dataset under rules. It is one Python file, `app.py`: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents use the app as MCP tools, or with a short Python program over its functions. Its screens give people a quick look, often inside their assistant.
 
 You build it with these tools, on a draft. Nothing is live until `publish_app`.
 

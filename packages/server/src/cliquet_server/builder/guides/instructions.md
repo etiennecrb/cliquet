@@ -81,6 +81,14 @@ Every query's answer names the version of the data it read, as `app_data_version
 
 Leave it out for a write that is right whatever the others did, such as recording a sale that happened. An invariant still catches a broken rule either way. For several writes that belong together, use a transaction: it is kept only if nobody changed the data since it began.
 
+## Describe the app's functions for programs
+
+An agent may also run one short Python program over the app's functions with `app_execute`, such as a loop that moves a week of bookings. Each action and query is a function of `app`, named as its tool, such as `app.move(booking="B-0007", room="pine")`. Cliquet writes each function's text from the action's or query's name, docstring, arguments with their descriptions, and return type, so those are what a program's author reads. In `instructions.md`:
+
+- **Name the action or query in each step,** as you already do: a step that says "call `book`" holds for a tool and for `app.book` alike.
+- **Say which jobs take many calls,** and how a program does them: "To free a room for a week, loop over `bookings` with the room and `days: 7`, and `move` each one, catching `Refused` to tell the person which can't move."
+- **Say what each refusal's message holds,** such as the booking's number: a program reads it with `str(error)`, and may decide on it.
+
 ## What stays out
 
 Cliquet adds this to every app's instructions by itself. Don't repeat it:
@@ -92,5 +100,6 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - what `app_remark` is, and its limits;
 - how to pass a query's `app_data_version` as `app_if_unchanged_since`, and what a refusal for changed data means;
 - how to use a transaction: `app_begin_transaction`, the `app_transaction` argument, `app_transaction_calls`, `app_commit_transaction` and `app_rollback_transaction`.
+- how a program runs: `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, and that a program is kept as one change, or not at all.
 
 Don't describe each tool's arguments either: the agent has their descriptions, from `app.py`.

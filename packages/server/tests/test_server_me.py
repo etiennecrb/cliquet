@@ -12,7 +12,7 @@ from starlette.applications import Starlette
 from cliquet.mcp_server import compact
 from cliquet.scaffold import write_template
 from cliquet.screens import text as shown_text
-from cliquet.tools import SAME
+from cliquet.tools import EXECUTE, SAME
 from cliquet.views import MIME_TYPE, renderer_html, renderer_uri
 from cliquet_server.apps import Apps
 from cliquet_server.builder.panel import file_panel_uri, panel_uri, token_panel_uri
@@ -28,6 +28,7 @@ from cliquet_server.me import (
     INSTRUCTIONS,
     LIST,
     READ,
+    RUN,
     SHOW,
     SHOW_VIEW,
     UPLOAD_FILE,
@@ -74,6 +75,7 @@ PERSON_TOOLS = [
     DESCRIBE,
     READ,
     WRITE,
+    RUN,
     SHOW,
     SHOW_VIEW,
     ACCEPT,
@@ -129,6 +131,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         DESCRIBE: True,
         READ: True,
         WRITE: False,
+        RUN: False,
         SHOW: True,
         SHOW_VIEW: True,
         ACCEPT: False,
@@ -138,8 +141,8 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
     }
     # write_app_data may destroy, as it runs any action, and declining takes access away.
     hints = {tool.name: (tool.annotations or types.ToolAnnotations()) for tool in user}
-    destroys = [hints[one].destructive_hint for one in (WRITE, ACCEPT, DECLINE)]
-    assert destroys == [True, False, True]
+    destroys = [hints[one].destructive_hint for one in (WRITE, RUN, ACCEPT, DECLINE)]
+    assert destroys == [True, True, False, True]
     # Accepting or declining again changes nothing more: a host may make the call again.
     again = [hints[one].idempotent_hint for one in (WRITE, ACCEPT, DECLINE)]
     assert again == [False, True, True]
@@ -149,6 +152,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         DESCRIBE: "Describe an app",
         READ: "Read an app's data",
         WRITE: "Change an app's data",
+        RUN: "Run a program over an app",
         SHOW: "Show an app",
         SHOW_VIEW: "Show an app's view from a screen",
         ACCEPT: "Accept a share",
@@ -420,8 +424,14 @@ def test_describe_app_gives_the_app_s_instructions_and_tools(server: Starlette) 
     assert listed == [
         _untitled({k: v for k, v in tool.items() if k not in ("_meta", "annotations")})
         for tool in own
+        if tool["name"] != EXECUTE
     ]
-    assert "Sku" not in text(opened) and len(text(opened)) < 22_000
+    # The program's tool is said apart, with the role's functions.
+    assert EXECUTE not in {tool["name"] for tool in data["tools"]}
+    assert data["functions"] == app_server.functions.text
+    assert "app.record_sale(" in data["functions"] and "app.set_price(" not in data["functions"]
+    assert text(opened).endswith(f"\n\n{data['functions']}")
+    assert "Sku" not in text(opened) and len(text(opened)) < 30_000
     # Each added argument's text is said once, not on every tool.
     assert text(opened).count("Send one with every change.") == 1
     by_name = {tool["name"]: tool for tool in data["tools"]}

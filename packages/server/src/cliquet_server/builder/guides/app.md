@@ -8,7 +8,7 @@ A Cliquet app is one Python module, `app.py`, with three kinds of functions:
 
 It may also have **views**, the screens people read and tap: see `docs("views")`.
 
-Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents call actions and queries as MCP tools. Each change that is kept is recorded, with who made it and when. Cliquet adds three tools to every app for that: `app_history`, `app_changes_since` and `app_revert`. `app_changes_since` runs one of the caller's queries on the data as it was at a time and as it is now, with the current code, and answers what was added and removed: a reader learns what changed only through the queries it may use.
+Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents call actions and queries as MCP tools, or as functions in a short Python program run with `app_execute`, such as `app.move(booking="B-0007", room="pine")`, each with the text of its docstring, its arguments and its return type. Each change that is kept is recorded, with who made it and when. Cliquet adds three tools to every app for that: `app_history`, `app_changes_since` and `app_revert`. `app_changes_since` runs one of the caller's queries on the data as it was at a time and as it is now, with the current code, and answers what was added and removed: a reader learns what changed only through the queries it may use.
 
 Three complete apps show everything below. Read the one closest to yours first:
 

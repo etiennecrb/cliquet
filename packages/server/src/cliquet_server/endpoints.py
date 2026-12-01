@@ -46,6 +46,7 @@ from cliquet_server.db import PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
+from cliquet_server.programs import interpreter_for
 from cliquet_server.sandbox_time import OverBudget, runs_app_code
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
@@ -377,6 +378,8 @@ class Registry:
                 icons=app_icons(live.info, self._base_url),
                 website_url=self._website_url,
                 files=self.inputs.for_app(login, name),
+                interpreter=interpreter_for(self._apps, login, who),
+                person=who,
             )
             self._servers[key] = server
             self._used[key] = self.monotonic()

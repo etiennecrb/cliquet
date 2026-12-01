@@ -30,11 +30,20 @@ from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.server.auth import AuthProvider
 from pydantic import Field
 
-from cliquet import tools, views
+from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
 from cliquet.files import FILE_FORMAT
 from cliquet.mcp_server import REFERENCE_WORKS, AppServer, compact, from_the_author, relayed
-from cliquet.tools import DATA_VERSION, REMARK, REQUEST_ID, REVERT, TRANSACTION, UNCHANGED, listed
+from cliquet.tools import (
+    DATA_VERSION,
+    EXECUTE,
+    REMARK,
+    REQUEST_ID,
+    REVERT,
+    TRANSACTION,
+    UNCHANGED,
+    listed,
+)
 from cliquet_server.access_tools import add_access_tools
 from cliquet_server.apps import Apps, AppStarting, Live, UnknownApp
 from cliquet_server.arguments import (
@@ -71,6 +80,7 @@ from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
+from cliquet_server.programs import MEMBERS_NOT_YET
 from cliquet_server.sandbox_time import runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
@@ -84,7 +94,7 @@ from cliquet_server.tooling import (
     idempotent,
 )
 
-LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE = (
+LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE, RUN = (
     "list_apps",
     "describe_app",
     "read_app_data",
@@ -92,6 +102,7 @@ LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE = (
     "show_app",
     "accept_share",
     "decline_share",
+    "execute",
 )
 # What `SHOW` was named: only the screens shown before it was renamed call it, to lay out
 # another view, so the model never sees it.
@@ -108,7 +119,8 @@ always hold, and views. You reach every app through these tools.
 2. {DESCRIBE} gives an app's instructions and the tools of one of the person's roles. Call it \
 before the app's tools, and again when a call says the app may have changed.
 3. Call each of the app's tools with the tool {DESCRIBE} names for it: {READ}, {WRITE}, or \
-{SHOW} for a view the person sees.
+{SHOW} for a view the person sees. When {DESCRIBE} gives an app's functions, run a job of \
+several calls as one short Python program over them with {RUN}.
 
 Every change is checked against the app's rules. A refused call changes nothing: read the \
 reasons, fix the cause, call again. {DESCRIBE} describes the arguments Cliquet adds: send \
@@ -126,6 +138,11 @@ _VIEW = Annotated[
 _ARGUMENTS = Annotated[
     Arguments,
     Field(description=f"The tool's arguments, as an object, as {DESCRIBE} describes them."),
+]
+# One of the arguments Cliquet adds to a change, given to a whole program.
+_ADDED = Annotated[
+    str | None,
+    Field(description=f"For the program's change, as {DESCRIBE}'s added_arguments says."),
 ]
 
 
@@ -227,7 +244,10 @@ class Me:
         """The app's instructions, and the tools of the person's role."""
         opened = await self._opened(person, app, role, agent)
         actions = {spec["name"]: spec for spec in opened.live.runtime.manifest["actions"]}
-        listed_tools = [_listed(tool, actions) for tool in opened.server.tools]
+        # A program is run with `RUN`, over the functions said apart.
+        listed_tools = [
+            _listed(tool, actions) for tool in opened.server.tools if tool.name != EXECUTE
+        ]
         taken = {name for tool in listed_tools for name in tool.get("also_takes", [])}
         added = {name: schema for name, schema in ADDED.items() if name in taken}
         call = _fixed(opened)
@@ -246,6 +266,9 @@ class Me:
         example = _example_call(call, listed_tools)
         if example is not None:
             data["example_call"] = example
+        functions = opened.server.functions
+        if functions is not None:
+            data["functions"] = functions.text
         who = f", as {opened.role}" if opened.role is not None else ""
         instructions = from_the_author(opened.app, opened.live.instructions)
         text = (
@@ -265,6 +288,12 @@ class Me:
             "person before you call one. The tools whose names start "
             f"with app_ are built-in, the same in every app:\n{compact(listed_tools)}"
         )
+        if functions is not None:
+            text += (
+                f"\n\nFor a job of several calls, run one short Python program with {RUN}, "
+                f"giving {compact(call)} and the program as `code`. {programs.ABOUT}\n\n"
+                f"{functions.text}"
+            )
         return answer(text, data)
 
     async def read_app_data(
@@ -304,6 +333,28 @@ class Me:
         """Show one of the app's views, the role's first when none is named, as the app's page
         opens: its buttons call `WRITE` for an action, `SHOW` for a view."""
         return await self._relay(person, SHOW, app, view, role, arguments, draws_screens, agent)
+
+    async def execute(
+        self,
+        person: PersonInfo,
+        app: str,
+        code: str,
+        role: str | None = None,
+        read_only: bool = False,
+        app_request_id: str | None = None,
+        app_remark: str | None = None,
+        app_if_unchanged_since: str | None = None,
+        agent: ApiToken | None = None,
+    ) -> types.CallToolResult:
+        """Run a program over the app's functions, by the app's own `app_execute`."""
+        given: dict[str, Any] = {programs.CODE: code, programs.READ_ONLY: read_only}
+        added = {
+            REQUEST_ID: app_request_id,
+            REMARK: app_remark,
+            UNCHANGED: app_if_unchanged_since,
+        }
+        given |= {name: value for name, value in added.items() if value is not None}
+        return await self._relay(person, RUN, app, EXECUTE, role, given, agent=agent)
 
     async def ask_for_app_file(
         self,
@@ -451,6 +502,9 @@ class Me:
         the name of `agent`, the API token the person connected with. No `name`, it shows the
         role's first view."""
         opened = await self._opened(person, app, role, agent)
+        if how == RUN and opened.server.functions is None:
+            # The person has no sandbox of their own to run it in yet.
+            raise Refusal(MEMBERS_NOT_YET)
         name = name if name is not None else _first_view(opened)
         wanted = _use(_find(opened, name))
         if wanted != how:
@@ -535,6 +589,7 @@ _WRONG_USE = {
     WRITE: f"{{name}} changes data, so it wasn't called: call it with {WRITE}.",
     SHOW: f"{{name}} is a view: show it with {SHOW}.",
     ASK_FILE: f"{{name}} asks the person for a file: call {ASK_FILE}.",
+    RUN: f"{{name}} runs a program: call {RUN}, giving the program as `code`.",
 }
 
 
@@ -638,6 +693,41 @@ def make_me(
     ) -> types.CallToolResult:
         called = core.write_app_data(person(), app, tool, role, arguments, api_token())
         return await answered(WRITE, called)
+
+    @mcp.tool(
+        name=RUN,
+        title="Run a program over an app",
+        # Its program may call any action of the app, one marked destructive too.
+        annotations=DESTROYS,
+        description=(
+            f"Run a short Python program over one app's functions, as {DESCRIBE} gives them "
+            "for the role: one call for a job of many, such as moving a week of bookings. What "
+            f"its actions change is kept as one change, or nothing. {DESCRIBE} says how."
+        ),
+    )
+    async def execute(
+        app: App,
+        code: Annotated[str, Field(description=programs.CODE_SCHEMA["description"])],
+        role: Role = None,
+        read_only: Annotated[
+            bool, Field(description=programs.READ_ONLY_SCHEMA["description"])
+        ] = False,
+        app_request_id: _ADDED = None,
+        app_remark: _ADDED = None,
+        app_if_unchanged_since: _ADDED = None,
+    ) -> types.CallToolResult:
+        called = core.execute(
+            person(),
+            app,
+            code,
+            role,
+            read_only,
+            app_request_id,
+            app_remark,
+            app_if_unchanged_since,
+            api_token(),
+        )
+        return await answered(RUN, called)
 
     @mcp.tool(
         name=SHOW,
@@ -807,10 +897,12 @@ def _find(opened: Opened, name: str) -> types.Tool:
 
 def _use(
     tool: types.Tool,
-) -> Literal["read_app_data", "write_app_data", "show_app", "ask_for_app_file"]:
+) -> Literal["read_app_data", "write_app_data", "show_app", "ask_for_app_file", "execute"]:
     """Which of the person's tools calls this one of the app's."""
     if tool.name == tools.ASK_FOR_FILE:
         return ASK_FILE
+    if tool.name == EXECUTE:
+        return RUN
     if tool.meta is not None and "ui" in tool.meta:
         return SHOW
     annotations = tool.annotations
