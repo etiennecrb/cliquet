@@ -11,6 +11,8 @@ from typing import Any
 
 SHARED = ("/tmp", "/var/tmp", "/dev/shm", "/run/lock")
 """The folders every user may usually write in: each start of an owner's app gets its own."""
+MAY_LACK = ("/run/lock",)
+"""Those a machine may not have, as a Sprite has no /run/lock: no owner can share one."""
 
 # The script block's first line is joined here, so that no tool reads this file as a script.
 PROBE_APP = (
@@ -258,9 +260,11 @@ def check_walls(
         print(f"a user namespace for an owner's app: {look['user namespace']}, {look['unshare']}")
 
     # Every folder it may write in is its start's own, which no other owner's start sees. A
-    # machine may lack some of them, as a Sprite lacks /run/lock: no owner can share that one.
+    # machine may lack those of `MAY_LACK`, and every start must have all the others.
+    assert left, "check_walls needs each owner's `leave` answer"
     there = sorted(next(iter(left.values())))
-    assert "/tmp" in there and all(sorted(listed) == there for listed in left.values()), left
+    assert set(SHARED) - set(MAY_LACK) <= set(there), there
+    assert all(sorted(listed) == there for listed in left.values()), left
     assert look["writable"] == f"ok: {there!r}"
     for mark, listed in left.items():
         for folder in there:
