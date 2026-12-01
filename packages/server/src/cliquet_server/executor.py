@@ -128,6 +128,14 @@ class UnknownVersion(SandboxError):
     """The sandbox doesn't have this version. Put it again."""
 
 
+class UnknownProgram(SandboxError):
+    """The sandbox has no such program: it ended, was stopped, or the sandbox lost it."""
+
+
+class TooManyPrograms(SandboxFault):
+    """The sandbox runs as many programs at once as it may."""
+
+
 class MissingWheels(SandboxError):
     """The sandbox lacks some of the wheels a version needs. Send them, then put it again."""
 
@@ -468,6 +476,30 @@ class SandboxClient:
             height=_height(answer.get("height")),
         )
 
+    def start_program(self, login: str, program: dict[str, Any], timeout: float) -> dict[str, Any]:
+        """Start a program, as `cliquet.interpreter.program_json` writes one, as the person
+        `login`, and return what it said first: its id, then its first call and its step, or
+        how it ended. `timeout` covers the program's own time to that point."""
+        return self._call(
+            "POST", f"/people/{login}/executions", json={"program": program}, timeout=timeout
+        )
+
+    def answer_program(
+        self, login: str, execution: str, step: int, answer: dict[str, Any], timeout: float
+    ) -> dict[str, Any]:
+        """Hand a program the answer to its call number `step`, and return what it said next,
+        as `start_program` does. Raises `UnknownProgram` when the sandbox has no such program."""
+        return self._call(
+            "POST",
+            f"/people/{login}/executions/{execution}",
+            json={"step": step, "answer": answer},
+            timeout=timeout,
+        )
+
+    def stop_program(self, login: str, execution: str) -> None:
+        """Stop a program. Raises `UnknownProgram` when the sandbox has no such program."""
+        self._call("DELETE", f"/people/{login}/executions/{execution}", timeout=_TIMEOUT)
+
     def delete_app(self, login: str, app: str) -> None:
         """Remove the app and its workers from the sandbox."""
         self._call("DELETE", f"/apps/{login}/{app}", timeout=_TIMEOUT)
@@ -518,7 +550,14 @@ class SandboxClient:
                     continue
                 try:
                     return _answer(status, body)
-                except UnknownVersion, MissingWheels, BuildProblems, CaptureFailed:
+                except (
+                    UnknownVersion,
+                    UnknownProgram,
+                    TooManyPrograms,
+                    MissingWheels,
+                    BuildProblems,
+                    CaptureFailed,
+                ):
                     raise  # the sandbox's own answers: it is there
                 except SandboxError:
                     if self._lost is not None:
@@ -791,6 +830,13 @@ def _answer(status: int, content: bytes) -> Any:
         return body
     if status == 404 and isinstance(body, dict) and body.get("error") == "unknown version":
         raise UnknownVersion("unknown version")
+    if status == 404 and isinstance(body, dict) and body.get("error") == "unknown program":
+        raise UnknownProgram("unknown program")
+    if status == 429:
+        raise TooManyPrograms(
+            "the sandbox runs as many programs at once as it may: wait for one to end, then "
+            "run this one again"
+        )
     if status == 409 and isinstance(body, dict) and isinstance(body.get("missing"), list):
         raise MissingWheels([str(name) for name in body["missing"]])
     if status == 422 and isinstance(body, dict):
