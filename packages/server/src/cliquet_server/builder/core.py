@@ -8,6 +8,7 @@ guides itself, and hands the rest to one collaborator per job: the draft's files
 
 import importlib.resources
 import tempfile
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, get_args
@@ -25,7 +26,7 @@ from cliquet_server.settings import Settings
 
 from .drafts import Drafts, check_path
 from .errors import BuilderError
-from .files import READ_LINES, DraftFiles, LineRange
+from .files import READ_LINES, DraftFiles, Edit, LineRange
 from .previews import Previews, PreviewSession
 from .publishing import Publishing
 from .restoring import Restoring
@@ -206,7 +207,18 @@ class Builder:
         size: int | None = None,
     ) -> dict[str, Any]:
         """Replace `old`, or a range of lines, by `new` in a draft file."""
-        return self.draft_files.edit_file(login, app, path, old, new, replace_all, lines, size)
+        edit = Edit(path, new, old, replace_all, *(lines or (None,) * 4), size=size)
+        return self.draft_files.edit_file(login, app, edit)
+
+    def change_files(
+        self,
+        login: str,
+        app: str,
+        files: Mapping[str, str] | None = None,
+        edits: Sequence[Edit] = (),
+    ) -> list[dict[str, Any]]:
+        """Write `files`, then make `edits`, all or nothing: what each did."""
+        return self.draft_files.change(login, app, files, edits)
 
     def delete_file(self, login: str, app: str, path: str) -> dict[str, Any]:
         """Remove a draft file the owner may write."""

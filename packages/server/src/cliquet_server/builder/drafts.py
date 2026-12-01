@@ -179,41 +179,93 @@ class Drafts:
         """`migrate.py`, or None."""
         return self._named(login, app, MIGRATION)
 
+    def write_all(self, login: str, app: str, files: dict[str, bytes]) -> None:
+        """Create or replace several files of the draft at once: each file's size, the draft's
+        total once they are all written, and their names are checked first, then each file is
+        written to a temporary file outside the draft, so none is replaced unless all could be
+        written. Only then does each replace its file, which can't fail but on a broken disk.
+        """
+        kinds = {path: check_path(path) for path in files}
+        for path, content in files.items():
+            _check_size(path, kinds[path], len(content))
+        folder = self.folder(login, app)
+        with self._lock(login, app):
+            self._may_grow(login, app, {path: len(content) for path, content in files.items()})
+            for path in files:
+                if _clashes(folder, path, files):
+                    raise BuilderError(
+                        f"{path} can't be written: a file and a folder of the draft would share "
+                        "a name."
+                    )
+            written: dict[str, Path] = {}
+            try:
+                for path, content in files.items():
+                    written[path] = self._temporary(lambda out, content=content: out.write(content))
+                for path, temporary in written.items():
+                    self._move(temporary, folder, path)
+                    self._wrote_kind(kinds[path], login, app)
+            finally:
+                for temporary in written.values():
+                    temporary.unlink(missing_ok=True)
+
     def _put(
         self, login: str, app: str, path: str, size: int, put: Callable[[BinaryIO], object]
     ) -> None:
         """Check one file's size and the draft's total, then let `put` write it, under the lock.
 
-        The draft must exist: a change never makes one again after `remove`. `put` writes a
-        temporary file outside the draft, which then replaces the file at once, so a reader never
-        sees half a file.
+        The draft must exist: a change never makes one again after `remove`.
         """
         kind = check_path(path)
         _check_size(path, kind, size)
-        folder = self.folder(login, app)
-        target = folder / path
         with self._lock(login, app):
-            if not folder.is_dir():
-                raise BuilderError(f"{app} has no draft. Call list_files to see its files.")
-            current = self.sizes(login, app)
-            total = sum(one for name, one in current.items() if name != path) + size
-            if total > MAX_DRAFT:
-                raise BuilderError(_too_big_draft(total))
-            partial = self.root / ".partial"
-            partial.mkdir(parents=True, exist_ok=True)
-            handle, temporary = tempfile.mkstemp(dir=partial)
-            try:
-                with os.fdopen(handle, "wb") as out:
-                    put(out)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(temporary, target)
-            except FileExistsError, IsADirectoryError, NotADirectoryError:
-                raise BuilderError(
-                    f"{path} can't be written: a file and a folder of the draft would share a name."
-                ) from None
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+            self._may_grow(login, app, {path: size})
+            self._replace(self.folder(login, app), path, put)
             self._wrote_kind(kind, login, app)
+
+    def _may_grow(self, login: str, app: str, sizes: dict[str, int]) -> None:
+        """Refuse files of these sizes, by path, in a draft that doesn't exist, or that they
+        would grow past `MAX_DRAFT`. Expects the lock."""
+        if not self.folder(login, app).is_dir():
+            raise BuilderError(f"{app} has no draft. Call list_files to see its files.")
+        current = self.sizes(login, app)
+        total = sum(one for name, one in current.items() if name not in sizes)
+        total += sum(sizes.values())
+        if total > MAX_DRAFT:
+            raise BuilderError(_too_big_draft(total))
+
+    def _replace(self, folder: Path, path: str, put: Callable[[BinaryIO], object]) -> None:
+        """Let `put` write a temporary file outside the draft, which then replaces the file
+        at once, so a reader never sees half a file."""
+        temporary = self._temporary(put)
+        try:
+            self._move(temporary, folder, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _temporary(self, put: Callable[[BinaryIO], object]) -> Path:
+        """A temporary file outside the draft, which `put` wrote: removed if it fails."""
+        partial = self.root / ".partial"
+        partial.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(dir=partial)
+        temporary = Path(name)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                put(out)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        return temporary
+
+    def _move(self, temporary: Path, folder: Path, path: str) -> None:
+        """Replace the draft's file at `path` by `temporary`, at once."""
+        target = folder / path
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(temporary, target)
+        except FileExistsError, IsADirectoryError, NotADirectoryError:
+            raise BuilderError(
+                f"{path} can't be written: a file and a folder of the draft would share a name."
+            ) from None
 
     def _named(self, login: str, app: str, name: str) -> bytes | None:
         target = self.folder(login, app) / name
@@ -266,6 +318,16 @@ class Drafts:
     def _wrote(self, counts: dict[tuple[str, str], int], login: str, app: str) -> None:
         key = (login, app)
         counts[key] = counts.get(key, 0) + 1
+
+
+def _clashes(folder: Path, path: str, files: dict[str, bytes]) -> bool:
+    """Whether writing `path` among `files` would need a file and a folder of the same name:
+    one of its folders is a file, in the draft or among `files`, or it is a folder."""
+    if (folder / path).is_dir():
+        return True
+    parts = path.split("/")
+    parents = ["/".join(parts[:end]) for end in range(1, len(parts))]
+    return any(one in files or (folder / one).is_file() for one in parents)
 
 
 def _check_size(path: str, kind: Kind, size: int) -> None:
