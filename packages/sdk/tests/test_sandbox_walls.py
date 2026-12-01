@@ -38,6 +38,8 @@ from conftest import (
 from walls_probe import PROBE_APP, check_walls
 
 from cliquet import scaffold
+from cliquet.execution import Limits, Namespace, Program
+from cliquet.interpreter import program_json
 from cliquet.launcher import UID_BASE, USER_PREFIX, launcher_script, sudoers_rule
 from cliquet.sandbox import OWNER_ID_HEADER, SHARD_HEADER, version_id
 
@@ -49,6 +51,7 @@ NEEDED = (
 )  # fmt: skip
 CALL_SECONDS = 8
 CPU_SECONDS = 2
+PROGRAM_LIMITS = Limits(seconds=5, memory=64 << 20, calls=100)
 
 # The sandbox service, as `cliquet sandbox --launcher` runs it, with shorter limits on a call.
 SERVE = f"""\
@@ -488,6 +491,102 @@ def the_service_s_user_may_run_the_launcher_through_sudo_and_nothing_else(
     ) == 1
 
 
+def run_program(
+    walls: Walls, login: str, code: str, limits: Limits = PROGRAM_LIMITS
+) -> dict[str, Any]:
+    """Start a program as a person, over an `app` namespace, and say what it said first."""
+    sent = program_json(Program(code, (Namespace("app", None),), limits))
+    started = walls.clients[login].post(f"/people/{login}/executions", json={"program": sent})
+    assert started.status_code == 200, started.text
+    return started.json()
+
+
+def a_program_runs_as_its_person_s_own_user_and_reaches_nothing(walls: Walls) -> None:
+    code = f"""\
+import os
+import time
+from pathlib import Path
+app.wait()
+said = {{}}
+def tried(name, attempt):
+    try:
+        said[name] = "ok: " + repr(attempt())
+    except Exception as error:
+        said[name] = type(error).__name__ + ": " + str(error)
+tried("own app", lambda: Path({str(walls.version("ann") / "app.py")!r}).read_text())
+tried("other's app", lambda: open({str(walls.version("bob") / "app.py")!r}).read())
+tried("service's token", lambda: Path({str(walls.secret)!r}).read_text())
+tried("listing", lambda: list(Path("/").iterdir()))
+tried("environment", lambda: os.getenv("CLIQUET_SANDBOX_TOKEN"))
+tried("clock", lambda: time.time())
+said
+"""
+    started = run_program(walls, "ann", code)
+    assert started["call"]["function"] == "wait", started
+    # While it waits, the program's processes are the person's, in namespaces of their own.
+    own = walls.processes("ann")
+    interpreter = [line for line in own if "cliquet.interpreter" in line]
+    assert interpreter and any(" monty" in line or "/monty" in line for line in own), own
+    service = subprocess.run(
+        ["pgrep", "-a", "-u", walls.service_user], capture_output=True, text=True
+    ).stdout
+    assert "cliquet.interpreter" not in service and "monty" not in service, service
+    pid = interpreter[0].split()[0]
+    network = Path(f"/proc/{pid}/ns/net").readlink()
+    assert network != Path(f"/proc/{walls.service.pid}/ns/net").readlink()
+    execution = started["id"]
+    ended = walls.clients["ann"].post(
+        f"/people/ann/executions/{execution}", json={"step": 1, "answer": {"value": None}}
+    )
+    assert ended.status_code == 200, ended.text
+    said = ended.json()["ended"]["finished"]["value"]
+    assert sorted(said) == sorted(
+        ["own app", "other's app", "service's token", "listing", "environment", "clock"]
+    )
+    assert not [name for name, found in said.items() if found.startswith("ok")], said
+    assert walls.token not in ended.text
+    # Nor the network, nor another program.
+    for module in ("socket", "subprocess", "urllib.request"):
+        failed = run_program(walls, "ann", f"import {module}")["ended"]["failed"]
+        assert f"Cannot resolve imported module `{module}`" in failed["message"], failed
+    wait_until(
+        lambda: not [line for line in walls.processes("ann") if "interpreter" in line],
+        "a program's process outlived it",
+        10,
+    )
+
+
+def a_program_is_stopped_at_each_of_its_limits(walls: Walls) -> None:
+    for code, limits, kind in (
+        ("while True:\n    pass", Limits(1, 64 << 20, 10), "TimeoutError"),
+        (
+            'kept = []\nwhile True:\n    kept.append("x" * 1000)',
+            Limits(5, 16 << 20, 10),
+            "MemoryError",
+        ),
+        ("for _ in range(5):\n    app.tick()", Limits(5, 64 << 20, 2), "RuntimeError"),
+    ):
+        said = run_program(walls, "bob", code, limits)
+        step = 1
+        while "call" in said:
+            said = (
+                walls.clients["bob"]
+                .post(
+                    f"/people/bob/executions/{said['id']}",
+                    json={"step": step, "answer": {"value": None}},
+                )
+                .json()
+            )
+            step += 1
+        assert said["ended"]["failed"]["kind"] == kind, said
+        assert "its limit" in said["ended"]["failed"]["message"], said
+    wait_until(
+        lambda: not [line for line in walls.processes("bob") if "interpreter" in line],
+        "a program's process outlived it",
+        10,
+    )
+
+
 def removing_an_owner_leaves_the_other_working(walls: Walls) -> None:
     for login in ("ann", "bob"):
         assert walls.ask(login, "leave", mark=f"from-{login}").status_code == 200
@@ -522,6 +621,8 @@ CHECKS = (
     a_scratch_folder_left_by_a_start_that_died_goes_at_the_owner_s_next_start,
     a_wrong_owner_id_and_a_wrong_shard_are_refused,
     the_service_s_user_may_run_the_launcher_through_sudo_and_nothing_else,
+    a_program_runs_as_its_person_s_own_user_and_reaches_nothing,
+    a_program_is_stopped_at_each_of_its_limits,
     removing_an_owner_leaves_the_other_working,
 )
 
