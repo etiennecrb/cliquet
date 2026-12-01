@@ -20,7 +20,7 @@ Cliquet is an app builder for the agent era. An app is one short Python file, wr
 | `docker/` | The server's image, `server.Dockerfile`, the sandbox image the Docker executor runs each owner's apps in, `sandbox.Dockerfile`, and `compose.yaml`, which runs both with Docker Compose, locally or in public behind Caddy |
 | `website/`, `wrangler.jsonc` | The website: its static files in `public/`, its legal and privacy notices, and its Cloudflare configuration, which says how it is deployed |
 | `website/docs/` | The docs at cliquet.dev/docs, built by Zensical: the only documentation for people, from the quickstart to self-hosting |
-| `.github/workflows/` | CI: the definition of done, and the real-Sprite and real-Docker tests |
+| `.github/workflows/` | CI: the definition of done, and the integration tests against a real Sprite and a real Docker |
 
 ## Commands
 
@@ -77,7 +77,7 @@ uv run pytest -n 0         # one process, for debugging shared state
 - An error meant for an agent says what was wrong and what to do next, in one or two plain sentences.
 - The server's tests are a package: `packages/server/tests/` has an `__init__.py`, its files are named `test_server_<topic>.py`, and shared helpers go in `server_helpers.py`. Don't add an `__init__.py` to `packages/sdk/tests/`.
 - No sleeping in tests. Wait for a port, a file or a condition, with a deadline.
-- A real Fly Sprite costs money, so the tests against one run only by hand, from `.github/workflows/sprites.yml`. A Sprite made for a test is named `cliquet-test-…`, and deleted when the test ends, even when it fails.
+- A real Fly Sprite costs money, so the tests against one run only by hand, from `.github/workflows/integration-sprites.yml`. A Sprite made for a test is named `cliquet-test-…`, and deleted when the test ends, even when it fails.
 - The examples in `builder/examples/` are apps built with the builder, one for each kind of app the builder's guides teach from. A change to the SDK keeps them passing.
 
 ### The app-facing SDK
