@@ -2,7 +2,9 @@
 
 The server talks to this service over HTTP. It keeps app code and built environments under
 one root, never app data: every call brings the files it needs. Each version gets one warm
-worker process, started when first used.
+worker process, started when first used. A person's program, an agent's code over an app's
+functions, runs in a process of its own, with `cliquet.interpreter`, kept until it ends: it
+pauses at each call, which the server answers.
 
 App code runs as this service's own user, unless the service is given a launcher. Then every
 owner has a Unix user of their own, and each process that runs their code is started through
@@ -15,6 +17,7 @@ import binascii
 import compileall
 import hashlib
 import hmac
+import importlib.metadata
 import itertools
 import json
 import logging
@@ -23,6 +26,7 @@ import os
 import queue
 import re
 import resource
+import secrets
 import shutil
 import signal
 import stat
@@ -34,8 +38,8 @@ import time
 import zlib
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, replace
-from functools import partial
+from dataclasses import dataclass, field, replace
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +57,7 @@ import cliquet
 from cliquet import limited, scaffold
 from cliquet.cli import app_python
 from cliquet.files import LOCK, MIGRATION, VERSION_KINDS, data_name_problem, kind_of, versioned
+from cliquet.interpreter import answer_of, program_of
 from cliquet.launcher import APP_LANG, APP_PATH, ROOT_PATH, owner_id_problem
 from cliquet.limited import CAN_LIMIT_MEMORY, limit
 from cliquet.limits import (
@@ -85,6 +90,15 @@ TEST_SECONDS = 300
 """Time, and CPU time, of `cliquet test`."""
 FILE_SIZE_LIMIT = 64 << 20
 """Size of one file written: 64 MB, more than any data file the call is given."""
+PROGRAM_IDLE_SECONDS = 900
+"""How long a program may wait for the answer to one of its calls: longer than any step, a
+build's ten minutes included. It is then stopped, and its next answer finds it gone."""
+PROGRAM_SLOTS = 3
+"""What a program counts as among an owner's processes: its own, Monty's worker that runs it,
+and room for one worker it calls, which starts even when only programs fill the place."""
+PROGRAM_GRACE = 30
+"""What a program's process may take to answer, beyond the program's own time: to start,
+type-check the program, and stop."""
 PRINTS_KEPT = 64 << 10
 """The last 64 KB of what a worker prints are kept."""
 _TOO_LARGE = b"\0 the answer was too large"
@@ -120,12 +134,19 @@ def bundle_of(folder: Path) -> dict[str, bytes]:
 
 
 class WorkerPool:
-    """Warm worker processes, one per version, started when first used.
+    """Warm worker processes, one per version, started when first used, and one process per
+    program a person runs, which lives until the program ends.
 
-    An owner has at most `limit` of them and the sandbox `total`: one more stops the least
-    recently used, the owner's own when the owner has its limit, else the sandbox's. A worker
-    stopped that way, or for its idle time, is stopped in the background, once its call is
-    done: behind a launcher a stop takes a while, which no other call waits for.
+    An owner has at most `limit` processes and the sandbox `total`, which bound the memory
+    they hold: one more stops the least recently used workers, the owner's own when the owner
+    has its limit, else the sandbox's. A worker stopped that way, or for its idle time, is
+    stopped in the background, once its call is done: behind a launcher a stop takes a while,
+    which no other call waits for.
+
+    A program is never stopped to make room, as it may wait on the very worker started. So it
+    counts as `PROGRAM_SLOTS`: its own process, Monty's worker, and room for one worker it
+    calls. A program that would leave no such room is refused; a worker starts even when only
+    programs fill the place, which their reserved room then holds.
     """
 
     def __init__(
@@ -136,10 +157,12 @@ class WorkerPool:
         *,
         cpu_seconds: int = CPU_SECONDS,
         total: int = 40,
+        program_idle_seconds: float = PROGRAM_IDLE_SECONDS,
     ) -> None:
         self.limit = limit
         self.total = total
         self.idle_seconds = idle_seconds
+        self.program_idle_seconds = program_idle_seconds
         self.timeout = timeout
         self.cpu_seconds = cpu_seconds
         self._workers: dict[Path, _Warm] = {}
@@ -163,6 +186,77 @@ class WorkerPool:
                 return answer
             self._stop(warm)
         return _failed("the worker stopped")
+
+    def start_program(
+        self, key: Path, starter: Starter, program: dict[str, Any], seconds: float
+    ) -> dict[str, Any]:
+        """Start the program, kept under `key`, in a process of its own started by `starter`,
+        and answer what its process said first: its first call, or how it ended. A program
+        that ended is forgotten. Raises `_Refusal` when its owner, or the sandbox, runs as
+        many processes as it may and none is a worker to stop."""
+        self._expire()
+        with self._lock:
+            victims = self._make_room(starter.owner, program=True)
+        if victims is None:
+            raise _Refusal(
+                429,
+                "this sandbox runs as many programs at once as it may: wait for one to end, "
+                "then run this one again.",
+            )
+        for victim in victims:
+            _retire(victim)
+        warm = _start_program(key, starter, seconds)
+        with self._lock:
+            self._workers[key] = warm
+        return self._said(warm, {"op": "start", "program": program})
+
+    def answer_program(self, key: Path, step: int, answer: dict[str, Any]) -> dict[str, Any] | None:
+        """Hand the program under `key` the answer to its call number `step`, and answer what
+        it said next. None when no program waits under `key`. The answer to the call before is
+        answered again, as the server sends the same answer again when it lost the first; any
+        other step is refused with `_Refusal`."""
+        self._expire()
+        with self._lock:
+            warm = self._workers.get(key)
+        running = None if warm is None else warm.program
+        if warm is None or running is None or not running.said:
+            return None
+        with running.lock:
+            waits_on = running.said["step"]
+            if step == waits_on - 1:
+                return running.said
+            if step != waits_on:
+                raise _Refusal(
+                    409,
+                    f"the program waits for the answer to its call {waits_on}, not {step}: "
+                    "send that one",
+                )
+            return self._said(warm, {"op": "answer", "answer": answer})
+
+    def _said(self, warm: _Warm, request: dict[str, Any]) -> dict[str, Any]:
+        """What a program's process said to `request`. A program that ended, or whose process
+        failed, is forgotten."""
+        running = warm.program
+        assert running is not None
+        said = self._ask(warm, request)
+        step = said.get("step") if said is not None else None
+        if said is None or "call" not in said or not isinstance(step, int):
+            self._stop(warm)
+            if said is None or ("ended" not in said and "error" not in said):
+                return _failed("the program's process stopped without a word")
+            return said
+        running.said = said
+        return said
+
+    def stop_program(self, key: Path) -> bool:
+        """Stop the program under `key`, and say whether one was there."""
+        with self._lock:
+            warm = self._workers.get(key)
+            if warm is None or warm.program is None:
+                return False
+            del self._workers[key]
+        warm.started.stop()
+        return True
 
     def running(self) -> bool:
         """Whether a live worker is held: one past its idle time counts as stopped."""
@@ -227,23 +321,41 @@ class WorkerPool:
                     folder, python or app_python(folder / "app.py"), starter, self.cpu_seconds
                 )
                 with self._lock:
-                    victim = self._least_used(starter.owner)
-                    if victim is not None:
-                        del self._workers[victim.folder]
+                    # A worker a program calls starts even when only programs fill the place:
+                    # each keeps room for one.
+                    victims = self._make_room(starter.owner) or []
                     self._workers[folder] = new
                     self._starting.pop(folder, None)
-            if victim is not None:
+            for victim in victims:
                 _retire(victim)
             return new
 
-    def _least_used(self, owner: str | None) -> _Warm | None:
-        """The worker to stop for one more of `owner`'s, or None while there is room."""
-        own = [warm for warm in self._workers.values() if warm.owner == owner]
-        if len(own) >= self.limit:
-            return min(own, key=lambda w: w.used)
-        if len(self._workers) >= self.total:
-            return min(self._workers.values(), key=lambda w: w.used)
-        return None
+    def _make_room(self, owner: str | None, program: bool = False) -> list[_Warm] | None:
+        """Let go of the least recently used workers until one more worker of `owner`'s, or
+        one more `program`, fits in the owner's limit and the sandbox's total, and return them,
+        to be stopped: as many as there are when workers alone can't make the room. For a
+        program, None, letting go of none, when the programs already there leave no room.
+        Holds the pool's lock."""
+        slots = PROGRAM_SLOTS if program else 1
+        scopes = ((lambda warm: warm.owner == owner, self.limit), (lambda warm: True, self.total))
+        if program:
+            for belongs, cap in scopes:
+                held = sum(
+                    PROGRAM_SLOTS for w in self._workers.values() if w.program and belongs(w)
+                )
+                if held + slots > cap:
+                    return None
+        victims = []
+        for belongs, cap in scopes:
+            among = [warm for warm in self._workers.values() if belongs(warm)]
+            used = sum(_slots(warm) for warm in among) + slots
+            for victim in sorted((w for w in among if w.program is None), key=lambda w: w.used):
+                if used <= cap:
+                    break
+                del self._workers[victim.folder]
+                victims.append(victim)
+                used -= 1
+        return victims
 
     def _ask(self, warm: _Warm, payload: dict[str, Any]) -> dict[str, Any] | None:
         """One request to a warm worker; None means the worker stopped."""
@@ -259,14 +371,15 @@ class WorkerPool:
                 stdin.flush()
             except BrokenPipeError, OSError:
                 return None
-            deadline = time.monotonic() + self.timeout
+            timeout = self.timeout if warm.program is None else warm.program.timeout
+            deadline = time.monotonic() + timeout
             while True:
                 remaining = deadline - time.monotonic()
                 try:
                     answer_line = warm.lines.get(timeout=max(remaining, 0))
                 except queue.Empty:
                     self._stop(warm)
-                    return _failed(f"the call took more than {self.timeout:g} seconds")
+                    return _failed(f"the call took more than {timeout:g} seconds")
                 if answer_line is _TOO_LARGE:
                     self._stop(warm)
                     if payload.get("op") == "migrate":
@@ -349,8 +462,10 @@ class WorkerPool:
         warm.started.stop()
 
     def _gone_unused(self, warm: _Warm, now: float) -> bool:
-        """Whether a worker has gone unused for longer than its idle time."""
-        return now - warm.used > self.idle_seconds
+        """Whether a worker has gone unused for longer than its idle time, or a program has
+        waited for longer than its own."""
+        idle = self.idle_seconds if warm.program is None else self.program_idle_seconds
+        return now - warm.used > idle
 
     def _expire(self) -> None:
         now = time.monotonic()
@@ -401,6 +516,19 @@ class _Warm:
     prints: _Tail
     lock: threading.Lock
     used: float
+    # What a program's process holds besides; None for a version's worker.
+    program: _Running | None = None
+
+
+@dataclass
+class _Running:
+    """A program's process: how long it may take to answer, in place of the pool's time, and
+    the call it waits on, as it `said` it, should the server send the answer to the call before
+    again."""
+
+    timeout: float
+    said: dict[str, Any] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def sandbox_environment(tmp: Path) -> dict[str, str]:
@@ -623,15 +751,69 @@ def _start(folder: Path, python: str, starter: Starter, cpu_seconds: int) -> _Wa
         cpu=CPU_SECONDS if limited else None,
         stdin=subprocess.PIPE,
     )
+    return _held(folder, python, starter, started)
+
+
+def _held(
+    key: Path, python: str, starter: Starter, started: Started, program: _Running | None = None
+) -> _Warm:
+    """A process just started, as the pool holds it: its answers read line by line, and the
+    last of what it prints kept."""
     process = started.process
     lines: queue.Queue[bytes | None] = queue.Queue()
     prints = _Tail(PRINTS_KEPT)
     assert process.stdout is not None and process.stderr is not None
     threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True).start()
     threading.Thread(target=_read_tail, args=(process.stderr, prints), daemon=True).start()
+    used = time.monotonic()
     return _Warm(
-        folder, python, starter.owner, started, lines, prints, threading.Lock(), time.monotonic()
+        key, python, starter.owner, started, lines, prints, threading.Lock(), used, program
     )
+
+
+# Runs `cliquet.interpreter` in a process of a person's user, which has none of the sandbox's
+# environment: it is given the sandbox's own import path, then Monty's own program.
+_IN_INTERPRETER = (
+    "import json, sys; sys.path[:0] = json.loads(sys.argv[1]); "
+    "from cliquet.interpreter import main; sys.exit(main(sys.argv[2:]))"
+)
+
+
+@cache
+def monty_binary() -> str | None:
+    """Monty's own program, as `pydantic-monty-runtime` installed it beside this Python's
+    libraries, or None when it isn't installed."""
+    try:
+        found = importlib.metadata.distribution("pydantic-monty-runtime")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    for path in found.files or []:
+        if path.name in ("monty", "monty.exe"):
+            return str(Path(str(found.locate_file(path))).resolve())
+    return None
+
+
+def _start_program(key: Path, starter: Starter, seconds: float) -> _Warm:
+    """Start the process of one program, which waits for it on its standard input."""
+    binary = monty_binary()
+    if binary is None:
+        raise _Refusal(
+            500,
+            "this sandbox can't run programs: install the SDK with its interpreter extra, "
+            "cliquet-sdk[interpreter], in the sandbox's environment",
+        )
+    paths = [path for path in sys.path if path and Path(path).is_absolute()]
+    command = [sys.executable, "-I", "-c", _IN_INTERPRETER, json.dumps(paths), binary]
+    # No CPU limit: this process only carries each call and its answer, however many there
+    # are, and Monty bounds the program's own time. The pool's time for each answer and the
+    # program's idle time bound the rest.
+    started = starter.start(command, memory=MEMORY_LIMIT, cpu=None, stdin=subprocess.PIPE)
+    return _held(key, sys.executable, starter, started, _Running(seconds + PROGRAM_GRACE))
+
+
+def _slots(warm: _Warm) -> int:
+    """What a process the pool holds counts as among its owner's."""
+    return 1 if warm.program is None else PROGRAM_SLOTS
 
 
 def _retire(warm: _Warm) -> None:
@@ -951,8 +1133,9 @@ def create_sandbox(
 
     With `launcher`, the command that runs the launcher of `cliquet.launcher`, each owner's
     app code runs as the owner's own Unix user, and their versions are kept in the folder the
-    launcher makes for their ID. Without it, app code runs as this process's user, and the
-    versions are kept under `root`, by login. With `shard`, a request must name that shard.
+    launcher makes for their ID, and a person's programs run as their own user too. Without
+    it, app code runs as this process's user, and the versions are kept under `root`, by
+    login. With `shard`, a request must name that shard.
     """
     root = Path(root).resolve()
     if sdk_path is None:
@@ -1056,6 +1239,56 @@ def create_sandbox(
 
         return JSONResponse(await anyio.to_thread.run_sync(delete))
 
+    def program_key(owner: _Owner, request: Request) -> Path:
+        """Where the program a request names is kept in the pool, refused as unknown when its
+        id isn't one."""
+        execution = request.path_params["execution"]
+        if not _PROGRAM_ID.fullmatch(execution):
+            raise _Refusal(404, _UNKNOWN_PROGRAM)
+        return _program_key(owner, execution)
+
+    async def start_program(request: Request) -> JSONResponse:
+        owner = await person_of(request)
+        body = await _body(request)
+        sent = None if body is None else body.get("program")
+        try:
+            seconds = program_of(sent).limits.seconds
+        except ValueError as error:
+            raise _Refusal(422, f"not a program: {error}") from None
+        execution = secrets.token_hex(16)
+        key = _program_key(owner, execution)
+        said = await anyio.to_thread.run_sync(pool.start_program, key, owner.starter, sent, seconds)
+        return _program_said(execution, said)
+
+    async def answer_program(request: Request) -> JSONResponse:
+        owner = await person_of(request)
+        key = program_key(owner, request)
+        body = await _body(request) or {}
+        step = body.get("step")
+        try:
+            answer_of(body.get("answer"))
+        except ValueError as error:
+            raise _Refusal(422, f"not an answer: {error}") from None
+        if not isinstance(step, int) or isinstance(step, bool):
+            raise _Refusal(422, "an answer names the step it answers, a number")
+        said = await anyio.to_thread.run_sync(pool.answer_program, key, step, body["answer"])
+        if said is None:
+            raise _Refusal(404, _UNKNOWN_PROGRAM)
+        return _program_said(key.name, said)
+
+    async def stop_program(request: Request) -> JSONResponse:
+        owner = await person_of(request)
+        key = program_key(owner, request)
+        if not await anyio.to_thread.run_sync(pool.stop_program, key):
+            raise _Refusal(404, _UNKNOWN_PROGRAM)
+        return JSONResponse({})
+
+    async def person_of(request: Request) -> _Owner:
+        """The person a request about programs names: an owner, as the sandbox keeps them."""
+        if not _NAME.fullmatch(request.path_params["login"]):
+            raise _Refusal(404, "not found")
+        return await owner_of(request)
+
     async def refused(request: Request, refusal: Exception) -> JSONResponse:
         assert isinstance(refusal, _Refusal)
         return JSONResponse({"error": refusal.error}, status_code=refusal.status)
@@ -1071,6 +1304,9 @@ def create_sandbox(
         Route(f"{version}/script", on_version(partial(_script, pictures)), methods=["POST"]),
         Route("/apps/{login}/{app}", delete_app, methods=["DELETE"]),
         Route("/owners/{login}", delete_owner, methods=["DELETE"]),
+        Route("/people/{login}/executions", start_program, methods=["POST"]),
+        Route("/people/{login}/executions/{execution}", answer_program, methods=["POST"]),
+        Route("/people/{login}/executions/{execution}", stop_program, methods=["DELETE"]),
     ]
 
     @asynccontextmanager
@@ -1678,6 +1914,32 @@ def _delete(pool: WorkerPool, folder: Path) -> dict[str, Any]:
     pool.stop_under(folder)
     shutil.rmtree(folder, ignore_errors=True)
     return {}
+
+
+# Programs: each is kept in the pool under its person's folder, by an id of its own, and the
+# folder is never made.
+_PROGRAMS = ".programs"
+_PROGRAM_ID = re.compile(r"^[0-9a-f]{32}$")
+_UNKNOWN_PROGRAM = "unknown program"
+
+
+def _program_key(owner: _Owner, execution: str) -> Path:
+    """Where a person's program is kept in the pool."""
+    return owner.folder / _PROGRAMS / execution
+
+
+def _program_said(execution: str, said: dict[str, Any]) -> JSONResponse:
+    """What a route about a program answers, from what its process said: its next call, how
+    it ended, or, with a 500, why its process failed."""
+    if "call" in said:
+        return JSONResponse({"id": execution, "call": said["call"], "step": said["step"]})
+    if "ended" in said:
+        return JSONResponse({"id": execution, "ended": said["ended"]})
+    error = said.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    return JSONResponse(
+        {"error": f"the program's process failed: {message or 'it said nothing'}"}, status_code=500
+    )
 
 
 def _failed(message: str) -> dict[str, Any]:
