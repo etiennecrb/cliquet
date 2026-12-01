@@ -637,7 +637,7 @@ def test_every_call_into_a_sandbox_is_counted(
         ("run_tests", {"app": "shop", "only": "sale"}),
         ("start_preview", {"app": "shop"}),
         ("try_call", {"app": "shop", "tool": "stock", "role": "owner"}),
-        ("show_preview", {"app": "shop", "view": "till", "role": "owner"}),
+        ("preview_app", {"app": "shop", "view": "till", "role": "owner"}),
     )
     assert not any(answer.is_error for answer in answers), [text(one) for one in answers]
     with_accent(capped, "#123456")

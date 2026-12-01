@@ -14,7 +14,7 @@ from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
 from cliquet import views
-from cliquet_server.me import DESCRIBE, LIST, READ, SHOW, WRITE
+from cliquet_server.me import DESCRIBE, LIST, READ, SHOW, SHOW_VIEW, WRITE
 
 from .server_helpers import (
     app_client,
@@ -119,6 +119,10 @@ def test_the_person_s_endpoint_for_each_version(
             await use(WRITE, tool="record_sale", arguments={**SALE, "receipt": f"R-{mode}"})
             assert tea(await use(READ, tool="stock")) == start - 2
             assert shows_screen(await use(SHOW, view="till"))
+            # The role's first view when none is named, and the old name for the screens
+            # shown before the rename.
+            assert shows_screen(await use(SHOW))
+            assert shows_screen(await use(SHOW_VIEW, view="till"))
 
             begun = await use(WRITE, tool="app_begin_transaction")
             t = begun.structured_content["transaction"]

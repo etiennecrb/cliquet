@@ -23,6 +23,7 @@ from cliquet_server.me import (
     LIST,
     READ,
     SHOW,
+    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
 )
@@ -205,7 +206,7 @@ TOOLS = {
     "list_files",
     "read_file",
     "write_file",
-    "ask_for_file",
+    "ask_for_data_file",
     "edit_file",
     "delete_file",
     "discard_draft",
@@ -220,7 +221,7 @@ TOOLS = {
     "stop_preview",
     "try_call",
     "try_view",
-    "show_preview",
+    "preview_app",
     "take_screenshots",
     "publish_app",
     "preview_call",
@@ -235,9 +236,9 @@ TOOLS = {
 
 
 # Only the screens and the builder's panels call these: the model never sees them.
-APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE}
+APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE, SHOW_VIEW}
 # The person's endpoint's own tools, which a builder sees before the builder's.
-ME_TOOLS = {LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE, ASK_FILE, UPLOAD_FILE}
+ME_TOOLS = {LIST, DESCRIBE, READ, WRITE, SHOW, SHOW_VIEW, ACCEPT, DECLINE, ASK_FILE, UPLOAD_FILE}
 
 
 def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
@@ -271,7 +272,7 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
             "offset",
             "limit",
         }
-        assert set(tools["ask_for_file"].input_schema["properties"]) == {"app", "path"}
+        assert set(tools["ask_for_data_file"].input_schema["properties"]) == {"app", "path"}
         assert tools["discard_draft"].annotations.destructive_hint is True
         assert tools["delete_app"].annotations.destructive_hint is True
         assert tools["publish_app"].annotations.read_only_hint is False
@@ -335,7 +336,7 @@ WHAT_TOOLS_DO = {
     "read_error": "reads",
     "list_files": "reads",
     "read_file": "reads",
-    "ask_for_file": "reads",
+    "ask_for_data_file": "reads",
     "docs": "reads",
     "find_classes": "reads",
     "find_icons": "reads",
@@ -345,7 +346,7 @@ WHAT_TOOLS_DO = {
     "check_app": "writes",
     "run_tests": "writes",
     "take_screenshots": "writes",
-    "show_preview": "writes",
+    "preview_app": "writes",
     # These change only the preview, a throwaway copy.
     "start_preview": "writes",
     "stop_preview": "writes",
@@ -387,7 +388,7 @@ IDEMPOTENT = {
     "check_app",
     "run_tests",
     "take_screenshots",
-    "show_preview",
+    "preview_app",
     "start_preview",
     "stop_preview",
     "share_app",
@@ -404,7 +405,7 @@ TITLES = {
     "list_files": "List an app's files",
     "read_file": "Read an app's file",
     "write_file": "Write a draft's file",
-    "ask_for_file": "Ask for a data file",
+    "ask_for_data_file": "Ask for a data file",
     "upload_file": "Upload a data file",
     "edit_file": "Edit a draft's file",
     "delete_file": "Delete a draft's file",
@@ -421,7 +422,7 @@ TITLES = {
     "take_screenshots": "Take screenshots of views",
     "try_view": "Try a view on the preview",
     "try_call": "Try a call on the preview",
-    "show_preview": "Show a view of the preview",
+    "preview_app": "Show a view of the preview",
     "preview_call": "Call the preview from a view",
     "run_tests": "Run a draft's tests",
     "share_app": "Share an app",

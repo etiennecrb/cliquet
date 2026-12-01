@@ -31,7 +31,7 @@ Three complete apps show everything below. Read the one closest to yours first:
 
 **Replace the template.** `create_app(app)` starts the draft from a template: a small list of items, with its own tests. Replace `app.py`, and remove `tests/test_app.py` with `delete_file` once you write your own tests.
 
-A draft holds nothing else. A file written with `write_file` or `edit_file` is at most 200 KB: code, the migration, or data you write. A data file reaches the draft in one of two ways: you write it, for made-up data, or the person uploads it with `ask_for_file`, in the conversation or through its link, for data of their own, up to 20 MB. A draft holds at most 21 MB, and so does a live app's data: a change that would grow it past that is refused, so that one migration can rewrite all of it.
+A draft holds nothing else. A file written with `write_file` or `edit_file` is at most 200 KB: code, the migration, or data you write. A data file reaches the draft in one of two ways: you write it, for made-up data, or the person uploads it with `ask_for_data_file`, in the conversation or through its link, for data of their own, up to 20 MB. A draft holds at most 21 MB, and so does a live app's data: a change that would grow it past that is refused, so that one migration can rewrite all of it.
 
 `edit_file` replaces an exact text `old` by `new`. For a long part, such as a whole view, give a range of lines instead: `first_line` and `last_line`, with `first_text` and `last_text`, the whole text of those two lines as `read_file` gave them, and `size`, the file's size it gave. An empty `new` removes the lines. If the size or either line reads otherwise, because an edit changed the file since you read it, nothing changes: read the lines again.
 
@@ -155,7 +155,7 @@ def import_export(ctx: ActionContext, export: File) -> Imported:
 - **An action takes one file at most,** and `File | None = None` makes it optional. A file can't be part of a model, a list or a dict, nor what a query or a view takes, nor a result: `check_app` refuses it.
 - **The agent asks for it with `app_ask_for_file`,** a tool Cliquet adds for a role that has such an action, which the person's assistant calls with `ask_for_app_file`. It answers a reference at once, and the person uploads the file in a panel in the conversation, or on a page its link opens. The agent then passes the reference as the argument. The tool's schema says so: the argument is a string of the format `app_file`.
 - **A reference works once,** for the person who asked for it: the call that keeps a change uses it up, inside a transaction too. A refused call, or one that changes nothing, leaves it for the next call. It ends an hour after the file came, or an hour after it was asked for if no file came.
-- **A file is at most 5 MB.** For a larger file, or one the person keeps adding to, upload it to the draft as data with `ask_for_file` before the first publish.
+- **A file is at most 5 MB.** For a larger file, or one the person keeps adding to, upload it to the draft as data with `ask_for_data_file` before the first publish.
 - **Use one when the person has the file and the agent has nothing to decide in it,** such as an export to import as it is. When the agent must read the records first, to choose or fix them, let it pass them as arguments, as `import_statement` takes its lines in the ledger example.
 - **`try_call` can't give an action a file:** test it in the app's tests, which give it the file's bytes or a path. See `docs("tests")`.
 

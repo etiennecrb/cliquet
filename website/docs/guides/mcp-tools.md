@@ -9,7 +9,7 @@ This reference lists the MCP tools an agent gets from Cliquet: the tools at your
 
 ## Tools at your MCP server URL
 
-At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then calls the app's tools, built-in ones included, through `read_app_data`, `write_app_data` and `show_app_view`.
+At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then calls the app's tools, built-in ones included, through `read_app_data`, `write_app_data` and `show_app`.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and the tools of your role, each with its description and arguments |
 | `read_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that only reads, such as a query |
 | `write_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that changes data: an action |
-| `show_app_view` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, whose buttons call `write_app_data` for an action and `show_app_view` for another screen |
+| `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out, whose buttons call `write_app_data` for an action and `show_app` for another screen |
 | `accept_share` | `app` | Accepts every role of an app shared with you. Agents call it only when you ask |
 | `decline_share` | `app` | Declines every role of an app shared with you: the share goes. Agents call it only when you ask |
 | `ask_for_app_file` | `app`, `action`, `role` | Lets you upload a file one of the app's actions takes, in the conversation or on its upload page. It answers the [reference](../agents.md#give-an-app-a-file) your agent passes to the action |
@@ -44,7 +44,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `write_file` | Creates or replaces a draft's file |
 | `edit_file` | Replaces exact text, or a range of lines, in a draft's file |
 | `delete_file` | Removes a file from the draft |
-| `ask_for_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
+| `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
 | `find_classes` | Lists the style classes a screen may use |
 | `find_icons` | Lists the icons an app or a screen may use |
 | `check_app` | Builds the draft, checks its definition, data and screens, and says what publishing it would change |
@@ -53,7 +53,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `stop_preview` | Stops the preview, and throws its copy of the data away |
 | `try_call` | Calls one of the app's actions or queries on the preview |
 | `try_view` | Clicks through a screen on the preview |
-| `show_preview` | Shows you a screen of the draft, on the preview |
+| `preview_app` | Shows you a screen of the draft, on the preview: its first, unless your agent names one |
 | `take_screenshots` | Takes pictures of the draft's screens on the preview, at two widths, in the light or the dark theme |
 | `publish_app` | Makes the draft live, if every check passes |
 | `discard_draft` | Throws away the draft's changes that aren't published |

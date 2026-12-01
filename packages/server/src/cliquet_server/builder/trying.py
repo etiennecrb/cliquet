@@ -32,7 +32,7 @@ from .restoring import preview_note
 from .workshop import Build, Workshop, migration_changes
 
 NO_PREVIEW = "The preview of {app} ended during this call. Make it again: it starts a new one."
-ENDED = "This preview has ended. Show the view again with show_preview."
+ENDED = "This preview has ended. Show the view again with preview_app."
 # What a click says on a screen laid out by code the draft no longer has. The person reads it.
 OUT_OF_DATE = (
     "The draft changed since this view was shown, and this click wasn't made. "
@@ -90,7 +90,7 @@ class Trying:
             ],
             "link": self.workshop.build_url(app, "preview"),
             "next": "Try calls with try_call, click through a view with try_view, take "
-            "screenshots, or show a view to the person with show_preview. Give them the link to "
+            "screenshots, or show a view to the person with preview_app. Give them the link to "
             "click through the draft in their browser.",
         }
         restores = self.drafts.restoring(login, app)
@@ -200,15 +200,23 @@ class Trying:
         self,
         login: str,
         app: str,
-        view: str,
+        view: str | None,
         role: str | None = None,
         arguments: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], str | None]:
-        """Lay out a view on the preview, with its calls rewritten for `preview_call`, and say
-        what the preview's notice says, if anything."""
+        """Lay out a view on the preview, the role's first when none is named, as the app's
+        page opens, with its calls rewritten for `preview_call`, and say what the preview's
+        notice says, if anything."""
         session, build, notice = self._preview(login, app, "The view can't be shown")
         chosen = acting_role(build.manifest, role)
         views = [one["name"] for one in build.manifest["views"]]
+        if view is None:
+            view = first_view(build.manifest, chosen)
+            if view is None:
+                who = f" for {chosen}" if chosen is not None else ""
+                raise BuilderError(
+                    f'{app} has no view{who}: write one first, as docs("views") says.'
+                )
         if view not in views:
             raise BuilderError(
                 f"{app} has no view {view}. Its views are: {', '.join(views) or 'none'}."
@@ -442,6 +450,14 @@ def _started(answer: dict[str, Any]) -> str:
     return " ".join(said)
 
 
+def first_view(manifest: dict[str, Any], role: str | None) -> str | None:
+    """The first view `role` may lay out, as the app's page opens first, or None."""
+    for view in manifest["views"]:
+        if view["roles"] is None or role in view["roles"]:
+            return view["name"]
+    return None
+
+
 def acting_role(manifest: dict[str, Any], role: str | None) -> str | None:
     """The role to act with, or a BuilderError saying what to pass: the only role when the
     app has one and none is given."""
@@ -469,11 +485,11 @@ def _is_view(manifest: dict[str, Any], name: str) -> bool:
 
 def _not_a_view(manifest: dict[str, Any], name: str) -> None:
     """Refuse a view's name: a call on the preview reaches the app's actions and queries, and
-    the built-in tools the role gets. A view is laid out with try_view or show_preview."""
+    the built-in tools the role gets. A view is laid out with try_view or preview_app."""
     if _is_view(manifest, name):
         raise BuilderError(
             f"{name} is a view, not an action or a query. Click through it with try_view, or "
-            "show it with show_preview."
+            "show it with preview_app."
         )
 
 

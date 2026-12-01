@@ -286,12 +286,12 @@ class Builder:
         self,
         login: str,
         app: str,
-        view: str,
+        view: str | None,
         role: str | None = None,
         arguments: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], str | None]:
-        """Lay out a view on the preview, with its calls rewritten for `preview_call`, and the
-        preview's notice."""
+        """Lay out a view on the preview, the role's first when none is named, with its calls
+        rewritten for `preview_call`, and the preview's notice."""
         return self.trying.show_preview(login, app, view, role, arguments)
 
     def preview_call(

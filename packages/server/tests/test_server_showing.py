@@ -222,12 +222,12 @@ def test_preview_call_passes_refusals_on(shop, builder: Builder) -> None:
 def test_a_preview_belongs_to_who_opened_it(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
     screen, _ = builder.show_preview("etienne", "shop", "till", role="staff")
-    ended = "This preview has ended. Show the view again with show_preview."
+    ended = "This preview has ended. Show the view again with preview_app."
 
     with pytest.raises(BuilderError) as error:
         click(builder, screen, "stock", login="sam")
     assert str(error.value) == ended
-    with pytest.raises(BuilderError, match="show_preview"):
+    with pytest.raises(BuilderError, match="preview_app"):
         builder.preview_call("etienne", "unknown", screen["relay"]["fixed"]["app_py"], "stock")
 
 
@@ -250,6 +250,14 @@ def test_a_view_shown_before_a_new_preview_has_ended(shop, builder: Builder) -> 
         click(builder, second, "stock")
 
 
+def test_preview_app_shows_the_role_s_first_view_when_none_is_named(shop, builder: Builder) -> None:
+    staff, _ = builder.show_preview("etienne", "shop", None, role="staff")
+    owner, _ = builder.show_preview("etienne", "shop", None, role="owner")
+
+    # As the app's page opens: the first view the role may use.
+    assert staff["view"] == owner["view"] == "till"
+
+
 def test_an_unknown_view(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
 
@@ -261,7 +269,7 @@ def test_the_tools_are_an_mcp_app(builder: Builder) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(builder.apps)) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
-            assert tools["show_preview"].meta["ui"]["resourceUri"] == views.renderer_uri()
+            assert tools["preview_app"].meta["ui"]["resourceUri"] == views.renderer_uri()
             assert tools["preview_call"].meta["ui"]["visibility"] == ["app"]
             contents = await client.read_resource(views.renderer_uri())
             assert contents[0].mime_type == views.MIME_TYPE
@@ -277,7 +285,7 @@ def test_a_client_that_can_t_draw_gets_text(builder: Builder) -> None:
         async with BuilderClient(me_server(builder.apps)) as client:
             await client.call_tool("start_preview", {"app": "shop"})
             result = await client.call_tool(
-                "show_preview", {"app": "shop", "view": "till", "role": "staff"}
+                "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
         assert len(result.content) == 1
         # Words, not a JSON list holding them.
@@ -410,8 +418,7 @@ def test_a_click_through_the_tool_names_its_app_py(shop, builder: Builder) -> No
         assert stale.content[0].text == OUT_OF_DATE
         assert ended.is_error is True
         assert (
-            ended.content[0].text
-            == "This preview has ended. Show the view again with show_preview."
+            ended.content[0].text == "This preview has ended. Show the view again with preview_app."
         )
 
     anyio.run(main)

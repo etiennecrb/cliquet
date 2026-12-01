@@ -1,4 +1,4 @@
-"""The upload panel: ask_for_file shows it, and upload_file takes the file in parts. In a
+"""The upload panel: ask_for_data_file shows it, and upload_file takes the file in parts. In a
 browser, the token panel too, which create_token shows."""
 
 import base64
@@ -62,16 +62,16 @@ def parts_on_disk(builder: Builder) -> list[str]:
     return sorted(file.name for file in root.iterdir()) if root.is_dir() else []
 
 
-# ---------------------------------------------------------------- ask_for_file
+# ---------------------------------------------------------------- ask_for_data_file
 
 
 def ask(builder: Builder, draws: bool, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Call ask_for_file over MCP, from a client that draws screens or not."""
+    """Call ask_for_data_file over MCP, from a client that draws screens or not."""
     monkeypatch.setattr(builder_server, "draws_screens", lambda: draws)
 
     async def main() -> Any:
         async with BuilderClient(me_server(builder.apps, builder)) as client:
-            return await client.call_tool("ask_for_file", {"app": "books", "path": PATH})
+            return await client.call_tool("ask_for_data_file", {"app": "books", "path": PATH})
 
     return anyio.run(main)
 
@@ -80,7 +80,7 @@ def test_ask_for_file_names_the_panel(builder: Builder) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(builder.apps)) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
-            assert tools["ask_for_file"].meta["ui"]["resourceUri"] == panel_uri()
+            assert tools["ask_for_data_file"].meta["ui"]["resourceUri"] == panel_uri()
             contents = await client.read_resource(panel_uri())
             assert contents[0].mime_type == views.MIME_TYPE
             assert contents[0].text == panel_html()
@@ -163,7 +163,7 @@ def test_only_a_client_that_draws_the_panel_may_upload(
     refused = anyio.run(main)
 
     assert refused.is_error is True
-    assert "Give the person the link from ask_for_file" in refused.content[0].text
+    assert "Give the person the link from ask_for_data_file" in refused.content[0].text
     assert PATH not in draft_files(builder.drafts, "etienne", "books")
 
 
@@ -358,7 +358,7 @@ def browser() -> Iterator[screenshot.Browser]:
 def open_panel(
     browser: screenshot.Browser, host: str, app: str = "books", offers_message: bool = True
 ) -> None:
-    """Open the host, which shows the panel ask_for_file answered with."""
+    """Open the host, which shows the panel ask_for_data_file answered with."""
     browser.visit(host, 768)
     asked = json.dumps({"app": app, "path": PATH})
     browser.evaluate(f"window.start({asked}, {json.dumps(offers_message)})")
