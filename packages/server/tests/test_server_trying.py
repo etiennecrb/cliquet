@@ -310,11 +310,11 @@ def test_a_draft_that_doesnt_build_is_built_once_until_written(
 
     def follow_twice() -> None:
         for _ in range(2):
-            with pytest.raises(BuilderError, match="can't be built"):
+            with pytest.raises(BuilderError, match="can't be prepared"):
                 builder.try_call("etienne", "shop", "stock", role="staff")
         # The draft's page says why from what the preview kept, and runs the last build.
         found = builder.draft_preview(info)
-        assert found is not None and "can't be built" in (found[1] or "")
+        assert found is not None and "can't be prepared" in (found[1] or "")
 
     follow_twice()
     assert len(builds) == 1

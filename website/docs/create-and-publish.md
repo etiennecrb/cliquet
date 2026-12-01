@@ -81,7 +81,7 @@ Book a room, try to break a rule, and use the **As** menu to see what members wi
 
 When the app does what you want, your assistant sums up what it is about to publish: its tools, rules and roles, and for a first version, which files become its data. Say yes once it matches what you asked for.
 
-Publishing builds the app, runs its tests, and checks every rule against your data. If a check fails, nothing is published and your assistant says why. Each publish becomes a *version* of the app, with a one-line note.
+Publishing prepares the app, runs its tests, and checks every rule against your data. If a check fails, nothing is published and your assistant says why. Each publish becomes a *version* of the app, with a one-line note.
 
 The published app appears under **Your apps** in the console, at `https://app.cliquet.dev/apps/<your login>/<app>`. It stays private until you [share it](sharing.md).
 

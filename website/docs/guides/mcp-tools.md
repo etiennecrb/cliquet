@@ -47,7 +47,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
 | `find_classes` | Lists the style classes a screen may use |
 | `find_icons` | Lists the icons an app or a screen may use |
-| `check_app` | Builds the draft, checks its definition, data and screens, and says what publishing it would change |
+| `check_app` | Prepares the draft, checks its definition, data and screens, and says what publishing it would change |
 | `run_tests` | Runs the draft's tests |
 | `start_preview` | Runs the draft on a copy of the current data |
 | `stop_preview` | Stops the preview, and throws its copy of the data away |

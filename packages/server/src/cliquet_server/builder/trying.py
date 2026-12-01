@@ -129,13 +129,13 @@ class Trying:
         if session is None:
             return None
         try:
-            self._follow(session, "The draft can't be built", info)
+            self._follow(session, "The draft can't be prepared", info)
         except BuilderError as error:
-            return session, f"{error} The preview runs the last version that built."
+            return session, f"{error} The preview runs the last version that was prepared."
         except SandboxStarting:
             return session, (
                 "Your sandbox is still starting, after a deploy. The preview runs the last "
-                "version that built until it is ready."
+                "version that was prepared until it is ready."
             )
         return session, self._notice(session, info, login, app)
 

@@ -7,7 +7,7 @@
 
 Show both to the person, in your own words: which tools were added, removed or changed, which rules were removed, and what happens to the data. Publish only when they agree.
 
-`publish_app(app, remark)` then runs every check: the build, the tests, the migration if there is one, and the data and the views. If one fails, nothing is published, and the answer says which check failed and why. Otherwise the version is live, and the answer repeats `changes` and `data`, with the app's web pages and MCP addresses. Checks and publish use the real current data, never a preview's.
+`publish_app(app, remark)` then runs every check: preparing the app, the tests, the migration if there is one, and the data and the views. If one fails, nothing is published, and the answer says which check failed and why. Otherwise the version is live, and the answer repeats `changes` and `data`, with the app's web pages and MCP addresses. Checks and publish use the real current data, never a preview's.
 
 `remark` is one line that says what this version changes. It is kept in the app's history.
 
@@ -105,7 +105,7 @@ When a live version turns out wrong, restore an earlier one. Restoring publishes
 1. `read_app_overview(app)` lists the app's `versions`, the live one first. Each has its `version`, the `commit` that published it, when, and its note.
 2. `restore_version(app, version)` puts that version's code in the draft: `app.py`, its lock, `instructions.md` and the tests. Name the version by its `version` or its `commit`. It never brings back the version's `migrate.py`, which already ran. It is refused while the draft has changes that aren't published: publish them, or call `discard_draft(app)` first.
 3. `start_preview(app)` runs the older version on a copy of today's data. Its `restore` says how many changes were made to the data since the first publish it undoes. The older version may drop fields of the data it doesn't know, the next time it writes them: tell the person.
-4. `check_app(app)` checks the build and the rules on the current data, and `run_tests(app)` runs the tests. `publish_app(app, remark)` then runs every check again, as for any version. If one fails, nothing is published, and the live version stays.
+4. `check_app(app)` prepares the app and checks the rules on the current data, and `run_tests(app)` runs the tests. `publish_app(app, remark)` then runs every check again, as for any version. If one fails, nothing is published, and the live version stays.
 
 When a publish it undoes had a migration, the same publish also puts back the data from before that migration, by the rule of `app_revert`: `data` says which files. A change made since that touched the same lines stops it, with how many changes are in the way: undo them first, or publish a new version with a migration instead. Without a migration, the data stays as it is. A live data file the restored version doesn't declare stops it too: so once an action created a file only a pattern declares, such as `2026/02.beancount`, a version that declared names only can't be restored.
 
