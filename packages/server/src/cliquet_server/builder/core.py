@@ -133,6 +133,18 @@ class Builder:
         self.remove_app(login, app)
         return {"app": info.name, "deleted": True}
 
+    def delete_draft_app(self, login: str, app: str) -> dict[str, Any]:
+        """Delete an app that was never published, with its draft: a published one is refused,
+        as only `delete_app` deletes its data and history."""
+        info = self.workshop.find(login, app)
+        if info.published_at is not None:
+            raise BuilderError(
+                f"{app} is published: deleting it takes its data, its history and its shares "
+                "for good, which only delete_app does, once the person asks."
+            )
+        self.remove_app(login, app)
+        return {"app": info.name, "deleted": True}
+
     def remove_app(self, login: str, app: str, *, in_sandbox: bool = True) -> None:
         """Remove an app, published or not, with its preview, its draft, its repository and
         its rows, the rows last. Not `in_sandbox`, its owner's sandbox is left alone, since

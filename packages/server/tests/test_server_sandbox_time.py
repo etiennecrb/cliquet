@@ -511,7 +511,9 @@ def test_past_the_server_s_ceiling_every_owner_is_refused(
         mine = call(server, "etienne", READ, STOCK)
         (built,) = tools(server, ("check_app", {"app": "shop"}))
     assert text(mine) == text(built) == SERVER_WORDS
-    assert [one.getMessage()[:16] for one in caplog.records if one.levelno == logging.ERROR] == [
+    # Logged once by Cliquet: FastMCP logs each refusal of a tool too.
+    ours = [one for one in caplog.records if one.name.startswith("cliquet")]
+    assert [one.getMessage()[:16] for one in ours if one.levelno == logging.ERROR] == [
         "sandbox budget: "
     ]
     assert not unexpected(caplog)

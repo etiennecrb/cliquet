@@ -11,7 +11,7 @@ request: it works on those apps' endpoints only. So is an expired token, with th
 that says when it expired.
 """
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from fastmcp.exceptions import ResourceError, ToolError
@@ -37,7 +37,7 @@ from cliquet_server.app_auth import (
 )
 from cliquet_server.apps import Apps
 from cliquet_server.db import PersonInfo
-from cliquet_server.limiter import Limited, Limits, admitted, logged, why, why_runs
+from cliquet_server.limiter import Limited, Limits, admitted, logged, why
 from cliquet_server.sign_in import development_person
 
 # An address as it is written: an issuer is compared as a string, so a slash is never added.
@@ -209,8 +209,8 @@ def draws_screens() -> bool:
 class PersonLimits(Middleware):
     """Counts each person's calls of one of Cliquet's own servers, `where`, such as "your
     apps", and refuses those over its limits with a tool error the agent reads. The calls of
-    a tool in `elsewhere` count where it says instead, such as "the builder". The calls of
-    `runs` also count against the person's runs in their sandbox per hour.
+    a tool in `elsewhere` count where it says instead, such as "the builder". A builder's
+    step counts against the person's runs in their sandbox itself, by `steps.admit`.
 
     `login` names whom the call counts against, as `counted_as` does, or raises `ToolError`
     when there is nobody: such a call isn't counted, and its tool refuses it.
@@ -221,10 +221,9 @@ class PersonLimits(Middleware):
         limits: Limits,
         where: str,
         login: Callable[[], str],
-        runs: Collection[str] = (),
         elsewhere: Mapping[str, str] | None = None,
     ) -> None:
-        self.limits, self.where, self.login, self.runs = limits, where, login, frozenset(runs)
+        self.limits, self.where, self.login = limits, where, login
         self.elsewhere = dict(elsewhere or {})
 
     def _key(self, where: str) -> str | None:
@@ -251,13 +250,6 @@ class PersonLimits(Middleware):
             return await call_next(context)
         with admitted(self.limits.calls, key) as refusal:
             if refusal is None:
-                if context.message.name in self.runs:
-                    try:
-                        # A key of its own, so each kind of refusal is logged.
-                        self.limits.sandbox_runs.take(f"sandbox {key}")
-                    except Limited as over:
-                        logged(over, self.limits.logged)
-                        raise ToolError(why_runs(over)) from None
                 return await call_next(context)
         raise ToolError(self._refused(refusal, where))
 

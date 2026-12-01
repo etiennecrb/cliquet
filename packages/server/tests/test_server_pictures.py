@@ -126,7 +126,7 @@ def test_screenshots_in_the_dark_theme_over_mcp(
         )
         assert wrong.is_error
         assert wrong.content[0].text == (
-            "theme should be 'light' or 'dark'.\ntake_screenshots takes app, role, view and theme."
+            "theme should be 'light' or 'dark'.\ntake_screenshots takes app, view, role and theme."
         )
 
     anyio.run(main)
