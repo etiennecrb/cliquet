@@ -69,8 +69,9 @@ if [ "$verb" = setup ]; then
 	install -d -o root -g root -m 0711 "$apps"
 	install -d -o root -g root -m 0700 "$state" "$state/scratch" "$state/jail"
 	# A folder every user may write in is one two owners would share. Each start gets its own
-	# /tmp, /var/tmp, /dev/shm and /run/lock, and finds the others listed here covered: the
-	# topmost of each tree, so that no folder on the way to one is an owner's to rename.
+	# /tmp, /var/tmp, /dev/shm and, where the machine has one, /run/lock, and finds the others
+	# listed here covered: the topmost of each tree, so that no folder on the way to one is an
+	# owner's to rename.
 	find / \( -path /proc -o -path /sys -o -path /tmp -o -path /var/tmp \
 		-o -path /dev/shm -o -path /run/lock -o -path "$apps" -o -path "$state"@PRUNED@ \) -prune \
 		-o -type d -perm -0002 -print0 -prune > "$state/shared.new" 2>/dev/null || true
@@ -173,8 +174,9 @@ install -d -o "$uid" -g "$uid" -m 0700 "$run/tmp"
 # As root in the new namespaces. The root folder is first mounted again in the jail, where
 # the start will live, entered with chroot: it sees the same files there, but the kernel refuses
 # a new user namespace to a process whose root is not its mount namespace's. In it: a network
-# with only loopback, the scratch folder as /tmp and /var/tmp, a /dev/shm and a /run/lock of its
-# own, and every other folder all users may write in covered, empty and read-only. Then the
+# with only loopback, the scratch folder as /tmp and /var/tmp, a /dev/shm of its own and, where
+# the machine has one (a Sprite has none), a /run/lock of its own, and every other folder all
+# users may write in covered, empty and read-only. Then the
 # user, with no way back to privileges, a process limit and a fixed environment. This shell
 # stays as the start's first process: the kernel ignores the signal of a limit, as any other,
 # sent to the first process of a PID namespace.

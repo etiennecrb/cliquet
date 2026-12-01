@@ -35,7 +35,7 @@ from conftest import (
     stock_files,
     wait_until,
 )
-from walls_probe import PROBE_APP, SHARED, check_walls
+from walls_probe import PROBE_APP, check_walls
 
 from cliquet import scaffold
 from cliquet.launcher import UID_BASE, USER_PREFIX, launcher_script, sudoers_rule
@@ -369,7 +369,7 @@ def an_owner_s_app_reaches_nothing_of_another_owner_or_of_the_service(
 def each_start_s_scratch_is_a_folder_only_root_enters(walls: Walls) -> None:
     for login in ("ann", "bob"):
         left = walls.ask(login, "leave", mark=f"from-{login}").json()["result"]
-        assert all(f"from-{login}" in left[folder] for folder in SHARED)
+        assert all(f"from-{login}" in listed for listed in left.values()), left
         scratch = walls.state / "scratch" / walls.owners[login]
         assert stat.S_IMODE(scratch.stat().st_mode) == 0o700 and scratch.stat().st_uid == 0
         marks = list(scratch.glob(f"*/tmp/from-{login}"))
