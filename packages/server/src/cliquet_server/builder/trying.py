@@ -9,10 +9,12 @@ from typing import Any
 
 from mcp_types import TextContent
 
+from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised
 from cliquet.mcp_server import relayed
+from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.sandbox import version_id
 from cliquet.screenshot import Theme
-from cliquet.tools import ASK_FOR_FILE, BUILT_IN, NoSuchRole, app_role
+from cliquet.tools import ASK_FOR_FILE, BUILT_IN, NoSuchRole, app_role, listed, reserved
 from cliquet_server.apps import PublishRefused, SandboxStarting, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
@@ -295,6 +297,22 @@ class Trying:
         }
         return {**answer, "notice": notice} if notice is not None else answer
 
+    def answer_call(
+        self, login: str, app: str, role: str | None, call: Call
+    ) -> tuple[Answer, str | None]:
+        """Answer a builder's program's call of one of the draft's functions, `app.<name>`, as
+        `role` on the preview, which starts itself, as `try_call` runs one: what it changes is
+        kept there at once. With the preview's notice, if it has one. A refusal, a call the
+        role may not make and wrong arguments are answers the program gets; a preview that
+        can't run it is a `BuilderError`, and the draft's code failing raises."""
+        session, build, notice = self._preview(login, app, "The call can't be made")
+        chosen = acting_role(build.manifest, role)
+        problem = _not_a_function(build.manifest, call)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem), notice
+        with self._on(session):
+            return session.answer(chosen, call), notice
+
     def trial_data(
         self, build: Build, login: str, app: str
     ) -> tuple[dict[str, bytes], list[str] | None]:
@@ -505,6 +523,42 @@ def _no_file(manifest: dict[str, Any], name: str, arguments: dict[str, Any]) -> 
         )
 
 
+def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
+    """Why a program can't call `app.<name>` on the preview, or None when it can: the draft
+    has no such function, or it takes what the preview can't give, a file or a transaction."""
+    name, arguments = call.function, call.arguments
+    actions = {spec["name"]: spec for spec in manifest["actions"]}
+    functions = [*actions, *(spec["name"] for spec in manifest["queries"])]
+    argument = actions.get(name, {}).get("file_argument")
+    if name == ASK_FOR_FILE or (argument is not None and arguments.get(argument) is not None):
+        return (
+            f"The preview takes no file, so app.{name} wasn't called. Try it in the app's "
+            "tests, where `call` takes a file's bytes or a Path, with builder.test()."
+        )
+    given = [key for key in arguments if reserved(key)]
+    if given:
+        return (
+            f"app.{name} takes none of Cliquet's own arguments in a builder's program: call it "
+            f"without {listed(given)}."
+        )
+    if name in BUILT_IN and name not in PROGRAM_BUILT_INS:
+        return (
+            f"A program can't use transactions yet, so app.{name} wasn't called. Rehearse a "
+            "transaction in the app's tests, with builder.test()."
+        )
+    if _is_view(manifest, name):
+        return (
+            f"{name} is a view, not a function. Look at it with builder.screenshot(view="
+            f'"{name}"), or click through it with builder.click(view="{name}", steps=[...]).'
+        )
+    if name not in functions and name not in PROGRAM_BUILT_INS:
+        return (
+            f"The draft has no function app.{name}. Its actions and queries are "
+            f"{listed(functions) if functions else 'none yet'}: write it in app.py first."
+        )
+    return None
+
+
 def _next_picture(app: str, role: str | None, view: str | None, theme: Theme) -> str:
     """What to call when a view's picture can't be taken."""
     tried = try_view_call(app, view or "<view>", role, 390, theme)
@@ -529,6 +583,17 @@ def try_view_call(
 def _as_theme(theme: Theme) -> str:
     """A call's theme argument, left out for the light theme, which is the default."""
     return "" if theme == "light" else f', theme="{theme}"'
+
+
+def in_theme(theme: Theme) -> str:
+    """How an answer names a picture's theme: only the dark one, as light is the default."""
+    return ", in the dark theme" if theme == "dark" else ""
+
+
+def picture_name(picture: Picture, theme: Theme) -> str:
+    """What names one of a view's screenshots: the view, its width and its theme."""
+    kind = "as wide as a conversation" if picture.width >= 500 else "as wide as a phone"
+    return f"{picture.view}, {kind} ({picture.width} pixels){in_theme(theme)}"
 
 
 def cut_note(

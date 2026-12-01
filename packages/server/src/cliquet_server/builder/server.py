@@ -21,6 +21,7 @@ from pydantic import Field
 
 from cliquet import views
 from cliquet.errors import described, report_unexpected, shortened
+from cliquet.execution import Interpreter
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
 from cliquet_server.apps import Apps, AppStarting, SandboxStarting
@@ -29,6 +30,7 @@ from cliquet_server.callers import caller, draws_screens, token_newcomer
 from cliquet_server.db import Right, may
 from cliquet_server.executor import Picture, png_height
 from cliquet_server.limiter import Limits
+from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
 from cliquet_server.tooling import DESTROYS, READS, WRITES, answer, idempotent
@@ -37,18 +39,20 @@ from .core import Builder
 from .docs import Topic
 from .errors import BuilderError
 from .panel import panel_html, panel_uri, panel_uris
+from .programs import answer_texts, build, functions_text
 from .steps import STEPS, Step, admit, admit_try
-from .trying import ViewTried, cut_note
+from .trying import ViewTried, cut_note, in_theme, picture_name
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
-The person may also build apps here. The builder's tools work on a draft and its preview: \
-nothing is live until publish_app. Start with docs(). try_call, try_view, \
-preview_app and take_screenshots use the preview, which the first of them starts; \
-read_app_data, write_app_data and show_app use the live app's data. When the person has \
-data of their own, call ask_for_data_file; never retype it with write_file. Publish an app, delete \
-one, or discard a draft only once the person agreed: before a publish, show them what \
-check_app says it changes."""
+The person may also build apps here, with build_app: one call writes a draft's files, then runs \
+a program over the builder's functions, such as builder.check(), and the draft's own on its \
+preview. Nothing is live until builder.publish(remark). Start with docs(). The draft's \
+functions, builder.click, builder.screenshot and preview_app use the preview, which the first of \
+them starts; read_app_data, write_app_data and show_app use the live app's data. When the person \
+has data of their own, call ask_for_data_file; never retype it. Publish an app, delete one, or \
+discard a draft only once the person agreed: before a publish, show them what builder.check() \
+says it changes."""
 
 # The view a tool shows: the first, as the app's page opens, when none is named.
 FirstView = Annotated[str | None, Field(description="A view: the first if left out.")]
@@ -236,13 +240,19 @@ def builder_tool(
 
 
 def add_builder(
-    mcp: FastMCP, apps: Apps, core: Builder, limits: Limits | None = None
+    mcp: FastMCP,
+    apps: Apps,
+    core: Builder,
+    limits: Limits | None = None,
+    interpreter: Interpreter | None = None,
 ) -> frozenset[str]:
     """Add the builder's tools and its upload panel to `mcp`, and give the tools' names, for
     `BuildersOnly` to keep them to the people who may build. The server draws screens with the
     renderer it serves itself. With `limits`, each step that runs in the owner's sandbox counts
-    against their runs per hour."""
+    against their runs per hour. `build_app` runs its programs with `interpreter`, by default
+    in the owner's sandbox, counted as its time."""
     names: set[str] = set()
+    runs = interpreter or CallerSandbox(apps)
     tool = partial(builder_tool, mcp, names)
 
     owned = partial(owned_app, apps)
@@ -269,13 +279,12 @@ def add_builder(
         shots: list[Picture] = made[0]
         role, theme = given["role"], given["theme"]
         content: list[Any] = []
-        dark = _in_theme(theme)
+        dark = in_theme(theme)
         for picture in shots:
-            kind = "as wide as a conversation" if picture.width >= 500 else "as wide as a phone"
             note = cut_note(
                 app, picture.view, role, picture.width, theme, picture.height, picture.shown
             )
-            line = f"{picture.view}, {kind} ({picture.width} pixels){dark}: {note}"
+            line = f"{picture_name(picture, theme)}: {note}"
             content.append(line.rstrip())
             content.append(Image(data=picture.png, format="png"))
         content.append(
@@ -418,6 +427,28 @@ def add_builder(
     ) -> str:
         return await run(core.docs, topic, part, search)
 
+    @tool(title="Build an app", annotations=DESTROYS, description=BUILD_APP)
+    async def build_app(
+        app: App,
+        code: Annotated[
+            str | None, Field(description="Python over builder and app: its last line answers.")
+        ] = None,
+        files: Annotated[
+            dict[str, str] | None, Field(description="Each path's whole text, written first.")
+        ] = None,
+        edits: Annotated[
+            list[dict[str, Any]] | None,
+            Field(description="Then these, each as builder.edit_file takes its arguments."),
+        ] = None,
+        role: Annotated[str | None, Field(description="The role app's calls act as.")] = None,
+    ) -> ToolResult:
+        login, name = owned(app)
+        built = await run(build, core, runs, limits, login, name, code, files, edits or [], role)
+        content: list[str | Image] = [*answer_texts(built)]
+        for line, png in built.pictures:
+            content += [line, Image(data=png, format="png")]
+        return ToolResult(content=blocks(content), is_error=built.stopped is not None)
+
     @tool(title="Try a call on the preview", annotations=WRITES)
     async def try_call(
         app: App,
@@ -489,6 +520,17 @@ def add_builder(
     return frozenset(names)
 
 
+# What build_app says it does: a model reads it in every conversation, and docs() the rest.
+BUILD_APP = (
+    "Write the draft's files, then run a Python program over builder, the builder's functions, "
+    "and app, the draft's actions and queries on its preview as role. files and edits are "
+    "written first, all or nothing: put code there, never in the program's strings. The "
+    "program's last expression is the answer. A function that can't do what was asked raises "
+    f"ValueError saying what to call next. builder has {functions_text()}. docs() teaches "
+    "them. If the call timed out, call builder.overview() to see what it did."
+)
+
+
 # What a tool answers once its call's deadline passed while it waited for a start, which goes on.
 APP_STARTING = (
     "The app is still starting, which can take a few minutes after a deploy. "
@@ -518,16 +560,11 @@ def crashed(name: str, error: Exception) -> ToolError:
     )
 
 
-def _in_theme(theme: Theme) -> str:
-    """How an answer names a picture's theme: only the dark one, as light is the default."""
-    return ", in the dark theme" if theme == "dark" else ""
-
-
 def _try_view_text(
     view: str, role: str | None, width: int, theme: Theme, steps: list[Any], tried: Any
 ) -> str:
     lines = [
-        f"{view}, as {role or 'everyone'}, at {width} pixels{_in_theme(theme)}, "
+        f"{view}, as {role or 'everyone'}, at {width} pixels{in_theme(theme)}, "
         f"after {len(steps)} steps.",
         "",
     ]

@@ -44,18 +44,18 @@ def test_start_is_the_default(builder: Builder) -> None:
     start = builder.docs("start")
     assert builder.docs() == start
     for name in (
-        "create_app",
-        "check_app",
-        "run_tests",
-        "start_preview",
-        "try_call",
-        "take_screenshots",
-        "try_view",
+        "build_app",
+        "builder.create()",
+        "builder.check()",
+        "builder.test()",
+        "builder.restart_preview()",
+        "builder.screenshot(",
+        "builder.click",
         "preview_app",
         'docs("views")',
-        "find_classes",
-        "find_icons",
-        "publish_app",
+        "builder.find_classes(",
+        "builder.find_icons(",
+        "builder.publish(remark)",
     ):
         assert name in start
 

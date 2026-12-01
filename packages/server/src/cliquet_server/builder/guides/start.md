@@ -2,23 +2,79 @@
 
 A Cliquet app keeps a small dataset under rules. It is one Python file, `app.py`: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents use the app as MCP tools, or with a short Python program over its functions. Its screens give people a quick look, often inside their assistant.
 
-You build it with these tools, on a draft. Nothing is live until `publish_app`.
+You build it on a draft, with `build_app`. Nothing is live until `builder.publish(remark)`.
 
 `docs` reads the guides and the examples. `docs("app")` reads a whole guide, and `docs("publishing", "Who can use the app")` one of its sections, by its heading. `docs("ledger")` lists an example's files, and `docs("ledger", "app.py")` reads one. `docs(search="data grid")` finds the sections and the files that hold every word, each with the call that reads it.
+
+## Build with build_app
+
+One call of `build_app(app, code, files, edits, role)` writes the draft, then runs a short Python program:
+
+```python
+build_app(
+    app="rooms",
+    edits=[{"path": "app.py", "old": "MAX_HOURS = 4", "new": "MAX_HOURS = 2"}],
+    code="""
+checked = builder.check()
+tested = builder.test() if checked["ok"] else None
+{"problems": checked["problems"], "passed": tested and tested["passed"]}
+""",
+)
+```
+
+- `files` maps a path to a file's whole text, and `edits` lists edits, each with the arguments of `builder.edit_file`. Both are written first, all or nothing: if one edit can't be made, nothing is written and the program doesn't run. Write code there, never inside a string of the program. `code` may be left out, to only write.
+- The program calls the builder's functions as `builder.check()`, and the draft's own actions and queries as `app.book(room="oak", ...)`, with keyword arguments only and no import. It has no clock, no network and no files of its own.
+- Its last expression is the answer, as JSON. Answer only what you need: a count, the problems, a few lines.
+- Each function answers a dict. One that can't do what was asked raises `ValueError`, whose message says what to call next: the program may catch it. The draft's functions raise `Refused` for a refusal and `Denied` for a call the role may not make, as in a program over a live app.
+- A program runs once, and isn't one change: what its calls wrote stays when it fails. The answer then says which calls were made, and which one raised, at which line. Fix the program, and send only what is left to do.
+- A step that runs in your sandbox, such as `builder.check()`, `builder.test()` or `builder.publish(remark)`, can take minutes. If the call timed out, call `builder.overview()` and `builder.list_files()` to see what it did.
+
+## The builder's functions
+
+The app:
+
+- `builder.create()` starts the app from a small template, with the name `build_app` was given.
+- `builder.overview()` describes the app: its web pages, addresses, tools, rules, members, versions, latest changes and errors.
+- `builder.read_change(commit)` reads what one change did to the live data.
+- `builder.read_error(error)` reads one error of the live app, with its traceback.
+- `builder.publish(remark)` makes the draft live if every check passes, the tests included.
+- `builder.delete()` deletes an app that was never published. A published app goes only with `delete_app`, once the person asks.
+
+The draft's files:
+
+- `builder.list_files()` lists the draft's files and the live data files.
+- `builder.read_file(path, offset=1, limit=None)` reads a file from line `offset`, to its end or `limit` lines, up to 1 MB. It answers `text`, lines `from` to `to`, out of `lines`.
+- `builder.write_file(path, content)` writes a file whole, and `builder.edit_file(path, new, old='', replace_all=False, first_line=None, last_line=None, first_text=None, last_text=None, size=None)` replaces `old`, or lines `first_line` to `last_line` given with their whole text. Use them for text the program makes, such as made-up data: code goes in `files` and `edits`.
+- `builder.delete_file(path)` removes a file.
+- `builder.restore(version)` puts an earlier version's code in the draft, and `builder.discard()` puts the live version back.
+
+Its checks:
+
+- `builder.check()` prepares the draft and checks its definition, its data and its views. It says what publishing changes.
+- `builder.test(only=None)` runs the draft's tests, or those that the pytest `-k` expression `only` picks.
+
+Its preview:
+
+- `builder.screenshot(view=None, role=None, theme='light')` takes pictures of each view, or of one, at two widths. `builder.click(view, steps, role=None, width=768, theme='light')` clicks through a view, then makes its actions again on the preview. Each answers the names of its pictures, which follow the program's answer.
+- `builder.restart_preview()` starts the preview again from the current data, and `builder.stop_preview()` stops it.
+
+What a view may use:
+
+- `builder.find_icons(text)` lists the icons whose name or tags hold a word, and `builder.find_classes(text='')` the classes a view may use.
 
 ## The steps
 
 - [ ] 1. Agree with the person on what the app keeps, who uses it, and the rules that must always hold, and ask their time zone, for the app's dates. If they want screens, ask what each one is for. Ask when it isn't clear.
-- [ ] 2. `create_app(app)` starts a draft from a small template. `docs(example)` shows an example file by file: read the one closest to the app, from `docs("start", "The examples")`, for patterns, and write only what the person asked for. When the person has data of their own, get it now: see `docs("start", "First data")`.
-- [ ] 3. Read `docs("app")`. Write `app.py` with `write_file` or `edit_file`. Give the app an accent and an icon, as the app guide says, even without a screen: they mark its tile wherever people pick it. Choose the icon with `find_icons`, by a word for the app's subject.
-- [ ] 4. `check_app(app)`. Fix what it reports, and call it again until it passes.
+- [ ] 2. `build_app(app, code="builder.create()")` starts a draft from a small template. `docs(example)` shows an example file by file: read the one closest to the app, from `docs("start", "The examples")`, for patterns, and write only what the person asked for. When the person has data of their own, get it now: see `docs("start", "First data")`.
+- [ ] 3. Read `docs("app")`. Write `app.py` with `files` or `edits`. Give the app an accent and an icon, as the app guide says, even without a screen: they mark its tile wherever people pick it. Choose the icon with `builder.find_icons(text)`, by a word for the app's subject.
+- [ ] 4. Check it in the same call, with `builder.check()`. Fix what it reports, and check again until it passes.
 - [ ] 5. Read `docs("tests")`. Write `tests/test_<name>.py`. Every invariant must refuse at least once in the tests.
-- [ ] 6. `run_tests(app)`. Fix and run again until they pass.
-- [ ] 7. The preview runs the draft on a copy of the current data: the draft's `data/` files before the first publish, the live data after. The first tool that tries something starts it, and every one works on it: `try_call` calls one action or query, `try_view` clicks through a view, `take_screenshots` takes pictures of the views, and `preview_app` shows a view to the person. What any of them changes, for any role, is kept in the preview for the next try, and never reaches the live data. Changing the code keeps the preview's data. Call `start_preview(app)` to start over from the current data, and `stop_preview` when you are done. The person's own tools, `read_app_data`, `write_app_data` and `show_app`, use the live app's data, never the preview's. The preview's link opens it in the person's browser.
-- [ ] 8. If the person asked for a screen: read `docs("views")`, then write the view. Follow `docs("views", "Design rules")`. Use `find_classes` to look up a component's classes. Look at it with `take_screenshots(app, role)` at both widths, for each role whose screen differs, and once with `theme="dark"`, click through it with `try_view`, and show it with `preview_app` before publishing. Fix what looks or works wrong. If the client can't draw views, ask the person to open the preview's link.
+- [ ] 6. `builder.test()`. Fix and run again until they pass.
+- [ ] 7. The preview runs the draft on a copy of the current data: the draft's `data/` files before the first publish, the live data after. The first call of the draft's functions, `builder.click`, `builder.screenshot` or `preview_app` starts it. A program calls the draft's actions and queries as `app.<name>(...)`, as `build_app`'s `role`, and may call one it has just written. What they change, for any role, is kept in the preview, and never reaches the live data. Changing the code keeps the preview's data. Call `builder.restart_preview()` to start over from the current data, and `builder.stop_preview()` when you are done. The person's own tools, `read_app_data`, `write_app_data` and `show_app`, use the live app's data, never the preview's. The preview's link opens it in the person's browser.
+- [ ] 8. If the person asked for a screen: read `docs("views")`, then write the view. Follow `docs("views", "Design rules")`. Use `builder.find_classes(text)` to look up a component's classes. Look at it with `builder.screenshot(role=...)` at both widths, for each role whose screen differs, and once with `theme="dark"`, click through it with `builder.click`, and show it with `preview_app` before publishing. Fix what looks or works wrong. If the client can't draw views, ask the person to open the preview's link.
 - [ ] 9. Read `docs("instructions")`. Write `instructions.md`.
-- [ ] 10. Read `docs("publishing")`. Call `check_app(app)` and show the person its `changes` and `data`, in your own words. Before the first publish, also tell them what its first data will be: see `docs("start", "First data")`. When they agree, call `publish_app(app, remark)`. It runs every check again, the tests included, and publishes only if they all pass.
-- [ ] 11. Give the person the app's web page for each role, from the links in `publish_app`'s answer: `read_app_overview(app)` gives them again later. Say how to use it from an assistant: see `docs("publishing", "Who can use the app")`. This connection reaches it already: `list_apps` lists it, and `describe_app` describes it.
+- [ ] 10. Read `docs("publishing")`. Call `builder.check()` and show the person its `changes` and `data`, in your own words. Before the first publish, also tell them what its first data will be: see `docs("start", "First data")`. When they agree, call `builder.publish(remark)`. It runs every check again, the tests included, and publishes only if they all pass.
+- [ ] 11. Give the person the app's web page for each role, from the links in the publish's answer: `builder.overview()` gives them again later. Say how to use it from an assistant: see `docs("publishing", "Who can use the app")`. This connection reaches it already: `list_apps` lists it, and `describe_app` describes it.
 
 ## The examples
 
@@ -34,27 +90,27 @@ Each example stands for a kind of app. Read the one whose kind is closest, even 
 
 Until the first publish, the draft may hold the app's first data, as `data/<file>` for each file the app declares, by its name or by a pattern. The first publish makes these files the app's data, which everyone the person shares the app with sees. After it, data changes only through the app's actions, or through a migration.
 
-- For a new app, write made-up data, so that its screens aren't empty, then call `start_preview` again.
-- Before the first publish, tell the person that the draft's `data/` files become the app's first data, seen by everyone they share it with. Ask whether to keep the made-up files, or to remove them with `delete_file` so the app starts empty.
+- For a new app, write made-up data, so that its screens aren't empty: a program can make it, with `builder.write_file(path, content)`. Then call `builder.restart_preview()`.
+- Before the first publish, tell the person that the draft's `data/` files become the app's first data, seen by everyone they share it with. Ask whether to keep the made-up files, or to remove them with `builder.delete_file(path)` so the app starts empty.
 - Before the person gives you data of their own, tell them who can read it: see `docs("publishing", "Who can use the app")`.
 
 When the person has data of their own, such as a ledger or a spreadsheet, get it before you write the app:
 
-1. Call `ask_for_data_file(app, "data/<file>")`. When you show views in the conversation, the person uploads the file there, from a panel, which sends you a message with the file's path and size once it is in, or asks the person to tell you. Otherwise give them its link, which works either way: they upload the file from their browser. It goes straight into the draft. Never retype their data with `write_file`.
-2. When they say it is there, or the panel tells you, call `list_files(app)`, and look at the file's start with `read_file`. It reads 1,000 lines by default, and 2,000 at most. It returns an object: `text` holds lines `from` to `to`, out of `lines`, and `next` says how to read more.
-3. Write the app to fit the data. Then let the app read it: `check_app(app)` runs the rules on it, and `start_preview(app)` and `try_call` ask the app's queries about it. Don't read the whole file through `read_file`: write a query for what you want to know.
+1. Call `ask_for_data_file(app, "data/<file>")`. When you show views in the conversation, the person uploads the file there, from a panel, which sends you a message with the file's path and size once it is in, or asks the person to tell you. Otherwise give them its link, which works either way: they upload the file from their browser. It goes straight into the draft. Never retype their data in `files`, `edits` or the program.
+2. When they say it is there, or the panel tells you, look at it in a program: `builder.list_files()`, and the file's first lines with `builder.read_file(path, limit=20)`. Let the program read the rest and answer only what you need, such as its columns and a few counts: the file doesn't pass through you.
+3. Write the app to fit the data. Then let the app read it: `builder.check()` runs the rules on it, and the app's queries, `app.<query>()`, answer about it on the preview.
 
 ## Changing an app that is live
 
-The same steps, from step 3. The draft starts as a copy of the live version: `list_files(app)` shows it, `read_file` reads a file's lines, and `delete_file` removes one. `discard_draft(app)` throws away what isn't published, and goes back to the live version.
+The same steps, from step 3. The draft starts as a copy of the live version: `builder.list_files()` shows it, `builder.read_file(path)` reads a file, and `builder.delete_file(path)` removes one. `builder.discard()` throws away what isn't published, and goes back to the live version.
 
-When the person says the live app failed, or gives you an error id such as `e-1a2b3c4d5e6f`, read the error first with `read_error(app, error)`: see `docs("publishing", "When the live app fails")`.
+When the person says the live app failed, or gives you an error id such as `e-1a2b3c4d5e6f`, read the error first with `builder.read_error(error)`: see `docs("publishing", "When the live app fails")`.
 
-When the person wants an earlier version back, call `restore_version(app, version)`, try it, then publish it: see `docs("publishing", "Restoring an earlier version")`.
+When the person wants an earlier version back, call `builder.restore(version)`, try it, then publish it: see `docs("publishing", "Restoring an earlier version")`.
 
 ## Rules
 
-- Don't publish before `check_app` and `run_tests` pass, and before the person saw what `check_app` says changes.
+- Don't publish before `builder.check()` and `builder.test()` pass, and before the person saw what `builder.check()` says changes.
 - Don't say a view looks right unless someone looked at it: see `docs("views", "Looking at it")`.
 - Don't stop at an error. Each one says what was wrong and what to call next.
 - If the request needs something Cliquet can't do yet, stop and say so: see `docs("app", "Not possible yet: stop and say so")`.

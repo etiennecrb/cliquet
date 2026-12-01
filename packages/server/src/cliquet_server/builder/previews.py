@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from cliquet import views
 from cliquet.context import Caller
+from cliquet.execution import Answer, Call
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import EVERYONE, Runtime
 from cliquet.store import scratch_repository
@@ -163,6 +164,14 @@ class PreviewSession:
         """Call one of the app's tools as `role`, on the preview."""
         with self.using(role) as server:
             return server.call(name, arguments, **options)
+
+    def answer(self, role: str | None, call: Call) -> Answer:
+        """Answer a program's call of one of the app's functions as `role`, on the preview:
+        a change is kept at once. `NoSuchRole` when the role isn't one of the draft's."""
+        with self._holding():
+            with self._lock:
+                app_role(self._build.manifest, role)
+            return self.runtime.answer(Caller("preview", role), call)
 
     def data(self) -> dict[str, bytes]:
         """The preview's data files now, by name. `PreviewEnded` if it closed."""

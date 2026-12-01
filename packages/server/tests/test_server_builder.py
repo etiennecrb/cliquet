@@ -202,6 +202,7 @@ def test_the_tools_run_in_the_builder_s_own_threads(
 
 
 TOOLS = {
+    "build_app",
     "read_app_overview",
     "read_change",
     "read_error",
@@ -317,8 +318,9 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # The person's tools are everyone's, a user's who never builds too: about 7.2 KB, of which
 # ask_for_app_file is 0.65 KB and execute 1.6 KB.
 MAX_ME_TOOLS_SIZE = 7_400
-# The builder's tools that a model calls, besides the person's: about 16.4 KB.
-MAX_BUILDER_TOOLS_SIZE = 16_500
+# The builder's tools that a model calls, besides the person's: about 18.4 KB, of which
+# build_app is 1.9 KB, until it replaces the tools of the steps it runs.
+MAX_BUILDER_TOOLS_SIZE = 18_500
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:
@@ -379,6 +381,8 @@ WHAT_TOOLS_DO = {
     # These may remove a draft's file, its changes, the live version and its data, or the app,
     # for good: a publish replaces the live version, and its migration may rewrite the data.
     "publish_app": "destroys",
+    # This writes the draft's files, then runs a program that may call any of the above.
+    "build_app": "destroys",
     "write_file": "destroys",
     "edit_file": "destroys",
     "delete_file": "destroys",
@@ -413,6 +417,7 @@ IDEMPOTENT = {
 
 # What a host shows the person for each tool, such as in the prompt that asks them to allow it.
 TITLES = {
+    "build_app": "Build an app",
     "read_app_overview": "Read an app's overview",
     "read_change": "Read a change",
     "read_error": "Read an app's error",

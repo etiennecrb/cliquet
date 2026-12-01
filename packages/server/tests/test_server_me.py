@@ -198,6 +198,7 @@ def test_a_user_can_t_build(server: Starlette, address: str) -> None:
                 ),
                 # Even a tool that only reads.
                 await client.call_tool("docs", {}),
+                await client.call_tool("build_app", {"app": "notes", "code": "1"}),
             ]
 
     for answer in anyio.run(scenario):
