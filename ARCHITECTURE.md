@@ -50,7 +50,7 @@ The main architectural decisions behind Cliquet, each with its reason. How each 
 
 ## The builder
 
-- **The builder gives an assistant tools, never a shell.** One tool for each step the guides describe, so a model can't do anything else in someone's sandbox.
+- **The builder gives an assistant one function for each step, never a shell.** A program reaches them through `build_app`, as `builder.check()`, with the draft's own functions on its preview, so one call can write a file, check the draft and run its tests. A model still can't do anything else in someone's sandbox. The program runs once, in the owner's sandbox, and isn't one change: its steps change a draft, which nothing would undo, so it is never run again, and what it wrote stays when it fails.
 - **Everything is tried before it goes live.** Previews run on a copy of the data, and publishing runs every check, the tests included, in one step.
 - **A person's files reach the server from their browser, not through the model.** A model would spend a token per few bytes, and might change a line.
 - **The builder's guides are the only guide to writing an app,** and they change with what an app may do.

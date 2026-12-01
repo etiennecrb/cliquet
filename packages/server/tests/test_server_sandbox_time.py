@@ -396,9 +396,20 @@ def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock
     assert mine.is_error and theirs.is_error and shown.is_error
     # The history needs no sandbox.
     assert not call(capped, "etienne", READ, {**STOCK, "tool": "app_history"}).is_error
-    built, guide = tools(capped, ("run_tests", {"app": "shop"}), ("docs", {}))
+    built, program, written, guide = tools(
+        capped,
+        ("run_tests", {"app": "shop"}),
+        ("build_app", {"app": "shop", "files": {"tests/x.py": "#"}, "code": "1"}),
+        # Writing the draft needs no sandbox.
+        ("build_app", {"app": "shop", "files": {"tests/y.py": "#"}}),
+        ("docs", {}),
+    )
     assert built.is_error and text(built) == OWNER_WORDS
-    assert not guide.is_error
+    # A program runs in the sandbox: refused before anything is written.
+    assert program.is_error and text(program) == OWNER_WORDS
+    assert not written.is_error and not guide.is_error
+    files = capped.state.builder.list_files("etienne", "shop")["draft"]
+    assert {"tests/x.py", "tests/y.py"} & {one["path"] for one in files} == {"tests/y.py"}
     with signed_in(capped) as client:
         screen = client.post("/apps/etienne/shop/owner/rpc", json=SCREEN_CALL)
     assert screen.status_code == 429
