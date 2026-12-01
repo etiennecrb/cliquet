@@ -153,6 +153,9 @@ STEPS = (
 # and what the history reads a change as.
 # The tool that undoes a change, and the action its change reads as, by its trailer.
 REVERT = "app_revert"
+# The tool that runs a program over the app's functions, and the action its kept change reads
+# as, with the action calls it made.
+EXECUTE = "app_execute"
 # The tool that keeps a transaction, and the action of the commit that keeps it, which the
 # history never lists: it is Cliquet's, so a write cut off after it is finished (`repair`).
 COMMIT_TRANSACTION = "app_commit_transaction"
@@ -522,7 +525,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             "_history",
             "Your latest changes to the data, or every change if you are the app's owner, "
             "newest first: who made each, with which action and which files changed, and "
-            "`agent`, the name of the API token it was made with, if any. A new "
+            "`agent`, the name of the API token it was made with, if any. A program's change "
+            f"reads as {EXECUTE}, with `calls`, each action it called in order. A new "
             f"version that changed the data reads as {PUBLISH}. With `since`, only those made "
             "after that version, or at that time or after: a time may list one made a little "
             "before, and never misses one made after.",

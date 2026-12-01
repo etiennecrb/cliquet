@@ -10,7 +10,6 @@ import logging
 import re
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,7 @@ from cliquet.runtime import (
     Refusal,
     Runtime,
     TooLarge,
+    history_entry,
 )
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
@@ -789,8 +789,7 @@ def _outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
 
 
 def _changes(entries: list[Entry]) -> types.CallToolResult:
-    # `app` is the blob id of the app.py that checked a change: kept in git, not useful here.
-    data = [{k: v for k, v in asdict(e).items() if k != "app"} for e in entries]
+    data = [history_entry(entry) for entry in entries]
     return _data(data, {"changes": data})
 
 
