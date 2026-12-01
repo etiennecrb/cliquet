@@ -5,32 +5,58 @@ description: "Run each owner's apps in a Fly Sprite or a Docker container, and w
 
 # Sandboxes
 
-Your server runs each owner's apps in a sandbox of their own, never in the server process. Choose the sandbox with `CLIQUET_EXECUTOR`: `sprites`, `docker` or `local`. [Architecture](../architecture.md#the-sandbox) describes what a sandbox keeps away from your data.
+Your server runs apps' code in sandboxes, never in the server process. Choose the sandbox with `CLIQUET_EXECUTOR`: `sprites`, `docker` or `local`. [Architecture](../architecture.md#the-sandbox) describes what a sandbox keeps away from your data.
 
-| Executor | Each owner's sandbox | For |
+| Executor | Where an owner's apps run | For |
 | --- | --- | --- |
-| `sprites` | A Fly Sprite: a small virtual machine | Any server, such as app.cliquet.dev |
-| `docker` | A Docker container, on the server's own host | A Linux host that holds nothing else |
+| `sprites` | A Fly Sprite, a small virtual machine, for one owner or shared by several | Any server, such as app.cliquet.dev |
+| `docker` | A Docker container for each owner, on the server's own host | A Linux host that holds nothing else |
 | `local` | None: apps run as the server's own processes | Your own apps, on your own machine |
 
 ## Fly Sprites
 
-Set `CLIQUET_EXECUTOR=sprites`, and give the server a Sprites organization token, `CLIQUET_SPRITES_TOKEN`, as a secret. The server can run anywhere: only its Sprites run on Fly. Each owner's Sprite is named `<prefix><login>`, with the prefix `CLIQUET_SPRITES_PREFIX`.
+Set `CLIQUET_EXECUTOR=sprites`, and give the server a Sprites organization token, `CLIQUET_SPRITES_TOKEN`, as a secret. The server can run anywhere: only its Sprites run on Fly. By default each owner has a Sprite of their own: see [Owners on one Sprite](#owners-on-one-sprite).
 
-A Sprite keeps no data, so the server can make one again at any time. It does when an owner is new, and after each deploy that changes the SDK's code: setting one up takes about a minute, and the owner's apps are built again on it. At boot, the server sets up, four at a time, the Sprites of the owners who used Cliquet in the last `CLIQUET_WARM_DAYS` days, 7 by default, most recent first. Any other owner's Sprite is set up on their first request. Meanwhile, an app that isn't ready answers that it is starting, and its pages open by themselves once it is.
+A Sprite keeps no data, so the server can make one again at any time. It does when a new owner needs one, and after each deploy that changes the SDK's code: setting one up takes about a minute, and its owners' apps are built again on it. At boot, the server sets up, four at a time, the Sprites of the owners who used Cliquet in the last `CLIQUET_WARM_DAYS` days, 7 by default, most recent first. Any other Sprite is set up on the first request of one of its owners. Meanwhile, an app that isn't ready answers that it is starting, and its pages open by themselves once it is.
 
 Before it writes anything to a new Sprite, the server sets two of its policies, and reads them back:
 
 - **Network:** while it is set up, only the hosts setup needs: PyPI, uv's Python downloads, Ubuntu's mirrors, Playwright's hosts and `storage.googleapis.com`. Once the sandbox answers, nothing, DNS included.
-- **Resources:** a memory limit of 8 GB, Fly's default. Reaching it restarts the Sprite.
+- **Resources:** a memory limit of 8 GB, Fly's default. Reaching it restarts the Sprite, for every owner on it.
 
 If a policy can't be set, or reads back differently, the server doesn't use the Sprite. The server downloads the packages a version needs from PyPI into `/data/wheels/`, at most 2 GB, and sends the Sprite the ones it lacks.
 
 The log says how long each step took, with lines such as `cliquet-server: sandbox cliquet-sam: sandbox answered after 52.3 s`.
 
+### Owners on one Sprite
+
+In a Sprite, the sandbox service runs as a Unix user of its own. It starts each owner's code as that owner's own Unix user, through a launcher that root owns and the service calls with `sudo`. Each start gets its own network, mount, PID and IPC namespaces.
+
+An owner's code can't read or change another owner's code, or see its processes. It can't reach the service, its token, the network or the Sprite's own controls. Every Sprite is set up this way, whatever the setting.
+
+`CLIQUET_SPRITES_OWNERS_PER_SPRITE` says how many owners share one Sprite, from 1 to 1000:
+
+- **With 1,** the default, each owner has a Sprite of their own, named `<prefix><login>`.
+- **Above 1,** owners share Sprites named `<prefix>shard-<random>`. A new owner joins a shared Sprite with room, or a new one when none has.
+
+The prefix is `CLIQUET_SPRITES_PREFIX`. After you change the setting, restart the server. It brings the Sprites in line in the background, and no data is lost, since a Sprite holds none:
+
+- **With sharing on,** the server destroys each owner's own Sprite, and assigns the owner to a shared one at their next call.
+- **A Sprite with more owners than the setting** sheds the extra ones, who are assigned again at their next call.
+
+### What sharing gives up
+
+Owners who share a Sprite share its kernel, CPU, memory and disk:
+
+- **The kernel:** a kernel exploit in one owner's app reaches the others'.
+- **The service and the launcher:** they keep owners apart. A breach of either exposes every owner on that Sprite, and a forged write for any app called there would be kept.
+- **Memory:** reaching the Sprite's memory limit restarts it for every owner on it. A Sprite keeps at most 6 warm workers per owner, and 40 in all. A warm worker is a process that keeps one version of an app ready.
+
+The Sprite stays the boundary around your server and its secrets. App code never runs in the server process, and the server checks everything a sandbox sends back. [Sandbox time](operations.md#sandbox-time) is still counted per owner.
+
 ## Docker containers
 
-On a Linux machine with Docker, the server can give each owner a container instead. The container has no network at all: the server reaches it over a Unix socket, with the token it started it with. Build the sandbox image from the repository's root, and start the server with the executor:
+On a Linux machine with Docker, the server can give each owner a container instead. Owners never share a container, and it has no launcher. The container has no network at all: the server reaches it over a Unix socket, with the token it started it with. Build the sandbox image from the repository's root, and start the server with the executor:
 
 ```bash
 docker build -f docker/sandbox.Dockerfile -t cliquet-sandbox:latest .

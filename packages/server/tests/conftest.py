@@ -11,7 +11,7 @@ from cliquet_server.db import Database
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings
 
-from .server_helpers import APPS, NOW, running
+from .server_helpers import APPS, NOW, FakeSandboxes, fake_sandboxes, running
 
 
 @pytest.fixture
@@ -23,6 +23,13 @@ def settings(tmp_path: Path) -> Settings:
             "CLIQUET_DEV_LOGIN": "etienne",
         }
     )
+
+
+@pytest.fixture
+def sandboxes(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxes:
+    """Fake every Sprite's sandbox, for the tests of the Sprites executor: a test against a
+    real Sprite sets `real`."""
+    return fake_sandboxes(monkeypatch)
 
 
 @pytest.fixture

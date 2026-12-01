@@ -1,9 +1,10 @@
 """Each owner's sandbox time this month, and the monthly budgets that hold it.
 
-What counts is the time an owner's sandbox is busy: the wall time during which at least one
-call the server makes for a person runs in it, so calls that overlap count once. What the
-server starts on its own, its warm-up at boot and an executor's probes, counts nothing. A
-month is a calendar month in UTC, and an interval across its end is split between the two.
+What counts is the time an owner's apps keep a sandbox busy: the wall time during which at
+least one call the server makes for them runs, so their calls that overlap count once, and
+owners who share a sandbox are counted apart. What the server starts on its own, its warm-up
+at boot and an executor's probes, counts nothing. A month is a calendar month in UTC, and an
+interval across its end is split between the two.
 
 The counts live in memory, where every check reads them, so no request waits for the
 database. They are written there at most once a minute per owner, and read back as the

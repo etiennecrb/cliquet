@@ -6,6 +6,7 @@ nothing outside holds a database session.
 
 import json
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -65,6 +66,8 @@ ERROR_START = 1000
 # the same failure: a failed start is tried again each minute while requests come.
 STARTS_KEPT = 20
 SAME_START_FOR = timedelta(days=1)
+# How many times an owner is assigned again when another process took their seat meanwhile.
+SEAT_TRIES = 5
 
 
 class LoginRefused(ValueError):
@@ -124,12 +127,43 @@ class AppInfo:
 
 @dataclass(frozen=True)
 class SandboxInfo:
+    """An owner's sandbox, as an executor that gives each owner one of their own keeps it."""
+
     login: str
     name: str
     url: str
     token: str
     sdk: str
     ready_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Shard:
+    """A sandbox with the owners assigned to it, as an executor whose owners may share one
+    keeps it: a Fly Sprite. `url` and `sdk` are empty, and `ready_at` None, until it is set
+    up."""
+
+    id: int
+    name: str
+    url: str
+    token: str
+    sdk: str
+    ready_at: datetime | None
+    # Whether it was made for several owners: its name is then no owner's.
+    shared: bool
+    # When `cliquet-server forget-sandbox` asked for it to be set up again, until it is.
+    forgotten_at: datetime | None
+    # Each owner's ID and login, by ID: the ID names them to the sandbox.
+    owners: tuple[tuple[int, str], ...]
+
+    @property
+    def logins(self) -> tuple[str, ...]:
+        """The logins of the owners assigned to it, by their ID."""
+        return tuple(login for _, login in self.owners)
+
+    def owner_id(self, login: str) -> int | None:
+        """The ID of the owner with this login, or None when they aren't assigned to it."""
+        return next((one for one, name in self.owners if name == login), None)
 
 
 class Right(StrEnum):
@@ -358,15 +392,35 @@ class _AppTitle(Base):
 
 
 class _Sandbox(Base):
+    """A sandbox: an owner's own container, or a Fly Sprite that one owner or several are
+    assigned to. `sandbox_owners` says whose it is."""
+
     __tablename__ = "sandboxes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    owner_id: Mapped[int] = mapped_column(ForeignKey("people.id"), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     url: Mapped[str] = mapped_column(String(500))
     token: Mapped[str] = mapped_column(String(500))
     sdk: Mapped[str] = mapped_column(String(64))
     ready_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Whether it was made for several owners, as `Shard` says.
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    # When it was asked to be set up again, as `Shard` says.
+    forgotten_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
+class _SandboxOwner(Base):
+    """The sandbox each owner is assigned to: one each, which several owners may share, each
+    in a seat of their own. A sandbox has as many seats as owners may share it, so that two
+    processes that assign owners at once never fill one beyond that."""
+
+    __tablename__ = "sandbox_owners"
+    # Also how a sandbox's owners are found.
+    __table_args__ = (UniqueConstraint("sandbox_id", "seat"),)
+
+    owner_id: Mapped[int] = mapped_column(ForeignKey("people.id"), primary_key=True)
+    sandbox_id: Mapped[int] = mapped_column(ForeignKey("sandboxes.id"))
+    seat: Mapped[int] = mapped_column(Integer)
 
 
 class _Membership(Base):
@@ -524,6 +578,9 @@ class Database:
         migrate(url)
         self._engine = create_engine(url)
         self._sessions = sessionmaker(self._engine, expire_on_commit=False)
+        # This process assigns one owner at a time, so that owners asked for at once fill a
+        # sandbox before another is made. Seats keep another process from overfilling it.
+        self._assigning = threading.Lock()
 
     def create_app(
         self, login: str, name: str, now: datetime, *, email: str | None = None
@@ -770,11 +827,13 @@ class Database:
             return list(session.scalars(query.order_by(_Person.login)))
 
     def deleted_logins_with_rows(self) -> list[str]:
-        """The logins of the deleted accounts that still have an app or a sandbox row, which a
-        stopped deletion left, sorted."""
+        """The logins of the deleted accounts that still have an app, or a sandbox they are
+        assigned to, which a stopped deletion left, sorted."""
         with self._sessions.begin() as session:
             app = select(_App.id).where(_App.owner_id == _Person.id).exists()
-            sandbox = select(_Sandbox.id).where(_Sandbox.owner_id == _Person.id).exists()
+            sandbox = (
+                select(_SandboxOwner.owner_id).where(_SandboxOwner.owner_id == _Person.id).exists()
+            )
             query = select(_Person.login).where(_Person.deleted_at.is_not(None), or_(app, sandbox))
             return list(session.scalars(query.order_by(_Person.login)))
 
@@ -1386,15 +1445,12 @@ class Database:
             return None if found is None else ErrorInfo(*found)
 
     def sandbox(self, login: str) -> SandboxInfo | None:
-        """The owner's sandbox, or None when they have none yet."""
-        with self._sessions.begin() as session:
-            found = session.execute(
-                select(_Sandbox, _Person.login).join(_Person).where(_Person.login == login)
-            ).one_or_none()
-            if found is None:
-                return None
-            row, owner = found
-            return SandboxInfo(owner, row.name, row.url, row.token, row.sdk, row.ready_at)
+        """The owner's sandbox, or None when they have none yet: the sandbox they are
+        assigned to, as an executor that gives each owner one of their own reads it."""
+        shard = self.shard(login)
+        if shard is None:
+            return None
+        return SandboxInfo(login, shard.name, shard.url, shard.token, shard.sdk, shard.ready_at)
 
     def note_apps_used(self, login: str, now: datetime) -> None:
         """Keep `now` as when the owner's apps or the builder were last used, unless their
@@ -1448,43 +1504,137 @@ class Database:
     def sandbox_logins(self) -> list[str]:
         """The owners who have a sandbox, sorted."""
         with self._sessions.begin() as session:
-            query = select(_Person.login).join(_Sandbox).order_by(_Person.login)
+            query = (
+                select(_Person.login)
+                .join(_SandboxOwner, _SandboxOwner.owner_id == _Person.id)
+                .order_by(_Person.login)
+            )
             return list(session.scalars(query))
 
-    def save_sandbox(self, info: SandboxInfo) -> None:
-        """Replace the owner's sandbox, if they have one."""
+    def save_sandbox(self, info: SandboxInfo) -> Shard:
+        """Keep that the owner's sandbox of their own was set up as `info` says, and return
+        it. One they share, or one made for several owners, is left to the others: they get
+        one of their own. Raises `AccountDeleted` for a deleted account's login."""
         if info.ready_at is not None:
             _aware(info.ready_at)
         with self._sessions.begin() as session:
-            owner = _person_for_login(session, info.login, datetime.now(UTC))
-            row = session.scalar(select(_Sandbox).where(_Sandbox.owner_id == owner.id))
-            if row is None:
-                session.add(
-                    _Sandbox(
-                        owner_id=owner.id,
-                        name=info.name,
-                        url=info.url,
-                        token=info.token,
-                        sdk=info.sdk,
-                        ready_at=info.ready_at,
-                    )
-                )
-            else:
-                row.name = info.name
-                row.url = info.url
-                row.token = info.token
-                row.sdk = info.sdk
-                row.ready_at = info.ready_at
+            row = _sandbox_of(session, info.login)
+            if row is not None and (row.shared or len(_owners_of(session, row.id)) > 1):
+                _drop_if_empty(session, _unassign(session, info.login))
+            row = _assign(session, info.login, info.name, info.token, 1)
+            row.name, row.url, row.token, row.sdk = info.name, info.url, info.token, info.sdk
+            row.ready_at = info.ready_at
+            # A sandbox written anew is the one that was asked for.
+            row.forgotten_at = None
+            session.flush()
+            return _shard(session, row)
 
     def delete_sandbox(self, login: str) -> None:
-        """Remove the owner's sandbox, if there is one."""
+        """Remove the owner from their sandbox, if they have one, and the sandbox once nobody
+        is assigned to it."""
         with self._sessions.begin() as session:
-            owner = session.scalar(select(_Person).where(_Person.login == login))
-            if owner is None:
-                return
-            row = session.scalar(select(_Sandbox).where(_Sandbox.owner_id == owner.id))
+            _drop_if_empty(session, _unassign(session, login))
+
+    def assign_shard(self, login: str, name: str, token: str, *, shared_by: int = 1) -> Shard:
+        """The sandbox the owner is assigned to, assigned first when they have none: another
+        process may assign owners at the same time.
+
+        With `shared_by` above 1, they join the oldest sandbox made for several owners that
+        has fewer than that many, else a new one. With 1, they get one of their own. A new
+        sandbox takes `name` and `token`, and isn't set up yet. Raises `AccountDeleted` for a
+        deleted account's login.
+
+        An owner already assigned is read, and nothing written. Each owner takes a seat in
+        their sandbox that nobody else holds: one another process took meanwhile is looked
+        for again, so that no sandbox ever holds more than `shared_by`.
+        """
+        with self._sessions.begin() as session:
+            found = _assigned(session, login)
+            if found is not None:
+                return _shard(session, found)
+        for attempt in range(SEAT_TRIES):
+            try:
+                with self._assigning, self._sessions.begin() as session:
+                    return _shard(session, _assign(session, login, name, token, shared_by))
+            except IntegrityError:
+                # Another process assigned this owner meanwhile, and theirs holds, or took the
+                # seat this one was given, and another is looked for.
+                found = self.shard(login)
+                if found is not None:
+                    return found
+                if attempt == SEAT_TRIES - 1:
+                    raise
+        raise AssertionError("unreachable")
+
+    def shard(self, login: str) -> Shard | None:
+        """The sandbox the owner is assigned to, with everyone assigned to it, or None."""
+        with self._sessions.begin() as session:
+            row = _sandbox_of(session, login)
+            return None if row is None else _shard(session, row)
+
+    def shard_at(self, shard_id: int) -> Shard | None:
+        """The sandbox with this ID, with everyone assigned to it, or None once it is gone."""
+        with self._sessions.begin() as session:
+            row = session.get(_Sandbox, shard_id)
+            return None if row is None else _shard(session, row)
+
+    def shards(self) -> list[Shard]:
+        """Every sandbox, with the owners assigned to it, the oldest first."""
+        with self._sessions.begin() as session:
+            return _shards(session)
+
+    def shard_set_up(self, shard_id: int, url: str, sdk: str, now: datetime) -> Shard | None:
+        """Keep that the sandbox was set up, at `url` and for this SDK, so that nothing asks
+        for it to be set up again. None when it was removed meanwhile."""
+        _aware(now)
+        with self._sessions.begin() as session:
+            row = session.get(_Sandbox, shard_id)
+            if row is None:
+                return None
+            row.url, row.sdk, row.ready_at, row.forgotten_at = url, sdk, now, None
+            return _shard(session, row)
+
+    def shard_torn_down(self, shard_id: int, token: str) -> None:
+        """Keep that the sandbox is being set up again, with `token`: it is no longer ready,
+        and nothing asks for that any more."""
+        with self._sessions.begin() as session:
+            row = session.get(_Sandbox, shard_id)
             if row is not None:
-                session.delete(row)
+                row.ready_at = row.forgotten_at = None
+                row.token = token
+
+    def unassign_shard(self, login: str) -> Shard | None:
+        """Remove the owner from the sandbox they are assigned to, and return it as that
+        leaves it: with no owner, it is the caller's to destroy, then to drop with
+        `drop_shard`. None when they were assigned to none."""
+        with self._sessions.begin() as session:
+            row = _unassign(session, login)
+            return None if row is None else _shard(session, row)
+
+    def drop_shard(self, shard_id: int, *, with_owners: bool = False) -> None:
+        """Remove the record of a sandbox that was destroyed: one an owner was assigned to
+        meanwhile is kept, unless `with_owners`, which leaves them to be assigned again."""
+        with self._sessions.begin() as session:
+            row = session.get(_Sandbox, shard_id)
+            if row is not None and with_owners:
+                session.execute(delete(_SandboxOwner).where(_SandboxOwner.sandbox_id == row.id))
+            _drop_if_empty(session, row)
+
+    def forget_shard(self, login: str, now: datetime) -> Shard | None:
+        """Ask for the sandbox the owner is assigned to to be set up again, for everyone
+        assigned to it, and return it. None when they are assigned to none."""
+        _aware(now)
+        with self._sessions.begin() as session:
+            row = _sandbox_of(session, login)
+            if row is None:
+                return None
+            row.forgotten_at = now
+            return _shard(session, row)
+
+    def forgotten_shards(self) -> list[Shard]:
+        """The sandboxes asked to be set up again, the oldest first."""
+        with self._sessions.begin() as session:
+            return _shards(session, _Sandbox.forgotten_at.is_not(None))
 
     def ping(self) -> None:
         """Read one row of a real table, or raise: SQLite's `SELECT 1` never reads the file."""
@@ -1494,6 +1644,141 @@ class Database:
     def close(self) -> None:
         """Close the engine."""
         self._engine.dispose()
+
+
+def _sandbox_of(session: Session, login: str) -> _Sandbox | None:
+    """The sandbox the person with this login is assigned to, a deleted account's too, or
+    None."""
+    return session.scalar(
+        select(_Sandbox)
+        .join(_SandboxOwner, _SandboxOwner.sandbox_id == _Sandbox.id)
+        .join(_Person, _Person.id == _SandboxOwner.owner_id)
+        .where(_Person.login == login)
+    )
+
+
+def _assigned(session: Session, login: str) -> _Sandbox | None:
+    """The sandbox the owner with this login is assigned to, read and nothing written, or
+    None. A deleted account's login is refused with `AccountDeleted`."""
+    deleted = select(_Person.id).where(_Person.login == login, _Person.deleted_at.is_not(None))
+    if session.scalar(deleted) is not None:
+        raise AccountDeleted(_deleted(login))
+    return _sandbox_of(session, login)
+
+
+def _assign(session: Session, login: str, name: str, token: str, shared_by: int) -> _Sandbox:
+    """What `Database.assign_shard` does, once: a new owner takes the lowest free seat of a
+    sandbox, and a seat taken meanwhile raises `IntegrityError` at the end."""
+    found = _assigned(session, login)
+    if found is not None:
+        return found
+    owner = _person_for_login(session, login, datetime.now(UTC))
+    row, seat = _with_room(session, shared_by) if shared_by > 1 else (None, 0)
+    if row is None:
+        # One an earlier removal left with nobody, under the same name, is taken as it is:
+        # its record names what may still be there.
+        row = _ownerless(session, name)
+    if row is None:
+        row = _Sandbox(name=name, url="", token=token, sdk="", shared=shared_by > 1)
+        session.add(row)
+        session.flush()
+    session.add(_SandboxOwner(owner_id=owner.id, sandbox_id=row.id, seat=seat))
+    session.flush()
+    return row
+
+
+def _unassign(session: Session, login: str) -> _Sandbox | None:
+    """Remove the person with this login from the sandbox they are assigned to, and return
+    that sandbox, or None when they were assigned to none."""
+    row = _sandbox_of(session, login)
+    if row is not None:
+        person = select(_Person.id).where(_Person.login == login).scalar_subquery()
+        session.execute(delete(_SandboxOwner).where(_SandboxOwner.owner_id == person))
+    return row
+
+
+def _drop_if_empty(session: Session, row: _Sandbox | None) -> None:
+    """Remove the record of a sandbox nobody is assigned to."""
+    if row is not None and not _owners_of(session, row.id):
+        session.delete(row)
+
+
+def _owners_of(session: Session, sandbox_id: int) -> tuple[tuple[int, str], ...]:
+    """The ID and login of each owner assigned to a sandbox, by ID."""
+    query = (
+        select(_Person.id, _Person.login)
+        .join(_SandboxOwner, _SandboxOwner.owner_id == _Person.id)
+        .where(_SandboxOwner.sandbox_id == sandbox_id)
+        .order_by(_Person.id)
+    )
+    return tuple((one, login) for one, login in session.execute(query))
+
+
+def _shard(session: Session, row: _Sandbox) -> Shard:
+    return _as_shard(row, _owners_of(session, row.id))
+
+
+def _shards(session: Session, *where: Any) -> list[Shard]:
+    """The sandboxes that match `where`, each with its owners, the oldest first, in one
+    query."""
+    query = (
+        select(_Sandbox, _Person.id, _Person.login)
+        .outerjoin(_SandboxOwner, _SandboxOwner.sandbox_id == _Sandbox.id)
+        .outerjoin(_Person, _Person.id == _SandboxOwner.owner_id)
+        .where(*where)
+        .order_by(_Sandbox.id, _Person.id)
+    )
+    found: dict[int, tuple[_Sandbox, list[tuple[int, str]]]] = {}
+    for row, person_id, login in session.execute(query):
+        owners = found.setdefault(row.id, (row, []))[1]
+        if person_id is not None:
+            owners.append((person_id, login))
+    return [_as_shard(row, tuple(owners)) for row, owners in found.values()]
+
+
+def _as_shard(row: _Sandbox, owners: tuple[tuple[int, str], ...]) -> Shard:
+    return Shard(
+        row.id,
+        row.name,
+        row.url,
+        row.token,
+        row.sdk,
+        row.ready_at,
+        row.shared,
+        row.forgotten_at,
+        owners,
+    )
+
+
+def _with_room(session: Session, shared_by: int) -> tuple[_Sandbox | None, int]:
+    """The oldest sandbox made for several owners that fewer than `shared_by` are assigned
+    to, and its lowest free seat, or None and seat 0."""
+    assigned = (
+        select(func.count())
+        .where(_SandboxOwner.sandbox_id == _Sandbox.id)
+        .correlate(_Sandbox)
+        .scalar_subquery()
+    )
+    query = select(_Sandbox).where(_Sandbox.shared, assigned < shared_by).order_by(_Sandbox.id)
+    for row in session.scalars(query):
+        seat = _free_seat(session, row.id, shared_by)
+        # Another process may have filled it since it was counted.
+        if seat is not None:
+            return row, seat
+    return None, 0
+
+
+def _free_seat(session: Session, sandbox_id: int, shared_by: int) -> int | None:
+    """The lowest seat below `shared_by` that nobody holds in a sandbox, or None."""
+    query = select(_SandboxOwner.seat).where(_SandboxOwner.sandbox_id == sandbox_id)
+    return min(set(range(shared_by)) - set(session.scalars(query)), default=None)
+
+
+def _ownerless(session: Session, name: str) -> _Sandbox | None:
+    """The oldest sandbox with this name that nobody is assigned to, or None."""
+    assigned = select(_SandboxOwner.owner_id).where(_SandboxOwner.sandbox_id == _Sandbox.id)
+    query = select(_Sandbox).where(_Sandbox.name == name, ~assigned.exists())
+    return session.scalars(query.order_by(_Sandbox.id).limit(1)).first()
 
 
 def _aware(value: datetime) -> None:

@@ -53,7 +53,8 @@ With `none`, nobody signs in on the web pages: only [API tokens](../../agents.md
 | Setting | Default | Secret | What it does | See |
 | --- | --- | --- | --- | --- |
 | `CLIQUET_SPRITES_TOKEN` | Unset | Yes | A Sprites organization token. `sprites` needs it | [Fly Sprites](sandboxes.md#fly-sprites) |
-| `CLIQUET_SPRITES_PREFIX` | `cliquet-` | | Each Sprite's name, `<prefix><login>` | [Fly Sprites](sandboxes.md#fly-sprites) |
+| `CLIQUET_SPRITES_PREFIX` | `cliquet-` | | What each Sprite's name starts with: `<prefix><login>` for an owner's own Sprite, `<prefix>shard-<random>` for a shared one | [Owners on one Sprite](sandboxes.md#owners-on-one-sprite) |
+| `CLIQUET_SPRITES_OWNERS_PER_SPRITE` | 1 | | How many owners share one Sprite, each as a user of their own there. With 1, each owner has a Sprite of their own. From 1 to 1000 | [Owners on one Sprite](sandboxes.md#owners-on-one-sprite) |
 
 ### Docker containers
 
@@ -76,7 +77,7 @@ With `none`, nobody signs in on the web pages: only [API tokens](../../agents.md
 | `CLIQUET_CALLS_PER_MINUTE` | 300 | | Calls per minute, per app or person | [Limits](operations.md#limits) |
 | `CLIQUET_SANDBOX_RUNS_PER_HOUR` | 300 | | Each owner's publishes, checks, previews, test runs, tried screens and screenshots, per hour | [Limits](operations.md#limits) |
 | `CLIQUET_APPS_PER_OWNER` | 50 | | The apps one owner can have | [Limits](operations.md#limits) |
-| `CLIQUET_SANDBOX_MINUTES_PER_OWNER_MONTH` | Unset | | The minutes each owner's sandbox may be busy in a calendar month, for an owner without the right plus. Unset, there is no budget | [Sandbox time](operations.md#sandbox-time) |
+| `CLIQUET_SANDBOX_MINUTES_PER_OWNER_MONTH` | Unset | | The minutes each owner's apps may keep a sandbox busy in a calendar month, for an owner without the right plus. Unset, there is no budget | [Sandbox time](operations.md#sandbox-time) |
 | `CLIQUET_SANDBOX_MINUTES_PER_PLUS_OWNER_MONTH` | Unset | | The same for a Plus owner, an owner with the right plus. It needs the setting above, and can't be lower. Unset, Plus owners have the free budget | [Sandbox time](operations.md#sandbox-time) |
 | `CLIQUET_SANDBOX_MINUTES_PER_MONTH` | Unset | | The minutes all the sandboxes together may be busy in a calendar month. Unset, there is no ceiling | [Sandbox time](operations.md#sandbox-time) |
 

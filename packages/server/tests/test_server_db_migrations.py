@@ -15,7 +15,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine
 
-from cliquet_server.db import Base, Database, Right, TokenLimit
+from cliquet_server.db import Base, Database, Right, SandboxInfo, TokenLimit
 from cliquet_server.migrations import (
     BASELINE,
     SCRIPTS,
@@ -484,6 +484,136 @@ def test_every_token_never_expires_when_expiry_is_first_kept(url: str) -> None:
             found = database.token_access(token, later)
             assert found is not None and found[2].id == info.public_id
         assert [one.expires_at for one in database.tokens(sam.id)] == [None, None]
+    finally:
+        database.close()
+    assert _revision(url) == HEAD
+
+
+# The sandboxes as the baseline made them: each named its one owner.
+SANDBOXES_WITH_THEIR_OWNER = """\
+create table sandboxes (
+    id integer not null,
+    owner_id integer not null,
+    name varchar(100) not null,
+    url varchar(500) not null,
+    token varchar(500) not null,
+    sdk varchar(64) not null,
+    ready_at datetime,
+    primary key (id),
+    unique (owner_id),
+    foreign key (owner_id) references people (id)
+)
+"""
+
+
+def _back_to_one_owner_each(url: str) -> None:
+    """Go back to the revision before several owners could be assigned to one sandbox."""
+    engine = migration_engine(url)
+    try:
+        with engine.begin() as connection:
+            command.downgrade(_config(SCRIPTS, connection), "c5aec4a8e72a")
+    finally:
+        engine.dispose()
+
+
+def test_every_sandbox_keeps_its_owner_when_owners_are_first_assigned(url: str) -> None:
+    _with_an_app(url)
+    database = Database(url)
+    try:
+        ann = database.person_for("issuer", "ann", "ann@example.com", "ann", NOW)
+        sam = database.person_by_login("sam")
+        assert sam is not None
+    finally:
+        database.close()
+    # Back to when a sandbox's row named its owner.
+    _sql(url, "drop table sandbox_owners")
+    _sql(url, "drop table sandboxes")
+    _sql(url, SANDBOXES_WITH_THEIR_OWNER)
+    ready = "2026-11-11 12:00:00.000000"
+    for owner, name in ((ann.id, "cliquet-ann"), (sam.id, "cliquet-sam")):
+        _sql(
+            url,
+            "insert into sandboxes (owner_id, name, url, token, sdk, ready_at) "
+            f"values ({owner}, '{name}', 'https://{name}', 't-{name}', 'sdk', '{ready}')",
+        )
+    _sql(url, "update alembic_version set version_num = 'c5aec4a8e72a'")
+    database = Database(url)
+    try:
+        assert database.sandbox_logins() == ["ann", "sam"]
+        assert database.sandbox("ann") == SandboxInfo(
+            "ann", "cliquet-ann", "https://cliquet-ann", "t-cliquet-ann", "sdk", NOW
+        )
+        # Each is its owner's alone, and nothing asks for it to be set up again.
+        for login, person in (("ann", ann), ("sam", sam)):
+            shard = database.shard(login)
+            assert shard is not None and shard.owners == ((person.id, login),)
+            assert (shard.shared, shard.forgotten_at, shard.ready_at) == (False, None, NOW)
+        assert database.forgotten_shards() == []
+    finally:
+        database.close()
+    assert _revision(url) == HEAD
+    assert (
+        "owner_id" not in _sql(url, "select sql from sqlite_master where name = 'sandboxes'")[0][0]
+    )
+    # Each owner holds the first seat of their own, and no two owners of one may hold the same.
+    assert _sql(url, "select owner_id, seat from sandbox_owners order by owner_id") == [
+        (sam.id, 0),
+        (ann.id, 0),
+    ]
+    sandbox_id = _sql(url, f"select sandbox_id from sandbox_owners where owner_id = {ann.id}")[0][0]
+    with pytest.raises(sqlite3.IntegrityError):
+        _sql(url, f"update sandbox_owners set sandbox_id = {sandbox_id} where owner_id = {sam.id}")
+
+
+def test_going_back_to_one_owner_each_keeps_one_owner_of_a_shared_sandbox(url: str) -> None:
+    database = Database(url)
+    try:
+        for login in ("ann", "bob", "cyd", "dee"):
+            database.person_for("issuer", login, f"{login}@example.com", login, NOW)
+        # Two share one, and one has their own.
+        shared = database.assign_shard("ann", "cliquet-shard-1", "t1", shared_by=2)
+        assert database.assign_shard("bob", "unused", "unused", shared_by=2).id == shared.id
+        database.shard_set_up(shared.id, "https://shard-1", "sdk", NOW)
+        database.forget_shard("bob", NOW)
+        database.save_sandbox(SandboxInfo("cyd", "cliquet-cydd", "https://cyd", "t3", "sdk", NOW))
+        # One nobody is assigned to, as a removal that stopped leaves it.
+        left = database.assign_shard("dee", "cliquet-dee", "t4")
+        assert database.unassign_shard("dee") is not None
+        ann = database.person_by_login("ann")
+        cyd = database.person_by_login("cyd")
+        assert ann is not None and cyd is not None
+    finally:
+        database.close()
+
+    _back_to_one_owner_each(url)
+
+    assert _revision(url) == "c5aec4a8e72a"
+    # The first owner of the shared one keeps it, bob is assigned to none, and the code
+    # before sets one up for him at his next call. The one nobody had is forgotten.
+    assert _sql(url, "select id, owner_id, name, url, token, sdk from sandboxes order by id") == [
+        (shared.id, ann.id, "cliquet-shard-1", "https://shard-1", "t1", "sdk"),
+        (shared.id + 1, cyd.id, "cliquet-cydd", "https://cyd", "t3", "sdk"),
+    ]
+    assert left.id not in {row[0] for row in _sql(url, "select id from sandboxes")}
+    assert _sql(url, "select name from sqlite_master where name = 'sandbox_owners'") == []
+    columns = {row[1]: row for row in _sql(url, "pragma table_info(sandboxes)")}
+    assert set(columns) == {"id", "owner_id", "name", "url", "token", "sdk", "ready_at"}
+    assert columns["owner_id"][3] == 1  # not null
+    # One sandbox per owner again, as the code before expects.
+    with pytest.raises(sqlite3.IntegrityError):
+        _sql(
+            url,
+            "insert into sandboxes (owner_id, name, url, token, sdk) "
+            f"values ({ann.id}, 'x', 'x', 'x', 'x')",
+        )
+
+    # And forward again: each sandbox is its one owner's.
+    database = Database(url)
+    try:
+        assert database.sandbox_logins() == ["ann", "cyd"]
+        again = database.shard("ann")
+        assert again is not None and again.logins == ("ann",) and again.forgotten_at is None
+        assert database.shard("bob") is None
     finally:
         database.close()
     assert _revision(url) == HEAD

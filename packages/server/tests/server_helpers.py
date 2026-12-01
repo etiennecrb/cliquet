@@ -3,6 +3,7 @@ import base64
 import contextlib
 import functools
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -16,7 +17,7 @@ from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, quote, urlencode
 
 import anyio
@@ -42,19 +43,26 @@ from cliquet import screenshot
 from cliquet.context import Caller
 from cliquet.runtime import Runtime
 from cliquet.sandbox import bundle_of, version_id
-from cliquet.scaffold import sdk_files, set_sdk_source, write_template
+from cliquet.scaffold import sdk_code_hash, sdk_files, set_sdk_source, write_template
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.builder.drafts import Drafts
-from cliquet_server.db import Database, PersonInfo, TokenLimit
+from cliquet_server.db import Database, PersonInfo, SandboxInfo, TokenLimit
 from cliquet_server.endpoints import Registry
 from cliquet_server.engine import SandboxEngine
-from cliquet_server.executor import Executor, SandboxError
+from cliquet_server.executor import (
+    ExecResult,
+    Executor,
+    SandboxClient,
+    SandboxError,
+    SdkArchive,
+)
 from cliquet_server.limiter import Limits
 from cliquet_server.me import SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
+from cliquet_server.sprites import SpritesApi, SpritesExecutor
 
 # What would load something from the network into a page: an address in src or href, an
 # @import, or an address in url().
@@ -1205,3 +1213,233 @@ def panel_host(mcp: FastMCP, pages: dict[str, bytes]) -> Generator[str]:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def walls_probe() -> Any:
+    """The SDK tests' walls probe: `PROBE_APP`, the app that tries every wall around its owner,
+    and `check_walls`, which checks what it found. Its tests are no package, so its module is
+    read by its path."""
+    spec = importlib.util.spec_from_file_location("walls_probe", SDK / "tests" / "walls_probe.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeSprites:
+    """The Sprites API, faked: what the executor called, and the Sprites it has now."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.setup_code = 0
+        self.setup_output = ""
+        self.policies: dict[str, Any] = {}
+        self.policies_of: dict[tuple[str, str], Any] = {}
+        self.broken: str | None = None
+        self.altered: str | None = None
+        # The state `get` answers, and whether it fails: an unknown state either way.
+        self.state: str | None = None
+        self.get_fails = False
+        # Whether Sprites has no such Sprite, as after it was destroyed by hand.
+        self.missing = False
+        # A control plane that answers a page, which Sprites' JSON reader refuses.
+        self.get_answers = True
+        # Whether Sprites can't be reached to destroy a Sprite.
+        self.destroy_fails = False
+
+    def get(self, name: str, timeout: float = 60.0) -> dict[str, Any] | None:
+        self.calls.append(("get", name))
+        if self.get_fails:
+            raise SandboxError(f"Sprites answered 500 to GET /v1/sprites/{name}")
+        if not self.get_answers:
+            raise ValueError("Sprites answered a page that isn't JSON")
+        if self.missing:
+            return None
+        sprite = {"name": name, "url": sprite_url(name)}
+        return sprite if self.state is None else {**sprite, "status": self.state}
+
+    def create(self, name: str) -> dict[str, Any]:
+        self.calls.append(("create", name))
+        return {"url": sprite_url(name)}
+
+    def destroy(self, name: str) -> None:
+        self.calls.append(("destroy", name))
+        if self.destroy_fails:
+            raise SandboxError(f"Sprites answered 500 to DELETE /v1/sprites/{name}")
+
+    def exec(self, name: str, command: list[str], **kwargs: Any) -> ExecResult:
+        self.calls.append(("exec", command))
+        if command[:3] == ["sudo", "-n", "bash"]:
+            return ExecResult(self.setup_code, self.setup_output, "")
+        return ExecResult(0, "", "")
+
+    def write(self, name: str, path: str, content: bytes) -> None:
+        self.calls.append(("write", path))
+
+    def set_policy(self, name: str, kind: str, body: dict[str, Any]) -> None:
+        self.calls.append(("set_policy", (kind, body)))
+        if kind == self.broken:
+            raise SandboxError(f"Sprites answered 500 to POST /v1/sprites/{name}/policy/{kind}")
+        self.policies[kind] = body
+        self.policies_of[(name, kind)] = body
+
+    def policy(self, name: str, kind: str) -> dict[str, Any]:
+        self.calls.append(("policy", kind))
+        if kind == self.altered:
+            return {"rules": []}
+        return self.policies_of.get((name, kind), {})
+
+    def close(self) -> None:
+        self.calls.append(("close", ""))
+
+    def made(self) -> list[str]:
+        """The names of the Sprites made, in the order they were."""
+        return [name for kind, name in self.calls if kind == "create"]
+
+    def destroyed(self) -> list[str]:
+        """The names of the Sprites destroyed, in the order they were."""
+        return [name for kind, name in self.calls if kind == "destroy"]
+
+
+def sprite_url(name: str) -> str:
+    """The address the fake Sprites API gives a Sprite."""
+    return f"https://{name}.sprites.example"
+
+
+def sent(client: SandboxClient) -> httpx.Headers:
+    """The headers each request of this client carries: its sandbox's, which every client of
+    the sandbox shares, and its own owner's."""
+    return client._connection.http.build_request("GET", "/", headers=client._headers).headers
+
+
+def host(client: SandboxClient) -> str:
+    """The sandbox a client speaks to, by its address."""
+    return client._connection.http.base_url.host
+
+
+SDK_ARCHIVE = SdkArchive(SDK)
+"""The SDK's archive every Sprites executor of the tests shares: it takes a while to build."""
+
+
+def sprites_executor(
+    api: FakeSprites,
+    database: Database,
+    sdk_root: Path = SDK,
+    sdk: SdkArchive | None = None,
+    **kwargs: Any,
+) -> SpritesExecutor:
+    """A Sprites executor on the fake API, at the tests' own time, with the tests' SDK archive
+    unless given another, or another SDK."""
+    return SpritesExecutor(
+        cast(SpritesApi, api),
+        database,
+        "the-sprites-token",
+        sdk_root=sdk_root,
+        sdk=sdk or (SDK_ARCHIVE if sdk_root == SDK else None),
+        clock=lambda: SPRITES_NOW,
+        **kwargs,
+    )
+
+
+SPRITES_NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
+
+
+def ready_sandbox(owner: str = "etienne") -> SandboxInfo:
+    """A Sprite of the owner's own, as a server with one owner per Sprite set it up before, at
+    its own SDK."""
+    name = f"cliquet-{owner}"
+    return SandboxInfo(
+        owner, name, sprite_url(name), "sandbox-token", sdk_code_hash(SDK), SPRITES_NOW
+    )
+
+
+def own_sprite(database: Database, owner: str) -> None:
+    """Keep that the owner has a Sprite of their own, set up as `ready_sandbox` says."""
+    database.save_sandbox(ready_sandbox(owner))
+
+
+def checked(name: str) -> None:
+    """Wait for the background look for the Sprite with this name to end, if one runs."""
+    for thread in threading.enumerate():
+        if thread.name == f"sprite check {name}":
+            thread.join(timeout=30)
+            assert not thread.is_alive()
+
+
+class FakeSandboxes:
+    """The sandboxes in the Sprites, faked: no test reaches a Sprite's URL. Each answers
+    `/health` as the shard its caller names, and keeps the removals it was asked for. A test
+    against a real Sprite sets `real`, and nothing is faked."""
+
+    def __init__(self) -> None:
+        self.real = False
+        self.answer: Any = {"ok": True, "worker": False}
+        self.error: SandboxError | None = None
+        self.timeouts: list[float | None] = []
+        # What a sandbox says of itself, when it isn't what its caller names.
+        self.launcher: bool = True
+        self.shard: str | None = None
+        # Each removal asked: the Sprite's host, the shard and the owner's ID sent, the login.
+        self.removals: list[tuple[str, str | None, str | None, str]] = []
+        self.removal_error: SandboxError | None = None
+
+    def health(self, client: SandboxClient, timeout: float | None) -> Any:
+        self.timeouts.append(timeout)
+        if self.error is not None:
+            raise self.error
+        if not isinstance(self.answer, dict):
+            return self.answer
+        named = sent(client).get("x-sandbox-shard")
+        said = {"shard": self.shard or named, **self.answer}
+        return {**said, "launcher": True} if self.launcher else said
+
+    def remove_owner(self, client: SandboxClient, login: str) -> None:
+        headers = sent(client)
+        self.removals.append(
+            (
+                host(client),
+                headers.get("x-sandbox-shard"),
+                headers.get("x-sandbox-owner-id"),
+                login,
+            )
+        )
+        if self.removal_error is not None:
+            raise self.removal_error
+
+
+def fake_sandboxes(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxes:
+    """Fake every Sprite's sandbox: its `/health`, its removals, and the wait for it to
+    start."""
+    import cliquet_server.sprites as sprites
+
+    fake = FakeSandboxes()
+    real_health, real_removal = SandboxClient.health, SandboxClient.remove_owner
+    real_wait = sprites.wait_until_healthy
+
+    def health(client: SandboxClient, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if fake.real:
+            return real_health(client, *args, **kwargs)
+        return fake.health(client, kwargs.get("timeout"))
+
+    def remove_owner(client: SandboxClient, login: str) -> None:
+        if fake.real:
+            real_removal(client, login)
+        else:
+            fake.remove_owner(client, login)
+
+    def wait(client: SandboxClient) -> None:
+        if fake.real:
+            real_wait(client)
+
+    monkeypatch.setattr(SandboxClient, "health", health)
+    monkeypatch.setattr(SandboxClient, "remove_owner", remove_owner)
+    monkeypatch.setattr(sprites, "wait_until_healthy", wait)
+    return fake
+
+
+def wait_until(holds: Callable[[], bool], what: str, seconds: float = 30) -> None:
+    """Wait until `holds`, for at most `seconds`."""
+    deadline = time.monotonic() + seconds
+    while not holds():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.01)

@@ -455,7 +455,8 @@ class Apps:
         for info in self.published():
             owners.setdefault(info.login, []).append(info.name)
         try:
-            # Every owner's sandbox is kept, warmed or not: the sweep removes the others.
+            # What these owners' sandboxes need is kept, warmed or not: the sweep removes the
+            # rest, and on Sprites brings each owner's assignment in line with the settings.
             self.executor.sweep(set(owners))
         except SandboxError as error:
             # A daemon that is slow or away at boot is the operator's, not Cliquet's fault.
@@ -866,8 +867,8 @@ class Apps:
         app rather than build it again.
 
         The sandbox comes first, so that one still starting, `SandboxStarting`, leaves the
-        app as it was. Not `in_sandbox`, the sandbox is left alone, never woken: the whole of
-        it is destroyed next, as when an account is deleted."""
+        app as it was. Not `in_sandbox`, the sandbox is left alone, never woken: all it keeps
+        of the owner is removed next, as when an account is deleted."""
         client: SandboxClient | None = None
         if in_sandbox:
             with contextlib.suppress(SandboxError), self.sandbox(login) as found:

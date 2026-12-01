@@ -8,7 +8,7 @@ import secrets
 import shutil
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -419,7 +419,7 @@ class DockerExecutor:
     def _set_up(self, owner: str) -> SandboxClient:
         """The owner's client, from its container ready for this SDK or made anew. Expects the
         owner's lock, so that one container is made once."""
-        archive, wanted = self._sdk.get()
+        wanted = self._sdk.hash()
         info = self._database.sandbox(owner)
         name = self._name(owner)
         socket = self._socket(owner)
@@ -449,7 +449,7 @@ class DockerExecutor:
             socket.parent.mkdir(parents=True, exist_ok=True)
             socket.parent.chmod(0o777)
             # Not `write_bytes`: a path app code can write must not be followed when it is a link.
-            write_atomically(socket.parent / "sdk.tar.gz", archive)
+            write_atomically(socket.parent / "sdk.tar.gz", self._sdk.archive())
             # A socket left by the container before: the new sandbox can't bind it.
             socket.unlink(missing_ok=True)
             if info is not None and info.name != name:
@@ -498,7 +498,7 @@ class DockerExecutor:
                     self._api.remove(container)
             raise failure from error
         made = SandboxInfo(owner, name, str(socket), token, wanted, self._clock())
-        save_or_destroy(self._database, made, client, lambda: self._destroy(owner))
+        self._save(made, client)
         self._clients[owner] = client
         self._note_used(owner)
         return client
@@ -515,11 +515,22 @@ class DockerExecutor:
             probe.close()
         client = self._clients.get(owner) or self._client(socket, info.token, owner)
         woken = SandboxInfo(owner, info.name, str(socket), info.token, info.sdk, self._clock())
-        save_or_destroy(self._database, woken, client, lambda: self._destroy(owner))
+        self._save(woken, client)
         self._clients[owner] = client
         self._note_used(owner)
         _log.info("sandbox %s: awake in %.1f s", info.name, time.monotonic() - started)
         return client
+
+    def _save(self, info: SandboxInfo, client: SandboxClient) -> None:
+        """Keep the record of the owner's container just set up or woken, or, when their
+        account was deleted meanwhile, close its client and remove it, as `save_or_destroy`
+        says. Expects the owner's lock."""
+
+        def destroy() -> None:
+            client.close()
+            self._destroy(info.login)
+
+        save_or_destroy(lambda: self._database.save_sandbox(info), destroy, info.login)
 
     def destroy(self, owner: str) -> None:
         """Remove the owner's container, the one its record names with another prefix, both
@@ -549,15 +560,17 @@ class DockerExecutor:
     def _note_used(self, owner: str) -> None:
         self._used[owner] = self._monotonic()
 
-    def _entered(self, owner: str) -> None:
-        """A call began: the container may not be stopped until it ends."""
+    @contextlib.contextmanager
+    def _call_in(self, owner: str) -> Generator[None]:
+        """A call to the owner's container: it may not be stopped until the call ends, and may
+        rest once it has been idle long enough after."""
         self._calls[owner] = self._calls.get(owner, 0) + 1
         self._note_used(owner)
-
-    def _left(self, owner: str) -> None:
-        """A call ended: the container may rest once it has been idle long enough."""
-        self._calls[owner] = max(0, self._calls.get(owner, 0) - 1)
-        self._note_used(owner)
+        try:
+            yield
+        finally:
+            self._calls[owner] = max(0, self._calls.get(owner, 0) - 1)
+            self._note_used(owner)
 
     def _ready(
         self,
@@ -723,8 +736,7 @@ class DockerExecutor:
             token,
             socket=str(socket),
             wheels=self._wheels,
-            on_call=lambda: self._entered(owner),
-            on_done=lambda: self._left(owner),
+            calls=lambda: self._call_in(owner),
             wake=(lambda: self._wake_client(owner)) if wake else None,
         )
 

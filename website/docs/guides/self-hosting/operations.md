@@ -46,9 +46,9 @@ Your host can also cap the requests the machine takes at once, before the server
 
 The sandboxes cost the most, and a provider may cap nothing: Fly has no spending limit. These settings cap their time each calendar month, in UTC:
 
-- `CLIQUET_SANDBOX_MINUTES_PER_OWNER_MONTH`: the minutes each owner's sandbox may be busy;
+- `CLIQUET_SANDBOX_MINUTES_PER_OWNER_MONTH`: the minutes each owner's apps may keep a sandbox busy;
 - `CLIQUET_SANDBOX_MINUTES_PER_PLUS_OWNER_MONTH`: the same for a Plus owner, at least the free budget;
-- `CLIQUET_SANDBOX_MINUTES_PER_MONTH`: the minutes all the sandboxes together may be busy.
+- `CLIQUET_SANDBOX_MINUTES_PER_MONTH`: the same for all the owners together.
 
 A Plus owner is an owner with the right plus. Grant or withdraw it by login:
 
@@ -59,9 +59,9 @@ cliquet-server withdraw <login> plus
 
 It holds within a minute, with no restart. Without the Plus setting, Plus owners have the free budget. They count toward the server's minutes like everyone else.
 
-A sandbox is busy while at least one call runs in it: an app's action, query or screen, by its owner or by the people they share it with, and a builder's check, test run, preview, screenshot or publish, with the builds and setups they cause. Two calls at once count once. The server's warm-up as it starts counts nothing.
+An owner's time counts while at least one call for their apps runs in a sandbox: an app's action, query or screen, by its owner or by the people they share it with, and a builder's check, test run, preview, screenshot or publish, with the builds and setups they cause. Two calls at once count once. On a Sprite that owners share, each owner's time is still counted on its own. The server's warm-up as it starts counts nothing.
 
-Once an owner's minutes are used, every call that runs in their sandbox is refused until the 1st of the next month at 00:00 UTC, with that date. Their account page shows how much they used, of their own budget. Once the server's minutes are used, every call into any sandbox is refused, until the same date. A call that has started finishes. The history and the transactions' own tools, and the builder's tools that run nothing in the sandbox, still work.
+Once an owner's minutes are used, every call that runs their apps' code is refused until the 1st of the next month at 00:00 UTC, with that date. Their account page shows how much they used, of their own budget. Once the server's minutes are used, every call into any sandbox is refused, until the same date. A call that has started finishes. The history and the transactions' own tools, and the builder's tools that run nothing in the sandbox, still work.
 
 The count is the time Cliquet waits for a sandbox, not what your provider bills. A Sprite stays awake about 30 seconds after its last command, and a Docker container 15 minutes by default, so the bill is higher: set the ceiling with room to spare. Without either setting, nothing is counted, kept or refused.
 
@@ -94,7 +94,9 @@ A person deletes their own account from the console. You delete anyone's by logi
 cliquet-server delete-account <login> --confirm <login>
 ```
 
-Both remove everything the person owns, as [Account management](../account.md#delete-your-account) lists. A deletion that stops midway, during a deploy for example, is safe: the account is closed from its first step. Run the command again to finish it, or let the server finish it when it next starts.
+Both remove everything the person owns, as [Account management](../account.md#delete-your-account) lists. On a Sprite that owners share, the server removes only that owner from it, and destroys the Sprite once nobody is left on it.
+
+A deletion that stops midway, during a deploy or when a Sprite can't be reached, is safe: the account is closed from its first step. Run the command again to finish it, or let the server finish it when it next starts.
 
 The command runs in a process of its own, so the running server may hold some of the person's things in memory, out of anyone's reach, until it restarts. To clear them at once, restart the server.
 
@@ -112,10 +114,14 @@ Cliquet never calls the sign-in provider: it only forgets the person's identity.
 
 - **A Sprite was destroyed, or the Sprites token now belongs to another organization:** there is nothing to do. The server finds the Sprite gone and sets it up again, in a minute or so. The call that found it may fail first. After a move, delete the old organization's Sprites, named with the server's prefix, so they stop costing storage.
 
-- **A Sprite is there but broken:** tell the server to forget it, then restart the server, which otherwise keeps using the one it holds. The next call sets up a new one.
+- **A Sprite is there but broken:** ask for it to be set up again, by the login of one of its owners. The command names the Sprite, and says how many owners share it.
 
     ```bash
     cliquet-server forget-sandbox <login>
     ```
+
+    No restart is needed. A running server sees the request within a minute. It holds the Sprite's new calls back, waits up to 11 minutes for the running ones to end, then sets the Sprite up again, which takes a minute or two. Meanwhile, a call for any owner on the Sprite is told to come back later. Each of their apps is built again at its next call.
+
+- **A Docker container is broken:** run the same command, then restart the server, which otherwise keeps using the container it holds. The owner's next call sets up a new one.
 
 - **Back up `/data`**, which holds `server.db` and every app's repository, in `apps/<login>/<app>/`.

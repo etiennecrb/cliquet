@@ -15,6 +15,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
@@ -98,7 +99,11 @@ def main(argv: list[str] | None = None) -> int:
         change.add_argument("login", help="the person's login")
         change.add_argument("right", help=f"the right: {', '.join(Right)}")
 
-    forget = commands.add_parser("forget-sandbox", help="forget an owner's sandbox")
+    forget = commands.add_parser(
+        "forget-sandbox",
+        help="have an owner's sandbox set up again: on Sprites, the whole Sprite they are "
+        "assigned to, for every owner on it",
+    )
     forget.add_argument("login", help="the owner whose sandbox should be set up again")
 
     delete = commands.add_parser(
@@ -197,14 +202,46 @@ def _change_right(command: str, login: str, name: str) -> int:
 
 
 def _forget_sandbox(login: str) -> int:
-    """Remove the owner's sandbox row, so the next call sets it up again."""
+    """Have the owner's sandbox set up again, and say what that does and to whom.
+
+    On Sprites, the Sprite the owner is assigned to is marked in the database, for the server
+    to set up again once no call runs in it: this process is not the server's. Elsewhere the
+    owner's record is removed, and the server sets their sandbox up again once restarted.
+    """
     settings = Settings.from_env()
     database = open_database(settings.data_dir, settings.database_url)
     try:
-        database.delete_sandbox(login)
+        if settings.executor != "sprites":
+            database.delete_sandbox(login)
+            print(
+                f"Forgot the sandbox for {login}. Restart the server: until then, it keeps "
+                "using it."
+            )
+            return 0
+        shard = database.forget_shard(login, datetime.now(UTC))
     finally:
         database.close()
-    print(f"Forgot the sandbox for {login}. Restart the server: until then, it keeps using it.")
+    if shard is None:
+        print(
+            f"{login} is assigned to no Sprite, so there is nothing to forget: their next "
+            "call sets one up."
+        )
+        return 0
+    others = len(shard.owners) - 1
+    if others:
+        shared = "another owner shares" if others == 1 else f"{others} other owners share"
+        whose = (
+            f"{shared} it with {login}: the apps of all {others + 1} wait while it is set up, "
+            "and each is built again at its next call."
+        )
+    else:
+        whose = f"Only {login} is assigned to it."
+    print(f"Asked for the Sprite {shard.name} to be set up again. {whose[0].upper()}{whose[1:]}")
+    print(
+        "A running server sees it within a minute. It holds the Sprite's new calls back, "
+        "waits for the ones running to end, then sets it up, which takes a minute or two. "
+        "With no server running, the next start does it."
+    )
     return 0
 
 

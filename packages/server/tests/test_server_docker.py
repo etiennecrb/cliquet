@@ -20,7 +20,7 @@ import pytest
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
 from cliquet_server.apps import Apps
-from cliquet_server.db import Database, SandboxInfo
+from cliquet_server.db import Database, SandboxInfo, Shard
 from cliquet_server.docker import (
     SETUP,
     SETUP_DONE,
@@ -43,7 +43,15 @@ from cliquet_server.executor import (
 )
 from cliquet_server.settings import Settings
 
-from .server_helpers import PROBE_APP, SDK, example_code, example_data, one_unexpected, sdk_copy
+from .server_helpers import (
+    PROBE_APP,
+    SDK,
+    example_code,
+    example_data,
+    one_unexpected,
+    sdk_copy,
+    sent,
+)
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
 WANTED = sdk_code_hash(SDK)
@@ -430,7 +438,7 @@ def test_a_new_owner_gets_a_container(
     # The wait probes with a client that can't wake: this thread holds the owner's lock.
     assert fake_waits.clients[0]._wake is None
     assert client._wake is not None
-    assert str(client._client.base_url) == "http://sandbox"
+    assert str(client._connection.http.base_url) == "http://sandbox"
     executor.close()
 
 
@@ -529,7 +537,7 @@ def test_a_container_ready_for_this_sdk_is_used_as_it_is(
     executor = executor_with(engine, sockets, database)
     client = executor.sandbox("etienne")
     assert engine.calls == [("inspect", "cliquet-etienne")]
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
     assert fake_waits.sockets == [] and fake_waits.clients == []
     executor.close()
 
@@ -574,7 +582,7 @@ def test_a_stopped_container_is_started_again(
     executor = executor_with(engine, sockets, database)
     client = executor.sandbox("etienne")
     assert [call[0] for call in engine.calls] == ["inspect", "start"]
-    assert client._client.headers["x-sandbox-token"] == "sandbox-token"
+    assert sent(client)["x-sandbox-token"] == "sandbox-token"
     assert fake_waits.clients[0]._wake is None
     assert client._wake is not None
     executor.close()
@@ -640,7 +648,7 @@ def test_destroying_an_owner_s_sandbox_removes_its_container_and_volumes(
         ("remove_volume", "cliquet-etienne-venv"),
     ]
     assert not (sockets / "etienne").exists()
-    assert client._client.is_closed
+    assert client._closed
     # One that was never there is fine, and nothing is made.
     engine.calls.clear()
     executor.destroy("sam")
@@ -662,9 +670,9 @@ def test_a_container_set_up_for_a_deleted_account_is_removed(
     executor = executor_with(engine, sockets, database)
     real = database.save_sandbox
 
-    def deleted_meanwhile(info: SandboxInfo) -> None:
+    def deleted_meanwhile(info: SandboxInfo) -> Shard:
         database.close_account("etienne", NOW)
-        real(info)
+        return real(info)
 
     database.save_sandbox = deleted_meanwhile  # type: ignore[method-assign]
     with pytest.raises(SandboxFault, match="account was deleted"):
@@ -825,12 +833,10 @@ def test_a_busy_container_is_not_stopped(
     engine = FakeEngine()
     executor = executor_with(engine, sockets, database, idle_seconds=60, monotonic=lambda: now[0])
     client = executor.sandbox("etienne")
-    assert client._on_call is not None and client._on_done is not None
     now[0] = 61.0
-    client._on_call()  # a call began
-    executor.stop_idle()
-    assert not any(call[0] == "stop" for call in engine.calls)
-    client._on_done()
+    with client._calls():  # a call runs
+        executor.stop_idle()
+        assert not any(call[0] == "stop" for call in engine.calls)
     # Idle counts from the end of the call, so it is not idle until another period has passed.
     now[0] = 122.0
     executor.stop_idle()

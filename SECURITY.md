@@ -13,7 +13,7 @@ Say what you found, how to reproduce it, and what it lets someone do. You get an
 
 ## In scope
 
-- App code that leaves its sandbox, or reaches the server, another person's sandbox or the network.
+- App code that leaves its sandbox, or reaches the server, another owner's code or data, or the network.
 - A person, an app or a token that reaches data it was not given: another person's apps, another app's data, or more than its role or its token allows.
 - Getting round sign-in, sharing or roles, and a session or a token taken or leaked.
 - A write that gets round an app's rules, or changes its history without a trace.

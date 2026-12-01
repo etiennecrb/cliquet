@@ -29,6 +29,8 @@ DEFAULT_SANDBOX_IMAGE = "cliquet-sandbox:latest"
 DEFAULT_SANDBOX_IDLE_SECONDS = 900
 # The memory a sandbox container may use, its service, its builds and Chromium included.
 DEFAULT_SANDBOX_MEMORY_MB = 2048
+# How many owners share one Sprite, unless the operator says: one, a Sprite of their own each.
+DEFAULT_OWNERS_PER_SPRITE = 1
 # How many days after its owner last used their apps a sandbox is still warmed at boot.
 DEFAULT_WARM_DAYS = 7
 # How many days a new person whose email isn't verified uses Cliquet before it waits for them
@@ -90,6 +92,9 @@ class Settings(BaseSettings):
     secret_key: SecretStr | None = None
     sprites_token: SecretStr | None = None
     sprites_prefix: str = DEFAULT_PREFIX
+    # How many owners share one Sprite, each as a user of their own there: see `sprites`. With
+    # 1, each owner has a Sprite of their own.
+    sprites_owners_per_sprite: int = Field(default=DEFAULT_OWNERS_PER_SPRITE, ge=1, le=1000)
     # The sandbox image, its containers' names, and where their sockets are: see `docker`.
     sandbox_image: str = DEFAULT_SANDBOX_IMAGE
     sandbox_prefix: str = DEFAULT_PREFIX
@@ -385,6 +390,8 @@ class Settings(BaseSettings):
             "secret_key": _optional(env, "CLIQUET_SECRET_KEY"),
             "sprites_token": _optional(env, "CLIQUET_SPRITES_TOKEN"),
             "sprites_prefix": env.get("CLIQUET_SPRITES_PREFIX") or DEFAULT_PREFIX,
+            "sprites_owners_per_sprite": env.get("CLIQUET_SPRITES_OWNERS_PER_SPRITE")
+            or DEFAULT_OWNERS_PER_SPRITE,
             "sandbox_image": env.get("CLIQUET_SANDBOX_IMAGE") or DEFAULT_SANDBOX_IMAGE,
             "sandbox_prefix": env.get("CLIQUET_SANDBOX_PREFIX") or DEFAULT_PREFIX,
             "sandbox_sockets": _optional(env, "CLIQUET_SANDBOX_SOCKETS"),
