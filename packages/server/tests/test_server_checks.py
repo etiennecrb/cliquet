@@ -255,7 +255,7 @@ def test_run_tests_when_the_app_can_t_be_built(builder: Builder) -> None:
     result = builder.run_tests("etienne", "tasks")
 
     assert result["passed"] is False
-    assert result["output"].startswith("The app can't be built")
+    assert result["output"].startswith("The app can't be prepared")
     assert result["next"] == "Call check_app, fix app.py, then run the tests again."
 
 

@@ -247,7 +247,7 @@ class Publishing:
             with self.apps.sandbox(login) as client:
                 result = client.test(login, app, build.version, only)
         except BuildProblems as error:
-            output = "The app can't be built:\n" + "\n".join(
+            output = "The app can't be prepared:\n" + "\n".join(
                 f"- {problem}" for problem in error.problems
             )
             return {
@@ -456,13 +456,14 @@ class Publishing:
         try:
             build = self.workshop.build(login, app)
         except BuildProblems as error:
-            failed = {"check": "The app builds", "ok": False, "detail": "\n".join(error.problems)}
+            problems = "\n".join(error.problems)
+            failed = {"check": "The app is prepared", "ok": False, "detail": problems}
             return _Checked([failed], None)
         except SandboxError as error:
             raise BuilderError(
                 f"The sandbox can't be reached: {error}. Try again in a minute."
             ) from error
-        checks = [{"check": "The app builds", "ok": True, "detail": ""}]
+        checks = [{"check": "The app is prepared", "ok": True, "detail": ""}]
         try:
             with self.apps.sandbox(login) as client:
                 run = client.test(login, app, build.version)

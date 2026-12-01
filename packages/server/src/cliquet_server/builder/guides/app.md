@@ -64,7 +64,7 @@ office = App(
 )
 ```
 
-- **The block at the top** lists the SDK, `cliquet-sdk`, and every library the app imports. Keep its `cliquet-sdk` line as `create_app` wrote it. Never list `cliquet`: on PyPI that is somebody else's package, and the app is refused. Cliquet builds the environment when you call `check_app`. Import only from `cliquet`, the standard library and the listed libraries. To use pydantic types such as `AwareDatetime`, list `pydantic` too. Libraries come from PyPI, by name and version, and each must publish a wheel: a library without one is refused by name. The block holds `requires-python` and `dependencies` only: no other setting, such as another package index, and no library pointing at a URL (`name @ https://...`).
+- **The block at the top** lists the SDK, `cliquet-sdk`, and every library the app imports. Keep its `cliquet-sdk` line as `create_app` wrote it. Never list `cliquet`: on PyPI that is somebody else's package, and the app is refused. Cliquet prepares the environment when you call `check_app`. Import only from `cliquet`, the standard library and the listed libraries. To use pydantic types such as `AwareDatetime`, list `pydantic` too. Libraries come from PyPI, by name and version, and each must publish a wheel: a library without one is refused by name. The block holds `requires-python` and `dependencies` only: no other setting, such as another package index, and no library pointing at a URL (`name @ https://...`).
 - **The docstring is required.** It is the one sentence agents see first: say what the app keeps.
 - **Exactly one `App`**, in `app.py`. Tests import it and never redefine it. Its name is lower case letters, digits, `-` or `_`, starting with a letter, and at most 33 characters: see `docs("app", "Names")`.
 - **`timezone` is the zone of `ctx.now`,** as an IANA name such as `"Europe/Paris"`. It decides the dates the app writes: "today", "this month", the day a sale is dated. Every caller gets the same dates, wherever they are. Ask the person where they are, or where the app's work happens, and set it. Without it, `ctx.now` is in UTC, so a sale at half past midnight in Paris is dated the day before. An unknown name is refused, by `check_app` and when the app loads.
@@ -325,7 +325,7 @@ See `import_statement`, `fix_entry`, `find_entries`, `valid` and `reconciled` in
 - [ ] Code reading data files handles a file that doesn't exist yet.
 - [ ] A query over data that grows takes an argument that narrows it.
 
-`check_app(app)` then builds the app. It returns the problems of its definition, each with what to fix, or the definition itself: its tools, rules, roles and files. It also runs every rule on the current data and lays out every view.
+`check_app(app)` then prepares the app: its environment, and its definition. It returns the problems of its definition, each with what to fix, or the definition itself: its tools, rules, roles and files. It also runs every rule on the current data and lays out every view.
 
 ## Not possible yet: stop and say so
 

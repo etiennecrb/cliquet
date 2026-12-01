@@ -353,7 +353,7 @@ def _split_lines(text: str) -> list[str]:
 def _may_write(info: AppInfo, path: str, kind: Kind) -> None:
     """Refuse the lock, which Cliquet writes, and a published app's live data."""
     if kind is Kind.LOCK:
-        raise BuilderError("app.py.lock is written by Cliquet when the app is built.")
+        raise BuilderError("app.py.lock is written by Cliquet when it prepares the app.")
     if kind is Kind.DATA and info.published_at is not None:
         raise LiveData(
             f"{path} is live data. Change it through the app's actions, "
