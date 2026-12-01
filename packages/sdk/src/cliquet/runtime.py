@@ -233,11 +233,13 @@ _LIVE_LOCK = threading.Lock()
 @dataclass
 class _ProgramRun:
     """One run of a program: the commit it began from, its branch (None for a read-only run,
-    which writes nothing), and the action calls that changed its data."""
+    which writes nothing), and the action calls that changed its data. A `direct` run writes
+    on HEAD, each change kept at once, and reads the data as it is at each call."""
 
     base: str | None
     branch: str | None
     calls: list[dict[str, Any]] = field(default_factory=list)
+    direct: bool = False
 
 
 class Runtime:
@@ -619,6 +621,13 @@ class Runtime:
             raise lost
         return Refusal(message=CHANGED if version is not None else KEPT_CHANGING)
 
+    def answer(self, caller: Caller, call: Call) -> Answer:
+        """Answer one call of a program whose every change is kept at once, as a write of its
+        own, as a builder's program on a preview: its run is never one change, and never runs
+        again. A refusal, a call the role may not make and wrong arguments are the `Raised`
+        the program gets; anything else, such as the app's code failing, raises."""
+        return self._answer(caller, _ProgramRun(None, "HEAD", direct=True), call)
+
     def _answer(self, caller: Caller, run: _ProgramRun, call: Call) -> Answer:
         """Answer one call of a program's run. Raises `_DataMoved` when someone committed
         since the run began, and anything a call can't answer, such as the app failing."""
@@ -758,15 +767,16 @@ class Runtime:
         return Executed(value, commit, files, calls, commit, runs)
 
     def _check_base(self, run: _ProgramRun) -> None:
-        """Raise `_DataMoved` if someone committed since a program's run began."""
-        if self.store.head() != run.base:
+        """Raise `_DataMoved` if someone committed since a program's run began: never for a
+        direct run, which reads the data as it is."""
+        if not run.direct and self.store.head() != run.base:
             raise _DataMoved
 
     def _kept_version(self, run: _ProgramRun, commit: str | None) -> str | None:
         """A commit a program's run read, as a version that outlives it: `commit` itself when
         the data it began from holds it, else the version it began from, from which nothing
-        the run changed is missed."""
-        if commit is None or commit == run.base:
+        the run changed is missed. A direct run's commits are kept as they are made."""
+        if run.direct or commit is None or commit == run.base:
             return commit
         if run.base is not None and self.store.is_ancestor(commit, run.base):
             return commit
