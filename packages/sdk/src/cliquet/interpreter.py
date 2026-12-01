@@ -1,0 +1,536 @@
+"""Runs an agent's program with Pydantic's Monty, and carries programs and their calls as JSON.
+
+`MontyInterpreter` runs a program in Monty's own worker process, which it starts. The sandbox
+service starts one process per program, as the program's person's own Unix user, that runs
+`main` here and speaks lines of JSON on its standard input and output. The server's interpreter
+speaks the same JSON to the service, over HTTP.
+
+Monty is the SDK's optional extra `interpreter`, installed where the sandbox service runs and
+never in an app's environment: this module imports it only to run a program.
+"""
+
+import builtins
+import datetime
+import decimal
+import json
+import math
+import sys
+import uuid
+from collections.abc import Callable, Mapping
+from typing import IO, TYPE_CHECKING, Any, Final, cast, get_args
+
+from cliquet.execution import (
+    ALIASES,
+    WRONG_ARGUMENTS,
+    Answer,
+    Call,
+    Ended,
+    Failed,
+    Finished,
+    Kind,
+    Limits,
+    Namespace,
+    Program,
+    Raised,
+    Returned,
+)
+from cliquet.limits import size_text
+
+if TYPE_CHECKING:
+    import pydantic_monty
+
+NO_CLOCK: Final = (
+    "A program has no clock and no randomness, so that it does the same on the same data: ask "
+    "the app for the time, or for what you need, with one of its functions."
+)
+"""What a program that reads the clock or asks for a random number is told."""
+
+# What a program asks the host for when it reads the clock or draws a random number: each
+# fails with `NO_CLOCK`. Every other request, such as a file's or the environment's, gets Monty's
+# own refusal.
+_CLOCK = frozenset({"date.today", "datetime.now", "time.time", "os.urandom"})
+_SCRIPT = "program.py"
+# Monty's own backstop on each turn, beyond the program's time limit.
+_GRACE = 5.0
+_KINDS: Final[frozenset[str]] = frozenset(get_args(Kind.__value__))
+
+
+class MontyInterpreter:
+    """Runs each program in a worker process of Monty's, which this process starts and
+    stops: the sandbox service runs it in a process of the program's person's own user.
+
+    `binary` is Monty's own program, which Monty finds in its environment when it is None.
+    """
+
+    def __init__(self, binary: str | None = None) -> None:
+        self.binary = binary
+
+    def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
+        """Run `program`, calling `answer` at each call of a namespace's function. `person`
+        is whoever runs this process: Monty doesn't need it."""
+        import pydantic_monty as monty
+
+        limits = program.limits
+        # One object per namespace, whose every method call pauses the program: its functions
+        # may then change while it runs, as a draft's do.
+        objects = {
+            space.name: monty.ClassInstance(_Namespace(), id=uuid.uuid4())
+            for space in program.namespaces
+        }
+        run = _Run(program, {wrapped.id: name for name, wrapped in objects.items()}, answer)
+        inputs: dict[str, Any] = {**objects, **{alias: _builtin(k) for alias, k in ALIASES.items()}}
+        pool = monty.Monty(
+            binary_path=self.binary,
+            min_processes=1,
+            max_processes=1,
+            max_checkouts_per_worker=1,
+            request_timeout=limits.seconds + _GRACE,
+        )
+        with (
+            pool,
+            pool.checkout(
+                script_name=_SCRIPT,
+                limits={
+                    "max_feed_duration_secs": limits.seconds,
+                    "max_memory": limits.memory,
+                    "max_suspensions": limits.calls,
+                },
+                type_check=True,
+                type_check_stubs=stubs_of(program.namespaces),
+                type_check_format="json",
+                os_policy={"datetime": "call_host", "random_start": "call_host", "sleep": "zero"},
+            ) as session,
+        ):
+            try:
+                snapshot = session.feed_start(
+                    program.code, inputs=inputs, print_callback=_ignore_print
+                )
+                return run.drive(snapshot)
+            except monty.MontyTypingError as error:
+                return _not_fitting(error, program.code)
+            except (monty.MontyRuntimeError, monty.MontySyntaxError) as error:
+                return run.failed(error)
+            except monty.MontyCrashedError as error:
+                if error.timed_out:
+                    return Failed("TimeoutError", _too_long(limits), None, None)
+                return Failed(
+                    "RuntimeError", f"the program's interpreter stopped: {error}", None, None
+                )
+
+
+class _Namespace:
+    """What a program holds as `app` or `builder`: Monty hands each call of a method back."""
+
+
+def stubs_of(namespaces: tuple[Namespace, ...]) -> str:
+    """The stubs a program is type-checked against: each namespace's, a namespace without
+    stubs as `Any`, and the names of the exceptions every program has."""
+    parts = ["from typing import Any"]
+    for space in namespaces:
+        parts.append(space.stubs if space.stubs is not None else f"{space.name}: Any")
+    parts += [f"{alias} = {kind}" for alias, kind in ALIASES.items()]
+    return "\n".join(parts) + "\n"
+
+
+class _Run:
+    """One program as it runs: where each call goes, and the last call that raised."""
+
+    def __init__(
+        self, program: Program, spaces: dict[uuid.UUID, str], answer: Callable[[Call], Answer]
+    ) -> None:
+        self.program = program
+        self.code = program.code.encode()
+        self.spaces = spaces
+        self.answer = answer
+        # The functions a program took as values, such as `move = app.move`, by the name each
+        # was handed under.
+        self.taken: dict[str, tuple[str, str]] = {}
+        # The call whose answer was an exception, while the program hasn't gone on since.
+        self.raised: tuple[Call, Raised] | None = None
+
+    def drive(self, snapshot: Any) -> Ended:
+        """Answer each pause of the program until it ends."""
+        import pydantic_monty as monty
+
+        while not isinstance(snapshot, monty.MontyComplete):
+            self.raised = None
+            if isinstance(snapshot, monty.FunctionSnapshot):
+                snapshot = self.function(snapshot)
+            elif isinstance(snapshot, monty.NameLookupSnapshot):
+                snapshot = self.lookup(snapshot)
+            elif isinstance(snapshot, monty.FutureSnapshot):
+                refused = _raised(
+                    "RuntimeError", "a program can't wait on tasks: call each function in turn"
+                )
+                snapshot = snapshot.resume(dict.fromkeys(snapshot.pending_call_ids, refused))
+            else:
+                raise TypeError(f"Monty paused as Cliquet doesn't know: {snapshot!r}")
+        return Finished(to_json(snapshot.output, strict=False))
+
+    def function(self, snapshot: pydantic_monty.FunctionSnapshot) -> Any:
+        """Answer a call: the host's, or a namespace's function's, which `answer` answers."""
+        name = snapshot.function_name
+        if snapshot.is_os_function:
+            if name in _CLOCK:
+                return snapshot.resume(_raised("RuntimeError", NO_CLOCK))
+            return snapshot.resume_not_handled()
+        space = self.spaces.get(snapshot.object_id) if snapshot.object_id else None
+        target = (space, name) if space is not None else self.taken.get(name)
+        if target is None:
+            return snapshot.resume(_raised("NameError", f"name {name!r} is not defined"))
+        space, function = target
+        shown = f"{space}.{function}"
+        if snapshot.args:
+            return snapshot.resume(
+                _raised(
+                    WRONG_ARGUMENTS,
+                    f"{shown}() takes named arguments only: write {shown}(name=value, ...).",
+                )
+            )
+        try:
+            arguments = cast(dict[str, Any], to_json(snapshot.kwargs))
+        except ValueError as error:
+            return snapshot.resume(_raised(WRONG_ARGUMENTS, f"{shown}(): {error}"))
+        call = Call(space, function, arguments, self.line(snapshot.position.start))
+        answered = self.answer(call)
+        if isinstance(answered, Returned):
+            return snapshot.resume({"return_value": answered.value})
+        self.raised = (call, answered)
+        return snapshot.resume(_raised(answered.kind, answered.message))
+
+    def lookup(self, snapshot: pydantic_monty.NameLookupSnapshot) -> Any:
+        """Answer a namespace's attribute taken as a value, such as `move = app.move`, with a
+        function that pauses as a method call does. Any other name stays undefined."""
+        space = self.spaces.get(snapshot.object_id) if snapshot.object_id else None
+        name = snapshot.variable_name
+        if space is None or name.startswith("_"):
+            return snapshot.resume()
+        handed = f"{space}.{name}"
+        self.taken[handed] = (space, name)
+        return snapshot.resume(value=_handed(handed))
+
+    def line(self, offset: int) -> int:
+        """The line, from 1, of a byte offset into the program."""
+        return self.code.count(b"\n", 0, offset) + 1
+
+    def failed(
+        self, error: pydantic_monty.MontyRuntimeError | pydantic_monty.MontySyntaxError
+    ) -> Failed:
+        """What stopped the program: an exception it didn't catch, or a limit."""
+        raised = error.exception()
+        kind = type(raised).__name__
+        message = str(raised.args[0]) if len(raised.args) == 1 else str(raised)
+        frames = error.traceback()
+        line = frames[-1].line if frames else None
+        source = frames[-1].source_line if frames else None
+        message = _limit_said(kind, message, self.program.limits) or message
+        call = None
+        if self.raised is not None:
+            made, answered = self.raised
+            if (kind, message) == (answered.kind, answered.message):
+                call = made
+        if source is None:
+            source = _source_line(self.program.code, line)
+        return Failed(kind, message, line, None if source is None else source.strip(), call)
+
+
+def _source_line(code: str, line: Any) -> str | None:
+    """The text of line `line` of the program, from 1, or None when it has no such line."""
+    lines = code.splitlines()
+    return lines[line - 1] if isinstance(line, int) and 0 < line <= len(lines) else None
+
+
+def _handed(name: str) -> Callable[..., None]:
+    """A function the program may call, which Monty hands back under `name`."""
+
+    def handed(**arguments: Any) -> None:
+        raise AssertionError("never called: the program's calls are answered by hand")
+
+    handed.__name__ = handed.__qualname__ = name
+    return handed
+
+
+def _limit_said(kind: str, message: str, limits: Limits) -> str | None:
+    """What a limit that stopped a program says, in Cliquet's words, or None."""
+    if kind == "TimeoutError" and message.startswith("feed time limit exceeded"):
+        return _too_long(limits)
+    if kind == "MemoryError" and message.startswith("memory limit exceeded"):
+        return (
+            f"the program used more than {size_text(limits.memory)} of memory, its limit: work "
+            "on less data at once, or ask the app for less."
+        )
+    if kind == "RuntimeError" and message.startswith("suspension limit"):
+        return (
+            f"the program made more than {limits.calls} calls, its limit: make fewer, or split "
+            "the work into several programs."
+        )
+    return None
+
+
+def _too_long(limits: Limits) -> str:
+    return (
+        f"the program ran for more than {limits.seconds:g} seconds, its limit, not counting "
+        "the time its calls took: do less in one program."
+    )
+
+
+def _not_fitting(error: pydantic_monty.MontyTypingError, code: str) -> Failed:
+    """A program the type check refused, before it made any call: its first error's line,
+    and every error."""
+    try:
+        found = json.loads(error.display())
+    except ValueError:
+        return Failed("TypeError", str(error), None, None)
+    errors = [
+        one for one in found if isinstance(one, dict) and one.get("severity", "error") == "error"
+    ] or [one for one in found if isinstance(one, dict)]
+    if not errors:
+        return Failed("TypeError", str(error), None, None)
+    said = []
+    for one in errors:
+        row = (one.get("location") or {}).get("row")
+        said.append(f"line {row}: {one.get('message')}" if row else str(one.get("message")))
+    first = (errors[0].get("location") or {}).get("row")
+    syntax = any(one.get("code") == "invalid-syntax" for one in errors)
+    source = _source_line(code, first)
+    source = None if source is None else source.strip()
+    message = "\n".join(said) + "\nNothing ran: fix the program, then send it again."
+    return Failed("SyntaxError" if syntax else "TypeError", message, first, source)
+
+
+def _raised(kind: str, message: str) -> Any:
+    """Monty's answer to a call that raises the built-in exception `kind`."""
+    return {"exc_type": kind, "message": message}
+
+
+def _builtin(kind: Kind) -> type[BaseException]:
+    """The built-in exception named `kind`."""
+    return cast(type[BaseException], getattr(builtins, kind))
+
+
+def _ignore_print(stream: str, text: str) -> None:
+    """What a program prints goes nowhere: its answer is its last expression."""
+
+
+def to_json(value: Any, strict: bool = True) -> Any:
+    """`value` as JSON values: a date is its ISO text, a decimal its text, and a tuple or a
+    set a list. Anything else raises `ValueError` when `strict`, and is its `repr` when not."""
+    match value:
+        case None | bool() | str():
+            return value
+        case int():
+            return int(value)
+        case float():
+            if math.isfinite(value):
+                return value
+            if strict:
+                raise ValueError(f"{value!r} isn't a number JSON holds")
+            return repr(value)
+        case datetime.date() | datetime.time():
+            return value.isoformat()
+        case decimal.Decimal():
+            return str(value)
+        case Mapping():
+            mapping = cast(Mapping[Any, Any], value)
+            if strict and not all(isinstance(key, str) for key in mapping):
+                raise ValueError("a dict's keys must be strings")
+            return {str(key): to_json(item, strict) for key, item in mapping.items()}
+        case list() | tuple() | set() | frozenset():
+            items = sorted(value, key=repr) if isinstance(value, set | frozenset) else value
+            return [to_json(item, strict) for item in items]
+        case _:
+            if strict:
+                raise ValueError(
+                    f"a {type(value).__name__} can't be passed: pass text, numbers, booleans, "
+                    "None, and lists and dicts of them"
+                )
+            return repr(value)
+
+
+# Programs, their calls and their answers, as JSON.
+
+
+def program_json(program: Program) -> dict[str, Any]:
+    """A program as JSON."""
+    limits = program.limits
+    return {
+        "code": program.code,
+        "namespaces": [{"name": n.name, "stubs": n.stubs} for n in program.namespaces],
+        "limits": {"seconds": limits.seconds, "memory": limits.memory, "calls": limits.calls},
+    }
+
+
+def program_of(data: Any) -> Program:
+    """The program `data` holds as `program_json` writes it. Raises `ValueError`."""
+    if not isinstance(data, dict):
+        raise ValueError("a program is an object")
+    code, namespaces, limits = data.get("code"), data.get("namespaces"), data.get("limits")
+    if not isinstance(code, str) or not isinstance(namespaces, list):
+        raise ValueError("a program has its code as text and its namespaces as a list")
+    spaces = []
+    for space in namespaces:
+        name = space.get("name") if isinstance(space, dict) else None
+        stubs = space.get("stubs") if isinstance(space, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name.isidentifier()
+            or not isinstance(stubs, str | None)
+        ):
+            raise ValueError("each namespace has a name, and its stubs as text or null")
+        spaces.append(Namespace(name, stubs))
+    if not isinstance(limits, dict):
+        raise ValueError("a program has its limits")
+    seconds, memory, calls = limits.get("seconds"), limits.get("memory"), limits.get("calls")
+    if not (_positive(seconds, int | float) and _positive(memory, int) and _positive(calls, int)):
+        raise ValueError("a program's limits are its seconds, its memory and its calls, above 0")
+    return Program(code, tuple(spaces), Limits(float(seconds), int(memory), int(calls)))
+
+
+def _positive(value: Any, kind: Any) -> bool:
+    return isinstance(value, kind) and not isinstance(value, bool) and value > 0
+
+
+def call_json(call: Call) -> dict[str, Any]:
+    """A call as JSON."""
+    return {
+        "namespace": call.namespace,
+        "function": call.function,
+        "arguments": call.arguments,
+        "line": call.line,
+    }
+
+
+def call_of(data: Any) -> Call:
+    """The call `data` holds as `call_json` writes it. Raises `ValueError`."""
+    if not isinstance(data, dict):
+        raise ValueError("a call is an object")
+    namespace, function = data.get("namespace"), data.get("function")
+    arguments, line = data.get("arguments"), data.get("line")
+    if not (
+        isinstance(namespace, str)
+        and isinstance(function, str)
+        and isinstance(arguments, dict)
+        and _positive(line, int)
+    ):
+        raise ValueError("a call has its namespace, its function, its arguments and its line")
+    return Call(namespace, function, arguments, line)
+
+
+def answer_json(answer: Answer) -> dict[str, Any]:
+    """A call's answer as JSON."""
+    if isinstance(answer, Returned):
+        return {"value": answer.value}
+    return {"raised": {"kind": answer.kind, "message": answer.message}}
+
+
+def answer_of(data: Any) -> Answer:
+    """The answer `data` holds as `answer_json` writes it. Raises `ValueError`."""
+    if isinstance(data, dict) and "value" in data:
+        return Returned(data["value"])
+    raised = data.get("raised") if isinstance(data, dict) else None
+    kind = raised.get("kind") if isinstance(raised, dict) else None
+    message = raised.get("message") if isinstance(raised, dict) else None
+    if kind not in _KINDS or not isinstance(message, str):
+        raise ValueError(
+            f"an answer is a value or an exception raised, one of {', '.join(sorted(_KINDS))}"
+        )
+    return Raised(cast(Kind, kind), message)
+
+
+def ended_json(ended: Ended) -> dict[str, Any]:
+    """How a program ended, as JSON."""
+    if isinstance(ended, Finished):
+        return {"finished": {"value": ended.value}}
+    return {
+        "failed": {
+            "kind": ended.kind,
+            "message": ended.message,
+            "line": ended.line,
+            "source": ended.source,
+            "call": None if ended.call is None else call_json(ended.call),
+        }
+    }
+
+
+def ended_of(data: Any) -> Ended:
+    """How a program ended, as `ended_json` writes it. Raises `ValueError`."""
+    finished = data.get("finished") if isinstance(data, dict) else None
+    if isinstance(finished, dict) and "value" in finished:
+        return Finished(finished["value"])
+    failed = data.get("failed") if isinstance(data, dict) else None
+    if not isinstance(failed, dict):
+        raise ValueError("a program ended finished or failed")
+    kind, message = failed.get("kind"), failed.get("message")
+    line, source, call = failed.get("line"), failed.get("source"), failed.get("call")
+    if not (
+        isinstance(kind, str)
+        and isinstance(message, str)
+        and (line is None or _positive(line, int))
+        and isinstance(source, str | None)
+    ):
+        raise ValueError("a failed program has its exception's kind, its message and its line")
+    return Failed(kind, message, line, source, None if call is None else call_of(call))
+
+
+# The process the sandbox service starts for each program.
+
+
+class _Gone(Exception):
+    """The sandbox service stopped sending: the program stops with nothing more said."""
+
+
+def serve(given: IO[str], said: IO[str], binary: str | None = None) -> int:
+    """Run the one program `given` sends, as the sandbox service's worker: each line is a
+    request with its `id`, which each answer line repeats. The first is `{"op": "start",
+    "program": ...}`, each later one `{"op": "answer", "answer": ...}`, the answer to the call
+    the line before said. Each answer is `{"call": ..., "step": n}`, the program's n-th call,
+    or `{"ended": ...}`, then nothing more is read."""
+    request: dict[str, Any] | None = {}
+
+    def say(answer: dict[str, Any]) -> None:
+        said.write(json.dumps({**answer, "id": (request or {}).get("id")}) + "\n")
+        said.flush()
+
+    steps = 0
+
+    def answer(call: Call) -> Answer:
+        nonlocal request, steps
+        steps += 1
+        say({"call": call_json(call), "step": steps})
+        request = _request(given)
+        if request is None:
+            raise _Gone
+        return answer_of(request.get("answer"))
+
+    try:
+        request = _request(given)
+        if request is None:
+            return 0
+        program = program_of(request.get("program"))
+        ended = MontyInterpreter(binary).run("", program, answer)
+    except _Gone:
+        return 0
+    except ValueError as error:
+        say({"error": {"kind": "failed", "message": f"the sandbox sent a wrong request: {error}"}})
+        return 1
+    except Exception as error:  # Monty itself failed: the sandbox says so, and the server.
+        say({"error": {"kind": "failed", "message": f"Monty failed: {error}"}})
+        return 1
+    say({"ended": ended_json(ended)})
+    return 0
+
+
+def _request(given: IO[str]) -> dict[str, Any] | None:
+    """The next request, or None once the sandbox service stops sending."""
+    line = given.readline()
+    if not line:
+        return None
+    found = json.loads(line)
+    if not isinstance(found, dict):
+        raise ValueError("a request is an object")
+    return found
+
+
+def main(argv: list[str]) -> int:
+    """Serve one program on the standard streams, with Monty's own program `argv[0]` if given."""
+    return serve(sys.stdin, sys.stdout, argv[0] if argv else None)
