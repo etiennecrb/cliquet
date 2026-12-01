@@ -3,6 +3,9 @@
 import io
 import itertools
 import os
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
 from urllib.parse import quote
 
@@ -141,77 +144,55 @@ class DraftFiles:
 
     def write_file(self, login: str, app: str, path: str, content: str) -> dict[str, Any]:
         """Create or replace a draft file the owner may write."""
-        # Checked under the draft's lock, on the app as it is then: see `upload`.
-        with self.drafts.locked(login, app):
-            info = self.workshop.ensure_draft(login, app)
-            kind = check_path(path)
-            _may_write(info, path, kind)
-            data = content.encode()
-            _typed("write_file", path, kind, len(data))
-            self.drafts.write(login, app, path, data)
-            return {
-                "path": path,
-                "size": len(data),
-                "next": "Call check_app when the files are ready.",
-            }
+        (written,) = self.change(login, app, files={path: content})
+        return {**written, "next": "Call check_app when the files are ready."}
 
-    def edit_file(
+    def edit_file(self, login: str, app: str, edit: Edit) -> dict[str, Any]:
+        """Replace `old`, or a range of lines, by `new` in a draft file: refused when `size`,
+        the file's size as read_file gave it, says the file changed since."""
+        (edited,) = self.change(login, app, edits=[edit])
+        return {**edited, "next": "Call check_app when the files are ready."}
+
+    def change(
         self,
         login: str,
         app: str,
-        path: str,
-        old: str,
-        new: str,
-        replace_all: bool = False,
-        lines: LineRange | None = None,
-        size: int | None = None,
-    ) -> dict[str, Any]:
-        """Replace `old`, or a range of lines, by `new` in a draft file: refused when `size`,
-        the file's size as read_file gave it, says the file changed since."""
-        if lines is not None and (old or replace_all):
-            raise BuilderError(
-                "Give either `old` or a range of lines, not both. replace_all is for `old` only."
-            )
-        if lines is None and not old:
-            raise BuilderError(
-                "`old` can't be empty: give the text to replace, or a range of lines."
-            )
-        # Read, checked and written under the draft's lock: see `upload`.
+        files: Mapping[str, str] | None = None,
+        edits: Sequence[Edit] = (),
+    ) -> list[dict[str, Any]]:
+        """Write `files`, each path's whole text, then make `edits`, in order, each on the text
+        as the changes before it left it, all or nothing: what each did, in the same order.
+
+        Every change is made in memory and checked first, under the draft's lock, on the app as
+        it is then: see `upload`. Only once all of them hold is anything written. When several
+        are given, a refusal names the one refused, and says that nothing was written.
+        """
+        changes = [*(files or {}).items(), *edits]
         with self.drafts.locked(login, app):
             info = self.workshop.ensure_draft(login, app)
-            kind = check_path(path)
-            _may_write(info, path, kind)
-            target = self.drafts.folder(login, app) / path
-            if not target.is_file():
-                raise BuilderError(f"{path} isn't in the draft. Read it again with read_file.")
-            found = target.stat().st_size
-            if size is not None and size != found:
-                raise BuilderError(
-                    f"{path} is {found:,} bytes now, not {size:,}: it changed since you read it. "
-                    "Read it again with read_file."
-                )
-            _typed("edit_file", path, kind, found)
-            # As read_file reads it: UTF-8, with each line's own ending kept.
-            try:
-                text = target.read_bytes().decode()
-            except UnicodeDecodeError:
-                raise BuilderError(
-                    f"{path} isn't UTF-8 text, so edit_file can't change it. Replace it with "
-                    "write_file, or have the person upload a data file with ask_for_file."
-                ) from None
-            if lines is None:
-                changed, done = _replace_text(text, path, old, new, replace_all)
-            else:
-                changed, done = _replace_lines(text, path, lines, new)
-            data = changed.encode()
-            _typed("edit_file", path, kind, len(data))
-            self.drafts.write(login, app, path, data)
-            return {
-                "path": path,
-                "size": len(data),
-                **done,
-                "next": "Call check_app when the files are ready.",
-            }
+            folder = self.drafts.folder(login, app)
+            texts: dict[str, str] = {}
+            done: list[dict[str, Any]] = []
+            written: dict[str, bytes] = {}
+            for number, one in enumerate(changes, 1):
+                try:
+                    if isinstance(one, Edit):
+                        path, text, did = _edited(info, folder, texts, one)
+                        tool = "edit_file"
+                    else:
+                        (path, text), did, tool = one, {}, "write_file"
+                    kind = check_path(path)
+                    _may_write(info, path, kind)
+                    data = text.encode()
+                    _typed(tool, path, kind, len(data))
+                except BuilderError as error:
+                    if len(changes) == 1:
+                        raise
+                    raise BuilderError(_refused_change(number, one, error)) from None
+                texts[path], written[path] = text, data
+                done.append({"path": path, "size": len(data), **did})
+            self.drafts.write_all(login, app, written)
+            return done
 
     def delete_file(self, login: str, app: str, path: str) -> dict[str, Any]:
         """Remove a draft file the owner may write."""
@@ -223,6 +204,99 @@ class DraftFiles:
             _may_write(info, path, check_path(path))
             self.drafts.delete(login, app, path)
             return {"path": path, "next": "Call list_files to see what is left."}
+
+
+@dataclass(frozen=True)
+class Edit:
+    """One edit of a draft's file, as edit_file takes it: the exact text `old`, every one with
+    `replace_all`, or lines `first_line` to `last_line`, given with their whole text, replaced
+    by `new`. With `size`, the file's size as read_file gave it, an edit of a file changed since
+    is refused."""
+
+    path: str
+    new: str
+    old: str = ""
+    replace_all: bool = False
+    first_line: int | None = None
+    last_line: int | None = None
+    first_text: str | None = None
+    last_text: str | None = None
+    size: int | None = None
+
+    def lines(self) -> LineRange | None:
+        """The range of lines it replaces, or None when it replaces `old`: refused when only
+        some of the range's four are given, or both are."""
+        given = (self.first_line, self.last_line, self.first_text, self.last_text)
+        if all(one is None for one in given):
+            if not self.old:
+                raise BuilderError(
+                    "`old` can't be empty: give the text to replace, or a range of lines."
+                )
+            return None
+        if any(one is None for one in given):
+            raise BuilderError(
+                "A range of lines takes first_line, last_line, first_text and last_text: the "
+                "whole text of its first and last lines, as read_file returned them."
+            )
+        if self.old or self.replace_all:
+            raise BuilderError(
+                "Give either `old` or a range of lines, not both. replace_all is for `old` only."
+            )
+        first, last, first_text, last_text = given
+        assert isinstance(first, int) and isinstance(last, int)
+        assert isinstance(first_text, str) and isinstance(last_text, str)
+        return LineRange(first, last, first_text, last_text)
+
+
+def _edited(
+    info: AppInfo, folder: Path, texts: dict[str, str], edit: Edit
+) -> tuple[str, str, dict[str, Any]]:
+    """The edit's path, its file's text once edited, and what it did: on the text the changes
+    before it left, or else on the draft's file."""
+    lines = edit.lines()
+    path = edit.path
+    kind = check_path(path)
+    _may_write(info, path, kind)
+    target = folder / path
+    if path not in texts and not target.is_file():
+        raise BuilderError(f"{path} isn't in the draft. Read it again with read_file.")
+    if edit.size is not None and path in texts:
+        raise BuilderError(
+            f"{path} is changed earlier in this call, so a size from read_file can't say "
+            "whether it changed since: leave size out for a file this call already changes."
+        )
+    if edit.size is not None:
+        # Against the file as read_file gave it: the draft's, before this call.
+        found = target.stat().st_size if target.is_file() else 0
+        if edit.size != found:
+            raise BuilderError(
+                f"{path} is {found:,} bytes now, not {edit.size:,}: it changed since you read "
+                "it. Read it again with read_file."
+            )
+    if path in texts:
+        text = texts[path]
+    else:
+        _typed("edit_file", path, kind, target.stat().st_size)
+        # As read_file reads it: UTF-8, with each line's own ending kept.
+        try:
+            text = target.read_bytes().decode()
+        except UnicodeDecodeError:
+            raise BuilderError(
+                f"{path} isn't UTF-8 text, so edit_file can't change it. Replace it with "
+                "write_file, or have the person upload a data file with ask_for_file."
+            ) from None
+    if lines is None:
+        changed, done = _replace_text(text, path, edit.old, edit.new, edit.replace_all)
+    else:
+        changed, done = _replace_lines(text, path, lines, edit.new)
+    return path, changed, done
+
+
+def _refused_change(number: int, change: Edit | tuple[str, str], error: BuilderError) -> str:
+    """Why one of several changes is refused, naming it: what it was, and that nothing was
+    written."""
+    which = f"The edit of {change.path}" if isinstance(change, Edit) else f"The file {change[0]}"
+    return f"{which}, change {number}, was refused, so nothing was written: {error}"
 
 
 def _replace_text(

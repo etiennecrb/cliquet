@@ -1,5 +1,6 @@
 import io
 import threading
+from typing import Any
 
 import anyio
 import pytest
@@ -10,8 +11,8 @@ from cliquet.files import data_name_problem
 from cliquet.limits import MAX_DATA
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
-from cliquet_server.builder.drafts import MAX_DATA_FILE, MAX_DRAFT, MAX_FILE, check_path
-from cliquet_server.builder.files import LineRange
+from cliquet_server.builder.drafts import MAX_DATA_FILE, MAX_DRAFT, MAX_FILE, Drafts, check_path
+from cliquet_server.builder.files import Edit, LineRange
 
 from .server_helpers import APPS, draft_files, me_server
 
@@ -118,6 +119,117 @@ def test_edit_file(builder: Builder) -> None:
     made = builder.edit_file("etienne", "tasks", "tests/notes.py", "one", "1", replace_all=True)
     assert made["replaced"] == 2
     assert builder.read_file("etienne", "tasks", "tests/notes.py")["text"] == "1 2 1\n"
+
+
+def test_files_then_edits_are_written_together(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.write_file("etienne", "tasks", "tests/notes.py", "one two\n")
+    size = builder.read_file("etienne", "tasks", "tests/notes.py")["size"]
+
+    done = builder.change_files(
+        "etienne",
+        "tasks",
+        files={"tests/more.py": "a = 1\n"},
+        edits=[
+            # On the text `files` wrote, then on the draft's, then on what the edit before left.
+            Edit("tests/more.py", "a = 2", "a = 1"),
+            Edit("tests/notes.py", "2", "two", size=size),
+            Edit(
+                "tests/notes.py",
+                "",
+                first_line=1,
+                last_line=1,
+                first_text="one 2",
+                last_text="one 2",
+            ),
+        ],
+    )
+
+    assert [one["path"] for one in done] == ["tests/more.py"] * 2 + ["tests/notes.py"] * 2
+    assert done[1]["replaced"] == 1 and done[3]["removed"] == 1
+    assert builder.read_file("etienne", "tasks", "tests/more.py")["text"] == "a = 2\n"
+    assert {"path": "tests/notes.py", "size": 0} in builder.list_files("etienne", "tasks")["draft"]
+
+
+def test_an_edit_that_can_t_be_made_writes_nothing(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.write_file("etienne", "tasks", "tests/notes.py", "one two\n")
+    before = draft_files(builder.drafts, "etienne", "tasks")
+
+    with pytest.raises(BuilderError) as refused:
+        builder.change_files(
+            "etienne",
+            "tasks",
+            files={"tests/more.py": "a = 1\n", "instructions.md": "# Tasks\n"},
+            edits=[Edit("tests/notes.py", "2", "two"), Edit("tests/notes.py", "3", "three")],
+        )
+
+    assert str(refused.value) == (
+        "The edit of tests/notes.py, change 4, was refused, so nothing was written: "
+        "'three' was not found in tests/notes.py. Read the file again with read_file."
+    )
+    assert draft_files(builder.drafts, "etienne", "tasks") == before
+    # A file refused is named the same way, and one alone in its own words, as edit_file's.
+    with pytest.raises(BuilderError, match=r"^The file app.py.lock, change 1, was refused"):
+        builder.change_files("etienne", "tasks", files={"app.py.lock": "", "tests/a.py": ""})
+    with pytest.raises(BuilderError, match=r"^'three' was not found"):
+        builder.change_files("etienne", "tasks", edits=[Edit("tests/notes.py", "3", "three")])
+    # Nor is anything written when the files would hold a file and a folder of one name.
+    with pytest.raises(BuilderError, match="share a name"):
+        builder.change_files("etienne", "tasks", files={"data/a": "x", "data/a/b": "y"})
+    assert draft_files(builder.drafts, "etienne", "tasks") == before
+
+
+def test_an_edit_s_size_is_for_a_file_this_call_doesn_t_change(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    before = draft_files(builder.drafts, "etienne", "tasks")
+
+    with pytest.raises(BuilderError) as refused:
+        builder.change_files(
+            "etienne",
+            "tasks",
+            files={"tests/more.py": "a = 1\n"},
+            edits=[Edit("tests/more.py", "a = 2", "a = 1", size=6)],
+        )
+
+    assert "tests/more.py is changed earlier in this call" in str(refused.value)
+    assert "leave size out for a file this call already changes" in str(refused.value)
+    assert draft_files(builder.drafts, "etienne", "tasks") == before
+
+
+def test_a_file_that_can_t_be_written_replaces_none(
+    builder: Builder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder.create_app("etienne", "tasks")
+    before = draft_files(builder.drafts, "etienne", "tasks")
+    written = Drafts._temporary
+    made: list[Any] = []
+
+    def second_fails(self: Drafts, put: Any) -> Any:
+        if made:
+            raise OSError("the disk is full")
+        made.append(written(self, put))
+        return made[-1]
+
+    monkeypatch.setattr(Drafts, "_temporary", second_fails)
+    with pytest.raises(OSError):
+        builder.change_files("etienne", "tasks", files={"tests/a.py": "a\n", "tests/b.py": "b\n"})
+
+    assert draft_files(builder.drafts, "etienne", "tasks") == before
+    assert list((builder.drafts.root / ".partial").iterdir()) == []
+
+
+def test_several_files_can_t_pass_the_draft_s_limit_together(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    before = draft_files(builder.drafts, "etienne", "tasks")
+    many = {
+        f"data/part-{number}.txt": "x" * MAX_FILE for number in range(MAX_DRAFT // MAX_FILE + 1)
+    }
+
+    with pytest.raises(BuilderError, match="A draft is at most"):
+        builder.change_files("etienne", "tasks", files=many)
+
+    assert draft_files(builder.drafts, "etienne", "tasks") == before
 
 
 def test_one_edit_removes_a_500_line_view(builder: Builder) -> None:
