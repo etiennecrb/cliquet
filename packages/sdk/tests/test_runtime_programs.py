@@ -14,6 +14,7 @@ from cliquet.errors import AppFailed
 from cliquet.execution import (
     DENIED,
     REFUSED,
+    WRONG_ARGUMENTS,
     Answer,
     Call,
     Ended,
@@ -21,6 +22,8 @@ from cliquet.execution import (
     Lost,
     Namespace,
     Program,
+    Raised,
+    Returned,
 )
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
@@ -592,4 +595,30 @@ def test_data_grown_past_its_limit_is_a_refusal_the_program_catches(
     done = execute(rt, program)
     assert isinstance(done, Executed) and done.commit is None
     assert "Remove data before adding more." in done.value
+    rt.close()
+
+
+def test_a_direct_call_is_kept_at_once_as_a_write_of_its_own(rt: Runtime) -> None:
+    # A builder's program on a preview: each change is its own commit, kept as it is made.
+    start = rt.store.head()
+
+    def answer(function: str, caller: Caller = OWNER, **arguments: Any) -> Answer:
+        return rt.answer(caller, Call("app", function, arguments, 1))
+
+    assert answer("append", line="one") == Returned(None)
+    assert rt.store.head() != start and data(rt, "log.txt") == "start\none\n"
+    assert answer("lines") == Returned(["start", "one"])
+    assert answer("append", line="") == Raised(REFUSED, "Empty line")
+    denied, wrong = answer("append", caller=READER, line="x"), answer("append", lines="x")
+    assert isinstance(denied, Raised) and denied.kind == DENIED
+    assert isinstance(wrong, Raised) and wrong.kind == WRONG_ARGUMENTS
+    assert answer("note", text="kept") == Returned(None)
+    noted = rt.store.head()
+    # The history and undo read the data as it is now: an undo is a write of its own too.
+    history = answer("app_history", limit=1)
+    assert isinstance(history, Returned) and history.value[0]["commit"] == noted
+    undone = answer("app_revert", commit=noted)
+    assert isinstance(undone, Returned) and undone.value["commit"] == rt.store.head() != noted
+    assert not (rt.store.data_dir / "extra" / "notes.txt").exists()
+    assert data(rt, "log.txt") == "start\none\n" and branches(rt) == []
     rt.close()
