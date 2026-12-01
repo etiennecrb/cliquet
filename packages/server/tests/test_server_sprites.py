@@ -199,6 +199,8 @@ def test_the_setup_scripts_are_bash_and_install_what_the_walls_need(tmp_path: Pa
         "uv python install 3.14",
         'tar -xzf "$sent/cliquet-sdk.tar.gz" -C "$installed/sdk" --no-same-owner',
         'uv venv --python 3.14 "$installed/venv"',
+        # Monty, which runs agents' programs, in the sandbox's own environment.
+        '-e "$installed/sdk[interpreter]"',
         "--compile-bytecode",
         '"$installed/venv/bin/python" -m compileall -q "$installed/sdk/src"',
         "PLAYWRIGHT_BROWSERS_PATH=$installed/browsers",
