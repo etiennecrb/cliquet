@@ -12,7 +12,7 @@ from cliquet.files import Kind
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
-from cliquet_server.builder.core import EXAMPLES, TOPICS
+from cliquet_server.builder.docs import EXAMPLES, GUIDES
 from cliquet_server.db import Right
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import (
@@ -164,7 +164,7 @@ def test_the_tools_are_served_over_mcp(shop, apps: Apps, settings: Settings) -> 
         async with BuilderClient(me_server(apps)) as client:
             names = {tool.name for tool in await client.list_tools()}
             assert {"list_apps", "read_app_overview"} <= names
-            assert 'read_guide("start")' in (client.instructions or "")
+            assert "docs()" in (client.instructions or "")
             result = await client.call_tool("read_app_overview", {"app": "etienne/shop"})
             assert result.structured_content["app"] == "shop"
             # An app is named alone or as the caller's own owner/name: never another's.
@@ -211,8 +211,7 @@ TOOLS = {
     "discard_draft",
     "restore_version",
     "delete_app",
-    "read_guide",
-    "read_example",
+    "docs",
     "find_classes",
     "find_icons",
     "check_app",
@@ -281,9 +280,9 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
             tools["publish_app"].description or ""
         )
         # A model picks a guide or an example from the schema, not from a guess.
-        topic = tools["read_guide"].input_schema["properties"]["topic"]
-        assert topic["enum"] == list(TOPICS)
-        assert tools["read_example"].input_schema["properties"]["example"]["enum"] == list(EXAMPLES)
+        topic = tools["docs"].input_schema["properties"]["topic"]
+        assert topic["anyOf"][0]["enum"] == [*GUIDES, *EXAMPLES]
+        assert list(tools["docs"].input_schema["properties"]) == ["topic", "part", "search"]
         width = tools["try_view"].input_schema["properties"]["width"]
         assert (width["minimum"], width["maximum"]) == (320, 1280)
         remark = tools["publish_app"].input_schema["properties"]["remark"]
@@ -337,8 +336,7 @@ WHAT_TOOLS_DO = {
     "list_files": "reads",
     "read_file": "reads",
     "ask_for_file": "reads",
-    "read_guide": "reads",
-    "read_example": "reads",
+    "docs": "reads",
     "find_classes": "reads",
     "find_icons": "reads",
     "list_tokens": "reads",
@@ -413,8 +411,7 @@ TITLES = {
     "discard_draft": "Discard a draft",
     "restore_version": "Restore an earlier version",
     "delete_app": "Delete an app",
-    "read_guide": "Read a guide to building",
-    "read_example": "Read an example app",
+    "docs": "Read the docs on building",
     "find_classes": "Find classes for a view",
     "find_icons": "Find icons",
     "publish_app": "Publish an app",

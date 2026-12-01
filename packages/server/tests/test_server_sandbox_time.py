@@ -396,7 +396,7 @@ def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock
     assert mine.is_error and theirs.is_error and shown.is_error
     # The history needs no sandbox.
     assert not call(capped, "etienne", READ, {**STOCK, "tool": "app_history"}).is_error
-    built, guide = tools(capped, ("run_tests", {"app": "shop"}), ("read_guide", {}))
+    built, guide = tools(capped, ("run_tests", {"app": "shop"}), ("docs", {}))
     assert built.is_error and text(built) == OWNER_WORDS
     assert not guide.is_error
     with signed_in(capped) as client:

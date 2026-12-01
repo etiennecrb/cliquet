@@ -1,8 +1,8 @@
 # Views: an app's screens
 
-Read this guide whole before writing a view, and follow its "Design rules". A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `find_classes` lists.
+Read this guide whole, `docs("views")`, before writing a view, and follow its `docs("views", "Design rules")`. A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `find_classes` lists.
 
-Set the app's `language` to the language its screens are written in, as `read_guide("app")` says. Without it, a French app's data grids, numbers and dates are in English.
+Set the app's `language` to the language its screens are written in, as `docs("app")` says. Without it, a French app's data grids, numbers and dates are in English.
 
 ## When to write one
 
@@ -12,9 +12,9 @@ A view is drawn on the app's web page, and in a conversation where the client sh
 
 Every example has views. Read the closest before writing yours:
 
-- `read_example("meeting-rooms", "app.py")`: one view per job. `week` is a table of rooms by day on a wide screen and a list of days on a phone. `day` puts a Book button on each room and Cancel on the caller's bookings. `find_room` is a search whose answer lists the free rooms with a Book button each, then why each other room can't. The admin also has `administration`, with tabs, whose Edit and Add a room links lay it out again as a form.
-- `read_example("environments", "app.py")`: `catalog` is a data grid to sort, search and filter. `details` shows one record, chosen with a select: badges, a small table of facts, verdicts with their reasons, and lists.
-- `read_example("ledger", "app.py")`: three numbers, then tabs of charts and grids: `budget` with a year select and link tabs for a period, `wealth` and `assets` with link tabs to switch between market value and cost, and `transactions`, a year's postings in a data grid.
+- `docs("meeting-rooms", "app.py")`: one view per job. `week` is a table of rooms by day on a wide screen and a list of days on a phone. `day` puts a Book button on each room and Cancel on the caller's bookings. `find_room` is a search whose answer lists the free rooms with a Book button each, then why each other room can't. The admin also has `administration`, with tabs, whose Edit and Add a room links lay it out again as a form.
+- `docs("environments", "app.py")`: `catalog` is a data grid to sort, search and filter. `details` shows one record, chosen with a select: badges, a small table of facts, verdicts with their reasons, and lists.
+- `docs("ledger", "app.py")`: three numbers, then tabs of charts and grids: `budget` with a year select and link tabs for a period, `wealth` and `assets` with link tabs to switch between market value and cost, and `transactions`, a year's postings in a data grid.
 
 ## Design rules
 
@@ -23,7 +23,7 @@ A good screen is calm and obvious: a person sees what it is for, finds what they
 ### Views and tabs
 
 - **One job per view.** Sell at the till, check the shelves, receive a delivery: each is a view. A screen with forms for two jobs, or a form above a long report, does two jobs: split it into views, or into tabs when they are sections of one job.
-- **Several views:** one per audience or workflow, each with its own `roles`. A screen only one role needs is its own view, such as the meeting rooms' `administration` for the admin. People pick a view from the app's tabs, and the first opens first, so write the most used one first: see "Rules" below for the tabs' order and labels.
+- **Several views:** one per audience or workflow, each with its own `roles`. A screen only one role needs is its own view, such as the meeting rooms' `administration` for the admin. People pick a view from the app's tabs, and the first opens first, so write the most used one first: see `docs("views", "Rules")` for the tabs' order and labels.
 - **Tabs** hold sections of one destination, read in any order, such as the ledger budget's Months, Split and Trend. Put the headline numbers above them.
 - **Steps** for a short flow where only one step should show, such as a delivery's invoice, then its lines, then "Recorded": keep the step in an argument, and give each step a way back. Every view is a tab, so a screen only another one opens, such as a form to edit one record, is a step of that view, never a view of its own.
 - **The main thing fits a phone's first screen:** the header, at most one row of numbers, then the form or the answer the person came for.
@@ -117,7 +117,7 @@ Pressing "Add" calls the action `add` with the field `task`. If `add` refuses, i
 ## Rules
 
 - **Signature.** `def name(ctx: QueryContext, ...) -> Screen`, with a docstring: it is the tool's description. A view may take arguments, typed like a query's, and each has a default: a view opens from the app's tabs with none.
-- **The tab's label is the view's `title`,** or its function's name. Each view is a tab on the app's web page. Without a title, the tab reads as the function's name, with spaces for `_` and a capital first letter: `stock_levels` reads "Stock levels". To choose the wording, such as in the person's language, write `@compta.view(roles=["owner"], title="Résultats")` above `def resultats(...)`. A title is one line of at most 40 characters. The function's name stays the tool's name, so it follows the rule for names in `read_guide("app")`: lower-case ASCII letters, digits and `_`. Never put an accent in a function's name to word its tab.
+- **The tab's label is the view's `title`,** or its function's name. Each view is a tab on the app's web page. Without a title, the tab reads as the function's name, with spaces for `_` and a capital first letter: `stock_levels` reads "Stock levels". To choose the wording, such as in the person's language, write `@compta.view(roles=["owner"], title="Résultats")` above `def resultats(...)`. A title is one line of at most 40 characters. The function's name stays the tool's name, so it follows the rule for names in `docs("app")`: lower-case ASCII letters, digits and `_`. Never put an accent in a function's name to word its tab.
 - **The tabs follow the order the views are written in `app.py`,** and each role sees the ones it may open. The first of them opens first.
 - **It runs like a query:** for each request, on the last commit, read-only. Call the app's queries as functions, such as `tasks(ctx)`.
 - **`Screen(TEMPLATE, args={...}, **values)`.** Keep the template in a constant, such as `TILL`. The values are what it shows: lists, models, numbers, text, and functions such as `money=_money`. Format money and dates in Python or with a function you pass: `{{ money(row.total) }}`.
@@ -159,7 +159,7 @@ What the renderer does, in every app:
 - **The result's fields.** `data-then-result` maps view arguments to top-level fields of the result. `book` returns the `Booking` it made, so `data-then-result='{"booking": "id"}'` lays the view out with that booking's id, to say it is booked. An action that returns a model, such as `-> Booking`, offers its fields, and so does `-> Booking | None`. Any other result, such as a `str` or a list, is one value: name it `"result"`. A field that is null or missing clears its argument, so the view's default applies: a `None` result clears every one. The check refuses a field the result doesn't have, an argument the view doesn't take, and `data-then-result` on an action that returns `None` or on a `data-view` form.
 - **Every layout keeps what the person changed,** after a call or a `data-view`: the open tab, ticked boxes, open `<details>`, a data grid's sort, search and filters, and what they typed in other forms, unless the new layout changed it. So tabs need no argument of their own.
 - **Only actions.** A form calls an action. What a query answers, the view calls itself and lays out: to show another month or another search, lay the view out again with `data-view`. The built-in tools, such as `app_history`, are for agents. A screen gets only the fields of an action's result it names in `data-then-result`, as the view's arguments: after a call, the view is laid out again from the data.
-- **No file.** A form can't send a file: an action whose argument is a `File` is for agents, who ask the person for it with `app_ask_for_file` (see "A file the person uploads" in `read_guide("app")`). The check refuses a form that calls one whose file is required, or that names its file in a field or in `data-args`. A form may call one whose file is optional, `File | None = None`, without it.
+- **No file.** A form can't send a file: an action whose argument is a `File` is for agents, who ask the person for it with `app_ask_for_file` (see `docs("app", "A file the person uploads")`). The check refuses a form that calls one whose file is required, or that names its file in a field or in `data-args`. A form may call one whose file is optional, `File | None = None`, without it.
 - **Roles.** Lay out a form only for the roles that may use its tool, with `{% if %}`. A screen that offers a role a tool it may not use is refused for that role.
 
 **State lives in the view's arguments.** A screen that builds something before saving it, such as a receipt, keeps it in its arguments. Pressing "Add to receipt" lays the view out again with the product; the view adds the line and returns the lines as `args`:
@@ -190,7 +190,7 @@ def till(
 
 The same holds for a chosen week (`week` in the meeting rooms), a year and a period (`year` and `period` in the ledger's `budget`), or a search (the day and times in `find_room`). An agent can open the screen in any of these states by calling the view's tool with the arguments.
 
-**A list of records people sort, search or page through** is a data grid, below: the renderer does all of it in the browser. Never write sorting, filtering, searching or paging yourself for the rows a view sends. Only a view with too many rows to send, which pages on the server, keeps its sort in an argument, such as `sort: Literal["name", "quantity"] = "name"`. Each header is then a link that lays the view out again with its own `sort`, and the view sorts its rows in Python:
+**A list of records people sort, search or page through** is a data grid, as `docs("views", "Data grids")` says: the renderer does all of it in the browser. Never write sorting, filtering, searching or paging yourself for the rows a view sends. Only a view with too many rows to send, which pages on the server, keeps its sort in an argument, such as `sort: Literal["name", "quantity"] = "name"`. Each header is then a link that lays the view out again with its own `sort`, and the view sorts its rows in Python:
 
 ```html
 <thead><tr>
@@ -236,7 +236,7 @@ A screen is semantic HTML. Cliquet draws each element as it is: a `<button>` is 
 | `layout-scroll` | Keep a long part to 20rem, and scroll the rest: a history, a log. A `<table>` straight in it keeps its header in sight. |
 | `layout-scroll-x` | Scroll a wide part sideways, such as many steps or a `layout-row layout-nowrap` of badges. A `<table>` straight in it keeps its first column in sight. |
 | `layout-lines` | Keep the line breaks of a text a person typed, such as a note or an address: `<p class="layout-lines">{{ order.note }}</p>`. |
-| `layout-only-wide`, `layout-only-narrow` | Show a part only from 480 pixels wide, or only below: `<span class="layout-only-wide">Quantity</span><span class="layout-only-narrow">Qty</span>`. They take no `sm:` or `md:`. A stat's number needs neither: its `<data>` does it, as "Hierarchy" above says. |
+| `layout-only-wide`, `layout-only-narrow` | Show a part only from 480 pixels wide, or only below: `<span class="layout-only-wide">Quantity</span><span class="layout-only-narrow">Qty</span>`. They take no `sm:` or `md:`. A stat's number needs neither: its `<data>` does it, as `docs("views", "Hierarchy")` says. |
 
 A screen grows with its content, so it scrolls with the conversation. Use `layout-scroll` only for a part a person scrolls through, never for the main thing: a screenshot shows only its first 20rem.
 
@@ -249,11 +249,11 @@ The layout classes take `sm:` (from 480 pixels wide) and `md:` (from 640): `layo
 **The parts.**
 
 - **Card:** `<section class="card"><h3>Stock</h3>…</section>`, a box for one subject, its heading first. A card spaces its parts by itself.
-- **Numbers:** `<dl class="stats">`, as "Hierarchy" above shows. How many, in one row, and how short: see there.
-- **A number in its format:** an empty `<data value="{{ cost }}" data-format="currency:EUR:1.0-0"></data>`, wherever text goes, such as `<p>At cost <data …></data></p>`. The renderer writes the value in its format, as a grid writes a cell, in the app's language: `number`, `integer`, `percent` (0.12 is 12%) or `currency:XXX`, with the digits and the sign "Charts" below describes. `value` is a plain number, as Jinja writes an int, a float or a `Decimal`, and `data-format` is required. Lay a `<data>` out only when it has a number, with `{% if %}`. As the number of a `stats`, in its first `<dd>`, it is short on a phone, as €1.3M, and whole from 480 pixels wide; everywhere else it is whole.
+- **Numbers:** `<dl class="stats">`, as `docs("views", "Hierarchy")` shows, with how many, in one row, and how short.
+- **A number in its format:** an empty `<data value="{{ cost }}" data-format="currency:EUR:1.0-0"></data>`, wherever text goes, such as `<p>At cost <data …></data></p>`. The renderer writes the value in its format, as a grid writes a cell, in the app's language: `number`, `integer`, `percent` (0.12 is 12%) or `currency:XXX`, with the digits and the sign `docs("views", "Charts")` describes. `value` is a plain number, as Jinja writes an int, a float or a `Decimal`, and `data-format` is required. Lay a `<data>` out only when it has a number, with `{% if %}`. As the number of a `stats`, in its first `<dd>`, it is short on a phone, as €1.3M, and whole from 480 pixels wide; everywhere else it is whole.
 - **List:** `<ul class="list"><li><div class="layout-grow">Sencha<br><small class="muted">12 left</small></div><span class="badge" data-variant="warning">Low</span></li></ul>`. Each `<li>` is a row of its parts, a line between rows. `layout-grow` marks the part that takes the room. For things read one at a time.
-- **Data grid:** `<div data-grid='{{ grid | tojson }}'></div>`, for a list of records people explore: see Data grids, below.
-- **Table:** `<table>` with `<thead>` and `<tbody>`, and `class="small"` for short rows. Numbers in `<td class="layout-end">`, the header too. For a statement with a fixed structure: groups, subtotals, an order that means something. A phone shows three columns: a wider table scrolls sideways, as "Hierarchy" above says.
+- **Data grid:** `<div data-grid='{{ grid | tojson }}'></div>`, for a list of records people explore: see `docs("views", "Data grids")`.
+- **Table:** `<table>` with `<thead>` and `<tbody>`, and `class="small"` for short rows. Numbers in `<td class="layout-end">`, the header too. For a statement with a fixed structure: groups, subtotals, an order that means something. A phone shows three columns: a wider table scrolls sideways, as `docs("views", "Hierarchy")` says.
 - **Field:** a `<label>` around the field and its words: `<label>Receipt <input name="receipt"></label>`, or `<label for="receipt">` before a field with that `id`. Also `<select>`, `<textarea>`, `<input type="checkbox">` with its words after it in its label, a switch, `<input type="checkbox" role="switch">`, radios in a `<fieldset>` whose `<legend>` names the choice, and `<input type="range">`. A field fills its column.
 - **Filter bar:** a labelled field and its button in one row, lined up at the bottom: `<form class="layout-row layout-bottom" data-view><label class="layout-grow">Search <input name="q"></label><button class="outline">Search</button></form>`. Without words above the field, join them in a `group`: `<form data-view><fieldset class="group"><input name="q" aria-label="Search"><button class="outline">Search</button></fieldset></form>`. A filter bar of pickers only needs no button: see below.
 - **Pickers that lay the view out:** a `<form data-view>` with no button, whose every field is a named picker, a `<select>` or an `<input type="date">`, lays the view out again as soon as the person picks, with all its fields and `data-args` added, as for any `data-view` form. One gesture makes the choice: `<form data-view><select name="year" aria-label="Year"><option selected>2026</option><option>2025</option></select></form>`, or the meeting rooms' day picker, `<form data-view><input type="date" name="day" value="2026-11-28" aria-label="Day" required></form>`. Put several in one form for a filter bar of a category and a day. A date picked in the calendar is laid out at once. Typing one makes a valid date at each digit, so a typed date is laid out once it has been still for half a second. An empty or invalid date, such as one outside `min` and `max`, lays nothing out. Each picker is as wide as its options or its date. Not `time`, `datetime-local`, `month` or `week`: give those a button. For a view's argument, such as a year, use link tabs for a few options and a select for more: tabs past four or five overflow a phone.
@@ -507,13 +507,13 @@ grid = {
 
 ## Testing
 
-Test each view as "Testing views" in `read_guide("tests")` says. `check_app` lays out every view on the current data, once per role, and reports a view that fails or breaks a rule.
+Test each view as `docs("tests", "Testing views")` says. `check_app` lays out every view on the current data, once per role, and reports a view that fails or breaks a rule.
 
 ## Looking at it
 
 Tests show that a view lays out. They don't show how it looks: a table can pass every test and be cut off on a phone. So look at every view before you publish.
 
-Every tool below works on the preview, as step 7 of `read_guide("start")` says. For a new app, write made-up first data first, so that its screen isn't empty: see "First data" there.
+Every tool below works on the preview, as step 7 of `docs("start", "The steps")` says. For a new app, write made-up first data first, so that its screen isn't empty: see `docs("start", "First data")`.
 
 **Take screenshots.** `take_screenshots(app, role)` returns each view of that role, and needs `role` when the app has several, as two images: one as wide as a conversation, 768 pixels, and one as wide as a phone or a side panel, 390 pixels, drawn as `try_view` draws them. Look at both. A picture shows at most the top 1,600 pixels of a screen, and the answer says when it cut one. So does `try_view`'s. Check that nothing is cut off, that numbers and labels read well, and that an empty list says so. Fix the view and take them again. Take them for each role whose screen differs. `take_screenshots(app, role, view)` takes one view only.
 

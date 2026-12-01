@@ -1018,7 +1018,8 @@ def left_behind(names: list[str], declared: list[str], *, restored: bool = False
         else "this version doesn't declare it. Declare it again, or remove it with a migration"
     )
     return [
-        f'data/{name} is in the live data, but {what}: see read_guide("publishing").'
+        f"data/{name} is in the live data, but {what}: see "
+        'docs("publishing", "Changing the format of the data").'
         for name in names
         if not declares(declared, name)
     ]

@@ -36,8 +36,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 
 | Tool | What it does |
 | --- | --- |
-| `read_guide` | Reads one of the builder's guides: `start`, `app`, `tests`, `views`, `instructions` or `publishing` |
-| `read_example` | Lists an example app's files, or reads one |
+| `docs` | Reads the builder's guides, `start`, `app`, `tests`, `views`, `instructions` and `publishing`, and its example apps: a whole guide, one section by its heading, an example's files or one of them, or the parts that hold every word of a search |
 | `create_app` | Starts a new app from a small template |
 | `read_app_overview` | Describes an app: its web pages, MCP server URLs, tools, rules, members, latest changes and latest errors |
 | `list_files` | Lists the draft's files with their sizes, and the live data files |

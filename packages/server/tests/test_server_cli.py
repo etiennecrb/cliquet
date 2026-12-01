@@ -701,7 +701,7 @@ def test_the_bridge_passes_an_agent_s_requests_on_to_the_server(
 
         instructions, names = anyio.run(connect)
     # The person's own tools, and the builder's, under the development login.
-    assert {"list_apps", "describe_app", "read_guide", "publish_app"} <= names
+    assert {"list_apps", "describe_app", "docs", "publish_app"} <= names
     # The server's instructions, the builder's, then where the console is.
     assert instructions.startswith(ME_INSTRUCTIONS)
     assert BUILDER_INSTRUCTIONS in instructions
@@ -745,7 +745,7 @@ def test_the_bridge_starts_one_server_for_two_agents_and_stop_stops_it(
     finally:
         assert main(["stop", "--port", str(port)]) == 0
     # Each agent lists the builder's tools, from the one server that took the port.
-    assert all({"list_apps", "read_guide"} <= names for names in found) and len(found) == 2
+    assert all({"list_apps", "docs"} <= names for names in found) and len(found) == 2
     assert running_now is not None and running_now[1] == port
     log = (data / "server.log").read_text()
     assert log.count("Cliquet starts at") == 1
@@ -872,7 +872,7 @@ def test_the_bridge_starts_the_server_again_once_it_stopped(
         first, again = anyio.run(stopped_and_listed)
     finally:
         assert main(["stop", "--port", str(port)]) == 0
-    assert {"list_apps", "read_guide"} <= first and again == first
+    assert {"list_apps", "docs"} <= first and again == first
     log = (data / "server.log").read_text()
     assert log.count("Cliquet starts at") == 2
     # Its output is the log: it says how to stop it, as nobody presses Ctrl+C there.

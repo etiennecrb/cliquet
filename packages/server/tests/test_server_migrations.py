@@ -460,7 +460,8 @@ def test_a_version_that_drops_a_data_file_needs_a_migration(builder: Builder) ->
     before = repo.head()
     left = (
         "data/items.csv is in the live data, but this version doesn't declare it. Declare it "
-        'again, or remove it with a migration: see read_guide("publishing").'
+        "again, or remove it with a migration: see "
+        'docs("publishing", "Changing the format of the data").'
     )
 
     # A file kept but no longer declared could be declared again later, past the cap.

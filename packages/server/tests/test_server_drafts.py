@@ -62,7 +62,7 @@ def test_create_app_from_the_template(builder: Builder) -> None:
 
     assert made["app"] == "tasks"
     assert {"app.py", "instructions.md", "tests/test_app.py"} <= set(made["files"])
-    assert 'read_guide("app")' in made["next"]
+    assert 'docs("app")' in made["next"]
     (listed,) = builder.apps.database.apps("etienne")
     assert listed.name == "tasks" and listed.published_at is None
 
@@ -72,9 +72,9 @@ def test_an_example_is_read_not_copied(builder: Builder) -> None:
     made = builder.create_app("etienne", "shop")
 
     assert not any(path.startswith("data/") for path in made["files"])
-    assert "Oak" in builder.read_example("meeting-rooms", "data/rooms.csv")
-    assert "tool.uv.sources" not in builder.read_example("meeting-rooms", "app.py")
-    assert "data/rooms.csv" in builder.read_example("meeting-rooms")
+    assert "Oak" in builder.docs("meeting-rooms", "data/rooms.csv")
+    assert "tool.uv.sources" not in builder.docs("meeting-rooms", "app.py")
+    assert "data/rooms.csv" in builder.docs("meeting-rooms")
 
 
 def test_create_app_refuses_bad_and_taken_names(builder: Builder, apps: Apps) -> None:
@@ -86,7 +86,7 @@ def test_create_app_refuses_bad_and_taken_names(builder: Builder, apps: Apps) ->
         builder.create_app("etienne", "tasks")
 
     with pytest.raises(BuilderError) as error:
-        builder.read_example("nope")
+        builder.docs("nope")
     assert "meeting-rooms" in str(error.value) and "ledger" in str(error.value)
     assert apps.database.app("etienne", "other") is None
 

@@ -98,11 +98,10 @@ def test_a_server_installed_from_its_wheels_builds_an_app(tmp_path: Path) -> Non
     assert (data / "sdk" / "src" / "cliquet" / "__init__.py").is_file()
     # The builder reads its examples from the installed package: no checkout holds them.
     script = (
-        "from cliquet_server.builder.core import EXAMPLES, Builder\n"
-        "builder = Builder.__new__(Builder)\n"  # read_example needs no apps nor settings
+        "from cliquet_server.builder.docs import EXAMPLES, read\n"
         "for example in EXAMPLES:\n"
-        "    assert 'tests/' in builder.read_example(example), example\n"
-        "print(builder.read_example('meeting-rooms', 'app.py'))\n"
+        "    assert 'tests/' in read(example), example\n"
+        "print(read('meeting-rooms', 'app.py'))\n"
     )
     source = _run([str(venv / "bin" / "python"), "-c", script], empty, env)
     assert "App(" in source and "tool.uv.sources" not in source

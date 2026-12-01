@@ -9,7 +9,7 @@
 
 Start from the person's existing skill or procedure if there is one, or else from the request: one section per procedure, then the refusals, then the questions.
 
-`read_example("meeting-rooms", "instructions.md")`, `read_example("environments", "instructions.md")` and `read_example("ledger", "instructions.md")` are complete ones. The first, shortened:
+`docs("meeting-rooms", "instructions.md")`, `docs("environments", "instructions.md")` and `docs("ledger", "instructions.md")` are complete ones. The first, shortened:
 
 ```markdown
 # Meeting rooms

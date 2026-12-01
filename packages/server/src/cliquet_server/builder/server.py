@@ -33,7 +33,8 @@ from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
 from cliquet_server.tooling import DESTROYS, READS, WRITES, answer, idempotent
 
-from .core import Builder, Example, Topic
+from .core import Builder
+from .docs import Topic
 from .errors import BuilderError
 from .panel import panel_html, panel_uri, panel_uris
 from .steps import STEPS, Step, View, admit, admit_try
@@ -42,7 +43,7 @@ from .trying import ViewTried, cut_note
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
 The person may also build apps here. The builder's tools work on a draft and its preview: \
-nothing is live until publish_app. Start with read_guide("start"). try_call, try_view, \
+nothing is live until publish_app. Start with docs(). try_call, try_view, \
 show_preview and take_screenshots use the preview, which the first of them starts; \
 read_app_data, write_app_data and show_app_view use the live app's data. When the person has \
 data of their own, call ask_for_file; never retype it with write_file. Publish an app, delete \
@@ -400,15 +401,19 @@ def add_builder(
         from read_app_overview's download_url. Only when the person asks."""
         return await run(core.delete_app, *owned(app), confirm)
 
-    @tool(title="Read a guide to building", annotations=READS)
-    async def read_guide(topic: Topic = "start") -> str:
-        """Read a guide: start gives the workflow."""
-        return await run(core.read_guide, topic)
-
-    @tool(title="Read an example app", annotations=READS)
-    async def read_example(example: Example, path: str | None = None) -> str:
-        """List an example's files, or read the one at `path`."""
-        return await run(core.read_example, example, path)
+    @tool(
+        title="Read the docs on building",
+        annotations=READS,
+        description='The guides and examples: docs() the steps, docs("views") a guide, '
+        'docs("views", "Charts") a section, docs("ledger", "app.py") a file, '
+        'docs(search="data grid") the parts with every word.',
+    )
+    async def docs(
+        topic: Topic | None = None,
+        part: Annotated[str | None, Field(description="A heading, or a file.")] = None,
+        search: Annotated[str | None, Field(description="Words.")] = None,
+    ) -> str:
+        return await run(core.docs, topic, part, search)
 
     @tool(title="Try a call on the preview", annotations=WRITES)
     async def try_call(

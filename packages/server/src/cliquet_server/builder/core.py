@@ -6,16 +6,15 @@ guides itself, and hands the rest to one collaborator per job: the draft's files
 (`Publishing`). They share one `Workshop`.
 """
 
-import importlib.resources
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, get_args
+from typing import Any, BinaryIO
 
 from cliquet import icons, vocabulary
 from cliquet.errors import shortened
-from cliquet.scaffold import set_sdk_source, write_template
+from cliquet.scaffold import write_template
 from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME
 from cliquet_server import app_errors
@@ -24,7 +23,8 @@ from cliquet_server.db import APP_NAME, ERRORS_KEPT, ERRORS_KEPT_FOR, AppExists,
 from cliquet_server.executor import Picture
 from cliquet_server.settings import Settings
 
-from .drafts import Drafts, check_path
+from . import docs
+from .drafts import Drafts
 from .errors import BuilderError
 from .files import READ_LINES, DraftFiles, Edit, LineRange
 from .previews import Previews, PreviewSession
@@ -33,12 +33,6 @@ from .restoring import Restoring
 from .trying import Trying, ViewTried
 from .uploads import Uploads
 from .workshop import Workshop
-
-# What read_example and read_guide take: their schemas list them.
-Example = Literal["meeting-rooms", "environments", "ledger"]
-Topic = Literal["start", "app", "tests", "views", "instructions", "publishing"]
-EXAMPLES: tuple[str, ...] = get_args(Example)
-TOPICS: tuple[str, ...] = get_args(Topic)
 
 
 class Builder:
@@ -110,7 +104,7 @@ class Builder:
         return {
             "app": app,
             "files": sorted(self.drafts.sizes(login, app)),
-            "next": 'Call read_guide("app"), then change app.py with edit_file or write_file. '
+            "next": 'Call docs("app"), then change app.py with edit_file or write_file. '
             "Nothing is live until publish_app.",
         }
 
@@ -159,29 +153,14 @@ class Builder:
             self.drafts.remove(login, app)
             self.apps.delete(login, app, in_sandbox=in_sandbox)
 
-    # The guides
+    # The guides and the examples
 
-    def read_guide(self, topic: str = "start") -> str:
-        """The guide for one topic."""
-        if topic not in TOPICS:
-            raise BuilderError(f"A guide topic is one of {', '.join(TOPICS)}, not {topic!r}.")
-        path = importlib.resources.files("cliquet_server.builder") / "guides" / f"{topic}.md"
-        return path.read_text(encoding="utf-8")
-
-    def read_example(self, example: str, path: str | None = None) -> str:
-        """List an example's files, or read one of them."""
-        folder = self._example_folder(example)
-        if path is None:
-            return "\n".join(_example_names(folder))
-        check_path(path)
-        target = folder / path
-        if not target.is_file():
-            raise BuilderError(
-                f"{path} isn't in the {example} example. It has:\n"
-                + "\n".join(_example_names(folder))
-            )
-        text = target.read_text(encoding="utf-8")
-        return set_sdk_source(text, None) if path == "app.py" else text
+    def docs(
+        self, topic: str | None = None, part: str | None = None, search: str | None = None
+    ) -> str:
+        """A guide or one of its sections, an example's files or one of them, or the parts of
+        either that hold every word of `search`: the start guide by default."""
+        return docs.read(topic, part, search)
 
     def find_classes(self, text: str = "") -> str:
         """The classes a view may use whose name holds `text`: Cliquet's and its layout ones."""
@@ -374,26 +353,6 @@ class Builder:
                 for file in sorted(path.rglob("*"))
                 if file.is_file()
             }
-
-    def _example_folder(self, example: str) -> Path:
-        if example not in EXAMPLES:
-            raise BuilderError(f"An example is one of {', '.join(EXAMPLES)}, not {example!r}.")
-        # The examples ship in this package, beside the guides.
-        return Path(str(importlib.resources.files("cliquet_server.builder") / "examples")) / example
-
-
-def _example_names(folder: Path) -> list[str]:
-    """The files of an example, in the order the guide names them."""
-    names = ["app.py", "instructions.md"]
-    for part in ("tests", "data"):
-        base = folder / part
-        if base.is_dir():
-            names += [
-                f"{part}/{path.relative_to(base).as_posix()}"
-                for path in sorted(base.rglob("*"))
-                if path.is_file() and "__pycache__" not in path.parts
-            ]
-    return names
 
 
 # At most this many icons in one answer: a word such as "arrow" holds hundreds.

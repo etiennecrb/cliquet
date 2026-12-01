@@ -1,4 +1,6 @@
+import ast
 import re
+from pathlib import Path
 
 import anyio
 import pytest
@@ -8,8 +10,8 @@ from cliquet import vocabulary
 from cliquet.manifest import MAX_TITLE
 from cliquet.scaffold import sdk_pin
 from cliquet.tools import MAX_APP_NAME, MAX_FULL_NAME, MAX_KEY
-from cliquet_server.builder import Builder, BuilderError
-from cliquet_server.builder.core import EXAMPLES as BUILDER_EXAMPLES
+from cliquet_server.builder import Builder, BuilderError, docs
+from cliquet_server.builder.docs import EXAMPLES as BUILDER_EXAMPLES
 from cliquet_server.builder.server import INSTRUCTIONS
 
 from .server_helpers import EXAMPLES, draft_example, me_server, text
@@ -27,20 +29,20 @@ TOPICS = ("start", "app", "tests", "views", "instructions", "publishing")
 
 def test_every_topic_has_a_guide(builder: Builder) -> None:
     for topic in TOPICS:
-        assert len(builder.read_guide(topic)) > 200
+        assert len(builder.docs(topic)) > 200
 
     with pytest.raises(BuilderError) as error:
-        builder.read_guide("nope")
+        builder.docs("nope")
     for topic in TOPICS:
         assert topic in str(error.value)
     # Prefab's guide went with Prefab.
     with pytest.raises(BuilderError):
-        builder.read_guide("prefab")
+        builder.docs("prefab")
 
 
 def test_start_is_the_default(builder: Builder) -> None:
-    start = builder.read_guide("start")
-    assert builder.read_guide() == start
+    start = builder.docs("start")
+    assert builder.docs() == start
     for name in (
         "create_app",
         "check_app",
@@ -50,7 +52,7 @@ def test_start_is_the_default(builder: Builder) -> None:
         "take_screenshots",
         "try_view",
         "show_preview",
-        'read_guide("views")',
+        'docs("views")',
         "find_classes",
         "find_icons",
         "publish_app",
@@ -73,7 +75,7 @@ def test_no_guide_speaks_of_a_shell(builder: Builder) -> None:
     )
     words = ("git", "uv", "shell", "terminal")
     for topic in TOPICS:
-        text = builder.read_guide(topic)
+        text = builder.docs(topic)
         for phrase in forbidden:
             assert phrase not in text, (topic, phrase)
         for line in text.splitlines():
@@ -83,18 +85,18 @@ def test_no_guide_speaks_of_a_shell(builder: Builder) -> None:
 
 
 def test_the_guides_keep_the_app_rules(builder: Builder) -> None:
-    assert "ctx.now" in builder.read_guide("app")
-    assert "Refused" in builder.read_guide("app")
-    assert "expect_refused" in builder.read_guide("tests")
-    views = builder.read_guide("views")
+    assert "ctx.now" in builder.docs("app")
+    assert "Refused" in builder.docs("app")
+    assert "expect_refused" in builder.docs("tests")
+    views = builder.docs("views")
     for part in ("-> Screen", "Screen(", "data-call", "data-view", "find_classes"):
         assert part in views, part
     assert "prefab" not in views.lower()
-    assert "migrate.py" in builder.read_guide("publishing")
+    assert "migrate.py" in builder.docs("publishing")
 
 
 def test_the_instructions_guide_asks_for_a_remark_with_every_write(builder: Builder) -> None:
-    guide = builder.read_guide("instructions")
+    guide = builder.docs("instructions")
     assert "## Ask for `app_remark` with every write" in guide
     assert "in each procedure that writes, say what this app's remark holds" in guide
     assert '"statement of March, line 14"' in guide
@@ -102,7 +104,7 @@ def test_the_instructions_guide_asks_for_a_remark_with_every_write(builder: Buil
 
 
 def test_the_guides_state_the_limits_the_sdk_checks(builder: Builder) -> None:
-    app, views = builder.read_guide("app"), builder.read_guide("views")
+    app, views = builder.docs("app"), builder.docs("views")
     assert f"an app's name is at most {MAX_APP_NAME} characters" in app
     assert f"A full tool name over {MAX_FULL_NAME} characters" in app
     assert f"starting with a letter, or over {MAX_KEY} characters" in app
@@ -112,7 +114,7 @@ def test_the_guides_state_the_limits_the_sdk_checks(builder: Builder) -> None:
 
 
 def test_the_app_guide_pins_this_sdk(builder: Builder) -> None:
-    assert sdk_pin() in builder.read_guide("app")
+    assert sdk_pin() in builder.docs("app")
 
 
 def test_every_tool_is_named_in_a_guide(builder: Builder) -> None:
@@ -121,15 +123,17 @@ def test_every_tool_is_named_in_a_guide(builder: Builder) -> None:
             return [tool.name for tool in await client.list_tools()]
 
     tools = anyio.run(names)
-    guides = "\n".join(builder.read_guide(topic) for topic in TOPICS)
+    guides = "\n".join(builder.docs(topic) for topic in TOPICS)
     for name in tools:
-        if name in {"read_guide", "delete_app"} | APP_ONLY:
+        if name in {"delete_app"} | APP_ONLY:
             continue
         assert name in guides, name
 
 
 # The old names, which no guide may use any more.
 OLD_NAMES = (
+    "read_guide",
+    "read_example",
     "app_info",
     "try_tool",
     "try_screen",
@@ -158,7 +162,7 @@ def test_the_guides_name_only_tools_that_exist(builder: Builder) -> None:
             return {tool.name for tool in await client.list_tools()}
 
     tools = anyio.run(names)
-    texts = {topic: builder.read_guide(topic) for topic in TOPICS}
+    texts = {topic: builder.docs(topic) for topic in TOPICS}
     texts["server"] = INSTRUCTIONS
     for topic, written in texts.items():
         prose = re.sub(r"```.*?```", "", written, flags=re.DOTALL)
@@ -195,33 +199,107 @@ def test_find_icons(builder: Builder) -> None:
     assert builder.find_icons("zzzz").startswith("No icon holds 'zzzz'.")
 
 
-def test_read_example_lists_and_reads(builder: Builder) -> None:
-    listing = builder.read_example("meeting-rooms")
+def test_docs_lists_and_reads_an_example(builder: Builder) -> None:
+    listing = builder.docs("meeting-rooms")
     assert "app.py" in listing
     assert "data/bookings.csv" in listing
 
-    source = builder.read_example("meeting-rooms", "app.py")
+    source = builder.docs("meeting-rooms", "app.py")
     assert "App(" in source
     assert "tool.uv.sources" not in source
 
 
-def test_read_example_serves_every_example_folder() -> None:
+def test_docs_serves_every_example_folder() -> None:
     assert sorted(BUILDER_EXAMPLES) == sorted(
         path.name for path in EXAMPLES.iterdir() if path.is_dir()
     )
 
 
-def test_read_example_stays_inside_the_example(builder: Builder) -> None:
+def test_docs_stays_inside_the_example(builder: Builder) -> None:
     with pytest.raises(BuilderError):
-        builder.read_example("meeting-rooms", "../ledger/app.py")
+        builder.docs("meeting-rooms", "../ledger/app.py")
     with pytest.raises(BuilderError):
-        builder.read_example("nope")
+        builder.docs("nope")
+
+
+def test_docs_reads_one_section_by_its_heading(builder: Builder) -> None:
+    section = builder.docs("publishing", "Who can use the app")
+
+    assert section.startswith("## Who can use the app\n")
+    assert "## When the live app fails" not in section
+    assert section in builder.docs("publishing")
+    # A section holds its subsections, up to the next heading of its level.
+    rules = builder.docs("views", "Design rules")
+    assert "### The accent" in rules and "## A complete view" not in rules
+    # Its words, whatever their case or code marks.
+    assert builder.docs("instructions", "ask for app_remark with every write").startswith(
+        "## Ask for `app_remark` with every write"
+    )
+    # A heading inside a block of code is no section.
+    with pytest.raises(BuilderError) as missing:
+        builder.docs("app", "/// script")
+    assert "The app guide has no section '/// script'. Its sections are:\n- The draft's" in str(
+        missing.value
+    )
+
+
+def test_docs_searches_every_word(builder: Builder) -> None:
+    found = builder.docs(search="data grid")
+    parts = found.splitlines()
+
+    assert 'docs("views", "Data grids")' in parts
+    assert 'docs("ledger", "app.py")' in parts
+    # Each part with the lines that hold one of the words, by their number in the guide.
+    lines = builder.docs("views").splitlines()
+    number = next(n for n, line in enumerate(lines, 1) if line == "## Data grids")
+    assert f"  {number}: ## Data grids" in found
+    # Only where every word is.
+    assert 'docs("publishing", "Who can use the app")' not in parts
+    # Within one topic only.
+    ledger = builder.docs("ledger", search="grid").splitlines()
+    assert 'docs("ledger", "app.py")' in ledger and 'docs("views", "Data grids")' not in ledger
+    assert builder.docs(search="zzzz qqqq").startswith("Nothing in the docs holds every word")
+    with pytest.raises(BuilderError):
+        builder.docs(search="  ")
+
+
+def _pointers(text: str) -> list[str]:
+    """Every call of docs written in a text: docs(), or with literal arguments."""
+    literal = r'(?:search=)?"[^"{}<>]*"'
+    return re.findall(rf"\bdocs\((?:{literal}(?:, {literal})*)?\)", text)
+
+
+def test_every_pointer_to_the_docs_resolves(builder: Builder) -> None:
+    source = Path(docs.__file__).parent.parent
+    texts = {topic: builder.docs(topic) for topic in TOPICS}
+    texts["server"] = INSTRUCTIONS
+    texts |= {str(path): path.read_text() for path in sorted(source.rglob("*.py"))}
+    seen = set()
+    for where, written in texts.items():
+        for pointer in _pointers(written):
+            call = ast.parse(pointer).body[0]
+            assert isinstance(call, ast.Expr) and isinstance(call.value, ast.Call)
+            given = [ast.literal_eval(one) for one in call.value.args]
+            search = {one.arg: ast.literal_eval(one.value) for one in call.value.keywords}
+            answer = builder.docs(*given, search=search.get("search"))
+            assert not answer.startswith("Nothing in"), (where, pointer)
+            seen.add(pointer)
+    # The guides point to sections, and the answers too.
+    assert 'docs("publishing", "Who can use the app")' in seen
+    assert 'docs("publishing", "Changing the format of the data")' in seen
+    for topic in TOPICS:
+        # A section is pointed to by its call, never by its heading alone.
+        assert re.search(r'"[A-Z][^"]*" (below|above|there|in `)', texts[topic]) is None, topic
+        # docs reads the first section a heading names: no two may share their words.
+        headings = [docs.plain(one.heading) for one in docs.sections(topic)]
+        repeated = sorted({one for one in headings if headings.count(one) > 1})
+        assert repeated == [], (topic, repeated)
 
 
 def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(builder.apps)) as client:
-            start = await client.session.call_tool("read_guide", {})
+            start = await client.session.call_tool("docs", {})
             assert text(start).startswith("# Building a Cliquet app")
             # Once, as text: never again as structured content, nor with a schema saying so.
             assert len(start.content) == 1 and start.structured_content is None
@@ -229,10 +307,12 @@ def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
             assert "badge, on <" in text(classes)
             found = await client.session.call_tool("find_icons", {"text": "film"})
             assert "clapperboard" in text(found)
-            example = await client.session.call_tool("read_example", {"example": "meeting-rooms"})
+            example = await client.session.call_tool("docs", {"topic": "meeting-rooms"})
             assert "app.py" in text(example)
+            found = await client.session.call_tool("docs", {"search": "data grid"})
+            assert 'docs("views", "Data grids")' in text(found)
             listed = (await client.session.list_tools()).tools
-            texts = {"read_guide", "read_example", "find_classes", "find_icons"}
+            texts = {"docs", "find_classes", "find_icons"}
             assert all(tool.output_schema is None for tool in listed if tool.name in texts)
 
     anyio.run(main)
@@ -241,7 +321,7 @@ def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
 def test_the_tests_guide_s_sample_runs(builder: Builder) -> None:
     draft_example(builder, "rooms", EXAMPLES / "meeting-rooms")
     builder.delete_file("etienne", "rooms", "tests/test_meeting_rooms.py")
-    match = re.search(r"```python\n(.*?)```", builder.read_guide("tests"), re.DOTALL)
+    match = re.search(r"```python\n(.*?)```", builder.docs("tests"), re.DOTALL)
     assert match is not None
     builder.write_file("etienne", "rooms", "tests/test_guide.py", match.group(1))
 
@@ -259,14 +339,14 @@ def _design_rules(text: str) -> str:
 
 
 def test_the_start_guide_points_at_the_design_rules(builder: Builder) -> None:
-    assert "Design rules" in builder.read_guide("start")
-    builder_rules = _design_rules(builder.read_guide("views"))
+    assert "Design rules" in builder.docs("start")
+    builder_rules = _design_rules(builder.docs("views"))
     for heading in RULES:
         assert heading in builder_rules
 
 
 def test_the_guides_explain_views_tabs_and_pages(builder: Builder) -> None:
-    rules = _design_rules(builder.read_guide("views"))
+    rules = _design_rules(builder.docs("views"))
     for phrase in (
         "One job per view",
         "one per audience or workflow",
@@ -278,7 +358,7 @@ def test_the_guides_explain_views_tabs_and_pages(builder: Builder) -> None:
 
 
 def test_the_guides_name_the_hierarchy_and_the_examples_follow_it(builder: Builder) -> None:
-    rules = _design_rules(builder.read_guide("views"))
+    rules = _design_rules(builder.docs("views"))
     for part in ("<header><h2>", '<dl class="stats">', '<section class="card">', 'class="muted"'):
         assert part in rules, part
     for example in sorted(path.name for path in EXAMPLES.iterdir() if path.is_dir()):

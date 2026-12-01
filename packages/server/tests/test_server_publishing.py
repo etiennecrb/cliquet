@@ -140,7 +140,8 @@ def test_a_live_file_a_pattern_matches_is_not_left_behind() -> None:
     assert left_behind(live, ["notes.txt", "**/*.beancount"]) == []
     assert left_behind(live, ["notes.txt", "*.beancount"]) == [
         "data/2026/01.beancount is in the live data, but this version doesn't declare it. "
-        'Declare it again, or remove it with a migration: see read_guide("publishing").'
+        "Declare it again, or remove it with a migration: see "
+        'docs("publishing", "Changing the format of the data").'
     ]
     (restored,) = left_behind(live, ["**/*.beancount"], restored=True)
     assert restored.startswith("data/notes.txt is in the live data, but the restored version")
@@ -267,7 +268,7 @@ def test_first_data_goes_live_with_the_app(builder: Builder) -> None:
 
 LIVE_ITEMS = (
     "data/items.csv is live data. Change it through the app's actions, or with a migration: "
-    'see read_guide("publishing").'
+    'see docs("publishing", "Changing the format of the data").'
 )
 
 
