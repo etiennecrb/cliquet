@@ -3,14 +3,21 @@
 The server talks to this service over HTTP. It keeps app code and built environments under
 one root, never app data: every call brings the files it needs. Each version gets one warm
 worker process, started when first used.
+
+App code runs as this service's own user, unless the service is given a launcher. Then every
+owner has a Unix user of their own, and each process that runs their code is started through
+the launcher, as that user and in namespaces of its own: `cliquet.launcher` says what that
+wall holds. The service then reads and writes no file an owner's code can write.
 """
 
 import base64
 import binascii
+import compileall
 import hashlib
 import hmac
 import itertools
 import json
+import logging
 import math
 import os
 import queue
@@ -18,15 +25,16 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import zlib
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -42,9 +50,11 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import cliquet
-from cliquet import scaffold
+from cliquet import limited, scaffold
 from cliquet.cli import app_python
 from cliquet.files import LOCK, MIGRATION, VERSION_KINDS, data_name_problem, kind_of, versioned
+from cliquet.launcher import APP_LANG, APP_PATH, ROOT_PATH, owner_id_problem
+from cliquet.limited import CAN_LIMIT_MEMORY, limit
 from cliquet.limits import (
     MAX_ANSWER,
     MAX_BODY,
@@ -57,9 +67,10 @@ from cliquet.limits import (
 from cliquet.manifest import sdk_source_problem
 from cliquet.scaffold import ScaffoldError, set_sdk_source
 from cliquet.screenshot import THEMES, find_browser, no_sandbox_asked
-from cliquet.store import StoreError, write_atomically, write_files
+from cliquet.store import StoreError, write_atomically
 from cliquet.wheels import MAX_WHEEL, sandbox_platform, sha256_problem, wheel_name_problem
 
+_log = logging.getLogger(__name__)
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _VERSION = re.compile(r"^[0-9a-f]{16}$")
 _IDS = itertools.count(1)
@@ -76,10 +87,6 @@ FILE_SIZE_LIMIT = 64 << 20
 """Size of one file written: 64 MB, more than any data file the call is given."""
 PRINTS_KEPT = 64 << 10
 """The last 64 KB of what a worker prints are kept."""
-CAN_LIMIT_MEMORY = sys.platform != "darwin"
-"""Whether this platform can lower a process's memory. macOS can't: `setrlimit` raises
-ValueError for RLIMIT_AS, RLIMIT_DATA and RLIMIT_RSS alike, so a worker there runs without."""
-SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 _TOO_LARGE = b"\0 the answer was too large"
 # Runs `cliquet.cli` in the app's own Python without uv: the version was built already.
 _IN_APP = (
@@ -113,7 +120,13 @@ def bundle_of(folder: Path) -> dict[str, bytes]:
 
 
 class WorkerPool:
-    """Warm worker processes, one per version, started when first used."""
+    """Warm worker processes, one per version, started when first used.
+
+    An owner has at most `limit` of them and the sandbox `total`: one more stops the least
+    recently used, the owner's own when the owner has its limit, else the sandbox's. A worker
+    stopped that way, or for its idle time, is stopped in the background, once its call is
+    done: behind a launcher a stop takes a while, which no other call waits for.
+    """
 
     def __init__(
         self,
@@ -122,22 +135,29 @@ class WorkerPool:
         timeout: float = 30,
         *,
         cpu_seconds: int = CPU_SECONDS,
+        total: int = 40,
     ) -> None:
         self.limit = limit
+        self.total = total
         self.idle_seconds = idle_seconds
         self.timeout = timeout
         self.cpu_seconds = cpu_seconds
         self._workers: dict[Path, _Warm] = {}
+        self._starting: dict[Path, threading.Lock] = {}
         self._lock = threading.Lock()
 
     def request(
-        self, folder: Path, payload: dict[str, Any], python: str | None = None
+        self,
+        folder: Path,
+        payload: dict[str, Any],
+        python: str | None = None,
+        starter: Starter | None = None,
     ) -> dict[str, Any]:
-        """Ask the worker of `folder` one request, starting it if needed."""
+        """Ask the worker of `folder` one request, starting it with `starter` if needed."""
         folder = Path(folder).resolve()
         self._expire()
         for _ in range(2):
-            warm = self._worker(folder, python)
+            warm = self._worker(folder, python, starter or DIRECT)
             answer = self._ask(warm, payload)
             if answer is not None:
                 return answer
@@ -148,9 +168,8 @@ class WorkerPool:
         """Whether a live worker is held: one past its idle time counts as stopped."""
         now = time.monotonic()
         with self._lock:
-            # Judged outside the lock, which a worker starting holds for seconds.
             held = list(self._workers.values())
-        return any(not self._gone_unused(warm, now) and _alive(warm.process) for warm in held)
+        return any(not self._gone_unused(warm, now) and warm.started.alive() for warm in held)
 
     def stop(self, folder: Path) -> None:
         """Stop the worker of `folder`, if it has one."""
@@ -158,7 +177,17 @@ class WorkerPool:
         with self._lock:
             warm = self._workers.pop(folder, None)
         if warm is not None:
-            warm.terminate()
+            warm.started.stop()
+
+    def stop_under(self, folder: Path) -> None:
+        """Stop the worker of every version kept under `folder`: an app's, or an owner's."""
+        folder = Path(folder).resolve()
+        with self._lock:
+            found = [warm for path, warm in self._workers.items() if folder in path.parents]
+            for warm in found:
+                del self._workers[warm.folder]
+        for warm in found:
+            warm.started.stop()
 
     def close(self) -> None:
         """Stop every worker."""
@@ -166,47 +195,68 @@ class WorkerPool:
             workers = list(self._workers.values())
             self._workers.clear()
         for warm in workers:
-            warm.terminate()
+            warm.started.stop()
 
     # The warm workers
 
-    def _worker(self, folder: Path, python: str | None) -> _Warm:
-        retired = None
-        with self._lock:
-            warm = self._workers.get(folder)
-            if warm is not None and not _alive(warm.process):
-                del self._workers[folder]
-                warm = None
-            elif warm is not None and python is not None and warm.python != python:
-                # The version was built again: its calls go to the new environment now.
-                retired = self._workers.pop(folder)
-                warm = None
-            if warm is None:
-                victim = None
-                if len(self._workers) >= self.limit:
-                    victim = min(self._workers.values(), key=lambda w: w.used)
-                    del self._workers[victim.folder]
-                warm = _start(folder, python or app_python(folder / "app.py"))
-                self._workers[folder] = warm
-                if victim is not None:
-                    victim.terminate()
-        if retired is not None:
-            threading.Thread(target=_retire, args=(retired,), daemon=True).start()
-        return warm
+    def _worker(self, folder: Path, python: str | None, starter: Starter) -> _Warm:
+        while True:
+            retired = None
+            with self._lock:
+                warm = self._workers.get(folder)
+                if warm is not None and not warm.started.alive():
+                    del self._workers[folder]
+                    warm = None
+                elif warm is not None and python is not None and warm.python != python:
+                    # The version was built again: its calls go to the new environment now.
+                    retired = self._workers.pop(folder)
+                    warm = None
+                if warm is None:
+                    gate = self._starting.setdefault(folder, threading.Lock())
+            if retired is not None:
+                _retire(retired)
+            if warm is not None:
+                return warm
+            # Started outside the pool's lock, which every call takes: one version's start,
+            # slow when its environment has to be built, holds up only that version's calls.
+            with gate:
+                with self._lock:
+                    if folder in self._workers:
+                        continue  # another call started it while this one waited
+                new = _start(
+                    folder, python or app_python(folder / "app.py"), starter, self.cpu_seconds
+                )
+                with self._lock:
+                    victim = self._least_used(starter.owner)
+                    if victim is not None:
+                        del self._workers[victim.folder]
+                    self._workers[folder] = new
+                    self._starting.pop(folder, None)
+            if victim is not None:
+                _retire(victim)
+            return new
+
+    def _least_used(self, owner: str | None) -> _Warm | None:
+        """The worker to stop for one more of `owner`'s, or None while there is room."""
+        own = [warm for warm in self._workers.values() if warm.owner == owner]
+        if len(own) >= self.limit:
+            return min(own, key=lambda w: w.used)
+        if len(self._workers) >= self.total:
+            return min(self._workers.values(), key=lambda w: w.used)
+        return None
 
     def _ask(self, warm: _Warm, payload: dict[str, Any]) -> dict[str, Any] | None:
         """One request to a warm worker; None means the worker stopped."""
         with warm.lock:
             warm.used = time.monotonic()
-            if not _alive(warm.process):
+            if not warm.started.alive():
                 return None
             request_id = next(_IDS)
-            _allow_cpu(warm.process.pid, self.cpu_seconds)
             try:
-                assert warm.process.stdin is not None
-                line = json.dumps({**payload, "id": request_id}) + "\n"
-                warm.process.stdin.write(line.encode())
-                warm.process.stdin.flush()
+                stdin = warm.started.process.stdin
+                assert stdin is not None
+                stdin.write((json.dumps({**payload, "id": request_id}) + "\n").encode())
+                stdin.flush()
             except BrokenPipeError, OSError:
                 return None
             deadline = time.monotonic() + self.timeout
@@ -257,7 +307,7 @@ class WorkerPool:
 
         It had the request, so it may have done part of it, and it would likely stop again.
         """
-        code = _wait_unreaped(warm.process, 5)
+        code = warm.started.code(5)
         self._stop(warm)
         prints = warm.prints.tail()
         if code == -signal.SIGXCPU:
@@ -296,7 +346,7 @@ class WorkerPool:
         with self._lock:
             if self._workers.get(warm.folder) is warm:
                 del self._workers[warm.folder]
-        warm.terminate()
+        warm.started.stop()
 
     def _gone_unused(self, warm: _Warm, now: float) -> bool:
         """Whether a worker has gone unused for longer than its idle time."""
@@ -305,13 +355,15 @@ class WorkerPool:
     def _expire(self) -> None:
         now = time.monotonic()
         with self._lock:
-            idle = [w for w in self._workers.values() if self._gone_unused(w, now)]
+            idle = [
+                warm
+                for warm in self._workers.values()
+                if self._gone_unused(warm, now) and not warm.lock.locked()
+            ]
+            for warm in idle:
+                del self._workers[warm.folder]
         for warm in idle:
-            if warm.lock.acquire(blocking=False):
-                try:
-                    self._stop(warm)
-                finally:
-                    warm.lock.release()
+            _retire(warm)
 
 
 class _Tail:
@@ -343,22 +395,17 @@ class _Tail:
 class _Warm:
     folder: Path
     python: str
-    process: subprocess.Popen[bytes]
+    owner: str | None
+    started: Started
     lines: queue.Queue[bytes | None]
     prints: _Tail
-    tmp: Path
     lock: threading.Lock
     used: float
-
-    def terminate(self) -> None:
-        """Stop the worker and every process it started, and remove its temporary folder."""
-        _terminate(self.process)
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 def sandbox_environment(tmp: Path) -> dict[str, str]:
     """The whole environment of a process that runs app code: nothing of the sandbox's."""
-    return {"PATH": SANDBOX_PATH, "HOME": str(Path.home()), "LANG": "C.UTF-8", "TMPDIR": str(tmp)}
+    return {"PATH": APP_PATH, "HOME": str(Path.home()), "LANG": APP_LANG, "TMPDIR": str(tmp)}
 
 
 def _memory_told() -> str:
@@ -366,38 +413,6 @@ def _memory_told() -> str:
     if not CAN_LIMIT_MEMORY:
         return "this platform sets no memory limit for a worker"
     return f"a worker may use {MEMORY_LIMIT >> 30} GB"
-
-
-def _limits(memory: int | None, cpu: int | None) -> Callable[[], None]:
-    """Set the limits of a new process, in the child, before it runs anything."""
-
-    def apply() -> None:
-        if memory is not None and CAN_LIMIT_MEMORY:
-            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-        if cpu is not None:
-            # A soft limit only: the sandbox raises it before each call of a warm worker.
-            _, hard = resource.getrlimit(resource.RLIMIT_CPU)
-            resource.setrlimit(resource.RLIMIT_CPU, (cpu, hard))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_SIZE_LIMIT, FILE_SIZE_LIMIT))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-
-    return apply
-
-
-def _allow_cpu(pid: int, seconds: int) -> None:
-    """Let a warm worker use `seconds` more of CPU, from now. Linux only."""
-    if not hasattr(resource, "prlimit"):
-        return
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
-        used = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-        _, hard = resource.prlimit(pid, resource.RLIMIT_CPU)
-        soft = math.ceil(used) + seconds
-        if hard != resource.RLIM_INFINITY:
-            soft = min(soft, hard)
-        resource.prlimit(pid, resource.RLIMIT_CPU, (soft, hard))
-    except OSError, ValueError, IndexError:
-        pass
 
 
 def _scratch() -> Path:
@@ -408,31 +423,226 @@ def _scratch() -> Path:
     return Path(tempfile.mkdtemp(prefix="cliquet-run-"))
 
 
-def _start(folder: Path, python: str) -> _Warm:
-    tmp = _scratch()
-    process = subprocess.Popen(
-        [python, "-m", "cliquet.worker", str(folder)],
+# Starting app code. Every process that runs app code is started here, and nowhere else: a
+# warm worker, which also imports the app for a build, the tests, and a preview with its browser.
+
+
+class Started:
+    """One start of app code: the process the sandbox started, and all that it started."""
+
+    def __init__(self, process: subprocess.Popen[bytes], tmp: Path | None = None) -> None:
+        self.process = process
+        self._tmp = tmp
+
+    def alive(self) -> bool:
+        """Whether the process still runs."""
+        return _alive(self.process)
+
+    def code(self, timeout: float) -> int | None:
+        """Wait until the process exits, and return its code: minus the signal it died of, or
+        None when it still runs after `timeout` seconds."""
+        return _wait_unreaped(self.process, timeout)
+
+    def stop(self) -> None:
+        """Stop the process and every process it started, and remove its temporary folder."""
+        _terminate(self.process)
+        if self._tmp is not None:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+
+
+class Starter:
+    """How a process that runs app code is started: with which limits, as whom, and where."""
+
+    owner: str | None = None
+    """Whose app code it starts, when it starts one owner's only: their warm workers are
+    counted together."""
+    runs_apart: bool
+    """Whether app code runs as another user than this process's. The sandbox then writes all
+    that app code reads, its bytecode included, and Chromium gets no sandbox of its own."""
+
+    def start(
+        self,
+        command: list[str],
+        *,
+        memory: int | None,
+        cpu: int | None,
+        cwd: Path | None = None,
+        stdin: int = subprocess.DEVNULL,
+        merged: bool = False,
+    ) -> Started:
+        """Start `command`, with at most `memory` bytes of address space and `cpu` seconds of
+        CPU, None for no limit, an empty environment and a temporary folder of its own. Its
+        outputs are pipes, one for both when `merged`."""
+        raise NotImplementedError
+
+
+class Direct(Starter):
+    """Starts app code as the sandbox's own user, in its own process group, with only the
+    limits around it: the sandbox itself is then the boundary between owners."""
+
+    runs_apart = False
+
+    def start(
+        self,
+        command: list[str],
+        *,
+        memory: int | None,
+        cpu: int | None,
+        cwd: Path | None = None,
+        stdin: int = subprocess.DEVNULL,
+        merged: bool = False,
+    ) -> Started:
+        """Start `command` as this process's user, in a new session."""
+        tmp = _scratch()
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merged else subprocess.PIPE,
+            env=sandbox_environment(tmp),
+            preexec_fn=partial(limit, memory, cpu, FILE_SIZE_LIMIT),
+            start_new_session=True,
+        )
+        return Started(process, tmp)
+
+
+DIRECT = Direct()
+
+STOP_SECONDS = 10
+"""How long the launcher has to end a start once it is told to."""
+# All the launcher is started with: nothing of the sandbox's own environment, its token least.
+_LAUNCHER_ENVIRONMENT = {"PATH": ROOT_PATH}
+
+
+class _Entered(Started):
+    """A start made through the launcher: a root-owned process this one can't kill, and
+    behind it a PID namespace that holds everything the start runs."""
+
+    def code(self, timeout: float) -> int | None:
+        """Wait until the start is over, and return its code: minus the signal it died of, or
+        None when it still runs after `timeout` seconds."""
+        code = _wait_unreaped(self.process, timeout)
+        # The launcher is a shell, which says 128 plus its number of a process a signal killed.
+        return 128 - code if code is not None and code > 128 else code
+
+    def stop(self) -> None:
+        """Stop the start, and all it runs, whatever they are doing: the launcher takes the
+        signal, relayed by `sudo`, and kills the first process of the start's PID namespace,
+        with which the kernel kills every other. It then removes the start's scratch folder."""
+        process = self.process
+        if _alive(process):
+            with suppress(ProcessLookupError):
+                try:
+                    os.kill(process.pid, signal.SIGTERM)
+                except PermissionError:
+                    _log.error(
+                        "unexpected: the sandbox may not signal the launcher's process %s",
+                        process.pid,
+                    )
+        if _wait_unreaped(process, STOP_SECONDS) is None:
+            _log.error(
+                "unexpected: the launcher's process %s was told to stop %s seconds ago, and "
+                "still runs",
+                process.pid,
+                STOP_SECONDS,
+            )
+            # Reaped whenever it ends: never killed, which would leave what it started.
+            threading.Thread(target=process.wait, daemon=True).start()
+        else:
+            process.wait()
+        _close_pipes(process)
+
+
+class Launched(Starter):
+    """Starts one owner's app code as that owner's own Unix user, in network, mount, PID and
+    IPC namespaces of its own, through the root-owned launcher of `cliquet.launcher`."""
+
+    runs_apart = True
+
+    def __init__(
+        self, launcher: list[str], owner_id: str, lock: threading.Lock | None = None
+    ) -> None:
+        problem = owner_id_problem(owner_id)
+        if problem is not None:
+            raise ValueError(problem)
+        self.owner = owner_id
+        self._entered = [*launcher, "enter", owner_id]
+        # Held by each start as it begins, and by the owner's removal, which sets `removed`:
+        # the launcher's `enter` would make their user and folder again.
+        self._lock = lock or threading.Lock()
+        self.removed = False
+
+    def start(
+        self,
+        command: list[str],
+        *,
+        memory: int | None,
+        cpu: int | None,
+        cwd: Path | None = None,
+        stdin: int = subprocess.DEVNULL,
+        merged: bool = False,
+    ) -> Started:
+        """Start `command`, whose first word is a Python, as the owner's user."""
+        # The owner's process sets its own limits, as the owner's user, then runs the command.
+        limits = ["-" if number is None else str(number) for number in (memory, cpu)]
+        folder = "-" if cwd is None else str(cwd)
+        limiting = [command[0], "-I", "-S", limited.__file__, *limits, str(FILE_SIZE_LIMIT)]
+        with self._lock:
+            if self.removed:
+                raise _Refusal(
+                    409,
+                    f"owner {self.owner} was removed from this sandbox while the request "
+                    "waited, and nothing was started. Make the call again if the owner is "
+                    "still meant to be here.",
+                )
+            process = subprocess.Popen(
+                [*self._entered, *limiting, folder, "--", *command],
+                cwd="/",
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT if merged else subprocess.PIPE,
+                env=_LAUNCHER_ENVIRONMENT,
+                # A session of its own: `sudo` relays a signal only from outside its process
+                # group.
+                start_new_session=True,
+            )
+        return _Entered(process)
+
+
+def _start(folder: Path, python: str, starter: Starter, cpu_seconds: int) -> _Warm:
+    command = [python, "-m", "cliquet.worker", str(folder)]
+    # The worker allows itself `cpu_seconds` of CPU before each call, from the limit it starts
+    # with. Without prlimit (macOS), a warm worker gets none: its time limit is all it has there.
+    limited = hasattr(resource, "prlimit")
+    if limited:
+        command.append(str(cpu_seconds))
+    started = starter.start(
+        command,
+        memory=MEMORY_LIMIT,
+        cpu=CPU_SECONDS if limited else None,
         stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=sandbox_environment(tmp),
-        # Without prlimit (macOS), the limit can't be raised before each call: a warm worker
-        # would die once its calls add up to a minute. Its time limit is all it gets there.
-        preexec_fn=_limits(MEMORY_LIMIT, CPU_SECONDS if hasattr(resource, "prlimit") else None),
-        start_new_session=True,
     )
+    process = started.process
     lines: queue.Queue[bytes | None] = queue.Queue()
     prints = _Tail(PRINTS_KEPT)
     assert process.stdout is not None and process.stderr is not None
     threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True).start()
     threading.Thread(target=_read_tail, args=(process.stderr, prints), daemon=True).start()
-    return _Warm(folder, python, process, lines, prints, tmp, threading.Lock(), time.monotonic())
+    return _Warm(
+        folder, python, starter.owner, started, lines, prints, threading.Lock(), time.monotonic()
+    )
 
 
 def _retire(warm: _Warm) -> None:
-    """Stop a worker once the call it is answering, if any, is done."""
-    with warm.lock:
-        warm.terminate()
+    """Stop a worker the pool let go of, in the background, once the call it is answering, if
+    any, is done."""
+
+    def stop() -> None:
+        with warm.lock:
+            warm.started.stop()
+
+    threading.Thread(target=stop, daemon=True).start()
 
 
 def _read_lines(stream: Any, lines: queue.Queue[bytes | None]) -> None:
@@ -503,6 +713,11 @@ def _terminate(process: subprocess.Popen[Any]) -> None:
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
     process.wait()
+    _close_pipes(process)
+
+
+def _close_pipes(process: subprocess.Popen[Any]) -> None:
+    """Close this end of a stopped process's pipes."""
     for stream in (process.stdin, process.stdout, process.stderr):
         if stream is not None:
             with suppress(OSError):
@@ -516,40 +731,211 @@ def _run_limited(
     memory: int | None,
     keep: int,
     merged: bool = False,
+    starter: Starter = DIRECT,
+    given: bytes | None = None,
 ) -> tuple[int | None, bytes, bytes]:
-    """Run app code to the end, in its own group, with the limits and an empty environment.
+    """Run app code to the end, with the limits and an empty environment, and `given` on its
+    standard input.
 
     Keep the last `keep` bytes of each output, read as it comes. None as the code means the time
-    ran out, and the whole group was killed.
+    ran out, and every process it started was killed.
     """
-    tmp = _scratch()
-    process = subprocess.Popen(
+    started = starter.start(
         command,
+        memory=memory,
+        cpu=math.ceil(timeout),
         cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT if merged else subprocess.PIPE,
-        env=sandbox_environment(tmp),
-        preexec_fn=_limits(memory, math.ceil(timeout)),
-        start_new_session=True,
+        stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
+        merged=merged,
     )
+    process = started.process
     out, err = _Tail(keep), _Tail(keep)
     readers = [threading.Thread(target=_read_tail, args=(process.stdout, out), daemon=True)]
     if not merged:
         readers.append(threading.Thread(target=_read_tail, args=(process.stderr, err), daemon=True))
+    if given is not None:
+        threading.Thread(target=_write_all, args=(process.stdin, given), daemon=True).start()
     for reader in readers:
         reader.start()
     try:
-        code = _wait_unreaped(process, timeout)
-        _terminate(process)
-        for reader in readers:
-            reader.join(timeout=5)
-        return code, out.kept(), err.kept()
+        code = started.code(timeout)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        started.stop()
+    for reader in readers:
+        reader.join(timeout=5)
+    return code, out.kept(), err.kept()
+
+
+def _write_all(stream: Any, data: bytes) -> None:
+    """Write `data` to a process's standard input and close it: the process may stop first."""
+    with suppress(OSError, ValueError):
+        stream.write(data)
+    with suppress(OSError, ValueError):
+        stream.close()
 
 
 # The sandbox
+
+
+OWNER_ID_HEADER = "x-sandbox-owner-id"
+"""The header that carries the numeric ID of the owner a request names. A sandbox that starts
+app code through the launcher needs it on every such request; another ignores it."""
+SHARD_HEADER = "x-sandbox-shard"
+"""The header that names the shard a request is meant for. A sandbox told its shard refuses a
+request for another."""
+
+
+@dataclass(frozen=True)
+class _Owner:
+    """An owner as a request names them: where their versions are kept, how their app code is
+    started, and, behind a launcher, the login their folder was made for."""
+
+    folder: Path
+    starter: Starter
+    made_for: str | None = None
+
+
+class _Refusal(Exception):
+    """A request the sandbox refuses, with the status and the error it answers."""
+
+    def __init__(self, status: int, error: str) -> None:
+        super().__init__(error)
+        self.status = status
+        self.error = error
+
+
+class _Owners:
+    """The owners of a sandbox that starts app code through the launcher: each has a Unix
+    user and a folder of their own, both named by the owner's ID, which the launcher makes."""
+
+    def __init__(self, launcher: list[str], built_for: str) -> None:
+        self.launcher = launcher
+        self.built_for = built_for
+        self._open: dict[str, _Owner] = {}
+        self._locks: dict[str, threading.Lock] = {}
+        self._lock = threading.Lock()
+
+    def _lock_for(self, owner_id: str) -> threading.Lock:
+        with self._lock:
+            return self._locks.setdefault(owner_id, threading.Lock())
+
+    def _ask(self, verb: str, owner_id: str) -> str:
+        """Run one of the launcher's verbs for an owner, and return what it printed."""
+        try:
+            done = subprocess.run(
+                [*self.launcher, verb, owner_id],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=_LAUNCHER_ENVIRONMENT,
+                timeout=300,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise _Refusal(500, self._broken(verb, owner_id, str(error))) from error
+        if done.returncode != 0:
+            raise _Refusal(500, self._broken(verb, owner_id, done.stderr.strip()[-500:]))
+        return done.stdout.strip()
+
+    def _broken(self, verb: str, owner_id: str, said: str) -> str:
+        return (
+            f"the launcher failed to {verb} owner {owner_id}: {said or 'it said nothing'}. "
+            "Check on the sandbox's machine that the launcher is installed, that its setup "
+            "ran, and that the sandbox's user may run it with sudo."
+        )
+
+    def known(self, owner_id: str | None, login: str) -> _Owner | None:
+        """The owner a request names, if this process opened them already, else None: `of`
+        opens them. Refused as `of` refuses."""
+        owner_id = _checked_id(owner_id)
+        owner = self._open.get(owner_id)
+        if owner is not None:
+            _refuse_if_not_theirs(owner_id, owner, login)
+        return owner
+
+    def of(self, owner_id: str | None, login: str) -> _Owner:
+        """The owner a request names by `owner_id` and `login`, made on their first request.
+
+        Refused when the ID is missing or isn't one, or when the ID's folder was made for
+        another login: the server then has two owners mixed up, and one's code would run on
+        the other's data.
+        """
+        owner_id = _checked_id(owner_id)
+        with self._lock_for(owner_id):
+            owner = self._open.get(owner_id)
+            if owner is None:
+                owner = self._opened(owner_id)
+                if owner.made_for is None:
+                    write_atomically(owner.folder / _MADE_FOR, f"{login}\n".encode())
+                    owner = replace(owner, made_for=login)
+                # The first request of this process for the owner: as at the sandbox's start.
+                _forget_builds(owner.folder.glob("*/*/.ready.json"), self.built_for)
+                self._open[owner_id] = owner
+        _refuse_if_not_theirs(owner_id, owner, login)
+        return owner
+
+    def remove(self, owner_id: str | None, login: str, pool: WorkerPool) -> None:
+        """Stop what owner `owner_id` runs, and remove their versions, their scratch folders
+        and their user."""
+        owner_id = _checked_id(owner_id)
+        with self._lock_for(owner_id):
+            owner = self._open.get(owner_id) or self._opened(owner_id)
+            _refuse_if_not_theirs(owner_id, owner, login)
+            # A request that comes now finds them closed, and waits for this lock to open them.
+            self._open.pop(owner_id, None)
+            # One that found them open starts nothing: their starter waits for this lock too.
+            assert isinstance(owner.starter, Launched)
+            owner.starter.removed = True
+            pool.stop_under(owner.folder)
+            self._ask("remove", owner_id)
+
+    def _opened(self, owner_id: str) -> _Owner:
+        """Owner `owner_id` as the launcher opens them: their user and folder made if need be,
+        and the login the folder was made for, if any."""
+        folder = Path(self._ask("open", owner_id))
+        starter = Launched(self.launcher, owner_id, self._lock_for(owner_id))
+        return _Owner(folder, starter, _made_for(folder))
+
+
+def _checked_id(owner_id: str | None) -> str:
+    """The owner's ID a request to a sandbox with a launcher carries, refused when it is
+    missing or isn't one."""
+    problem = owner_id_problem(owner_id or "")
+    if owner_id is None or problem is not None:
+        raise _Refusal(
+            400,
+            "this sandbox runs each owner's apps as a user of their own, so every request that "
+            f"names an owner needs the owner's numeric ID in the {OWNER_ID_HEADER} header: "
+            f"{problem}.",
+        )
+    return owner_id
+
+
+# In an owner's folder, kept by ID: the login the folder was made for.
+_MADE_FOR = ".owner"
+
+
+def _made_for(folder: Path) -> str | None:
+    try:
+        return (folder / _MADE_FOR).read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _refuse_if_not_theirs(owner_id: str, owner: _Owner, login: str) -> None:
+    """Refuse a request for `login` that names `owner_id`, whose folder was made for another
+    login."""
+    if owner.made_for not in (None, login):
+        raise _Refusal(
+            409,
+            f"this sandbox made owner {owner_id}'s folder for the login {owner.made_for}, not "
+            f"{login}, and did nothing. An ID names one person for good: send each owner's own "
+            f"ID, or remove owner {owner_id} from this sandbox first if the login is theirs now.",
+        )
+
+
+# The work a route about one version does, in a thread: with the owner the request names, the
+# version's folder and the request's body, it gives the answer and its status.
+type _VersionWork = Callable[[_Owner, Path, dict[str, Any]], tuple[dict[str, Any], int]]
 
 
 def create_sandbox(
@@ -557,27 +943,65 @@ def create_sandbox(
     token: str | None = None,
     sdk_path: Path | None = None,
     pool: WorkerPool | None = None,
+    *,
+    launcher: list[str] | None = None,
+    shard: str | None = None,
 ) -> Starlette:
-    """The sandbox as an ASGI app, keeping everything under `root`."""
+    """The sandbox as an ASGI app, keeping everything under `root`.
+
+    With `launcher`, the command that runs the launcher of `cliquet.launcher`, each owner's
+    app code runs as the owner's own Unix user, and their versions are kept in the folder the
+    launcher makes for their ID. Without it, app code runs as this process's user, and the
+    versions are kept under `root`, by login. With `shard`, a request must name that shard.
+    """
     root = Path(root).resolve()
     if sdk_path is None:
         sdk_path = scaffold.sdk_folder()
     if pool is None:
         pool = WorkerPool()
     built_for = _sdk_id(sdk_path)
-    _forget_builds(root, built_for)
+    owners = None if launcher is None else _Owners(launcher, built_for)
+    if owners is None:
+        _forget_builds((root / "apps").glob("*/*/*/.ready.json"), built_for)
+    elif sdk_path is not None:
+        # An owner's worker can't write the SDK's bytecode beside its code: it is written now.
+        code = sdk_path / "src"
+        compileall.compile_dir(code if code.is_dir() else sdk_path, quiet=2)
+    building = _Building(sdk_path, built_for, pool, _WheelStore(root / "wheels"))
     pictures = threading.Semaphore(2)
     locks: dict[Path, threading.Lock] = {}
     locks_lock = threading.Lock()
-
-    def folder_of(login: str, app_name: str, version: str) -> Path:
-        return root / "apps" / login / app_name / version
 
     def lock_for(folder: Path) -> threading.Lock:
         with locks_lock:
             return locks.setdefault(folder, threading.Lock())
 
-    wheels = _WheelStore(root / "wheels")
+    async def owner_of(request: Request) -> _Owner:
+        """Whose app the request is about: in a thread only when the launcher must open them."""
+        login = request.path_params["login"]
+        if owners is None:
+            return _Owner(root / "apps" / login, DIRECT)
+        owner_id = request.headers.get(OWNER_ID_HEADER)
+        known = owners.known(owner_id, login)
+        return known or await anyio.to_thread.run_sync(owners.of, owner_id, login)
+
+    def on_version(work: _VersionWork) -> Callable[[Request], Awaitable[JSONResponse]]:
+        """The handler of a route about one version of an app: `work` does it, in a thread."""
+
+        async def handle(request: Request) -> JSONResponse:
+            login, app_name, version = _route(request)
+            if not _known(login, app_name) or not _VERSION.fullmatch(version):
+                raise _Refusal(404, "not found")
+            owner = await owner_of(request)
+            body = await _body(request)
+            if body is None:
+                raise _Refusal(422, "not JSON")
+            folder = owner.folder / app_name / version
+            answer, status = await anyio.to_thread.run_sync(work, owner, folder, body)
+            return JSONResponse(answer, status_code=status)
+
+        return handle
+
     python, platform = sandbox_platform()
 
     async def health(request: Request) -> JSONResponse:
@@ -586,9 +1010,12 @@ def create_sandbox(
             "sdk": cliquet.__version__,
             "python": python,
             "platform": platform,
-            # In a thread: the pool's lock is held across a worker's start.
             "worker": await anyio.to_thread.run_sync(pool.running),
         }
+        if shard is not None:
+            answer["shard"] = shard
+        if owners is not None:
+            answer["launcher"] = True
         return JSONResponse(answer)
 
     async def put_wheel(request: Request) -> JSONResponse:
@@ -604,88 +1031,46 @@ def create_sandbox(
                 status_code=422,
             )
         content = await read_body(request, MAX_WHEEL)
-        error = await anyio.to_thread.run_sync(partial(wheels.put, name, digest, content))
+        error = await anyio.to_thread.run_sync(partial(building.wheels.put, name, digest, content))
         if error is not None:
             return JSONResponse({"error": error}, status_code=422)
         return JSONResponse({})
 
-    async def put_version(request: Request) -> JSONResponse:
-        login, app_name, version = _route(request)
-        if not _known(login, app_name) or not _VERSION.fullmatch(version):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        body = await _body(request)
-        if body is None:
-            return JSONResponse({"error": "not JSON"}, status_code=422)
-        folder = folder_of(login, app_name, version)
-        answer, status = await anyio.to_thread.run_sync(
-            partial(_put, sdk_path, built_for, pool, wheels, lock_for, folder, body)
-        )
-        return JSONResponse(answer, status_code=status)
-
-    async def run_version(request: Request) -> JSONResponse:
-        login, app_name, version = _route(request)
-        if not _known(login, app_name) or not _VERSION.fullmatch(version):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        body = await _body(request)
-        if body is None:
-            return JSONResponse({"error": "not JSON"}, status_code=422)
-        folder = root / "apps" / login / app_name / version
-        answer, status = await anyio.to_thread.run_sync(partial(_run, pool, folder, body))
-        return JSONResponse(answer, status_code=status)
-
-    async def script_version(request: Request) -> JSONResponse:
-        login, app_name, version = _route(request)
-        if not _known(login, app_name) or not _VERSION.fullmatch(version):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        body = await _body(request)
-        if body is None:
-            return JSONResponse({"error": "not JSON"}, status_code=422)
-        folder = root / "apps" / login / app_name / version
-        answer, status = await anyio.to_thread.run_sync(
-            partial(_script, root, pictures, folder, body)
-        )
-        return JSONResponse(answer, status_code=status)
-
-    async def test_version(request: Request) -> JSONResponse:
-        login, app_name, version = _route(request)
-        if not _known(login, app_name) or not _VERSION.fullmatch(version):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        body = await _body(request)
-        if body is None:
-            return JSONResponse({"error": "not JSON"}, status_code=422)
-        folder = root / "apps" / login / app_name / version
-        answer, status = await anyio.to_thread.run_sync(partial(_test, folder, body))
-        return JSONResponse(answer, status_code=status)
-
-    async def take_pictures(request: Request) -> JSONResponse:
-        login, app_name, version = _route(request)
-        if not _known(login, app_name) or not _VERSION.fullmatch(version):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        body = await _body(request)
-        if body is None:
-            return JSONResponse({"error": "not JSON"}, status_code=422)
-        folder = root / "apps" / login / app_name / version
-        answer, status = await anyio.to_thread.run_sync(
-            partial(_pictures, root, pictures, folder, body)
-        )
-        return JSONResponse(answer, status_code=status)
-
     async def delete_app(request: Request) -> JSONResponse:
         login, app_name, _ = _route(request)
         if not _known(login, app_name):
-            return JSONResponse({"error": "not found"}, status_code=404)
-        answer = await anyio.to_thread.run_sync(partial(_delete, root, pool, login, app_name))
-        return JSONResponse(answer)
+            raise _Refusal(404, "not found")
+        owner = await owner_of(request)
+        return JSONResponse(await anyio.to_thread.run_sync(_delete, pool, owner.folder / app_name))
 
+    async def delete_owner(request: Request) -> JSONResponse:
+        login = request.path_params["login"]
+        if not _NAME.fullmatch(login):
+            raise _Refusal(404, "not found")
+
+        def delete() -> dict[str, Any]:
+            if owners is None:
+                return _delete(pool, root / "apps" / login)
+            owners.remove(request.headers.get(OWNER_ID_HEADER), login, pool)
+            return {}
+
+        return JSONResponse(await anyio.to_thread.run_sync(delete))
+
+    async def refused(request: Request, refusal: Exception) -> JSONResponse:
+        assert isinstance(refusal, _Refusal)
+        return JSONResponse({"error": refusal.error}, status_code=refusal.status)
+
+    version = "/apps/{login}/{app}/versions/{version}"
     routes = [
         Route("/health", health),
         Route("/wheels/{name}", put_wheel, methods=["PUT"]),
-        Route("/apps/{login}/{app}/versions/{version}", put_version, methods=["PUT"]),
-        Route("/apps/{login}/{app}/versions/{version}/run", run_version, methods=["POST"]),
-        Route("/apps/{login}/{app}/versions/{version}/test", test_version, methods=["POST"]),
-        Route("/apps/{login}/{app}/versions/{version}/pictures", take_pictures, methods=["POST"]),
-        Route("/apps/{login}/{app}/versions/{version}/script", script_version, methods=["POST"]),
+        Route(version, on_version(partial(_put, building, lock_for)), methods=["PUT"]),
+        Route(f"{version}/run", on_version(partial(_run, pool)), methods=["POST"]),
+        Route(f"{version}/test", on_version(_test), methods=["POST"]),
+        Route(f"{version}/pictures", on_version(partial(_pictures, pictures)), methods=["POST"]),
+        Route(f"{version}/script", on_version(partial(_script, pictures)), methods=["POST"]),
         Route("/apps/{login}/{app}", delete_app, methods=["DELETE"]),
+        Route("/owners/{login}", delete_owner, methods=["DELETE"]),
     ]
 
     @asynccontextmanager
@@ -699,12 +1084,38 @@ def create_sandbox(
         routes=routes,
         middleware=[
             *([Middleware(_Token, token=token)] if token else []),
+            *([Middleware(_Shard, shard=shard)] if shard is not None else []),
             gzipped_answers(),
         ],
+        exception_handlers={_Refusal: refused},
         lifespan=lifespan,
     )
     app.state.pool = pool
     return app
+
+
+class _Shard:
+    """Refuse a request meant for another shard: the server then has this sandbox's address
+    for owners it placed elsewhere. `/health` answers all the same, and names the shard."""
+
+    def __init__(self, app: ASGIApp, shard: str) -> None:
+        self.app = app
+        self.shard = shard
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] == "/health":
+            await self.app(scope, receive, send)
+            return
+        named = dict(scope["headers"]).get(SHARD_HEADER.encode(), b"").decode(errors="replace")
+        if hmac.compare_digest(named.encode(), self.shard.encode()):
+            await self.app(scope, receive, send)
+            return
+        said = f"names shard {named}" if named else f"names no shard in the {SHARD_HEADER} header"
+        error = (
+            f"this sandbox is shard {self.shard}, and the request {said}: nothing was done. "
+            "Send each owner's requests to the sandbox of the shard the owner was given."
+        )
+        await JSONResponse({"error": error}, status_code=421)(scope, receive, send)
 
 
 class _Token:
@@ -825,12 +1236,21 @@ def _wanted(body: dict[str, Any]) -> tuple[list[tuple[str, str]] | None, str | N
     return wanted, None
 
 
+@dataclass(frozen=True)
+class _Building:
+    """What every build of a version takes: the SDK and its hash, the pool whose worker reads
+    the manifest, and the wheels the server sent."""
+
+    sdk: Path | None
+    built_for: str
+    pool: WorkerPool
+    wheels: _WheelStore
+
+
 def _put(
-    sdk: Path | None,
-    built_for: str,
-    pool: WorkerPool,
-    wheels: _WheelStore,
+    building: _Building,
     lock_for: Callable[[Path], threading.Lock],
+    owner: _Owner,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
@@ -852,21 +1272,25 @@ def _put(
         found = version_id(bundle)
         if found != version:
             return {"error": f"these files are version {found}, not {version}"}, 422
-        return _build(folder, sdk, built_for, pool, wheels, bundle, body)
+        return _build(building, owner.starter, folder, bundle, body)
 
 
 def _build(
+    building: _Building,
+    starter: Starter,
     folder: Path,
-    sdk: Path | None,
-    built_for: str,
-    pool: WorkerPool,
-    wheels: _WheelStore,
     bundle: dict[str, bytes],
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
+    sdk, wheels, pool = building.sdk, building.wheels, building.pool
+    # An owner's own user reads the version, and can't write it: the sandbox writes all of it,
+    # the bytecode a worker would otherwise leave beside the code included.
+    shared = starter.runs_apart
+    # The owner's folder, whose mode is the launcher's to set: what is below it is shared.
+    shared_under = folder.parents[1] if shared else None
     folder.mkdir(parents=True, exist_ok=True)
     # A worker reads migrate.py afresh for each migration, so it is no part of the build.
-    _replace(folder / MIGRATION, bundle.get(MIGRATION))
+    _replace(folder / MIGRATION, bundle.get(MIGRATION), shared_under)
     ready = folder / ".ready.json"
     wanted, problem = _wanted(body)
     built_from = None if wanted is None else _built_from(bundle, wanted)
@@ -893,7 +1317,7 @@ def _build(
     # The same code as the build that serves, so these leave it as it was.
     for name, content in {**bundle, "app.py": source.encode()}.items():
         if name not in (MIGRATION, LOCK):
-            _replace(folder / name, content)
+            _replace(folder / name, content, shared_under)
     missing = [name for name, digest in wanted if not wheels.has(name, digest)]
     if missing:
         return {"missing": missing}, 409
@@ -902,10 +1326,12 @@ def _build(
     for old in [*folder.glob(".venv-*"), folder / ".venv"]:
         if old not in (env, serving):
             shutil.rmtree(old, ignore_errors=True)
-    python, problem = _environment(env, sdk, wheels.folder, [name for name, _ in wanted])
+    python, problem = _environment(env, sdk, wheels.folder, [name for name, _ in wanted], shared)
     if python is None:
         return {"error": problem}, 422
-    answer = pool.request(folder, {"op": "manifest"}, python=python)
+    if shared:
+        _compile(python, "-l", str(folder), str(folder / "tests"))
+    answer = pool.request(folder, {"op": "manifest"}, python=python, starter=starter)
     if "error" in answer:
         error = answer["error"]
         pool.stop(folder)
@@ -916,7 +1342,7 @@ def _build(
     built = {
         "manifest": answer["result"],
         "python": python,
-        "sdk": built_for,
+        "sdk": building.built_for,
         "built_from": built_from,
     }
     # A lock left from an earlier put must not be answered as this build's.
@@ -938,18 +1364,43 @@ def _built_from(bundle: dict[str, bytes], wanted: list[tuple[str, str]]) -> str:
     return digest.hexdigest()
 
 
-def _replace(path: Path, content: bytes | None) -> None:
-    """Write `path` whole, so a reader never sees half of it, or remove it when None."""
+def _replace(path: Path, content: bytes | None, shared_under: Path | None = None) -> None:
+    """Write `path` whole, so a reader never sees half of it, or remove it when None. With
+    `shared_under`, the owner's folder, another user than the sandbox's reads it, and the
+    folders on the way to it below that one, which keeps its own mode."""
     if content is None:
         path.unlink(missing_ok=True)
     elif not path.is_file() or path.read_bytes() != content:
         write_atomically(path, content)
+    if shared_under is not None and content is not None:
+        path.chmod(0o644)
+        # The app, the version and its tests, never the owner's folder, which only their
+        # group may read.
+        for below in path.relative_to(shared_under).parents[:-1]:
+            (shared_under / below).chmod(0o755)
+
+
+def _compile(python: str, *where: str, seconds: int = 60) -> None:
+    """Write the bytecode of the code `where` names, compileall's arguments, with a version's
+    own Python, which only reads it: nothing here runs it. Without its site either, so that
+    no `.pth` file of the version's libraries runs as the sandbox's user. A file that doesn't
+    compile is left to the worker, which says why."""
+    with suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(
+            [python, "-I", "-S", "-m", "compileall", "-q", *where],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=seconds,
+            env=_LAUNCHER_ENVIRONMENT,
+            preexec_fn=partial(limit, MEMORY_LIMIT, seconds, FILE_SIZE_LIMIT),
+        )
 
 
 def _environment(
-    env: Path, sdk: Path, wheels: Path, names: list[str]
+    env: Path, sdk: Path, wheels: Path, names: list[str], compiled: bool = False
 ) -> tuple[str | None, str | None]:
-    """Make a version's environment in `env` from the wheels the server sent, offline.
+    """Make a version's environment in `env` from the wheels the server sent, offline, with its
+    libraries' bytecode when `compiled`.
 
     Returns its Python, or why it can't be made. Nothing here reaches a package index.
     """
@@ -969,6 +1420,16 @@ def _environment(
     installed = subprocess.run(command, capture_output=True, text=True)
     if installed.returncode != 0:
         return None, f"uv can't install the app's libraries: {installed.stderr.strip()}"
+    if compiled:
+        # Not with uv's --compile-bytecode, which runs this Python with its site, and so the
+        # `.pth` files of the libraries, as the sandbox's user.
+        _compile(str(python), str(env), seconds=300)
+        # Read by the owner's own user, which must find nothing there to write: uv leaves a
+        # lock file that every user may write.
+        for path in env.rglob("*"):
+            mode = path.lstat().st_mode
+            if mode & 0o022 and not stat.S_ISLNK(mode):
+                path.chmod(stat.S_IMODE(mode) & ~0o022)
     return str(python), None
 
 
@@ -977,13 +1438,14 @@ def _sdk_id(sdk: Path | None) -> str:
     return "" if sdk is None else scaffold.sdk_code_hash(sdk)
 
 
-def _forget_builds(root: Path, built_for: str) -> None:
-    """Forget the versions built with another SDK, so the server puts them again.
+def _forget_builds(builds: Iterable[Path], built_for: str) -> None:
+    """Forget the versions built with another SDK, each by its `.ready.json` in `builds`, so
+    the server puts them again.
 
     The SDK changes in place: a version built with the old one has the old SDK's
     dependencies, and the manifest the old SDK read.
     """
-    for ready in (root / "apps").glob("*/*/*/.ready.json"):
+    for ready in builds:
         try:
             found = json.loads(ready.read_text())
         except OSError, ValueError:
@@ -1008,14 +1470,16 @@ def _lock_text(folder: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode() if path.is_file() else ""
 
 
-def _run(pool: WorkerPool, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+def _run(
+    pool: WorkerPool, owner: _Owner, folder: Path, body: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
     ready = _ready(folder)
     if ready is None:
         return {"error": "unknown version"}, 404
-    return pool.request(folder, body, python=ready["python"]), 200
+    return pool.request(folder, body, python=ready["python"], starter=owner.starter), 200
 
 
-def _test(folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+def _test(owner: _Owner, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     ready = _ready(folder)
     if ready is None:
         return {"error": "unknown version"}, 404
@@ -1025,7 +1489,7 @@ def _test(folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         command += ["-k", str(only)]
     # Four bytes per character at most: the last characters are all kept.
     code, output, _ = _run_limited(
-        command, folder, TEST_SECONDS, MEMORY_LIMIT, TEST_OUTPUT * 4, True
+        command, folder, TEST_SECONDS, MEMORY_LIMIT, TEST_OUTPUT * 4, True, owner.starter
     )
     if code is None:
         return {
@@ -1036,33 +1500,40 @@ def _test(folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     return {"passed": code == 0, "output": text}, 200
 
 
-def _preview_files(files: Any) -> tuple[dict[str, bytes] | None, str | None]:
+def _preview_files(files: Any) -> str | None:
+    """Why `files` aren't data files in base64 by name, or None."""
     if not isinstance(files, dict):
-        return None, "there is no files mapping"
-    found = {}
+        return "there is no files mapping"
     for name, text in files.items():
         problem = data_name_problem(name) if isinstance(name, str) else "it isn't a string"
         if problem is not None:
-            return None, f"not a data file: {problem}"
+            return f"not a data file: {problem}"
         try:
-            found[name] = base64.b64decode(text, validate=True)
+            base64.b64decode(text, validate=True)
         except binascii.Error, ValueError, TypeError:
-            return None, f"{name} is not base64"
-    return found, None
+            return f"{name} is not base64"
+    return None
 
 
-def _preview_data(scratch: Path, files: dict[str, bytes]) -> tuple[Path, Path]:
-    data = scratch / "data"
-    out = scratch / "out"
-    data.mkdir()
-    out.mkdir()
-    write_files(data, files)
-    return data, out
+# What a preview answers on its pipe: the pictures it took, in base64, and no more than the
+# sandbox answers in turn.
+_PREVIEW_ANSWER = MAX_ANSWER + (1 << 20)
 
 
 def _run_preview(
-    python: str, arguments: list[str], cwd: Path, timeout: int
+    python: str,
+    arguments: list[str],
+    cwd: Path,
+    timeout: int,
+    given: dict[str, Any] | None = None,
+    starter: Starter = DIRECT,
 ) -> tuple[int | None, str, str]:
+    """Run `cliquet preview` on app code, and return its code, what it answered and what it
+    printed. The data and the script go to it on its pipe and the pictures come back on its
+    pipe: the sandbox opens no file the app's code could name, write or replace.
+
+    An answer larger than `_PREVIEW_ANSWER` is refused, with a 500: the server reads it as the
+    sandbox's failure, not as a problem in the app's code."""
     # The sandbox finds the browser, with its own CLIQUET_CHROME and PLAYWRIGHT_BROWSERS_PATH:
     # the preview runs app code, which starts with nothing of the sandbox's environment.
     try:
@@ -1071,15 +1542,36 @@ def _run_preview(
         return 1, "", str(e)
     if browser is not None:
         arguments = [*arguments, "--browser", browser]
-    if no_sandbox_asked():
-        # Chrome can take no picture in a container with Docker's own seccomp profile.
+    # Chrome can take no picture in a container with Docker's own seccomp profile. Nor as an
+    # owner's own user, which gets no user namespace for Chrome to build its sandbox from: the
+    # page it draws is the owner's own code, which runs there without one already.
+    if no_sandbox_asked() or starter.runs_apart:
         arguments = [*arguments, "--browser-no-sandbox"]
     command = [python, "-c", _IN_APP, "preview", *arguments]
     # Chromium reserves far more address space than it uses: the Sprite's limit covers it.
-    code, stdout, stderr = _run_limited(command, cwd, timeout, None, PRINTS_KEPT)
+    sent = json.dumps(given or {}).encode()
+    # One byte more than an answer may hold is kept, to know when it held more.
+    code, stdout, stderr = _run_limited(
+        command, cwd, timeout, None, _PREVIEW_ANSWER + 1, False, starter, sent
+    )
     if code is None:
         return None, "", f"the preview took more than {timeout} seconds and was stopped."
-    return code, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+    if len(stdout) > _PREVIEW_ANSWER:
+        raise _Refusal(
+            500,
+            f"the pictures were too large: more than {size_text(_PREVIEW_ANSWER)} in all, so "
+            "none was kept. Take pictures of fewer views at once, or of a shorter view.",
+        )
+    return code, stdout.decode(errors="replace"), stderr[-PRINTS_KEPT:].decode(errors="replace")
+
+
+def _preview_answer(stdout: str) -> dict[str, Any]:
+    """The JSON object a preview answered on its pipe, empty when it answered none."""
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        return {}
+    return answer if isinstance(answer, dict) else {}
 
 
 # Why a picture or a script asked for a theme the host page doesn't draw.
@@ -1087,18 +1579,17 @@ _NOT_A_THEME = 'theme must be "light" or "dark"'
 
 
 def _pictures(
-    root: Path,
     semaphore: threading.Semaphore,
+    owner: _Owner,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     ready = _ready(folder)
     if ready is None:
         return {"error": "unknown version"}, 404
-    files, error = _preview_files(body.get("files"))
+    error = _preview_files(body.get("files"))
     if error is not None:
         return {"error": error}, 422
-    assert files is not None
     role = body.get("role")
     views = body.get("views")
     if views is not None and not isinstance(views, list):
@@ -1107,72 +1598,45 @@ def _pictures(
     if theme not in THEMES:
         return {"error": _NOT_A_THEME}, 422
     with semaphore:
-        tmp_root = root / "tmp"
-        tmp_root.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix="pictures-", dir=tmp_root))
-        try:
-            data, out = _preview_data(scratch, files)
-            arguments = [
-                str(folder), "--data", str(data), "--screenshot", str(out), "--theme", theme,
-            ]  # fmt: skip
-            if role is not None:
-                arguments += ["--role", str(role)]
-            for view in views or []:
-                arguments += ["--view", str(view)]
-            code, stdout, stderr = _run_preview(ready["python"], arguments, folder, 180)
-            listed = _listed_pictures(out)
-            if code != 0:
-                answer: dict[str, Any] = {"error": (stderr or stdout)[-2000:]}
-                if listed.get("failed"):
-                    answer["capture_failed"] = True  # the view drew, but its picture failed
-                return answer, 422
-            heights = {one.get("file"): one.get("height") for one in listed["pictures"]}
-            found = []
-            for line in stdout.splitlines():
-                path = Path(line.strip())
-                if path.suffix != ".png" or not path.is_file():
-                    continue
-                view, _, width = path.stem.rpartition("-")
-                if not view or not width.isdigit():
-                    continue
-                found.append(
-                    {
-                        "view": view,
-                        "width": int(width),
-                        "height": heights.get(path.name),
-                        "png": base64.b64encode(path.read_bytes()).decode(),
-                    }
-                )
-            return {"pictures": found}, 200
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-
-
-def _listed_pictures(out: Path) -> dict[str, Any]:
-    """What `pictures.json` says of the pictures the preview took, or that it took none."""
-    try:
-        listed = json.loads((out / "pictures.json").read_text())
-    except OSError, ValueError:
-        listed = None
-    if not isinstance(listed, dict) or not isinstance(listed.get("pictures"), list):
-        return {"pictures": [], "failed": None}
-    listed["pictures"] = [one for one in listed["pictures"] if isinstance(one, dict)]
-    return listed
+        arguments = [str(folder), "--piped", "--theme", theme]
+        if role is not None:
+            arguments += ["--role", str(role)]
+        for view in views or []:
+            arguments += ["--view", str(view)]
+        code, stdout, stderr = _run_preview(
+            ready["python"], arguments, folder, 180, {"files": body["files"]}, owner.starter
+        )
+        taken = _preview_answer(stdout)
+        if code != 0:
+            answer: dict[str, Any] = {"error": stderr[-2000:]}
+            if taken.get("failed"):
+                answer["capture_failed"] = True  # the view drew, but its picture failed
+            return answer, 422
+        found = [
+            {
+                "view": one.get("view"),
+                "width": one.get("width"),
+                "height": one.get("height"),
+                "png": one.get("png"),
+            }
+            for one in taken.get("pictures") or []
+            if isinstance(one, dict) and isinstance(one.get("png"), str)
+        ]
+        return {"pictures": found}, 200
 
 
 def _script(
-    root: Path,
     semaphore: threading.Semaphore,
+    owner: _Owner,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     ready = _ready(folder)
     if ready is None:
         return {"error": "unknown version"}, 404
-    files, error = _preview_files(body.get("files"))
+    error = _preview_files(body.get("files"))
     if error is not None:
         return {"error": error}, 422
-    assert files is not None
     view = body.get("view")
     if not isinstance(view, str):
         return {"error": "there is no view"}, 422
@@ -1185,42 +1649,33 @@ def _script(
     if theme not in THEMES:
         return {"error": _NOT_A_THEME}, 422
     with semaphore:
-        tmp_root = root / "tmp"
-        tmp_root.mkdir(parents=True, exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix="script-", dir=tmp_root))
-        try:
-            data, out = _preview_data(scratch, files)
-            steps_path = scratch / "steps.json"
-            steps_path.write_text(json.dumps({"view": view, "width": width, "steps": steps}))
-            arguments = [
-                str(folder), "--data", str(data), "--script", str(steps_path), "--out", str(out),
-                "--theme", theme,
-            ]  # fmt: skip
-            if role is not None:
-                arguments += ["--role", str(role)]
-            code, stdout, stderr = _run_preview(ready["python"], arguments, folder, 120)
-            if code != 0:
-                return {"error": (stderr or stdout)[-2000:]}, 422
-            screen = out / "screen.png"
-            result_path = out / "result.json"
-            if not screen.is_file() or not result_path.is_file():
-                return {"error": "the preview wrote no result"}, 422
-            result = json.loads(result_path.read_text())
-            return {
-                "png": base64.b64encode(screen.read_bytes()).decode(),
-                "calls": result.get("calls", []),
-                "error": result.get("error"),
-                "height": result.get("height"),
-            }, 200
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+        arguments = [str(folder), "--piped", "--theme", theme]
+        if role is not None:
+            arguments += ["--role", str(role)]
+        given = {
+            "files": body["files"],
+            "script": {"view": view, "width": width, "steps": steps},
+        }
+        code, stdout, stderr = _run_preview(
+            ready["python"], arguments, folder, 120, given, owner.starter
+        )
+        if code != 0:
+            return {"error": stderr[-2000:]}, 422
+        result = _preview_answer(stdout)
+        if not isinstance(result.get("png"), str):
+            return {"error": "the preview wrote no result"}, 422
+        return {
+            "png": result["png"],
+            "calls": result.get("calls", []),
+            "error": result.get("error"),
+            "height": result.get("height"),
+        }, 200
 
 
-def _delete(root: Path, pool: WorkerPool, login: str, app_name: str) -> dict[str, Any]:
-    folder = root / "apps" / login / app_name
-    if folder.is_dir():
-        for child in list(folder.glob("*")):
-            pool.stop(child)
+def _delete(pool: WorkerPool, folder: Path) -> dict[str, Any]:
+    """Stop the workers of the versions under `folder`, an app's or an owner's, and remove
+    it."""
+    pool.stop_under(folder)
     shutil.rmtree(folder, ignore_errors=True)
     return {}
 

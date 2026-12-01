@@ -15,13 +15,24 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import APPS, HEADER, put_version, wheels_for
+from conftest import (
+    APPS,
+    HEADER,
+    encoded,
+    needs_browser,
+    put_version,
+    stock_data,
+    stock_files,
+    wait_until,
+    wheels_for,
+)
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.testclient import TestClient
+from test_sandbox_owners import stand_in
 from test_screenshot import dark
 
 from cliquet import __version__, sandbox, scaffold, screenshot
-from cliquet.sandbox import WorkerPool, bundle_of, create_sandbox, version_id
+from cliquet.sandbox import OWNER_ID_HEADER, WorkerPool, create_sandbox, version_id
 from cliquet.wheels import sandbox_platform
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.slow]
@@ -51,21 +62,6 @@ def wait(ctx: QueryContext) -> str:
 )
 
 
-def encoded(files: dict[str, bytes]) -> dict[str, str]:
-    return {name: base64.b64encode(content).decode() for name, content in files.items()}
-
-
-def stock_files() -> dict[str, bytes]:
-    return bundle_of(APPS / "stock")
-
-
-def stock_data() -> dict[str, bytes]:
-    return {
-        name: (APPS / "stock" / "data" / name).read_bytes()
-        for name in ("products.csv", "movements.csv")
-    }
-
-
 def put(client: TestClient, files: dict[str, bytes], version: str | None = None) -> Any:
     return put_version(client, "sam", "stock", files, version)
 
@@ -84,11 +80,6 @@ def pictures(client: TestClient, version: str, body: dict[str, Any]) -> Any:
 
 def script(client: TestClient, version: str, body: dict[str, Any]) -> Any:
     return client.post(f"/apps/sam/stock/versions/{version}/script", json=body)
-
-
-needs_browser = pytest.mark.skipif(
-    screenshot.find_browser() is None, reason="needs a Chrome, Chromium or Edge"
-)
 
 
 def test_version_id_follows_the_code() -> None:
@@ -318,11 +309,11 @@ def test_run_goes_to_a_warm_worker(tmp_path: Path) -> None:
         assert client.get("/health").json()["worker"] is True
         pool = sandbox.state.pool
         assert len(pool._workers) == 1
-        pid = next(iter(pool._workers.values())).process.pid
+        pid = next(iter(pool._workers.values())).started.process.pid
         second = run(client, version, body)
         assert second.status_code == 200
         assert len(pool._workers) == 1
-        assert next(iter(pool._workers.values())).process.pid == pid
+        assert next(iter(pool._workers.values())).started.process.pid == pid
 
 
 def test_run_on_an_unknown_version(tmp_path: Path) -> None:
@@ -368,9 +359,11 @@ def test_a_worker_on_an_old_build_finishes_its_call(tmp_path: Path) -> None:
         target=lambda: answers.append(pool.request(folder, {**body, "files": {}}, sys.executable))
     )
     call.start()
-    deadline = time.monotonic() + 10
-    while not (folder.resolve() in pool._workers and pool._workers[folder.resolve()].lock.locked()):
-        assert time.monotonic() < deadline, "the slow call never started"
+    wait_until(
+        lambda: folder.resolve() in pool._workers and pool._workers[folder.resolve()].lock.locked(),
+        "the slow call never started",
+        10,
+    )
     old = pool._workers[folder.resolve()]
     # The same Python by another path stands for a version's new environment.
     other = os.path.join(os.path.dirname(sys.executable), ".", os.path.basename(sys.executable))
@@ -379,7 +372,7 @@ def test_a_worker_on_an_old_build_finishes_its_call(tmp_path: Path) -> None:
     assert pool._workers[folder.resolve()].python == other
     call.join(timeout=20)
     assert [answer.get("result") for answer in answers] == ["done"], answers
-    old.process.wait(timeout=10)  # Stopped once its call was done.
+    old.started.process.wait(timeout=10)  # Stopped once its call was done.
     pool.close()
 
 
@@ -502,7 +495,8 @@ def test_pictures_of_a_version(tmp_path: Path) -> None:
     for picture in found:
         png = base64.b64decode(picture["png"])
         assert picture["height"] == int.from_bytes(png[20:24])
-    assert list((root / "tmp").iterdir()) == []
+    # They came back on the preview's pipe: the sandbox keeps no folder for them.
+    assert not (root / "tmp").exists()
 
 
 @pytest.mark.browser
@@ -600,7 +594,8 @@ def test_a_script_on_a_version(tmp_path: Path) -> None:
     assert sorted(body) == ["calls", "error", "height", "png"]
     # How tall the till's screen is: the picture's own height, as it isn't cut.
     assert body["height"] == int.from_bytes(base64.b64decode(body["png"])[20:24])
-    assert list((root / "tmp").iterdir()) == []
+    # They came back on the preview's pipe: the sandbox keeps no folder for them.
+    assert not (root / "tmp").exists()
 
 
 @pytest.mark.browser
@@ -741,11 +736,16 @@ def test_a_wheel_removed_from_disk_is_asked_for_again(tmp_path: Path) -> None:
 
 def tiny_wheel(folder: Path) -> tuple[str, bytes]:
     """A made-up wheel with one module, `tiny`, built here: no index is reached."""
-    name = "tiny-1.0-py3-none-any.whl"
-    info = "tiny-1.0.dist-info"
+    return made_wheel(folder, "tiny", {"tiny.py": b"WHO = 'the second lock'\n"})
+
+
+def made_wheel(folder: Path, project: str, held: dict[str, bytes]) -> tuple[str, bytes]:
+    """A made-up wheel of `project`, version 1.0, that holds these files, built here."""
+    name = f"{project}-1.0-py3-none-any.whl"
+    info = f"{project}-1.0.dist-info"
     files = {
-        "tiny.py": b"WHO = 'the second lock'\n",
-        f"{info}/METADATA": b"Metadata-Version: 2.1\nName: tiny\nVersion: 1.0\n",
+        **held,
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {project}\nVersion: 1.0\n".encode(),
         f"{info}/WHEEL": (
             b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
         ),
@@ -826,6 +826,45 @@ def test_a_new_lock_builds_the_same_code_again(
         assert fourth.status_code == 200, fourth.text
         assert fourth.json()["lock"] == ""
         assert len(builds) == 3
+
+
+@pytest.mark.parametrize("launched", [False, True], ids=["direct", "launched"])
+def test_a_library_s_pth_file_runs_in_none_of_the_sandbox_s_own_steps(
+    tmp_path: Path, launched: bool
+) -> None:
+    # A library's `.pth` file runs in any process of its Python that starts with a site: app
+    # code, but never what the sandbox runs as its own user to build a version.
+    ran = tmp_path / "ran"
+    line = (
+        "import sys; 'cliquet.worker' in sys.orig_argv or "
+        f"open({str(ran)!r}, 'a').write(' '.join(sys.orig_argv) + '\\n')\n"
+    )
+    name, content = made_wheel(tmp_path, "planted", {"planted.pth": line.encode()})
+    files = stock_files()
+    version = version_id(files)
+    launcher = stand_in(tmp_path) if launched else None
+    headers = {OWNER_ID_HEADER: "7"} if launched else {}
+    app = create_sandbox(tmp_path / "root", launcher=launcher)
+    with TestClient(app, headers=headers) as client:
+        assert put(client, files).status_code == 200
+        _, locked = wheels_for(client, files)
+        digest = hashlib.sha256(content).hexdigest()
+        sent = client.put(f"/wheels/{name}", params={"sha256": digest}, content=content)
+        assert sent.status_code == 200, sent.text
+        body = {
+            "files": encoded({**files, "app.py.lock": locked.lock + b"\n# With planted.\n"}),
+            "wheels": [
+                *({"name": w.name, "sha256": w.sha256} for w in locked.wheels),
+                {"name": name, "sha256": digest},
+            ],
+        }
+        built = client.put(f"/apps/sam/stock/versions/{version}", json=body)
+        assert built.status_code == 200, built.text
+    assert not ran.exists(), ran.read_text()
+    # It is there, and runs where the version's Python starts with its site.
+    (ready,) = tmp_path.rglob(f"{version}/.ready.json")
+    subprocess.run([json.loads(ready.read_text())["python"], "-c", "pass"], check=True)
+    assert ran.exists()
 
 
 def test_each_put_leaves_the_migration_it_sent(

@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import APPS, EXAMPLES, HEADER
+from conftest import APPS, EXAMPLES, HEADER, needs_browser
 from test_runtime import make_app
-from test_screenshot import needs_browser, preview_copy, run_preview
+from test_screenshot import preview_copy, run_preview
 from test_views import OWNER
 
 from cliquet.host import host_page

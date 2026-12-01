@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import APPS, EXAMPLES
+from conftest import APPS, EXAMPLES, needs_browser
 from test_runtime import make_app
 from test_views import BOARD, OWNER, READER, board, broken
 
@@ -25,11 +25,6 @@ from cliquet.scaffold import local_sdk, set_sdk_source
 from cliquet.store import StoreError
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
-
-
-needs_browser = pytest.mark.skipif(
-    screenshot.find_browser() is None, reason="needs a Chrome, Chromium or Edge on this machine"
-)
 
 
 # A page the preview has drawn, and one that takes a while to arrive and to draw.
