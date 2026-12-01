@@ -9,6 +9,8 @@ from fastmcp.exceptions import ToolError
 from starlette.testclient import TestClient
 
 from cliquet.files import Kind
+from cliquet.limits import MAX_QUERY_ANSWER
+from cliquet.worker import json_length
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
@@ -819,3 +821,24 @@ def test_read_file_counts_characters_not_bytes(builder: Builder) -> None:
     assert long["text"] == "é" * 40_000
     assert (long["to"], long["lines"]) == (1, 1)
     assert "can't read the rest of that line" in long["next"]
+
+
+def test_a_program_reads_a_file_by_its_size_not_its_lines(builder: Builder) -> None:
+    builder.create_app("etienne", "books")
+    text = numbered(5_000)
+    builder.drafts.write("etienne", "books", "data/notes.txt", text.encode())
+    # A line break and a quote each take two bytes of JSON.
+    quoted = '"\n' * 400_000
+    builder.drafts.write("etienne", "books", "data/quoted.txt", quoted.encode())
+
+    whole = builder.read_file("etienne", "books", "data/notes.txt", limit=None, most=None)
+    some = builder.read_file("etienne", "books", "data/notes.txt", 4_000, 2_500, most=None)
+    part = builder.read_file("etienne", "books", "data/quoted.txt", limit=None, most=None)
+
+    assert whole["text"] == text and "next" not in whole
+    assert (some["from"], some["to"]) == (4_000, 5_000)
+    # As much as fits a call's answer in a program, as JSON.
+    assert json_length(part) <= MAX_QUERY_ANSWER < len(quoted) * 2
+    assert part["to"] > 200_000 and f"offset={part['to'] + 1}" in part["next"]
+    with pytest.raises(BuilderError):
+        builder.read_file("etienne", "books", "data/notes.txt", limit=0, most=None)

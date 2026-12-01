@@ -11,7 +11,8 @@ from urllib.parse import quote
 
 from cliquet.errors import shortened
 from cliquet.files import Kind
-from cliquet.limits import MAX_DATA_FILE, amount_text
+from cliquet.limits import MAX_DATA_FILE, MAX_QUERY_ANSWER, amount_text
+from cliquet.worker import json_length
 from cliquet_server.db import AppInfo
 
 from .drafts import MAX_FILE, check_path
@@ -72,11 +73,22 @@ class DraftFiles:
         }
 
     def read_file(
-        self, login: str, app: str, path: str, offset: int = 1, limit: int = READ_LINES
+        self,
+        login: str,
+        app: str,
+        path: str,
+        offset: int = 1,
+        limit: int | None = READ_LINES,
+        most: int | None = MAX_READ_CHARS,
     ) -> dict[str, Any]:
-        """Read lines of a draft file, or of the live copy of a published app's data."""
-        if not 1 <= limit <= MAX_READ_LINES:
+        """Read lines of a draft file, or of the live copy of a published app's data: `limit`
+        lines, up to MAX_READ_LINES, and MAX_READ_CHARS characters. With `most` None, as in a
+        program, every line to the end, or `limit` lines, whose text fits `MAX_QUERY_ANSWER`
+        as JSON."""
+        if most is not None and (limit is None or not 1 <= limit <= MAX_READ_LINES):
             raise BuilderError(f"limit is a number of lines from 1 to {MAX_READ_LINES:,}.")
+        if limit is not None and limit < 1:
+            raise BuilderError("limit is a number of lines, from 1.")
         if offset < 1:
             raise BuilderError("offset is the first line to read, counted from 1.")
         info = self.workshop.ensure_draft(login, app)
@@ -89,14 +101,14 @@ class DraftFiles:
             return {
                 "path": path,
                 "size": len(content),
-                **_lines(io.BytesIO(content), path, offset, limit),
+                **_lines(io.BytesIO(content), path, offset, limit, most),
             }
         target = self.drafts.folder(login, app) / path
         if not target.is_file():
             raise BuilderError(f"{path} isn't in the draft. Call list_files to see the files.")
         with target.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            return {"path": path, "size": size, **_lines(stream, path, offset, limit)}
+            return {"path": path, "size": size, **_lines(stream, path, offset, limit, most)}
 
     def ask_for_file(self, login: str, app: str, path: str) -> dict[str, Any]:
         """The link where the person uploads a data file into the draft, and what the upload
@@ -376,9 +388,11 @@ def _typed(tool: str, path: str, kind: Kind, size: int) -> None:
     raise BuilderError(sentence)
 
 
-def _lines(stream: BinaryIO, path: str, offset: int, limit: int) -> dict[str, Any]:
-    """Up to `limit` lines of the file from line `offset`, and at most MAX_READ_CHARS
-    characters.
+def _lines(
+    stream: BinaryIO, path: str, offset: int, limit: int | None, most: int | None
+) -> dict[str, Any]:
+    """Up to `limit` lines of the file from line `offset`, every one to its end when None, and
+    at most `most` characters, or with `most` None, what fits `MAX_QUERY_ANSWER` as JSON.
 
     Lines end at "\\n" only, and keep it, so that the parts put together give the file back.
     The lines are counted on the bytes, and only those returned are decoded.
@@ -392,10 +406,15 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int) -> dict[str, An
     if offset > max(count, 1):
         raise BuilderError(f"The file has {count:,} lines; offset {offset:,} is past its end.")
     stream.seek(0)
+    # A program's answer is JSON, where a line break or a quote takes two bytes: what is left
+    # of its cap once the rest of the answer is in.
+    bound = _PROGRAM_TEXT if most is None else most
+    size = _json_size if most is None else len
     taken: list[str] = []
     used = 0
     cut = False
-    for raw in itertools.islice(stream, offset - 1, offset - 1 + limit):
+    end = None if limit is None else offset - 1 + limit
+    for raw in itertools.islice(stream, offset - 1, end):
         try:
             line = raw.decode()
         except UnicodeDecodeError:
@@ -403,13 +422,14 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int) -> dict[str, An
                 f"{path} isn't UTF-8 text, so read_file can't show it. Ask the app's queries "
                 "about it with try_call instead."
             ) from None
-        if used + len(line) > MAX_READ_CHARS:
-            if not taken:
-                taken.append(line[:MAX_READ_CHARS])
+        length = size(line)
+        if used + length > bound:
+            if not taken and most is not None:
+                taken.append(line[:most])
                 cut = True
             break
         taken.append(line)
-        used += len(line)
+        used += length
     last_read = offset - 1 + len(taken)
     answer: dict[str, Any] = {
         "from": offset,
@@ -424,7 +444,12 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int) -> dict[str, An
             "here, and read_file can't read the rest of that line. Ask the app's queries about "
             "it with try_call instead."
         )
-    if last_read < count:
+    if not taken and last_read < count:
+        notes.append(
+            f"Line {offset:,} is longer than a program's answer may be, so it wasn't read. Ask "
+            "the app's queries about it instead."
+        )
+    elif last_read < count:
         notes.append(
             f"Lines {last_read + 1:,} to {count:,} weren't read. Read more with "
             f"offset={last_read + 1}, or ask the app's queries with try_call."
@@ -432,3 +457,13 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int) -> dict[str, An
     if notes:
         answer["next"] = " ".join(notes)
     return answer
+
+
+# What a program's read_file answers at most: its text as JSON, within a call's cap, with room
+# for the rest of its answer.
+_PROGRAM_TEXT = MAX_QUERY_ANSWER - 4_096
+
+
+def _json_size(text: str) -> int:
+    """How many bytes `text` takes inside a JSON string, as compact UTF-8 JSON."""
+    return json_length(text) - 2

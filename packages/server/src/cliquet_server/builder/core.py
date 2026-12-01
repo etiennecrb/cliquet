@@ -26,7 +26,7 @@ from cliquet_server.settings import Settings
 from . import docs
 from .drafts import Drafts
 from .errors import BuilderError
-from .files import READ_LINES, DraftFiles, Edit, LineRange
+from .files import MAX_READ_CHARS, READ_LINES, DraftFiles, Edit, LineRange
 from .previews import Previews, PreviewSession
 from .publishing import Publishing
 from .restoring import Restoring
@@ -177,10 +177,17 @@ class Builder:
         return self.draft_files.list_files(login, app)
 
     def read_file(
-        self, login: str, app: str, path: str, offset: int = 1, limit: int = READ_LINES
+        self,
+        login: str,
+        app: str,
+        path: str,
+        offset: int = 1,
+        limit: int | None = READ_LINES,
+        most: int | None = MAX_READ_CHARS,
     ) -> dict[str, Any]:
-        """Read lines of a draft file, or of the live copy of a published app's data."""
-        return self.draft_files.read_file(login, app, path, offset, limit)
+        """Read lines of a draft file, or of the live copy of a published app's data: up to
+        `most` characters, or with None, as a program reads it, what fits a call's answer."""
+        return self.draft_files.read_file(login, app, path, offset, limit, most)
 
     def write_file(self, login: str, app: str, path: str, content: str) -> dict[str, Any]:
         """Create or replace a draft file the owner may write."""
