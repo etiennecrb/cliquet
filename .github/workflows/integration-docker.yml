@@ -3,7 +3,7 @@
 # can't pass a container's socket to a program on the host, so the test can't run there.
 # Only by hand, from the Actions tab: the image takes minutes to build. Run it after changing
 # the executor, the sandbox image or the SDK's packaging.
-name: Real Docker
+name: "Integration: Docker"
 
 on:
   workflow_dispatch:
@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: real-docker
+  group: integration-docker
   cancel-in-progress: false
 
 jobs:
-  real-docker:
-    name: Executor on a real Docker
+  docker:
+    name: docker
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
