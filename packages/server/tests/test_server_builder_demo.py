@@ -216,7 +216,7 @@ def migrate() -> None:
 def test_an_assistant_builds_an_app(server, address) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(server.state.apps)) as client:
-            start = await client.session.call_tool("read_guide", {"topic": "start"})
+            start = await client.session.call_tool("docs", {"topic": "start"})
             assert "create_app" in text(start)
 
             await client.call_tool("create_app", {"app": "reading"})

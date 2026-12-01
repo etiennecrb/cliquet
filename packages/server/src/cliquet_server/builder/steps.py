@@ -311,8 +311,7 @@ def delete_file(builder: Builder, login: str, app: str, path: str) -> dict[str, 
 
 @_step(
     "the draft's files",
-    "Put an earlier version's code in the draft, to try and publish: see "
-    'read_guide("publishing").',
+    "Put an earlier version's code in the draft, to try and publish.",
     ToolShape("restore_version", "Restore an earlier version", idempotent(WRITES)),
 )
 def restore(

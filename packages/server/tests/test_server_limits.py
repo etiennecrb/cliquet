@@ -321,14 +321,14 @@ def test_the_builder_refuses_calls_over_its_limit(
     async def main() -> None:
         async with BuilderClient(me_server(apps, limits=limits(clock))) as client:
             for _ in range(3):
-                await client.call_tool("read_guide", {})
+                await client.call_tool("docs", {})
             with pytest.raises(ToolError, match="Too many calls to the builder: at most 3"):
-                await client.call_tool("read_guide", {})
+                await client.call_tool("docs", {})
             # The person's own tools are counted apart.
             listed = await client.call_tool("list_apps", {})
             assert not listed.is_error
             clock.now += 60
-            await client.call_tool("read_guide", {})
+            await client.call_tool("docs", {})
 
     anyio.run(main)
 
@@ -344,7 +344,7 @@ def test_the_builder_counts_runs_in_the_owner_s_sandbox(
             with pytest.raises(ToolError, match="1 runs in your sandbox in the last hour"):
                 await client.call_tool("check_app", {"app": "shop"})
             # What runs nothing in the sandbox still answers.
-            await client.call_tool("read_guide", {})
+            await client.call_tool("docs", {})
 
     anyio.run(main)
 

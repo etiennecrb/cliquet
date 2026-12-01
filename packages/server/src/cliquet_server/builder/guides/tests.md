@@ -2,7 +2,7 @@
 
 Tests are Python files in the draft, named `tests/test_<name>.py`. They use Cliquet's harness and pytest. `run_tests(app)` runs them.
 
-`read_example("meeting-rooms", "tests/test_meeting_rooms.py")`, `read_example("environments", "tests/test_environments.py")` and `read_example("ledger", "tests/test_ledger.py")` are complete test files. A shortened version of the first:
+`docs("meeting-rooms", "tests/test_meeting_rooms.py")`, `docs("environments", "tests/test_environments.py")` and `docs("ledger", "tests/test_ledger.py")` are complete test files. A shortened version of the first:
 
 ```python
 from datetime import date, datetime
@@ -86,7 +86,7 @@ def test_members_cannot_add_rooms() -> None:
   - `.commit` is `None` when nothing changed.
   - **A file argument** takes the file itself, never a reference: a `Path` to a file the test writes, such as `tmp_path / "march.csv"` with pytest's `tmp_path`, or the file's bytes. The action reads it as it reads a file the person uploads: `owner.call(import_export, export=path).expect_ok()`. A `str` is refused, since an agent passes a reference there.
 - **Queries.** `query(query, **args)` returns the result, rebuilt from the JSON an agent gets, as its own type, as `expect_ok` does. Don't call the query function yourself in a test: it needs a `ctx`. Compare the result to models with plain `assert`. A query that refuses raises `Refused`.
-- **Views.** `view(view, **args)` lays a view out for that caller and returns the screen: see "Testing views" below.
+- **Views.** `view(view, **args)` lays a view out for that caller and returns the screen: see `docs("tests", "Testing views")`.
 - **Errors.** An argument breaking its `Field` raises `InvalidArguments`. A role that may not call raises `Denied`. Test them with `pytest.raises`. `cliquet.testing` exports both, and `Refused`.
 - **Testing an invariant alone.** `world.change(file, replace=(old, new))` or `append=` edits a file directly, bypassing actions, and returns an outcome like `call`. A file a pattern declares may be a new one, in a new folder. The invariants see it as `ctx.action == "app_change"`.
 - **A write that depends on a read.** `connection.data_version` is the `app_data_version` a query's answer gives it now, and `connection.if_unchanged_since(version).call(...)` makes a call as an agent that passes it: refused if the data changed meanwhile. Use it when `instructions.md` tells agents to pass it: read, let another caller change the data, and check that the call is refused, then that it runs with the new version.
@@ -133,7 +133,7 @@ Test what a form does by calling its action, as for any other call.
 
 ## Trying a call by hand
 
-`try_call(app, tool, role, arguments)` runs one action or query as an agent would call it, on the preview: see step 7 of `read_guide("start")`. It returns the result or the refusal, in the words an agent will get.
+`try_call(app, tool, role, arguments)` runs one action or query as an agent would call it, on the preview: see step 7 of `docs("start", "The steps")`. It returns the result or the refusal, in the words an agent will get.
 
 To rehearse a transaction as an agent would, call `app_begin_transaction` with `try_call`, pass its id as `app_transaction` to the calls, check the result with a query in it, then call `app_commit_transaction` or `app_rollback_transaction`. The preview has one transaction at a time, shared by every role. A change to `app.py`, its tests or `instructions.md` ends it, as a publish would.
 

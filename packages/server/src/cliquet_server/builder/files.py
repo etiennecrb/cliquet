@@ -357,7 +357,7 @@ def _may_write(info: AppInfo, path: str, kind: Kind) -> None:
     if kind is Kind.DATA and info.published_at is not None:
         raise LiveData(
             f"{path} is live data. Change it through the app's actions, "
-            'or with a migration: see read_guide("publishing").',
+            'or with a migration: see docs("publishing", "Changing the format of the data").',
             info,
         )
 

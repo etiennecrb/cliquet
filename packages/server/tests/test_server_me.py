@@ -175,7 +175,7 @@ def test_a_user_can_t_build(server: Starlette, address: str) -> None:
                     "edit_file", {"app": "etienne/shop", "path": "app.py", "new": "#"}
                 ),
                 # Even a tool that only reads.
-                await client.call_tool("read_guide", {}),
+                await client.call_tool("docs", {}),
             ]
 
     for answer in anyio.run(scenario):

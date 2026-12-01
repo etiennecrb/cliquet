@@ -41,7 +41,7 @@ The owner downloads the app, with its data and its whole history, as a zip file 
 
 `read_app_overview(app)` lists the latest changes to the data, each with its `commit`. `read_change(app, commit)` shows what one did to each data file, as a diff, as the History tab shows it to the owner. Only the owner reads it, since a diff quotes the data.
 
-Before the first publish, tell the person what the app's first data will be, and who sees it: see "First data" in `read_guide("start")`.
+Before the first publish, tell the person what the app's first data will be, and who sees it: see `docs("start", "First data")`.
 
 ## When the live app fails
 

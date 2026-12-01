@@ -6,27 +6,27 @@ A Cliquet app is one Python module, `app.py`, with three kinds of functions:
 - **invariants** say what must always hold;
 - **queries** answer questions.
 
-It may also have **views**, the screens people read and tap: see `read_guide("views")`.
+It may also have **views**, the screens people read and tap: see `docs("views")`.
 
 Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents call actions and queries as MCP tools. Each change that is kept is recorded, with who made it and when. Cliquet adds three tools to every app for that: `app_history`, `app_changes_since` and `app_revert`. `app_changes_since` runs one of the caller's queries on the data as it was at a time and as it is now, with the current code, and answers what was added and removed: a reader learns what changed only through the queries it may use.
 
 Three complete apps show everything below. Read the one closest to yours first:
 
-- `read_example("meeting-rooms", "app.py")`: bookings in CSV. Each rule over time is one function that the invariants, `book`, `move` and the `availability` query share, so a refusal and the query say the same thing. It numbers its records, moves one keeping its number, and has a week, a day, a search and an admin's screens.
-- `read_example("environments", "app.py")`: a register in CSV, with references between three files. A role only reads, another records, an admin removes. Its queries answer with verdicts and their reasons, and an invariant keeps secrets out of free text.
-- `read_example("ledger", "app.py")`: a household's accounts in Beancount, a library declared as a dependency, with two settings files in CSV. It imports a bank statement in one call, refused unless it reconciles, skipping the lines already there and saying so in its result; fixes an entry by replacing its exact text; refuses any change to what a statement confirmed; and lists what to do next. Its screens have charts, data grids and tabs.
+- `docs("meeting-rooms", "app.py")`: bookings in CSV. Each rule over time is one function that the invariants, `book`, `move` and the `availability` query share, so a refusal and the query say the same thing. It numbers its records, moves one keeping its number, and has a week, a day, a search and an admin's screens.
+- `docs("environments", "app.py")`: a register in CSV, with references between three files. A role only reads, another records, an admin removes. Its queries answer with verdicts and their reasons, and an invariant keeps secrets out of free text.
+- `docs("ledger", "app.py")`: a household's accounts in Beancount, a library declared as a dependency, with two settings files in CSV. It imports a bank statement in one call, refused unless it reconciles, skipping the lines already there and saying so in its result; fixes an entry by replacing its exact text; refuses any change to what a statement confirmed; and lists what to do next. Its screens have charts, data grids and tabs.
 
-`read_example("meeting-rooms")` lists the example's other files: its tests, its instructions and its data.
+`docs("meeting-rooms")` lists the example's other files: its tests, its instructions and its data.
 
 ## The draft's files
 
 | Path | Holds |
 | --- | --- |
 | `app.py` | The app |
-| `instructions.md` | How an agent uses the app, sent to every agent that connects: see `read_guide("instructions")` |
-| `tests/test_<name>.py` | Tests through the harness: see `read_guide("tests")` |
+| `instructions.md` | How an agent uses the app, sent to every agent that connects: see `docs("instructions")` |
+| `tests/test_<name>.py` | Tests through the harness: see `docs("tests")` |
 | `data/<file>` | The app's first data, until the first publish. Once the app is live, only its actions write the data. A file's name is up to eight parts joined by `/`, each of letters, digits, `.`, `_` and `-`, not starting with a dot, such as `stock.csv` or `2026/january.csv` |
-| `migrate.py` | A one-off change of live data: see `read_guide("publishing")` |
+| `migrate.py` | A one-off change of live data: see `docs("publishing")` |
 | `app.py.lock` | The exact versions of the libraries. Cliquet writes it |
 
 **Replace the template.** `create_app(app)` starts the draft from a template: a small list of items, with its own tests. Replace `app.py`, and remove `tests/test_app.py` with `delete_file` once you write your own tests.
@@ -66,10 +66,10 @@ office = App(
 
 - **The block at the top** lists the SDK, `cliquet-sdk`, and every library the app imports. Keep its `cliquet-sdk` line as `create_app` wrote it. Never list `cliquet`: on PyPI that is somebody else's package, and the app is refused. Cliquet builds the environment when you call `check_app`. Import only from `cliquet`, the standard library and the listed libraries. To use pydantic types such as `AwareDatetime`, list `pydantic` too. Libraries come from PyPI, by name and version, and each must publish a wheel: a library without one is refused by name. The block holds `requires-python` and `dependencies` only: no other setting, such as another package index, and no library pointing at a URL (`name @ https://...`).
 - **The docstring is required.** It is the one sentence agents see first: say what the app keeps.
-- **Exactly one `App`**, in `app.py`. Tests import it and never redefine it. Its name is lower case letters, digits, `-` or `_`, starting with a letter, and at most 33 characters: see "Names" below.
+- **Exactly one `App`**, in `app.py`. Tests import it and never redefine it. Its name is lower case letters, digits, `-` or `_`, starting with a letter, and at most 33 characters: see `docs("app", "Names")`.
 - **`timezone` is the zone of `ctx.now`,** as an IANA name such as `"Europe/Paris"`. It decides the dates the app writes: "today", "this month", the day a sale is dated. Every caller gets the same dates, wherever they are. Ask the person where they are, or where the app's work happens, and set it. Without it, `ctx.now` is in UTC, so a sale at half past midnight in Paris is dated the day before. An unknown name is refused, by `check_app` and when the app loads.
 - **`language` is optional:** the language the app's screens are written in, `"en"` or `"fr"`. The renderer writes its own words in it, such as a data grid's Search, Filters and pages, and its numbers and dates: `1 234,50 €` and `9 nov. 2026` in French. Set it to the language you write the app's screens in, the person's. Without it, they are in English.
-- **`accent` is optional:** the app's colour, as `#rrggbb`, for its screens, its web page and its tile in Cliquet's lists. Give one even when the app has no screen. Choose a dark shade that fits the subject, so white text reads on it: `check_app` refuses an accent on which white text has a contrast below 4.5:1. See "The accent" in `read_guide("views")`.
+- **`accent` is optional:** the app's colour, as `#rrggbb`, for its screens, its web page and its tile in Cliquet's lists. Give one even when the app has no screen. Choose a dark shade that fits the subject, so white text reads on it: `check_app` refuses an accent on which white text has a contrast below 4.5:1. See `docs("views", "The accent")`.
 - **`title` is optional:** the app's name as people read it, on its tile, its pages and their titles, such as `title="FoodBank HQ"` for an app named `foodbank-hq`. Without it, the name reads with a capital first letter, spaces for `-` and `_`, and every other letter in lower case: "Foodbank hq". Give one when the name has capitals, an acronym or an accent. It is one line of at most 40 characters, in the person's language.
 - **`icon` is optional:** the name of one of Lucide's icons, such as `"clapperboard"` for films or `"piggy-bank"` for savings. The app's tile shows it on the accent, in Cliquet's lists and on the app's page, and the app's MCP endpoint gives it to each client as the app's icon, so people and their assistants tell apps apart at a glance. With the accent, it is also the app's icon on a phone's home screen, when a person adds one of its pages there. Search the set with `find_icons`, by a word for the subject, and choose one that says what the app is for. An unknown name is refused, with the closest ones. Without it, the tile shows the app's first letter, and Cliquet's mark reaches each client and the home screen.
 - **`files`** are the only files the code may read, write or create, opened by name relative to the current directory. Any other file left behind refuses the change. Each is a name, such as `"rooms.csv"`, or a pattern of names: `*` matches any characters but `/` inside a part, and `**`, a whole part, any folders, none included. So `files=["**/*.beancount"]` declares `ledger.beancount` and `2026/01.beancount`, whether they exist yet or not, and an action may add `2026/02.beancount`. A pattern has at most one `**` and one `*`, and ends in a name's end, such as `*.csv`: `**/*` and `2026/*` are refused, since they would take in a database's journal or a library's cache. Before writing in a new folder, make it: `Path("2026").mkdir(parents=True, exist_ok=True)`.
@@ -157,7 +157,7 @@ def import_export(ctx: ActionContext, export: File) -> Imported:
 - **A reference works once,** for the person who asked for it: the call that keeps a change uses it up, inside a transaction too. A refused call, or one that changes nothing, leaves it for the next call. It ends an hour after the file came, or an hour after it was asked for if no file came.
 - **A file is at most 5 MB.** For a larger file, or one the person keeps adding to, upload it to the draft as data with `ask_for_file` before the first publish.
 - **Use one when the person has the file and the agent has nothing to decide in it,** such as an export to import as it is. When the agent must read the records first, to choose or fix them, let it pass them as arguments, as `import_statement` takes its lines in the ledger example.
-- **`try_call` can't give an action a file:** test it in the app's tests, which give it the file's bytes or a path. See `read_guide("tests")`.
+- **`try_call` can't give an action a file:** test it in the app's tests, which give it the file's bytes or a path. See `docs("tests")`.
 
 ### Invariants
 
@@ -218,7 +218,7 @@ def availability(
 | The data or the time | The action, with `raise Refused(...)` | the room exists; a booking can't start in the past |
 | What the data must always look like | An invariant | bookings of a room never overlap; what a statement confirmed never changes |
 
-A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `read_guide("tests")`.
+A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
 
 Refusal messages name things as the person knows them: a booking's number, a room, a dated entry. Never put a line number in place of what the person knows: agents can't see the file.
 
@@ -233,7 +233,7 @@ Arguments:
   People = Annotated[int, Field(gt=0, le=500, description="How many people will attend")]
   ```
 
-- Arguments may be `str`, `int`, `Decimal`, `bool`, `date`, `datetime`, `Literal`, a `BaseModel` such as `lines: list[ImportLine]`, and `| None` of these. Agents send them as JSON, dates as ISO 8601. An action may also take one `File`: see "A file the person uploads" above. No `*args` or `**kwargs`.
+- Arguments may be `str`, `int`, `Decimal`, `bool`, `date`, `datetime`, `Literal`, a `BaseModel` such as `lines: list[ImportLine]`, and `| None` of these. Agents send them as JSON, dates as ISO 8601. An action may also take one `File`: see `docs("app", "A file the person uploads")`. No `*args` or `**kwargs`.
 - If a description says "as listed by `rooms`", the app needs that query: agents look values up before calling.
 - Times from another system, such as when an email was sent, arrive as `datetime` arguments with a time zone. Store them as ISO 8601 in UTC.
 - If an argument's natural name hides something, such as `date`, which hides the `date` type, give it a public name: `date_: Annotated[date, Field(alias="date")]`. Agents send `date`. Tests and Python code use the Python name: `call(add, date_=...)`.
@@ -241,7 +241,7 @@ Arguments:
 
 ### Names
 
-**Name every function, argument and field in lower-case ASCII, and keep names short.** Write `resultats`, not `résultats`, and `unit_price`, not `unitPrice`, whatever language the app is in. The person's language goes in the docstrings, the descriptions, the refusals, the screens, each view's `title`, which words its tab (see `read_guide("views")`), and an argument's or a field's `title`: `quantite: Annotated[int, Field(title="Quantité")]`.
+**Name every function, argument and field in lower-case ASCII, and keep names short.** Write `resultats`, not `résultats`, and `unit_price`, not `unitPrice`, whatever language the app is in. The person's language goes in the docstrings, the descriptions, the refusals, the screens, each view's `title`, which words its tab (see `docs("views")`), and an argument's or a field's `title`: `quantite: Annotated[int, Field(title="Quantité")]`.
 
 The reason: an agent sees each action, query and view as a tool, named after its function, with a schema that names its arguments and the fields of the models it takes and returns. The MCP specification allows more, such as capitals, but a client hands these names to its model's API, which may accept less: Claude's refuses a name in a schema with an accent or over 64 characters, and the whole request with it. So `check_app` refuses these, and says what to rename:
 
@@ -258,7 +258,7 @@ Cliquet shows the data only through the app's code: the queries and views each r
 
 So each says only what those readers' roles may read through their queries. An invariant may name a place as `<file>:<line>: <message>`, such as `ledger.beancount:412: the entry doesn't balance`, and quote the entry it is about when every role that may write may also read it.
 
-When the app's code fails, only the app's owner reads the error's text. Anyone else gets its type and an error id. Cliquet keeps the error for the owner, who reads it by that id: see "When the live app fails" in `read_guide("publishing")`.
+When the app's code fails, only the app's owner reads the error's text. Anyone else gets its type and an error id. Cliquet keeps the error for the owner, who reads it by that id: see `docs("publishing", "When the live app fails")`.
 
 ## Rules for app code
 
@@ -303,7 +303,7 @@ See `import_statement` and `status` in the ledger example, and `upsert_environme
 - **A rule that the data includes only files the app declares and runs no code,** when the format can include files or load plugins, as Beancount's `include` and `plugin` do. A ledger kept as a file a month declares `files=["**/*.beancount"]`, and its top file includes each month by its name, so an import into a new month writes its file and its `include` line in one change: allow only includes of names the app declares. The ledger example keeps one file, so it refuses every `include`. Check it by parsing only, and load the file only once it passes. An app that needs a plugin lists the ones it allows. An argument a library reads, such as a query, mustn't read other files either: beanquery's `CREATE TABLE … USING 'csv:/path'` does, so allow only the statements the app needs.
 - **Libraries that write cache files next to the data:** turn the cache off at the top of `app.py`, since a change that leaves a file the app doesn't declare is refused. Beancount's is `loader.initialize(use_cache=False)`.
 
-See `import_statement`, `fix_entry`, `find_entries`, `valid` and `reconciled` in the ledger example: `read_example("ledger", "app.py")`.
+See `import_statement`, `fix_entry`, `find_entries`, `valid` and `reconciled` in the ledger example: `docs("ledger", "app.py")`.
 
 **Sending to another system.** Use an outbox file, declared like any data file:
 
@@ -331,7 +331,7 @@ See `import_statement`, `fix_entry`, `find_entries`, `valid` and `reconciled` in
 
 If a request needs one of these, tell the person it isn't possible yet and offer the alternative. Don't work around it: `check_app` rejects `subprocess`, `os.system` and the like, and any change to `sys.path`, `site.addsitedir` included, anywhere in `app.py`.
 
-- **A screen that reaches the network or brings its own JavaScript.** Offer: a view that calls the app's queries and actions (see `read_guide("views")`).
+- **A screen that reaches the network or brings its own JavaScript.** Offer: a view that calls the app's queries and actions (see `docs("views")`).
 - **Code in several files.** A draft holds one module, `app.py`. Offer: keep it in `app.py`, or use a published package, listed in the block at the top.
 - **An external program,** such as `hledger`. Programs can't be declared. Offer: a Python library that does the same, listed in the block at the top.
 - **Records only one person may read,** such as "my spending". `ctx.caller.id` names the signed-in person, so an action can record who made a change, and a query or a view can show each person their own records. But everyone with a role reads the same data files, through every query that role may use: filtering by `ctx.caller.id` or `ctx.caller.token_id` hides records, it doesn't protect them. Offer: filter by `ctx.caller.id`, and tell the person that members can still reach each other's records through the other queries.

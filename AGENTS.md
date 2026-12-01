@@ -16,7 +16,7 @@ Cliquet is an app builder for the agent era. An app is one short Python file, wr
 | `packages/server/` | The Cliquet server: package `cliquet-server`, with its tests in `packages/server/tests/` |
 | `packages/sdk/tests/apps/` | Whole apps the tests run, such as a tea shop's `stock`: test fixtures, not examples |
 | `packages/server/src/cliquet_server/builder/guides/` | The builder's guides: the only guide to writing an app |
-| `packages/server/src/cliquet_server/builder/examples/` | The example apps, which `read_example` serves, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |
+| `packages/server/src/cliquet_server/builder/examples/` | The example apps, which the builder's `docs` tool serves, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |
 | `docker/` | The server's image, `server.Dockerfile`, the sandbox image the Docker executor runs each owner's apps in, `sandbox.Dockerfile`, and `compose.yaml`, which runs both with Docker Compose, locally or in public behind Caddy |
 | `website/`, `wrangler.jsonc` | The website: its static files in `public/`, its legal and privacy notices, and its Cloudflare configuration, which says how it is deployed |
 | `website/docs/` | The docs at cliquet.dev/docs, built by Zensical: the only documentation for people, from the quickstart to self-hosting |
