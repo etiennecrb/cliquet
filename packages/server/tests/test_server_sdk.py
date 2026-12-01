@@ -20,7 +20,15 @@ def test_the_written_pyproject_agrees_with_the_sdk_s() -> None:
     written = installed_sdk_files()
     mine = tomllib.loads(written["pyproject.toml"].decode())
     theirs = tomllib.loads((SDK / "pyproject.toml").read_text())
-    for key in ("name", "version", "requires-python", "dependencies", "license"):
+    keys = (
+        "name",
+        "version",
+        "requires-python",
+        "dependencies",
+        "optional-dependencies",
+        "license",
+    )
+    for key in keys:
         assert mine["project"][key] == theirs["project"][key], key
     assert mine["build-system"] == theirs["build-system"]
     assert mine["tool"]["uv"]["build-backend"] == theirs["tool"]["uv"]["build-backend"]

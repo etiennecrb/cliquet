@@ -1,7 +1,7 @@
 # The sandbox image: one container per owner, for the Docker executor.
 #
-# It holds Python 3.14, the SDK's three runtime dependencies and Chromium. The server sends the
-# SDK itself into each container. Build it from the repository's root:
+# It holds Python 3.14, the SDK's three runtime dependencies, Monty, which runs agents' programs,
+# and Chromium. The server sends the SDK itself into each container. Build it from the repository's root:
 #
 #   docker build -f docker/sandbox.Dockerfile -t cliquet-sandbox:latest .
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim
@@ -19,7 +19,7 @@ RUN groupadd --gid 1000 sandbox \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY packages ./packages
-RUN uv sync --frozen --no-dev --no-group docs --package cliquet-sdk \
+RUN uv sync --frozen --no-dev --no-group docs --package cliquet-sdk --extra interpreter \
     && chown -R sandbox:sandbox /app
 
 # The volumes take over these folders, so a new sandbox can write in them. The root filesystem

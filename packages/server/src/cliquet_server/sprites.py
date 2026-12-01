@@ -148,15 +148,15 @@ export UV_CACHE_DIR=$home/uv-cache
 export UV_PYTHON_INSTALL_DIR=$installed/python
 export UV_PYTHON_PREFERENCE=only-managed
 
-# Python, the SDK with its bytecode, the sandbox's environment and the browser: root's, so
-# that every owner's user reads them and none changes them.
+# Python, the SDK with its bytecode, the sandbox's environment with Monty, which runs agents'
+# programs, and the browser: root's, so that every owner's user reads them and none changes them.
 uv python install 3.14
 rm -rf "$installed/sdk" "$installed/venv"
 install -d -o root -g root -m 0755 "$installed/sdk"
 tar -xzf "$sent/cliquet-sdk.tar.gz" -C "$installed/sdk" --no-same-owner --no-same-permissions
 uv venv --python 3.14 "$installed/venv"
 uv pip install --python "$installed/venv/bin/python" --link-mode copy --compile-bytecode \\
-\t-e "$installed/sdk"
+\t-e "$installed/sdk[interpreter]"
 "$installed/venv/bin/python" -m compileall -q "$installed/sdk/src"
 PLAYWRIGHT_BROWSERS_PATH=$installed/browsers \\
 \tuv tool run --python 3.14 playwright install --with-deps chromium

@@ -21,7 +21,9 @@ dependencies = [
     "pydantic-settings>=2.16,<3",
     "python-multipart>=0.0.33",
     "sqlalchemy>=2.0",
-    "cliquet-sdk",
+    # The local executor's sandbox runs in the server's own environment: with Monty, to run
+    # agents' programs.
+    "cliquet-sdk[interpreter]",
     "uvicorn>=0.30",
     "resvg-py>=0.5,<0.6",
 ]

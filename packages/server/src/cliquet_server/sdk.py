@@ -8,6 +8,7 @@ build needs, which a wheel keeps only as metadata.
 
 import contextlib
 import json
+import re
 import shutil
 import tempfile
 from importlib.metadata import distribution
@@ -26,6 +27,7 @@ def installed_sdk_files() -> dict[str, bytes]:
     installed = distribution(SDK_DISTRIBUTION)
     meta = installed.metadata
     licences = meta.get_all("License-File") or []
+    required, extras = _requirements(meta.get_all("Requires-Dist") or [])
     pyproject = "\n".join(
         [
             "[project]",
@@ -36,7 +38,10 @@ def installed_sdk_files() -> dict[str, bytes]:
             f"license = {json.dumps(meta['License-Expression'])}",
             f"license-files = {json.dumps(licences)}",
             f"requires-python = {json.dumps(meta['Requires-Python'])}",
-            f"dependencies = {json.dumps(meta.get_all('Requires-Dist') or [])}",
+            f"dependencies = {json.dumps(required)}",
+            "",
+            "[project.optional-dependencies]",
+            *(f"{extra} = {json.dumps(wanted)}" for extra, wanted in extras.items()),
             "",
             BUILD_SYSTEM,
             "[tool.uv.build-backend]",
@@ -54,6 +59,25 @@ def installed_sdk_files() -> dict[str, bytes]:
         if path.is_file() and "__pycache__" not in path.parts:
             files[f"src/cliquet/{path.relative_to(package).as_posix()}"] = path.read_bytes()
     return files
+
+
+def _requirements(listed: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """The SDK's requirements as its metadata lists them, split into those it always needs and
+    those of each extra, such as `interpreter`'s Monty."""
+    required: list[str] = []
+    extras: dict[str, list[str]] = {}
+    for requirement in listed:
+        found = _OF_EXTRA.fullmatch(requirement)
+        if found is None:
+            required.append(requirement)
+        else:
+            extras.setdefault(found["extra"], []).append(found["requirement"])
+    return required, extras
+
+
+# A requirement of one extra only, as metadata writes it: `pydantic-monty==1.7.0 ; extra ==
+# 'interpreter'`.
+_OF_EXTRA = re.compile(r"(?P<requirement>[^;]+?)\s*;\s*extra\s*==\s*['\"](?P<extra>[\w.-]+)['\"]")
 
 
 def server_sdk(data_dir: Path) -> Path:
