@@ -148,10 +148,12 @@ def look(
 
 @probe.query()
 def leave(ctx: QueryContext, mark: str) -> dict[str, list[str]]:
-    """Leave a file in every folder all users may usually write in, and list them."""
-    for folder in SHARED:
+    """Leave a file in every folder all users may usually write in that this machine has, such
+    as a Sprite, which has no /run/lock, and list them."""
+    there = [folder for folder in SHARED if os.path.isdir(folder)]
+    for folder in there:
         Path(folder, mark).write_text(mark)
-    return {folder: sorted(os.listdir(folder)) for folder in SHARED}
+    return {folder: sorted(os.listdir(folder)) for folder in there}
 
 
 @probe.query()
@@ -255,9 +257,12 @@ def check_walls(
         print(f"sudo for an owner's app: {look['sudo']}, {look['sudo launcher']}")
         print(f"a user namespace for an owner's app: {look['user namespace']}, {look['unshare']}")
 
-    # Every folder it may write in is its start's own, which no other owner's start sees.
-    assert look["writable"] == f"ok: {sorted(SHARED)!r}"
+    # Every folder it may write in is its start's own, which no other owner's start sees. A
+    # machine may lack some of them, as a Sprite lacks /run/lock: no owner can share that one.
+    there = sorted(next(iter(left.values())))
+    assert "/tmp" in there and all(sorted(listed) == there for listed in left.values()), left
+    assert look["writable"] == f"ok: {there!r}"
     for mark, listed in left.items():
-        for folder in SHARED:
+        for folder in there:
             seen = [other for other in left if other in listed[folder]]
             assert seen == [mark], (folder, mark, listed[folder])
