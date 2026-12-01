@@ -2,7 +2,7 @@
 data file, or creates an API token, and the file panel, where anyone uploads a file for an
 action.
 
-`ask_for_file` names the upload panel, and a host that draws MCP Apps shows it in a frame. Its
+`ask_for_data_file` names the upload panel, and a host that draws MCP Apps shows it in a frame. Its
 script reads the file the person chose and sends it to `upload_file` in parts. The file panel
 is the same page and script in a second mode, for the person's endpoint's `ask_for_app_file`:
 it sends the file to `upload_app_file`, for a reference, and is no builder's. `create_token`

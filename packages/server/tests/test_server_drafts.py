@@ -392,9 +392,9 @@ def test_an_uploaded_file_is_too_big_to_edit(builder: Builder) -> None:
 
     assert str(refused.value) == (
         f"edit_file takes a file of at most {MAX_FILE:,} bytes; data/big.csv would be 300,000. "
-        "A data file this big comes from the person: have them upload it with ask_for_file."
+        "A data file this big comes from the person: have them upload it with ask_for_data_file."
     )
-    with pytest.raises(BuilderError, match="ask_for_file"):
+    with pytest.raises(BuilderError, match="ask_for_data_file"):
         builder.write_file("etienne", "tasks", "data/big.csv", "y" * 300_000)
     assert draft_files(builder.drafts, "etienne", "tasks")["data/big.csv"] == b"x" * 300_000
 

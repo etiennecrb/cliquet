@@ -37,18 +37,21 @@ from .core import Builder
 from .docs import Topic
 from .errors import BuilderError
 from .panel import panel_html, panel_uri, panel_uris
-from .steps import STEPS, Step, View, admit, admit_try
+from .steps import STEPS, Step, admit, admit_try
 from .trying import ViewTried, cut_note
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
 The person may also build apps here. The builder's tools work on a draft and its preview: \
 nothing is live until publish_app. Start with docs(). try_call, try_view, \
-show_preview and take_screenshots use the preview, which the first of them starts; \
-read_app_data, write_app_data and show_app_view use the live app's data. When the person has \
-data of their own, call ask_for_file; never retype it with write_file. Publish an app, delete \
+preview_app and take_screenshots use the preview, which the first of them starts; \
+read_app_data, write_app_data and show_app use the live app's data. When the person has \
+data of their own, call ask_for_data_file; never retype it with write_file. Publish an app, delete \
 one, or discard a draft only once the person agreed: before a publish, show them what \
 check_app says it changes."""
+
+# The view a tool shows: the first, as the app's page opens, when none is named.
+FirstView = Annotated[str | None, Field(description="A view: the first if left out.")]
 
 # What a person who may not build is told when they call one of the builder's tools.
 NOT_A_BUILDER = "Building apps isn't open to you on this server: ask its operator."
@@ -347,7 +350,7 @@ def add_builder(
         return panel_html()
 
     @tool(title="Ask for a data file", annotations=READS, meta={"ui": {"resourceUri": panel_uri()}})
-    async def ask_for_file(
+    async def ask_for_data_file(
         app: App, path: Annotated[str, Field(description="Such as data/ledger.beancount.")]
     ) -> CallToolResult:
         """Let the person upload a data file to the draft, without you copying it: in the
@@ -374,7 +377,7 @@ def add_builder(
         data: str,
         upload: str | None = None,
     ) -> CallToolResult:
-        """Used by the panel ask_for_file shows. Don't call it yourself."""
+        """Used by the panel ask_for_data_file shows. Don't call it yourself."""
         # The panel sends the file in parts: `size` is the whole file's, in bytes, `offset`
         # where this part starts, `data` the part in base64, and `upload` the id the first
         # part's answer gave. The last part puts the file in the draft.
@@ -383,8 +386,8 @@ def add_builder(
         # panel may still list the tool to its model, which would retype the person's data.
         if not draws_screens():
             raise ToolError(
-                "upload_file is for the panel ask_for_file shows. Give the person the link "
-                "from ask_for_file instead."
+                "upload_file is for the panel ask_for_data_file shows. Give the person the link "
+                "from ask_for_data_file instead."
             )
         taken = await run(core.upload_file, login, app, path, size, offset, data, upload)
         if taken["done"]:
@@ -434,8 +437,8 @@ def add_builder(
         annotations=idempotent(WRITES),
         meta={"ui": {"resourceUri": views.renderer_uri()}},
     )
-    async def show_preview(
-        app: App, view: View, role: Role = None, arguments: Arguments = None
+    async def preview_app(
+        app: App, view: FirstView = None, role: Role = None, arguments: Arguments = None
     ) -> CallToolResult:
         """Show a draft's view to the person in the conversation, on the preview."""
         login, app = owned(app)
@@ -449,7 +452,8 @@ def add_builder(
             )
             return answer("\n\n".join(noticed([text], notice)))
         text = (
-            f"The person now sees the view {view} of the draft, on the preview. They can click "
+            f"The person now sees the view {shown['view']} of the draft, on the preview. They "
+            "can click "
             "through it: what they change is kept in the preview, not in the live app. "
             "Don't repeat what it shows."
         )
@@ -469,7 +473,7 @@ def add_builder(
         # before servers asked for it, whose preview ended.
         app_py: str = "",
     ) -> ToolResult:
-        """Used by a view shown with show_preview. Don't call it yourself."""
+        """Used by a view shown with preview_app. Don't call it yourself."""
         # One call from the view, on the preview it was shown on, as the role it was shown
         # as: `tool` is the app tool it calls, or the view it lays out again.
         login = caller(apps).login

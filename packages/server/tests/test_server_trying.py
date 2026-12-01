@@ -112,7 +112,7 @@ def test_start_preview_says_what_it_runs_on(shop, builder: Builder) -> None:
         {"path": f"data/{name}", "size": size} for name, size in sorted(sizes.items())
     ]
     assert started["link"] == "http://127.0.0.1:8800/build/shop/preview"
-    assert "try_call" in started["next"] and "show_preview" in started["next"]
+    assert "try_call" in started["next"] and "preview_app" in started["next"]
 
 
 def test_a_preview_keeps_its_data(shop, builder: Builder) -> None:
@@ -248,11 +248,11 @@ def test_the_preview_tools_say_when_the_current_data_changed(shop, builder: Buil
     async def main() -> None:
         async with BuilderClient(me_server(builder.apps, builder)) as client:
             shown = await client.call_tool(
-                "show_preview", {"app": "shop", "view": "till", "role": "staff"}
+                "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
             started = await client.call_tool("start_preview", {"app": "shop"})
             again = await client.call_tool(
-                "show_preview", {"app": "shop", "view": "till", "role": "staff"}
+                "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
         assert "The current data changed" in shown.content[-1].text
         assert started.structured_content is not None and "notice" not in started.structured_content

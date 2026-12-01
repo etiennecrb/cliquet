@@ -25,6 +25,7 @@ from cliquet_server.me import (
     LIST,
     READ,
     SHOW,
+    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
 )
@@ -46,7 +47,18 @@ from .server_helpers import (
 # The suggestion's shape: one or two of the words, then a short key.
 SUGGESTION = re.compile(r"^([a-z]+)(?:-([a-z]+))?-([a-z0-9]{3})$")
 # The person's tools, the same for everyone.
-PERSON_TOOLS = {LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE, ASK_FILE, UPLOAD_FILE}
+PERSON_TOOLS = {
+    LIST,
+    DESCRIBE,
+    READ,
+    WRITE,
+    SHOW,
+    SHOW_VIEW,
+    ACCEPT,
+    DECLINE,
+    ASK_FILE,
+    UPLOAD_FILE,
+}
 
 
 @pytest.fixture

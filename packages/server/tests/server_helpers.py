@@ -1040,9 +1040,9 @@ needs_browser = pytest.mark.skipif(
     screenshot.find_browser() is None, reason="needs a Chrome or Chromium"
 )
 
-# A host for a builder's panel: it hands the frame what ask_for_file, or create_token, answered,
-# and passes the frame's tool calls to the builder through the test's server, keeping each one
-# with its size.
+# A host for a builder's panel: it hands the frame what ask_for_data_file, or create_token,
+# answered, and passes the frame's tool calls to the builder through the test's server,
+# keeping each one with its size.
 HOST = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Host</title></head>
@@ -1099,7 +1099,7 @@ window.addEventListener("message", async (event) => {
     }
   }
 });
-// Hand the panel ask_for_file's answer again, as a host may when it draws the frame again,
+// Hand the panel ask_for_data_file's answer again, as a host may when it draws the frame again,
 // then wait for the panel to answer a ping: it handles messages in the order they come.
 const waiting = new Map();
 window.notifyAgain = () => {
@@ -1110,7 +1110,7 @@ window.notifyAgain = () => {
   });
 };
 // Show `page`, the panel the tool `asks` names, as the host does when its model called it.
-window.start = async (asked, offersMessage, asks = "ask_for_file", page = "panel.html") => {
+window.start = async (asked, offersMessage, asks = "ask_for_data_file", page = "panel.html") => {
   window.asked = asked;
   window.offersMessage = offersMessage;
   window.asks = asks;

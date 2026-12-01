@@ -283,7 +283,7 @@ def _edited(
         except UnicodeDecodeError:
             raise BuilderError(
                 f"{path} isn't UTF-8 text, so edit_file can't change it. Replace it with "
-                "write_file, or have the person upload a data file with ask_for_file."
+                "write_file, or have the person upload a data file with ask_for_data_file."
             ) from None
     if lines is None:
         changed, done = _replace_text(text, path, edit.old, edit.new, edit.replace_all)
@@ -370,7 +370,8 @@ def _typed(tool: str, path: str, kind: Kind, size: int) -> None:
     sentence = f"{tool} takes a file of at most {MAX_FILE:,} bytes; {path} would be {size:,}."
     if kind is Kind.DATA:
         sentence += (
-            " A data file this big comes from the person: have them upload it with ask_for_file."
+            " A data file this big comes from the person: have them upload it with "
+            "ask_for_data_file."
         )
     raise BuilderError(sentence)
 

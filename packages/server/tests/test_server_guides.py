@@ -51,7 +51,7 @@ def test_start_is_the_default(builder: Builder) -> None:
         "try_call",
         "take_screenshots",
         "try_view",
-        "show_preview",
+        "preview_app",
         'docs("views")',
         "find_classes",
         "find_icons",

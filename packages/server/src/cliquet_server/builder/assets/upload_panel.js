@@ -1,5 +1,5 @@
 // The upload panel: Cliquet's own page, which a host that draws MCP Apps shows in a frame
-// when the assistant calls ask_for_file. The person chooses a file, and the panel sends it to
+// when the assistant calls ask_for_data_file. The person chooses a file, and the panel sends it to
 // the builder's upload_file tool in parts, in base64. Once the file is in, it tells the
 // assistant the file's path and size, never anything from the file itself.
 //

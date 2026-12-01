@@ -29,6 +29,7 @@ from cliquet_server.me import (
     LIST,
     READ,
     SHOW,
+    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
     _listed,
@@ -68,7 +69,18 @@ MODES = [
     pytest.param("legacy", "2025-11-25", id="session"),
     pytest.param("auto", "2026-07-28", id="2026-07-28"),
 ]
-PERSON_TOOLS = [LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE, ASK_FILE, UPLOAD_FILE]
+PERSON_TOOLS = [
+    LIST,
+    DESCRIBE,
+    READ,
+    WRITE,
+    SHOW,
+    SHOW_VIEW,
+    ACCEPT,
+    DECLINE,
+    ASK_FILE,
+    UPLOAD_FILE,
+]
 
 
 @pytest.mark.parametrize(("mode", "version"), MODES)
@@ -118,6 +130,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         READ: True,
         WRITE: False,
         SHOW: True,
+        SHOW_VIEW: True,
         ACCEPT: False,
         DECLINE: False,
         ASK_FILE: True,
@@ -136,7 +149,8 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         DESCRIBE: "Describe an app",
         READ: "Read an app's data",
         WRITE: "Change an app's data",
-        SHOW: "Show an app's view",
+        SHOW: "Show an app",
+        SHOW_VIEW: "Show an app's view from a screen",
         ACCEPT: "Accept a share",
         DECLINE: "Decline a share",
         ASK_FILE: "Ask for a file",
@@ -144,6 +158,10 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
     }
     show = next(tool for tool in user if tool.name == SHOW)
     assert (show.meta or {})["ui"]["resourceUri"] == renderer_uri()
+    assert "required" not in show.input_schema or "view" not in show.input_schema["required"]
+    # Only the screens shown before show_app had its name call show_app_view.
+    old = next(tool for tool in user if tool.name == SHOW_VIEW)
+    assert (old.meta or {})["ui"] == {"visibility": ["app"]}
     # The file panel asks for a file, and only the panel sends it.
     ask = next(tool for tool in user if tool.name == ASK_FILE)
     upload = next(tool for tool in user if tool.name == UPLOAD_FILE)
@@ -584,7 +602,7 @@ def test_read_and_write_go_through_the_app_s_own_call(server: Starlette) -> None
         "stock only reads: call it with read_app_data."
     )
     assert text(call(server, "sam", READ, {**shop, "tool": "till"})) == (
-        "till is a view: show it with show_app_view."
+        "till is a view: show it with show_app."
     )
     # Every write is asked for its reason, kept in the history, as describe_app describes it.
     assert "send `app_remark` with every change" in INSTRUCTIONS
@@ -764,6 +782,18 @@ def test_a_screen_s_calls_go_through_write_or_show(server: Starlette) -> None:
     )
 
 
+def test_show_app_shows_the_role_s_first_view_when_none_is_named(server: Starlette) -> None:
+    sam(server)
+
+    shown = call(server, "sam", SHOW, {"app": "etienne/shop"}, draws=True)
+    owner = call(server, "etienne", SHOW, {"app": "shop", "role": "owner"}, draws=True)
+
+    assert not shown.is_error, text(shown)
+    # As the app's page opens: the first view the role may use.
+    assert shown.structured_content["view"] == "till"
+    assert owner.structured_content["view"] == "till"
+
+
 def test_show_lays_a_view_out_with_its_arguments(server: Starlette) -> None:
     sam(server)
     till = {"app": "etienne/shop", "view": "till"}
@@ -780,7 +810,7 @@ def test_show_lays_a_view_out_with_its_arguments(server: Starlette) -> None:
     assert "Sencha green tea 100 g 2 units" in shown_text(screen["body"])
     assert screen["relay"]["fixed"] == {"app": "etienne/shop", "role": "staff"}
     assert screen["relay"]["routes"]["view"] == {"tool": SHOW, "key": "view"}
-    # The screen's "Add to receipt" form lays it out again through show_app_view, with its lines.
+    # The screen's "Add to receipt" form lays it out again through show_app, with its lines.
     more = {**screen["arguments"], "sku": "TEA-SEN", "quantity": 1}
     again = call(server, "sam", SHOW, {**till, "arguments": more}, draws=True)
     assert again.structured_content["arguments"] == {"lines": [{"sku": "TEA-SEN", "quantity": 3}]}
