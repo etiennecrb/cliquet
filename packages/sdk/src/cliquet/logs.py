@@ -2,7 +2,11 @@
 Cliquet sends its records to stderr with `log_to_stderr`."""
 
 import logging
+import os
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
+from typing import TextIO
 
 
 class _Stderr(logging.StreamHandler):
@@ -25,3 +29,13 @@ def log_to_stderr(names: tuple[str, ...], form: str = "%(message)s") -> None:
             handler.setFormatter(logging.Formatter(form))
             logger.addHandler(handler)
         logger.setLevel(logging.INFO)
+
+
+@contextmanager
+def answers_apart() -> Generator[TextIO]:
+    """Keep standard output for the answers, written to the stream this gives, and send all
+    else printed there, by the app's code or a library, at any level, to standard error."""
+    with os.fdopen(os.dup(1), "w") as answers:
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
+        yield answers

@@ -5,6 +5,7 @@ block: the command replaces itself with the app's Python and runs again.
 """
 
 import argparse
+import base64
 import contextlib
 import getpass
 import hashlib
@@ -16,11 +17,12 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from cliquet.context import Caller
 from cliquet.errors import AppError, AppFailed
 from cliquet.files import LOCK, declares
-from cliquet.logs import log_to_stderr
+from cliquet.logs import answers_apart, log_to_stderr
 from cliquet.manifest import (
     lock_source_problem,
     sdk_source_problem,
@@ -29,7 +31,10 @@ from cliquet.manifest import (
 )
 from cliquet.scaffold import ScaffoldError, new_app, sdk_folder, set_sdk_source
 from cliquet.screenshot import THEMES, Theme
-from cliquet.store import StoreError, scratch_repository, write_atomically
+from cliquet.store import StoreError, scratch_repository, write_atomically, write_files
+
+if TYPE_CHECKING:
+    from starlette.applications import Starlette
 
 # Set when the command runs again inside the app's own environment.
 _IN_APP_ENV = "CLIQUET_IN_APP_ENV"
@@ -126,6 +131,13 @@ def main(argv: list[str] | None = None) -> int:
         help="run that browser without its own sandbox, as a container without one needs",
     )
 
+    preview.add_argument(
+        "--piped",
+        action="store_true",
+        help="with --screenshot or --script, as the sandbox asks: read the data and the "
+        "script as JSON on standard input, and answer with JSON on standard output",
+    )
+
     sandbox = commands.add_parser("sandbox", help="run the sandbox for the server")
     sandbox.add_argument("--root", type=Path, required=True, help="keep versions of apps here")
     sandbox.add_argument("--host", default="127.0.0.1", help="the address to listen on")
@@ -134,6 +146,19 @@ def main(argv: list[str] | None = None) -> int:
         "--uds",
         metavar="PATH",
         help="listen on a unix socket here instead of an address: it needs a token",
+    )
+    sandbox.add_argument(
+        "--launcher",
+        type=Path,
+        default=os.environ.get("CLIQUET_SANDBOX_LAUNCHER") or None,
+        help="run each owner's apps as a user of their own, through the root-owned launcher "
+        "at this path: for owners who share the sandbox's machine (CLIQUET_SANDBOX_LAUNCHER)",
+    )
+    sandbox.add_argument(
+        "--shard",
+        default=os.environ.get("CLIQUET_SANDBOX_SHARD") or None,
+        help="the shard this sandbox is: it refuses a request that names another "
+        "(CLIQUET_SANDBOX_SHARD)",
     )
 
     args = parser.parse_args(argv)
@@ -154,6 +179,18 @@ def main(argv: list[str] | None = None) -> int:
                 return _serve(args.app, args.role, args.id, http, argv)
             case "preview":
                 where = (args.host, args.port)
+                if args.piped:
+                    return _piped_preview(
+                        args.app,
+                        args.role,
+                        args.id,
+                        args.view,
+                        args.browser,
+                        args.browser_no_sandbox,
+                        args.theme,
+                        args.now,
+                        argv,
+                    )
                 shots = args.screenshot.resolve() if args.screenshot else None
                 return _preview(
                     args.app,
@@ -172,7 +209,9 @@ def main(argv: list[str] | None = None) -> int:
                     argv,
                 )
             case "sandbox":
-                return _sandbox(args.root, args.host, args.port, args.uds)
+                return _sandbox(
+                    args.root, args.host, args.port, args.uds, args.launcher, args.shard
+                )
     except (AppError, AppFailed, ScaffoldError, StoreError) as e:
         _fail(e)
         return 1
@@ -447,6 +486,90 @@ def _preview(
     return 0
 
 
+def _piped_preview(
+    app_dir: Path,
+    role: str | None,
+    caller_id: str,
+    requested: list[str] | None,
+    browser: str | None,
+    no_sandbox: bool,
+    theme: Theme,
+    now: datetime | None,
+    argv: list[str],
+) -> int:
+    """Take pictures of the app's views, or run a script on one, for a caller that shares no
+    folder with this process: the sandbox, which may run as another user.
+
+    Standard input is one JSON object: `files`, the data files in base64 by name, and `script`,
+    a script's `view`, `width` and `steps`, or nothing for pictures. The answer is one JSON
+    object on standard output, where nothing else is written: `pictures`, each with its
+    `view`, `width`, `height` and `png` in base64, and `failed` when one couldn't be captured;
+    or a script's `png`, `calls`, `error` and `height`.
+    """
+    _in_app_env(app_dir, argv)
+    # What the app's code prints goes to standard error, as a worker's does.
+    with answers_apart() as answers:
+        try:
+            given = json.loads(sys.stdin.buffer.read())
+            files = {name: base64.b64decode(text) for name, text in given["files"].items()}
+            script = given.get("script")
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise StoreError(f"can't read the request on standard input: {error}") from error
+        with tempfile.TemporaryDirectory(prefix="cliquet-piped-") as scratch:
+            data, out = Path(scratch, "data"), Path(scratch, "out")
+            data.mkdir()
+            write_files(data, files)
+            steps = None
+            if script is not None:
+                steps = Path(scratch, "steps.json")
+                steps.write_text(json.dumps(script))
+            answer: dict[str, Any] = {}
+            try:
+                code = _preview(
+                    app_dir,
+                    role,
+                    caller_id,
+                    ("127.0.0.1", 0),
+                    None if script is not None else out,
+                    data,
+                    requested,
+                    steps,
+                    out if script is not None else None,
+                    browser,
+                    no_sandbox,
+                    theme,
+                    now,
+                    argv,
+                )
+                if script is not None:
+                    answer = json.loads((out / "result.json").read_text())
+                    answer["png"] = base64.b64encode((out / "screen.png").read_bytes()).decode()
+            finally:
+                if script is None:
+                    answer = _pictures_taken(out)
+                answers.write(json.dumps(answer, separators=(",", ":")) + "\n")
+    return code
+
+
+def _pictures_taken(out: Path) -> dict[str, Any]:
+    """What `take_screenshots` left in `out`: each picture with its PNG, and the one it failed
+    to capture, if any."""
+    try:
+        listed = json.loads((out / "pictures.json").read_text())
+    except OSError, ValueError:
+        return {"pictures": [], "failed": None}
+    pictures = [
+        {
+            "view": one["view"],
+            "width": one["width"],
+            "height": one["height"],
+            "png": base64.b64encode((out / one["file"]).read_bytes()).decode(),
+        }
+        for one in listed["pictures"]
+    ]
+    return {"pictures": pictures, "failed": listed.get("failed")}
+
+
 def clear_socket(path: str) -> str | None:
     """Remove the socket an earlier sandbox left there, or say why this path can't be bound."""
     here = Path(path)
@@ -458,16 +581,43 @@ def clear_socket(path: str) -> str | None:
     return None
 
 
-def _sandbox(root: Path, host: str, port: int, uds: str | None) -> int:
+def _sandbox(
+    root: Path,
+    host: str,
+    port: int,
+    uds: str | None,
+    launcher: Path | None = None,
+    shard: str | None = None,
+) -> int:
     """Serve the sandbox, which builds versions and keeps their workers warm.
 
-    On a unix socket it always takes a token: an address has 127.0.0.1 to fall back on.
+    On a unix socket it always takes a token: an address has 127.0.0.1 to fall back on. With
+    `launcher`, each owner's apps run as a user of their own, and with `shard`, a request for
+    another shard is refused.
     """
     import uvicorn
 
+    from cliquet.launcher import launcher_command
     from cliquet.sandbox import create_sandbox
 
     token = os.environ.get("CLIQUET_SANDBOX_TOKEN")
+    command = None
+    if launcher is not None:
+        if not launcher.is_file():
+            print(
+                f"cliquet: there is no launcher at {launcher}. Install the one "
+                "cliquet.launcher.launcher_script writes, as root, and run its setup.",
+                file=sys.stderr,
+            )
+            return 1
+        command = launcher_command(launcher.resolve())
+        # The owners' own users read the versions this process writes.
+        os.umask(0o022)
+
+    def app() -> Starlette:
+        return create_sandbox(root, token, launcher=command, shard=shard)
+
+    how = "" if command is None else ", each owner's apps as a user of their own"
     if uds is not None:
         if not token:
             print(f"cliquet: set CLIQUET_SANDBOX_TOKEN to listen on {uds}", file=sys.stderr)
@@ -477,7 +627,7 @@ def _sandbox(root: Path, host: str, port: int, uds: str | None) -> int:
             print(f"cliquet: {problem}", file=sys.stderr)
             return 1
         print(
-            f"cliquet sandbox: listening on the socket {uds}, keeping versions in {root}",
+            f"cliquet sandbox: listening on the socket {uds}, keeping versions in {root}{how}",
             file=sys.stderr,
         )
         # The socket is bound here, not by uvicorn: uvicorn opens up its permissions, and a
@@ -485,20 +635,20 @@ def _sandbox(root: Path, host: str, port: int, uds: str | None) -> int:
         # is what keeps the sandbox to itself.
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.bind(uds)
-        with contextlib.suppress(OSError):
-            os.chmod(uds, 0o666)
-        uvicorn.Server(uvicorn.Config(create_sandbox(root, token), log_level="warning")).run(
-            sockets=[sock]
-        )
+        if command is None:
+            # Never with a launcher: an owner's user would reach the socket by its path.
+            with contextlib.suppress(OSError):
+                os.chmod(uds, 0o666)
+        uvicorn.Server(uvicorn.Config(app(), log_level="warning")).run(sockets=[sock])
         return 0
     if not token and host not in ("127.0.0.1", "localhost"):
         print(f"cliquet: set CLIQUET_SANDBOX_TOKEN to listen on {host}", file=sys.stderr)
         return 1
     print(
-        f"cliquet sandbox: listening on http://{host}:{port}, keeping versions in {root}",
+        f"cliquet sandbox: listening on http://{host}:{port}, keeping versions in {root}{how}",
         file=sys.stderr,
     )
-    uvicorn.run(create_sandbox(root, token), host=host, port=port, log_level="warning")
+    uvicorn.run(app(), host=host, port=port, log_level="warning")
     return 0
 
 

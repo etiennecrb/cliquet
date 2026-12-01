@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
-from test_screenshot import needs_browser
+from conftest import needs_browser
 from test_script import wait_for
 
 from cliquet import icons, vocabulary

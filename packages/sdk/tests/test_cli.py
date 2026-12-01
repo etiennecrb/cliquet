@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -317,6 +318,57 @@ def test_the_sandbox_on_a_socket_refuses_a_file(
     result = cliquet("sandbox", "--root", str(tmp_path), "--uds", str(path))
     assert result.returncode == 1
     assert "is not a socket" in result.stderr
+
+
+def test_the_sandbox_with_a_launcher_that_is_not_there_says_what_to_install(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "launcher"
+    result = cliquet("sandbox", "--root", str(tmp_path), "--launcher", str(missing))
+    assert result.returncode == 1
+    assert result.stderr.strip() == (
+        f"cliquet: there is no launcher at {missing}. Install the one "
+        "cliquet.launcher.launcher_script writes, as root, and run its setup."
+    )
+
+
+def test_the_sandbox_takes_its_launcher_and_its_shard_from_flags_or_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uvicorn
+
+    from cliquet import cli, sandbox
+
+    made: list[Any] = []
+    monkeypatch.setattr(sandbox, "create_sandbox", lambda *a, **k: made.append((a, k)))
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(os, "geteuid", lambda: 1001)
+    monkeypatch.delenv("CLIQUET_SANDBOX_TOKEN", raising=False)
+    launcher = tmp_path / "launcher"
+    launcher.write_text("#!/bin/bash\n")
+    root = tmp_path / "root"
+    before = os.umask(0o077)
+    try:
+        flags = ["--launcher", str(launcher), "--shard", "shard-3"]
+        assert cli.main(["sandbox", "--root", str(root), *flags]) == 0
+        # The owners' own users read what the sandbox writes.
+        assert os.umask(0o077) == 0o022
+        monkeypatch.setenv("CLIQUET_SANDBOX_LAUNCHER", str(launcher))
+        monkeypatch.setenv("CLIQUET_SANDBOX_SHARD", "shard-4")
+        assert cli.main(["sandbox", "--root", str(root)]) == 0
+        assert os.umask(0o077) == 0o022
+        monkeypatch.delenv("CLIQUET_SANDBOX_LAUNCHER")
+        monkeypatch.delenv("CLIQUET_SANDBOX_SHARD")
+        assert cli.main(["sandbox", "--root", str(root)]) == 0
+        assert os.umask(0o077) == 0o077, "without a launcher, nothing changes"
+    finally:
+        os.umask(before)
+    through_sudo = ["sudo", "-n", str(launcher)]
+    assert made == [
+        ((root, None), {"launcher": through_sudo, "shard": "shard-3"}),
+        ((root, None), {"launcher": through_sudo, "shard": "shard-4"}),
+        ((root, None), {"launcher": None, "shard": None}),
+    ]
 
 
 def test_a_stale_socket_is_replaced() -> None:

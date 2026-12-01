@@ -8,12 +8,14 @@ import annotationlib
 import base64
 import importlib.util
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import chdir, contextmanager, suppress
@@ -31,7 +33,7 @@ from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, descri
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
 from cliquet.inputs import Input
 from cliquet.limits import MAX_RESULT, size_text
-from cliquet.logs import log_to_stderr
+from cliquet.logs import answers_apart, log_to_stderr
 from cliquet.manifest import arguments_model, load_app, manifest_of, return_adapter
 from cliquet.screens import finish, lay_out
 from cliquet.store import write_files
@@ -660,8 +662,26 @@ def handle(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, A
         return _failed(f"{type(e).__name__}: {e}", type(e).__name__, e)
 
 
-def serve(folder: Path, lines: Iterable[str], out: TextIO) -> None:
-    """Load the app in `folder`, then answer each request line on `out`."""
+def _allow_cpu(seconds: int) -> None:
+    """Let this process use `seconds` more of CPU, from now: past them, the system stops it.
+
+    A soft limit, which the process sets on itself: whoever started it needs no right over it.
+    """
+    try:
+        import resource
+
+        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
+        soft = math.ceil(time.process_time()) + seconds
+        if hard != resource.RLIM_INFINITY:
+            soft = min(soft, hard)
+        resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
+    except ImportError, OSError, ValueError:
+        pass
+
+
+def serve(folder: Path, lines: Iterable[str], out: TextIO, cpu_seconds: int | None = None) -> None:
+    """Load the app in `folder`, then answer each request line on `out`. With `cpu_seconds`,
+    each request may use that much CPU."""
     try:
         worker = Worker(folder / "app.py")
     except AppError as e:
@@ -671,6 +691,8 @@ def serve(folder: Path, lines: Iterable[str], out: TextIO) -> None:
         for line in lines:
             if not line.strip():
                 continue
+            if cpu_seconds is not None:
+                _allow_cpu(cpu_seconds)
             try:
                 request = json.loads(line)
             except json.JSONDecodeError:
@@ -683,16 +705,16 @@ def serve(folder: Path, lines: Iterable[str], out: TextIO) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`python -m cliquet.worker <folder>`: answer on the pipe, everything else on stderr."""
+    """`python -m cliquet.worker <folder> [cpu seconds]`: answer on the pipe, everything else
+    on stderr. With the seconds, each request may use that much CPU."""
     args = sys.argv[1:] if argv is None else argv
-    if not args:
-        print("usage: python -m cliquet.worker <folder>", file=sys.stderr)
+    if len(args) not in (1, 2) or (len(args) == 2 and not args[1].isdigit()):
+        print("usage: python -m cliquet.worker <folder> [cpu seconds]", file=sys.stderr)
         return 2
-    with os.fdopen(os.dup(1), "w") as out:
-        os.dup2(2, 1)
-        sys.stdout = sys.stderr
+    cpu_seconds = int(args[1]) if len(args) == 2 else None
+    with answers_apart() as out:
         log_to_stderr(("cliquet",))
-        serve(Path(args[0]), sys.stdin, out)
+        serve(Path(args[0]), sys.stdin, out, cpu_seconds)
     return 0
 
 

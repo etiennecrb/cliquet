@@ -1,13 +1,17 @@
 import base64
 import itertools
 import logging
+import resource
 import tempfile
 import textwrap
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from cliquet.screenshot import find_browser
 
 # Whole apps the tests run, each with its own tests: those run in the app's environment.
 collect_ignore = ["apps"]
@@ -22,6 +26,15 @@ HEADER = """\
 """
 
 _names = itertools.count()
+
+needs_browser = pytest.mark.skipif(
+    find_browser() is None, reason="needs a Chrome, Chromium or Edge on this machine"
+)
+needs_prlimit = pytest.mark.skipif(
+    not hasattr(resource, "prlimit"), reason="needs prlimit, which macOS has not"
+)
+"""A warm worker gets a CPU limit only where prlimit is, as it always did: it sets the limit
+it starts with, and raises it itself before each call."""
 
 type WriteApp = Callable[..., Path]
 
@@ -114,3 +127,140 @@ def one_unexpected(
     assert record.exc_info and record.exc_info[1] is not None
     assert exc_type is None or isinstance(record.exc_info[1], exc_type)
     return record
+
+
+def wait_until(holds: Callable[[], bool], what: str, seconds: float = 30) -> None:
+    """Wait until `holds`, for at most `seconds`."""
+    deadline = time.monotonic() + seconds
+    while not holds():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.01)
+
+
+# What a sandbox's worker is asked, and the apps it runs.
+
+
+def encoded(files: dict[str, bytes]) -> dict[str, str]:
+    """Files in base64 by name, as a request carries them."""
+    return {name: base64.b64encode(content).decode() for name, content in files.items()}
+
+
+def stock_files() -> dict[str, bytes]:
+    """The files of a version of the tea shop's `stock` app."""
+    from cliquet.sandbox import bundle_of
+
+    return bundle_of(APPS / "stock")
+
+
+def stock_data() -> dict[str, bytes]:
+    """The tea shop's data."""
+    return {
+        name: (APPS / "stock" / "data" / name).read_bytes()
+        for name in ("products.csv", "movements.csv")
+    }
+
+
+def query(name: str, caller: str = "sam", **arguments: Any) -> dict[str, Any]:
+    """A worker's request for the query `name`, by `caller` with no role, given no data."""
+    return {
+        "op": "query",
+        "caller": {"id": caller, "role": None},
+        "now": "2026-11-13T09:00:00+01:00",
+        "name": name,
+        "arguments": arguments,
+        "files": {},
+    }
+
+
+LIMITS_APP = (
+    HEADER
+    + '''\
+"""An app that tries every limit of the sandbox."""
+
+import importlib
+import os
+import resource
+import sys
+from pathlib import Path
+
+from cliquet import ActionContext, App, QueryContext
+
+# Checking the app refuses `import subprocess`, but hostile code hides it: the sandbox's
+# limits hold all the same.
+subprocess = importlib.import_module("subprocess")
+
+limits = App("limits", files=["notes.txt"])
+
+
+@limits.query()
+def environment(ctx: QueryContext) -> list[str]:
+    """The names in the worker's environment."""
+    return sorted(os.environ)
+
+
+@limits.query()
+def eat(ctx: QueryContext, megabytes: int) -> int:
+    """Hold this much memory."""
+    held = bytearray(megabytes * 1024 * 1024)
+    return len(held)
+
+
+@limits.query()
+def spin(ctx: QueryContext) -> int:
+    """Loop on the CPU, for ever."""
+    count = 0
+    while True:
+        count += 1
+
+
+@limits.query()
+def child(ctx: QueryContext) -> int:
+    """Start a child process that outlives the call, and return its id."""
+    return subprocess.Popen(["sleep", "300"]).pid
+
+
+@limits.query()
+def large(ctx: QueryContext, megabytes: int) -> str:
+    """Answer with this many megabytes."""
+    return "x" * (megabytes * 1024 * 1024)
+
+
+@limits.query()
+def shout(ctx: QueryContext, megabytes: int) -> str:
+    """Print this many megabytes on standard error."""
+    line = "y" * 1023 + "\\n"
+    for _ in range(megabytes * 1024):
+        sys.stderr.write(line)
+    sys.stderr.flush()
+    return "done"
+
+
+@limits.query()
+def cpu_limit(ctx: QueryContext) -> int:
+    """The worker's soft limit on CPU seconds, -1 for none."""
+    return resource.getrlimit(resource.RLIMIT_CPU)[0]
+
+
+@limits.query()
+def memory_limit(ctx: QueryContext) -> int:
+    """The worker's limit on its address space, -1 for none."""
+    return resource.getrlimit(resource.RLIMIT_AS)[0]
+
+
+@limits.query()
+def crash(ctx: QueryContext, path: str) -> int:
+    """Note the call in a file, then crash the way C code does when memory runs out."""
+    with open(path, "a") as notes:
+        notes.write("called\\n")
+    os.abort()
+    return 0
+
+
+@limits.action()
+def write_big(ctx: ActionContext, megabytes: int) -> None:
+    """Write a large file."""
+    Path("notes.txt").write_bytes(b"z" * (megabytes * 1024 * 1024))
+'''
+)
+"""An app that tries every limit of the sandbox, run in a worker: it spins, holds memory, writes,
+prints or answers too much, and says the limits it was given."""
