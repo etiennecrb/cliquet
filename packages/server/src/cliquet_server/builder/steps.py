@@ -18,6 +18,7 @@ from mcp_types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from pydantic import ValidationError as PydanticValidationError
 
+from cliquet.limits import MAX_QUERY_ANSWER, amount_text
 from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME, listed, wrong_arguments
 from cliquet_server.apps import Apps
@@ -118,17 +119,31 @@ def _step(
     after the builder, the login and the app."""
 
     def added(function: FunctionType) -> FunctionType:
-        hints = get_type_hints(function, include_extras=True)
-        fields: dict[str, Any] = {}
-        for parameter in list(inspect.signature(function).parameters.values())[3:]:
-            default = ... if parameter.default is inspect.Parameter.empty else parameter.default
-            fields[parameter.name] = (hints[parameter.name], default)
-        name = function.__name__
-        arguments = create_model(name, __config__=ConfigDict(extra="forbid"), **fields)
-        STEPS[name] = Step(name, part, does, arguments, function, sandbox, on_app, tool)
+        made = _made(function.__name__, function, part, does, tool, sandbox, on_app)
+        STEPS[made.name] = made
         return function
 
     return added
+
+
+def _made(
+    name: str,
+    function: FunctionType,
+    part: Part,
+    does: str,
+    tool: ToolShape | None,
+    sandbox: bool,
+    on_app: bool,
+) -> Step:
+    """The step `name` that `function` runs, taking the arguments of its signature after the
+    builder, the login and the app."""
+    hints = get_type_hints(function, include_extras=True)
+    fields: dict[str, Any] = {}
+    for parameter in list(inspect.signature(function).parameters.values())[3:]:
+        default = ... if parameter.default is inspect.Parameter.empty else parameter.default
+        fields[parameter.name] = (hints[parameter.name], default)
+    arguments = create_model(name, __config__=ConfigDict(extra="forbid"), **fields)
+    return Step(name, part, does, arguments, function, sandbox, on_app, tool)
 
 
 def admit(apps: Apps, limits: Limits | None, login: str, *, runs: bool) -> None:
@@ -453,3 +468,35 @@ def find_classes(
     text: Annotated[str, Field(description="Such as card, stats, badge or layout-.")] = "",
 ) -> str:
     return builder.find_classes(text)
+
+
+# A program's steps: the table's, but read_file, which a program's answer bounds by its size,
+# not by its lines.
+
+
+def _read_whole(
+    builder: Builder,
+    login: str,
+    app: str,
+    path: DraftPath,
+    offset: Annotated[int, Field(ge=1)] = 1,
+    limit: Annotated[int | None, Field(ge=1)] = None,
+) -> dict[str, Any]:
+    return builder.read_file(login, app, path, offset, limit, most=None)
+
+
+PROGRAM_STEPS: dict[str, Step] = {
+    **STEPS,
+    "read_file": _made(
+        "read_file",
+        _read_whole,
+        "the draft's files",
+        f"Read a file from line `offset`, counted from 1, to its end or `limit` lines, up to "
+        f"{amount_text(MAX_QUERY_ANSWER)}. A published app's data file is read from the live "
+        "app, any other file from the draft.",
+        None,
+        False,
+        True,
+    ),
+}
+"""The steps a program calls as `builder.<name>(...)`, in the table's order."""
