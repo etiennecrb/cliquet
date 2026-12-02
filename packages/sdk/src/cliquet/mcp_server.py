@@ -43,7 +43,7 @@ from cliquet.errors import (
 )
 from cliquet.execution import Interpreter, Lost, Program
 from cliquet.functions import NAME, app_functions
-from cliquet.inputs import Claim, Inputs
+from cliquet.inputs import Inputs, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
 from cliquet.runtime import (
     A_REFERENCE,
@@ -553,7 +553,7 @@ class AppServer:
                 remark=remark,
                 if_unchanged_since=unchanged,
                 agent=self.agent,
-                inputs=self._claims(name, arguments),
+                inputs=self._uploads(name, arguments),
             )
             return _outcome(outcome, self._actions[name]["output_schema"] is not None)
         if name in self._queries:
@@ -631,8 +631,8 @@ class AppServer:
             content=_text(compact(said.data)) + texts, structured_content=said.data
         )
 
-    def _claims(self, action: str, arguments: dict[str, Any]) -> dict[str, Claim]:
-        """What a call of `action` claims for its file argument: the reference it was given,
+    def _uploads(self, action: str, arguments: dict[str, Any]) -> dict[str, Upload]:
+        """What a call of `action` takes for its file argument: the reference it was given,
         if any. Raises `Refused` on a server that takes no file."""
         argument = self._file_arguments.get(action)
         reference = arguments.get(argument) if argument else None
@@ -642,7 +642,7 @@ class AppServer:
             raise WrongArguments(A_REFERENCE.format(argument=argument))
         if self.files is None:
             raise Refused(NO_FILES)
-        return {argument: self.files.claim(self.caller.id, action, argument, reference)}
+        return {argument: self.files.upload(self.caller.id, action, argument, reference)}
 
     def _old_data(self, name: str, error: OldData) -> str:
         """A query that failed on old data, in a call of `name`: why, with the app's error as

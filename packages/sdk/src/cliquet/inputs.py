@@ -1,10 +1,10 @@
 """A file an action takes, which the person uploads: how a call gets it.
 
 The agent passes a reference, not the file: `app_ask_for_file` makes one, and the person
-uploads the file to it. The runtime claims the reference once it knows the call will run, and
-hands the file to the engine with the call, as it hands the data. A call that commits uses the
-reference up; one that is refused, fails or changes nothing gives it back. A server keeps the
-references in an `Inputs`; one with none takes no file.
+uploads the file to it. The runtime takes the reference's `Upload` once it knows the call will
+run, and hands the file to the engine with the call, as it hands the data. A call that commits
+uses the reference up; one that is refused, fails or changes nothing gives it back. A server
+keeps the references in an `Inputs`; one with none takes no file.
 """
 
 from dataclasses import dataclass
@@ -23,10 +23,10 @@ class Input:
     content: bytes
 
 
-class Claim(Protocol):
-    """One file a call may take: claimed when the call runs, then used up or given back."""
+class Upload(Protocol):
+    """One file a call may take: taken when the call runs, then used up or given back."""
 
-    def claim(self) -> Input:
+    def take(self) -> Input:
         """The file, kept for this call alone. Raises `Refused` when it can't be had."""
         ...
 
@@ -35,7 +35,7 @@ class Claim(Protocol):
         ...
 
     def release(self) -> None:
-        """The call kept nothing: the file can be claimed again."""
+        """The call kept nothing: the file can be taken again."""
         ...
 
 
@@ -57,15 +57,15 @@ class Inputs(Protocol):
         """Make a reference for a file the person will upload for this argument."""
         ...
 
-    def claim(self, person: str, action: str, argument: str, reference: str) -> Claim:
-        """What a call claims through `reference`. A reference that isn't this person's, for
+    def upload(self, person: str, action: str, argument: str, reference: str) -> Upload:
+        """What a call takes through `reference`. A reference that isn't this person's, for
         this action and argument, is missing, as one that never was."""
         ...
 
 
 @dataclass
 class Given:
-    """A file a test gives a call itself, as `cliquet.testing` does: it can be claimed again
+    """A file a test gives a call itself, as `cliquet.testing` does: it can be taken again
     and again, as a test needs no reference."""
 
     name: str
@@ -78,7 +78,7 @@ class Given:
             return cls(input_name(value.name), value.read_bytes())
         return cls("file", bytes(value))
 
-    def claim(self) -> Input:
+    def take(self) -> Input:
         """The file, each time."""
         return Input(self.name, self.content)
 

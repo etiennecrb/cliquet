@@ -78,10 +78,10 @@ def asked(store: References, person: str = "etienne", action: str = "import_rows
     return store.ask("etienne", "rows", person, action, "statement").reference
 
 
-def claimed(store: References, reference: str, person: str = "etienne", **bound: str) -> Input:
+def taken(store: References, reference: str, person: str = "etienne", **bound: str) -> Input:
     found = {"login": "etienne", "name": "rows", "action": "import_rows", "argument": "statement"}
     found.update(bound)
-    return store.claim(
+    return store.take(
         found["login"], found["name"], person, found["action"], found["argument"], reference
     )
 
@@ -104,22 +104,22 @@ def test_a_reference_is_used_once(store: References) -> None:
         f"{BASE}/uploads/"
     )
     with pytest.raises(Refused, match="hasn't uploaded the file"):
-        claimed(store, reference)
+        taken(store, reference)
 
     pending = sent(store, reference)
     assert (pending.file_name, pending.size) == ("mars.csv", len(CSV))
-    assert claimed(store, reference) == Input("mars.csv", CSV)
+    assert taken(store, reference) == Input("mars.csv", CSV)
     # While a call holds it, no other call takes it, and no upload replaces it.
     with pytest.raises(Refused, match="Another call uses"):
-        claimed(store, reference)
+        taken(store, reference)
     with pytest.raises(PartRefused, match="A call uses this file now"):
         sent(store, reference)
     store.release(reference)
-    assert claimed(store, reference).content == CSV
+    assert taken(store, reference).content == CSV
     store.use(reference)
 
     with pytest.raises(Refused, match="There is no file"):
-        claimed(store, reference)
+        taken(store, reference)
     assert store.find("etienne", reference) is None
     assert files_on_disk(store) == []
 
@@ -131,13 +131,13 @@ def test_a_reference_is_missing_for_anyone_else(store: References) -> None:
     for wrong in ({"person": "sam"}, {"action": "look"}, {"argument": "rows"}, {"name": "shop"}):
         person = wrong.pop("person", "etienne")
         with pytest.raises(Refused, match="There is no file") as refused:
-            claimed(store, reference, person, **wrong)
+            taken(store, reference, person, **wrong)
         assert "There is no file" in str(refused.value)
     assert store.find("sam", reference) is None
     with pytest.raises(PartRefused, match="ended, or isn't yours"):
         sent(store, reference, person="sam")
     # Its own person still has it, whole.
-    assert claimed(store, reference).content == CSV
+    assert taken(store, reference).content == CSV
 
 
 def test_a_reference_ends_after_its_time(store: References) -> None:
@@ -152,11 +152,11 @@ def test_a_reference_ends_after_its_time(store: References) -> None:
     clock.now += 10
     assert store.find("etienne", waiting) is None
     # An hour after its file came: it ends, with its file.
-    assert claimed(store, arrived).content == CSV
+    assert taken(store, arrived).content == CSV
     store.release(arrived)
     clock.now += LIFETIME
     with pytest.raises(Refused, match="There is no file"):
-        claimed(store, arrived)
+        taken(store, arrived)
     assert files_on_disk(store) == []
 
 
@@ -165,7 +165,7 @@ def test_a_new_upload_replaces_the_file(store: References) -> None:
     sent(store, reference, b"first,1\n")
     sent(store, reference, b"second,2\n")
 
-    assert claimed(store, reference).content == b"second,2\n"
+    assert taken(store, reference).content == b"second,2\n"
     assert len(files_on_disk(store)) == 1
 
 
@@ -184,7 +184,7 @@ def test_a_person_has_a_few_references_open_at_most(store: References) -> None:
 
     # One a call uses now isn't the one that ends: the oldest that no call uses is.
     sent(store, made[1])
-    assert claimed(store, made[1]).content == CSV
+    assert taken(store, made[1]).content == CSV
     made.append(asked(store))
     assert store.find("etienne", made[1]) is not None
     assert store.find("etienne", made[2]) is None
@@ -207,7 +207,7 @@ def test_a_file_arrives_in_parts_and_over_the_cap_is_refused(store: References) 
 
     assert isinstance(last, Pending)
     assert last.file_name == "big.bin" and last.size == len(content)
-    assert claimed(store, reference).content == content
+    assert taken(store, reference).content == content
     with pytest.raises(PartRefused) as refused:
         store.receive_part("etienne", reference, "big.bin", MAX_FILE_ARGUMENT + 1, 0, part(0), None)
     assert str(refused.value) == TOO_BIG
@@ -402,7 +402,7 @@ def test_the_upload_page_takes_the_file(rows: Starlette) -> None:
     assert "mars.csv is uploaded" in done.text
     assert MARKER not in done.text
     store = rows.state.registry.inputs
-    assert store.claim("etienne", "rows", "etienne", "import_rows", "statement", reference)
+    assert store.take("etienne", "rows", "etienne", "import_rows", "statement", reference)
 
 
 def test_the_upload_page_is_its_person_s_alone(rows: Starlette) -> None:

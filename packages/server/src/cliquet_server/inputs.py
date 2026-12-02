@@ -23,7 +23,7 @@ from typing import BinaryIO
 
 from cliquet.errors import Refused, shortened
 from cliquet.files import input_name
-from cliquet.inputs import Asked, Claim, Input
+from cliquet.inputs import Asked, Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.tools import ASK_FOR_FILE
 from cliquet_server.parts import OPEN_UPLOADS, PartRefused, Parts, Received
@@ -55,7 +55,7 @@ class _Reference:
     file_name: str = ""
     size: int = 0
     file: Path | None = None
-    claimed: bool = False
+    taken: bool = False
 
     def ends(self) -> float:
         """When it ends, on the store's clock."""
@@ -108,7 +108,7 @@ class References:
             )
             over = max(0, len(theirs) - OPEN_REFERENCES + 1)
             # One a call uses now isn't ended under it: the oldest others go.
-            free = [reference for _, reference in theirs if not self._open[reference].claimed]
+            free = [reference for _, reference in theirs if not self._open[reference].taken]
             for reference in free[:over]:
                 self._end(reference)
             reference = secrets.token_urlsafe(16)
@@ -165,7 +165,7 @@ class References:
         got.file.replace(file)
         return self._arrived(person, reference, file_name, file)
 
-    def claim(
+    def take(
         self, login: str, name: str, person: str, action: str, argument: str, reference: str
     ) -> Input:
         """The file of the reference, kept for one call until it is used or released.
@@ -185,12 +185,12 @@ class References:
                     f"The person hasn't uploaded the file for {reference} yet, so nothing was "
                     "changed. Once they say it is in, call again with the same reference."
                 )
-            if one.claimed:
+            if one.taken:
                 raise Refused(
                     f"Another call uses the file of {reference} now, so nothing was changed. "
                     "Call again in a moment."
                 )
-            one.claimed = True
+            one.taken = True
             file, file_name = one.file, one.file_name
         try:
             return Input(file_name, file.read_bytes())
@@ -199,16 +199,16 @@ class References:
             raise Refused(_missing(reference)) from None
 
     def use(self, reference: str) -> None:
-        """The call that claimed the reference committed: it ends, with its file."""
+        """The call that took the reference's file committed: it ends, with its file."""
         with self._lock:
             self._end(reference)
 
     def release(self, reference: str) -> None:
-        """The call that claimed the reference kept nothing: another may claim it."""
+        """The call that took the reference's file kept nothing: another may take it."""
         with self._lock:
             one = self._open.get(reference)
             if one is not None:
-                one.claimed = False
+                one.taken = False
 
     def drop(self, person: str) -> None:
         """End every reference of this person, with their files and parts on their way."""
@@ -227,14 +227,14 @@ class References:
             one = self._theirs(person, reference)
             if one is None:
                 raise PartRefused(_ended(reference))
-            if one.claimed:
+            if one.taken:
                 raise PartRefused("A call uses this file now. Upload it again in a moment.")
 
     def _arrived(self, person: str, reference: str, file_name: str, file: Path) -> Pending:
         """Give the reference its file, in place of any it had, from now."""
         with self._lock:
             one = self._theirs(person, reference)
-            if one is None or one.claimed:
+            if one is None or one.taken:
                 file.unlink(missing_ok=True)
                 raise PartRefused(_ended(reference))
             if one.file is not None:
@@ -252,7 +252,7 @@ class References:
     def _sweep(self, now: float) -> None:
         """End every reference past its time. Call it with the lock held."""
         for reference, one in list(self._open.items()):
-            if one.ends() <= now and not one.claimed:
+            if one.ends() <= now and not one.taken:
                 self._end(reference)
 
     def _end(self, reference: str) -> None:
@@ -273,14 +273,14 @@ class AppInputs:
         """A new reference for the person's file for this action's argument."""
         return self.store.ask(self.login, self.name, person, action, argument)
 
-    def claim(self, person: str, action: str, argument: str, reference: str) -> Claim:
-        """What a call claims through `reference`."""
-        return _Claim(self, person, action, argument, reference)
+    def upload(self, person: str, action: str, argument: str, reference: str) -> Upload:
+        """What a call takes through `reference`."""
+        return _Upload(self, person, action, argument, reference)
 
 
 @dataclass(frozen=True)
-class _Claim:
-    """One call's claim on a reference."""
+class _Upload:
+    """One call's hold on a reference's file."""
 
     app: AppInputs
     person: str
@@ -288,10 +288,10 @@ class _Claim:
     argument: str
     reference: str
 
-    def claim(self) -> Input:
+    def take(self) -> Input:
         """The reference's file, for this call alone."""
         app = self.app
-        return app.store.claim(
+        return app.store.take(
             app.login, app.name, self.person, self.action, self.argument, self.reference
         )
 

@@ -19,7 +19,7 @@ from cliquet import Caller, Refused
 from cliquet.errors import AppError, AppFailed
 from cliquet.files import FILE_FORMAT, INPUTS, input_name
 from cliquet.functions import app_functions
-from cliquet.inputs import Asked, Claim, Input
+from cliquet.inputs import Asked, Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.manifest import FILE_TOLD, build_manifest
 from cliquet.mcp_server import NO_FILES, AppServer
@@ -51,17 +51,17 @@ def data(runtime: Runtime) -> str:
 
 @dataclass
 class Counted:
-    """A claim that counts what the runtime did with it."""
+    """An upload that counts what the runtime did with it."""
 
     content: bytes = CSV.encode()
     name: str = "statement.csv"
     refused: str | None = None
-    claims: int = 0
+    takes: int = 0
     uses: int = 0
     releases: int = 0
 
-    def claim(self) -> Input:
-        self.claims += 1
+    def take(self) -> Input:
+        self.takes += 1
         if self.refused is not None:
             raise Refused(self.refused)
         return Input(self.name, self.content)
@@ -73,9 +73,9 @@ class Counted:
         self.releases += 1
 
 
-def call(runtime: Runtime, claim: Claim, action: str = "import_rows", **kwargs: Any) -> Any:
+def call(runtime: Runtime, upload: Upload, action: str = "import_rows", **kwargs: Any) -> Any:
     arguments = {"statement": "r-1"}
-    return runtime.call(OWNER, action, arguments, inputs={"statement": claim}, **kwargs)
+    return runtime.call(OWNER, action, arguments, inputs={"statement": upload}, **kwargs)
 
 
 # ---------------------------------------------------------------- The manifest
@@ -177,9 +177,9 @@ def test_a_file_s_name_is_cleaned() -> None:
 def test_the_action_reads_the_file_in_a_dot_folder_and_only_its_data_is_kept(
     runtime: Runtime,
 ) -> None:
-    claim = Counted()
+    upload = Counted()
 
-    outcome = call(runtime, claim)
+    outcome = call(runtime, upload)
 
     assert isinstance(outcome, Committed)
     # The path is relative to the working copy, in its own folder, named after the file.
@@ -189,15 +189,15 @@ def test_the_action_reads_the_file_in_a_dot_folder_and_only_its_data_is_kept(
     assert outcome.files == ["rows.csv"]
     assert data(runtime) == f"start,1\n{CSV}"
     assert not (runtime.store.data_dir / INPUTS).exists()
-    assert (claim.claims, claim.uses, claim.releases) == (1, 1, 0)
+    assert (upload.takes, upload.uses, upload.releases) == (1, 1, 0)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
 def test_the_file_is_read_only(runtime: Runtime) -> None:
-    claim = Counted()
+    upload = Counted()
     with pytest.raises(AppFailed, match="Permission"):
-        call(runtime, claim, "write_beside")
-    assert (claim.uses, claim.releases) == (0, 1)
+        call(runtime, upload, "write_beside")
+    assert (upload.uses, upload.releases) == (0, 1)
 
 
 def test_a_call_that_brings_no_file_for_a_file_argument_is_wrong(runtime: Runtime) -> None:
@@ -212,17 +212,17 @@ def test_a_call_that_brings_no_file_for_a_file_argument_is_wrong(runtime: Runtim
 
 
 def test_a_retry_with_the_same_request_id_answers_the_first_commit(runtime: Runtime) -> None:
-    claim = Counted()
-    first = call(runtime, claim, request_id="req-1")
-    again = call(runtime, claim, request_id="req-1")
+    upload = Counted()
+    first = call(runtime, upload, request_id="req-1")
+    again = call(runtime, upload, request_id="req-1")
 
     assert isinstance(again, Committed) and again.replayed
     assert again.commit == first.commit
-    # The retry never claimed the reference, which the first call used up.
-    assert (claim.claims, claim.uses, claim.releases) == (1, 1, 0)
+    # The retry never took the reference's file, which the first call used up.
+    assert (upload.takes, upload.uses, upload.releases) == (1, 1, 0)
 
 
-def test_a_write_that_runs_again_keeps_the_file_it_claimed(
+def test_a_write_that_runs_again_keeps_the_file_it_took(
     runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real_read = GitStore.read
@@ -240,11 +240,11 @@ def test_a_write_that_runs_again_keeps_the_file_it_claimed(
         return contents
 
     monkeypatch.setattr(GitStore, "read", read_then_someone_commits)
-    claim = Counted()
+    upload = Counted()
 
-    assert isinstance(call(runtime, claim), Committed)
+    assert isinstance(call(runtime, upload), Committed)
     assert data(runtime) == f"start,1\npulled,2\n{CSV}"
-    assert (claim.claims, claim.uses, claim.releases) == (1, 1, 0)
+    assert (upload.takes, upload.uses, upload.releases) == (1, 1, 0)
 
 
 def test_a_refused_call_gives_the_reference_back(runtime: Runtime) -> None:
@@ -256,38 +256,38 @@ def test_a_refused_call_gives_the_reference_back(runtime: Runtime) -> None:
     assert two_fields.__name__ in call(runtime, by_an_invariant).invariants
     assert call(runtime, nothing_changed, "look").commit is None
 
-    for claim in (by_the_action, by_an_invariant, nothing_changed):
-        assert (claim.claims, claim.uses, claim.releases) == (1, 0, 1)
+    for upload in (by_the_action, by_an_invariant, nothing_changed):
+        assert (upload.takes, upload.uses, upload.releases) == (1, 0, 1)
     assert data(runtime) == "start,1\n"
 
 
-def test_a_reference_that_can_t_be_claimed_refuses_the_call(runtime: Runtime) -> None:
-    claim = Counted(refused="The file for r-1 isn't uploaded yet.")
+def test_a_reference_whose_file_can_t_be_taken_refuses_the_call(runtime: Runtime) -> None:
+    upload = Counted(refused="The file for r-1 isn't uploaded yet.")
 
-    outcome = call(runtime, claim)
+    outcome = call(runtime, upload)
 
-    assert isinstance(outcome, Refusal) and outcome.message == claim.refused
-    # Nothing was claimed, so nothing is given back.
-    assert (claim.claims, claim.uses, claim.releases) == (1, 0, 0)
+    assert isinstance(outcome, Refusal) and outcome.message == upload.refused
+    # Nothing was taken, so nothing is given back.
+    assert (upload.takes, upload.uses, upload.releases) == (1, 0, 0)
 
 
 def test_a_file_over_the_cap_is_refused_with_the_limit(runtime: Runtime) -> None:
-    claim = Counted(content=b"a,1\n" * (MAX_FILE_ARGUMENT // 4 + 1))
+    upload = Counted(content=b"a,1\n" * (MAX_FILE_ARGUMENT // 4 + 1))
 
-    outcome = call(runtime, claim)
+    outcome = call(runtime, upload)
 
     assert isinstance(outcome, Refusal)
     assert outcome.message == file_too_big("changed")
     assert "at most 5 MB (5,242,880 bytes)" in outcome.message
-    assert (claim.uses, claim.releases) == (0, 1)
+    assert (upload.uses, upload.releases) == (0, 1)
 
 
 def test_a_call_in_a_transaction_uses_the_reference_up(runtime: Runtime) -> None:
     transaction = runtime.begin(OWNER)
-    claim = Counted()
+    upload = Counted()
 
-    assert isinstance(call(runtime, claim, transaction=transaction), Committed)
-    assert (claim.uses, claim.releases) == (1, 0)
+    assert isinstance(call(runtime, upload, transaction=transaction), Committed)
+    assert (upload.uses, upload.releases) == (1, 0)
     runtime.rollback(OWNER, transaction)
     assert data(runtime) == "start,1\n"
 
@@ -335,15 +335,15 @@ class Store:
         self.files[reference] = (person, action, argument, None)
         return Asked(reference, f"https://app.example/uploads/{reference}", NOW + timedelta(1))
 
-    def upload(self, reference: str, content: bytes) -> None:
+    def receive(self, reference: str, content: bytes) -> None:
         person, action, argument, _ = self.files[reference]
         self.files[reference] = (person, action, argument, Input("mars.csv", content))
 
-    def claim(self, person: str, action: str, argument: str, reference: str) -> Claim:
+    def upload(self, person: str, action: str, argument: str, reference: str) -> Upload:
         store = self
 
         class One:
-            def claim(self) -> Input:
+            def take(self) -> Input:
                 found = store.files.get(reference)
                 if (
                     found is None
@@ -393,7 +393,7 @@ def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
     early = mcp_call(server, "import_rows", {"statement": reference, "app_remark": "March"})
     assert early.is_error and "isn't uploaded yet" in everything(early)
 
-    store.upload(reference, CSV.encode())
+    store.receive(reference, CSV.encode())
     begun = mcp_call(server, "app_begin_transaction", {})
     transaction = begun.structured_content["transaction"]
     done = mcp_call(
