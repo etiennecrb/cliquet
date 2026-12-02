@@ -126,8 +126,13 @@ def printed_block(printed: str) -> str:
     return f"Printed:\n{printed}"
 
 
-def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered:
-    """What a program that ran, or was replayed, answers."""
+def answer(
+    outcome: Executed | NotKept | Committed,
+    read_only: bool,
+    claims: list[dict[str, Any]] | None = None,
+) -> Answered:
+    """What a program that ran, or was replayed, answers. A replayed one in an app that
+    declares kinds of claim gives back the `claims` it took, live or ended."""
     if isinstance(outcome, NotKept):
         return Answered(None, not_kept(outcome), outcome.failed.printed)
     if isinstance(outcome, Committed):
@@ -137,6 +142,9 @@ def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered
             "the first time only."
         )
         replayed = {"result": None, DATA_VERSION: outcome.commit, "commit": outcome.commit}
+        if claims is not None:
+            replayed["claims"] = claims
+            text += " `claims` lists the claims it took, each with how it ended, if it did."
         return Answered({**replayed, "replayed": True}, text)
     data = {"result": outcome.value, DATA_VERSION: outcome.version, "commit": outcome.commit}
     calls = len(outcome.calls)

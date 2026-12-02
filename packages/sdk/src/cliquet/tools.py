@@ -13,10 +13,12 @@ use: it names what the built-ins act on, the app itself.
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, get_args
 
 from pydantic_core.core_schema import ErrorType
+
+from cliquet import claim_rules
 
 PREFIX = "app_"
 # The arguments the server adds: `app_request_id`, `app_remark` and `app_if_unchanged_since`
@@ -151,6 +153,10 @@ ROLLBACK_TRANSACTION = "app_rollback_transaction"
 # The tools that begin a transaction, and list its calls.
 BEGIN_TRANSACTION = "app_begin_transaction"
 TRANSACTION_CALLS = "app_transaction_calls"
+# The functions that take, renew and release a claim.
+TAKE_CLAIM = "app_take_claim"
+RENEW_CLAIM = "app_renew_claim"
+RELEASE_CLAIM = "app_release_claim"
 # The tool that makes a reference to a file the person uploads, for an action's file argument.
 ASK_FOR_FILE = "app_ask_for_file"
 # The hidden tool a screen calls the app with, on the app's address and the person's alike:
@@ -185,29 +191,42 @@ def reserved(name: str) -> bool:
 @dataclass(frozen=True)
 class Access:
     """What a caller's role may use of the app's actions, queries and views, by name, with
-    their manifest."""
+    their manifest, and the kinds of claim it may take. `claims` says whether the app declares
+    any kind, and `owner` whether the caller is the app's owner, who may release any claim."""
 
     actions: dict[str, dict[str, Any]]
     queries: dict[str, dict[str, Any]]
     views: dict[str, dict[str, Any]]
+    kinds: dict[str, dict[str, Any]] = field(default_factory=dict)
+    claims: bool = False
+    owner: bool = False
 
     @property
     def writes(self) -> bool:
         """Whether the role may call an action, and so use transactions."""
         return bool(self.actions)
 
+    @property
+    def releases(self) -> bool:
+        """Whether the caller may release claims: those it takes, or as the app's owner,
+        anyone's."""
+        return bool(self.kinds) or (self.claims and self.owner)
 
-def access(manifest: dict[str, Any], role: str | None) -> Access:
-    """What a caller with `role` may use of the app whose manifest this is."""
+
+def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -> Access:
+    """What a caller with `role` may use of the app whose manifest this is: `owner` says the
+    caller is the app's owner."""
 
     def usable(kind: str) -> dict[str, dict[str, Any]]:
         return {
             spec["name"]: spec
-            for spec in manifest[kind]
+            for spec in manifest.get(kind, [])
             if spec["roles"] is None or role in spec["roles"]
         }
 
-    return Access(usable("actions"), usable("queries"), usable("views"))
+    kinds = usable("claimables")
+    claims = bool(manifest.get("claimables"))
+    return Access(usable("actions"), usable("queries"), usable("views"), kinds, claims, owner)
 
 
 class NoSuchRole(ValueError):
@@ -304,6 +323,12 @@ def _value_problem(key: str, value: object, schema: dict[str, Any]) -> str | Non
         return f"{key} must be a string."
     if kind == "object" and not isinstance(value, dict):
         return f"{key} must be an object."
+    if kind == "array":
+        items = schema.get("items", {}).get("type")
+        if not isinstance(value, list):
+            return f"{key} must be a list."
+        if items == "string" and not all(isinstance(one, str) for one in value):
+            return f"{key} must be a list of strings."
     return None
 
 
@@ -500,6 +525,59 @@ def _ask_for_file(access: Access) -> dict[str, Any]:
     }
 
 
+def _claims(access: Access) -> bool:
+    """Whether the caller gets `app_take_claim` and `app_renew_claim`: its role may claim a
+    kind the app declares."""
+    return bool(access.kinds)
+
+
+def _releases(access: Access) -> bool:
+    return access.releases
+
+
+def kinds_text(access: Access) -> str:
+    """The kinds of claim the caller's role may take, each with what its values are."""
+    return "; ".join(f"{name}: {kind['description']}" for name, kind in access.kinds.items())
+
+
+_MINUTES = {
+    "type": "integer",
+    "minimum": claim_rules.MIN_MINUTES,
+    "maximum": claim_rules.MAX_MINUTES,
+    "description": (
+        "Optional. How long the claim lasts, in minutes from now: by default its kinds' own "
+        "length, and at most their longest."
+    ),
+}
+
+
+def _take_claim(access: Access) -> dict[str, Any]:
+    return {
+        "keys": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                f"The keys to claim, at most {claim_rules.MAX_KEYS}, each <kind>:<value>, such "
+                f"as request:r-12, of the kinds you may claim. {kinds_text(access)}."
+            ),
+        },
+        "minutes": _MINUTES,
+    }
+
+
+_CLAIM_ID = {"type": "string", "description": "The id app.app_take_claim() gave, such as c-…"}
+
+
+def _release_claim(access: Access) -> dict[str, Any]:
+    if not access.owner:
+        return {CLAIM: _CLAIM_ID}
+    described = (
+        "The id app.app_take_claim() gave, such as c-…, or, as you are the app's owner, a key the "
+        "claim holds, such as request:r-12: you may release anyone's."
+    )
+    return {CLAIM: {"type": "string", "description": described}}
+
+
 def _begin_instructions(access: Access) -> str:
     text = (
         f"To check changes before they are kept, call `app.app_begin_transaction()`, then {STEPS}."
@@ -627,6 +705,43 @@ BUILT_IN: dict[str, BuiltIn] = {
             lambda access: {TRANSACTION: _ID},
             (TRANSACTION,),
             gets=_writes,
+        ),
+        BuiltIn(
+            TAKE_CLAIM,
+            "_take_claim",
+            "Claim keys before you work on them, so no other run works on them meanwhile: "
+            "every key, or none when one is held, which it says until when. It answers the "
+            "claim's id, its keys, and `until`, when it ends unless you renew it. Taking a claim "
+            "reads no data. A call on a key another run claimed is refused; one on a key nobody "
+            "claimed runs.",
+            _take_claim,
+            ("keys",),
+            gets=_claims,
+            in_transaction=True,
+            instructions=lambda access: (
+                "Before you work on something another run may work on too, claim it with "
+                f"`app.{TAKE_CLAIM}(...)`, and pass the claim's id as `{CLAIM}` in a later "
+                "program."
+            ),
+        ),
+        BuiltIn(
+            RENEW_CLAIM,
+            "_renew_claim",
+            "Make a live claim you took last longer: it ends `minutes` from now, and answers "
+            "its id, its keys and its new `until`.",
+            lambda access: {CLAIM: _CLAIM_ID, "minutes": _MINUTES},
+            (CLAIM,),
+            gets=_claims,
+        ),
+        BuiltIn(
+            RELEASE_CLAIM,
+            "_release_claim",
+            "Release a claim in a later program, once the change made under it is kept, so "
+            "another run may take its keys. It answers its id, its keys, and `until`, when it "
+            "ended.",
+            _release_claim,
+            (CLAIM,),
+            gets=_releases,
         ),
     )
 }

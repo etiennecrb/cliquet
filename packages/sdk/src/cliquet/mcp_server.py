@@ -29,6 +29,8 @@ from mcp.shared.exceptions import MCPError
 
 from cliquet import __version__, programs, tools, views
 from cliquet import transactions as tx
+from cliquet.claims import Record as ClaimRecord
+from cliquet.claims import is_key
 from cliquet.context import Caller
 from cliquet.errors import (
     AppError,
@@ -55,11 +57,13 @@ from cliquet.runtime import (
     Refusal,
     Runtime,
     TooLarge,
+    claim_answer,
     history_entry,
 )
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
 from cliquet.tools import (
+    CLAIM,
     DATA_VERSION,
     EXECUTE,
     REMARK,
@@ -147,7 +151,7 @@ class AppServer:
         # Only the app's owner reads the text of an error in the app's code.
         self._owner = runtime.is_owner(caller)
         manifest = runtime.manifest
-        self._access = tools.access(manifest, caller.role)
+        self._access = tools.access(manifest, caller.role, owner=self._owner)
         self._actions = self._access.actions
         self._queries = self._access.queries
         self._views = self._access.views
@@ -166,7 +170,9 @@ class AppServer:
         # Every view is drawn by one page, Cliquet's renderer, served as an MCP App.
         self._renderer = views.renderer_uri() if self._views else None
         # What a program of this caller's may call, and the text that says it.
-        self.functions = None if interpreter is None else app_functions(manifest, caller.role)
+        self.functions = (
+            None if interpreter is None else app_functions(manifest, caller.role, owner=self._owner)
+        )
         self._greeted = False
         self.tools = self._build_tools()
         self._listed = {tool.name for tool in self.tools}
@@ -622,7 +628,12 @@ class AppServer:
             )
         if isinstance(outcome, Refusal):
             return _outcome(outcome, has_result=False)
-        said = programs.answer(outcome, bool(read_only))
+        claims = None
+        if isinstance(outcome, Committed) and isinstance(request_id, str) and self._access.claims:
+            # A replayed program gives back the claims it took, live or ended.
+            taken = self.runtime.claims_of_request(self.caller, request_id)
+            claims = [{**claim_answer(one), "ended": one.ended} for one in taken]
+        said = programs.answer(outcome, bool(read_only), claims)
         # What it printed is text only: the structured answer keeps its shape.
         texts = [types.TextContent(type="text", text=one) for one in said.texts()]
         if said.data is None:
@@ -759,6 +770,34 @@ class AppServer:
             content=_text(f"Rolled back transaction {t}. Nothing it did was kept.")
         )
 
+    def _take_claim(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        record = self.runtime.take_claim(
+            self.caller,
+            arguments["keys"],
+            arguments.get("minutes"),
+            token_name=self.agent,
+            transaction=transaction,
+        )
+        return _claimed(record)
+
+    def _renew_claim(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        record = self.runtime.renew_claim(self.caller, arguments[CLAIM], arguments.get("minutes"))
+        return _claimed(record)
+
+    def _release_claim(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        given = arguments[CLAIM]
+        by_key = is_key(given)
+        record = self.runtime.release_claim(
+            self.caller, None if by_key else given, given if by_key else None
+        )
+        return _claimed(record)
+
 
 # What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, and
 # its arguments, with those Cliquet adds, such as `app_request_id`.
@@ -884,6 +923,14 @@ def _outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
     # is always this object.
     structured = {"commit": outcome.commit, "files": outcome.files, "result": result}
     return types.CallToolResult(content=_text(text), structured_content=structured)
+
+
+def _claimed(record: ClaimRecord | Refusal) -> types.CallToolResult:
+    """A claim's answer: its id, its keys and until when, or the refusal."""
+    if isinstance(record, Refusal):
+        return _outcome(record, has_result=False)
+    answer = claim_answer(record)
+    return _data(answer, answer)
 
 
 def _changes(entries: list[Entry]) -> types.CallToolResult:
