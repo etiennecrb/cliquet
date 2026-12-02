@@ -160,6 +160,6 @@ def relay_calls(
 
 
 def in_transaction(screen: dict[str, Any], transaction: str) -> dict[str, Any]:
-    """A copy of a screen whose every call carries `"app_transaction": transaction`, so the
+    """A copy of a screen whose every call carries the transaction, so the
     clicks on a screen shown in a transaction stay in it."""
     return {**screen, "transaction": transaction}

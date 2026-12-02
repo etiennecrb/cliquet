@@ -51,7 +51,6 @@ from cliquet.tools import (
     TAKE_CLAIM,
     TRANSACTION,
     TRANSACTION_CALLS,
-    TRANSACTION_ID,
     Access,
     access,
     file_actions,
@@ -208,7 +207,7 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     BEGIN_TRANSACTION: (
         _BEGUN,
         "Begin a transaction, whose changes are kept only once it is committed: run the program "
-        "that makes them with app_transaction set to its id, for the person to review.",
+        "that makes them with transaction set to its id, for the person to review.",
     ),
     TRANSACTION_CALLS: (
         _CALLS,
@@ -340,9 +339,9 @@ class _Source:
         app declares kinds of claim, whose history names them."""
         tool = BUILT_IN[name]
         arguments = tool.schema(usable, program=True)
-        if TRANSACTION_ID in arguments["properties"]:
+        if TRANSACTION in arguments["properties"]:
             # Its description says only where the id comes from, as the function's does.
-            arguments["properties"][TRANSACTION_ID] = {"type": "string"}
+            arguments["properties"][TRANSACTION] = {"type": "string"}
         output, told = _BUILT_INS[name]
         if name == HISTORY and not claims:
             output = _UNCLAIMED_HISTORY

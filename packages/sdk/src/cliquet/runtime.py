@@ -98,7 +98,6 @@ from cliquet.tools import (
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
-    TRANSACTION_ID,
     UNCHANGED,
     Access,
     access,
@@ -190,7 +189,7 @@ class Executed:
     `{"action": name, "arguments": {...}}`, its arguments None once they were too long to
     keep. A call that was refused, or changed nothing, isn't listed."""
     version: str
-    """The version of the data it left, or read when it kept nothing: `app_data_version`."""
+    """The version of the data it left, or read when it kept nothing: `data_version`."""
     runs: int
     """How many times it ran: more when the data moved meanwhile, or the sandbox lost it."""
     transaction: str | None = None
@@ -253,11 +252,11 @@ READ_ONLY = (
 )
 PROGRAM_ARGUMENTS = (
     "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
-    "pass them with it, and call {name} without them."
+    f"give them to it, without the {PREFIX} prefix, and call {{name}} without them."
 )
 # What a built-in takes, by the name a program gave it with before built-ins were on `cliquet`.
 _OLD_CLAIM = "app_claim"
-_RENAMED = {TRANSACTION_ARGUMENT: TRANSACTION_ID, _OLD_CLAIM: CLAIM_ID}
+_RENAMED = {"app_transaction": TRANSACTION_ARGUMENT, _OLD_CLAIM: CLAIM_ID}
 # What a call given a claim of its own is told: claims are given to the whole program.
 CLAIMS_TO_THE_PROGRAM = (
     f"{{name}} doesn't take {_OLD_CLAIM}: give the ids of the claims you took in earlier programs "
@@ -327,12 +326,12 @@ CHANGED_FIRST = (
 ACTED_FIRST = (
     "This program began, committed or rolled back a transaction, which took effect at once, so "
     "it can't change data too, and {name} wasn't called. Make the change in a program of its "
-    "own, with app_transaction to make it in the transaction."
+    f"own, with {TRANSACTION_ARGUMENT} to make it in the transaction."
 )
 IN_ITS_TRANSACTION = (
     "This program runs in transaction {transaction}, so it can't begin, commit or roll back "
     "one, and {name} wasn't called. Call {name} in a program of its own, without "
-    "app_transaction."
+    f"{TRANSACTION_ARGUMENT}."
 )
 # Why a program in a transaction has no request id: it isn't one change to find by its id.
 NO_REQUEST_IN_TRANSACTION = (
@@ -694,7 +693,7 @@ class Runtime:
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
-        what a query's answer gives as `app_data_version`."""
+        what a program's answer gives as `data_version`."""
         return data_version(self._state(caller, transaction))
 
     def _check_query(self, caller: Caller, query: str) -> None:
@@ -1206,7 +1205,7 @@ class Runtime:
         are kept on the commit, as for a write.
 
         With a `transaction`, the caller's open one, each call is made in it, as a tool call
-        with `app_transaction` is, for a person to review: see `_execute_in`. A program that
+        with `transaction` is, for a person to review: see `_execute_in`. A program that
         begins, commits or rolls back a transaction acts at once, outside its own change: from
         then on it reads the data as it is, changes none, and never runs again.
 
@@ -1518,7 +1517,7 @@ class Runtime:
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         if name == TRANSACTION_CALLS:
-            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ID]))
+            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ARGUMENT]))
         if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=name))
         if run.transaction is not None:
@@ -1531,7 +1530,7 @@ class Runtime:
                 record = self.begin_record(caller)
                 run.act(name)
                 return Returned({"transaction": record.id, DATA_VERSION: record.base})
-            transaction = arguments[TRANSACTION_ID]
+            transaction = arguments[TRANSACTION_ARGUMENT]
             if name == ROLLBACK_TRANSACTION:
                 self.rollback(caller, transaction)
                 run.act(name)
@@ -1857,7 +1856,7 @@ class Runtime:
         """The commit that holds the data `since` names, in `head`'s history, None for no
         data yet, and `since` as an answer says it: the one rule for what `since` means.
 
-        A version of the data, as a query's `app_data_version` or the `now` of an earlier
+        A version of the data, as a program's `data_version` or the `now` of an earlier
         `changes_since`, names its own commit, which must be in `head`'s history. A time names
         the last commit before the first one dated in its second or later, in the history's
         own order (`GitStore.at`). So nothing that reached the data at or after it is missed,
@@ -2280,7 +2279,7 @@ def data_version(commit: str | None) -> str:
 
 
 def _version(given: object) -> str | None:
-    """A caller's `app_if_unchanged_since`, or None when there is none: left out, or empty,
+    """A caller's `if_unchanged_since`, or None when there is none: left out, or empty,
     as a client may send an argument it has no value for. Raises `InvalidArguments` unless it
     has the form of a version."""
     if given is None or given == "":

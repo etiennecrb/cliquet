@@ -81,7 +81,7 @@ class Record:
     token_id: str | None
     token_name: str | None
     role: str | None
-    # The `app_request_id` of the program that took it, if it had one.
+    # The `request_id` of the program that took it, if it had one.
     request_id: str | None
     began: str
     until: str

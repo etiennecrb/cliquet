@@ -17,7 +17,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 | --- | --- | --- |
 | `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
-| `execute` | `app`, `code`, `role`, `read_only`, `app_request_id`, `app_remark`, `app_if_unchanged_since`, `app_transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `app_transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `app_data_version` it left or read, and the `commit` it kept, if any |
+| `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
 | `accept_share` | `app` | Accepts every role of an app shared with you. Agents call it only when you ask |
 | `decline_share` | `app` | Declines every role of an app shared with you: the share goes. Agents call it only when you ask |
@@ -80,7 +80,7 @@ A program sent with `build_app` calls these as `builder.check()`, the draft's ow
 
 At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. There is no app to open first. It gets:
 
-- `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since, app_transaction, claims)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
+- `app_execute(code, read_only, request_id, remark, if_unchanged_since, transaction, claims)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
 - the app's screens for the token's role, as tools named after them, such as `week`.
 - `app_ask_for_file`, when one of the role's actions takes a file.
 
@@ -152,7 +152,7 @@ Undoes one change, and keeps the later ones: one of your own, or anyone's for th
 cliquet.begin_transaction()
 ```
 
-Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `app_data_version` it began from. Pass that version as `since` to `changes_since` to see what the transaction changes. A program sent with the id as `app_transaction` makes its calls in the transaction.
+Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `data_version` it began from. Pass that version as `since` to `changes_since` to see what the transaction changes. A program sent with the id as `transaction` makes its calls in the transaction.
 
 ### `transaction_calls`
 
@@ -168,7 +168,7 @@ Lists the calls made in an open transaction, oldest first, with the files each c
 cliquet.commit_transaction(transaction)
 ```
 
-Keeps the transaction's changes, one commit per call, and answers the commits and the `app_data_version` they leave. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
+Keeps the transaction's changes, one commit per call, and answers the commits and the `data_version` they leave. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
 
 ### `rollback_transaction`
 
@@ -226,16 +226,16 @@ Cliquet adds these optional arguments to `execute` and `app_execute`. They don't
 
 | Argument | Description |
 | --- | --- |
-| `app_remark` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
-| `app_request_id` | A unique id for the program. A program sent again with the same id, such as after a lost connection, isn't run twice: it answers the first one's commit. A program in a transaction takes none |
-| `app_if_unchanged_since` | The version of the data the change depends on. If the data changed since, the program is refused without running |
-| `app_transaction` | The transaction the program's calls belong to, for a role that can change data. A screen shown in a transaction takes it too, and keeps its own calls there |
+| `remark` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
+| `request_id` | A unique id for the program. A program sent again with the same id, such as after a lost connection, isn't run twice: it answers the first one's commit. A program in a transaction takes none |
+| `if_unchanged_since` | The version of the data the change depends on. If the data changed since, the program is refused without running |
+| `transaction` | The transaction the program's calls belong to, for a role that can change data. A screen shown in a transaction takes it too, and keeps its own calls there |
 | `claims` | In an app that declares a kind of claim: the ids of claims taken in earlier programs, such as `["c-7f3a…"]`. Every call of the program counts on them. Each must be a live claim you took, with the same token |
 
 Within one program, calls count on the claims it took by themselves. A call on a key held by a claim the program neither took nor was given is refused. An action's own arguments are only those its author declared.
 
 ## Answers
 
-A program's answer carries `app_data_version`: the version of the data it read or left, which is the id of a commit. An agent passes it back as `app_if_unchanged_since` when its next change depends on what it read. See [Changes made in the meantime](../history.md#changes-made-in-the-meantime).
+A program's answer carries `data_version`: the version of the data it read or left, which is the id of a commit. An agent passes it back as `if_unchanged_since` when its next change depends on what it read. See [Changes made in the meantime](../history.md#changes-made-in-the-meantime).
 
-In an app that declares a kind of claim, a program sent again with the same `app_request_id` also answers `claims`: the claims it took, each with how it ended, if it did.
+A program sent again with the same `request_id` also answers `"replayed": true`. In an app that declares a kind of claim, it answers `claims` too: the claims it took, each with how it ended, if it did.

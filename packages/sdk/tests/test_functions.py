@@ -222,8 +222,8 @@ def test_the_table_is_the_roles_functions(app: str, role: str) -> None:
     for name in ("history", "changes_since", "revert"):
         if BUILT_IN[name].gets(usable):
             schema = BUILT_IN[name].schema(usable)
-            kept = {k: v for k, v in schema["properties"].items() if k != "app_transaction"}
-            kept = {k: v for k, v in kept.items() if k not in ("app_request_id", "app_remark")}
+            kept = {k: v for k, v in schema["properties"].items() if k != "transaction"}
+            kept = {k: v for k, v in kept.items() if k not in ("request_id", "remark")}
             built_ins[name] = ("builtin", {**schema, "properties": kept})
     # A transaction's own functions take it as theirs.
     if usable.writes:

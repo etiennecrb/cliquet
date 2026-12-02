@@ -53,11 +53,11 @@ You call the app's functions in a short program, such as `app.book(...)`. Make a
 - **The questions** people ask, each with the query that answers it.
 - **When to look,** for an app agents should consult before they act elsewhere, such as a register of environments before a deploy: say when, in a section of its own, and that they never guess what the app knows.
 - **The screen,** when the app has a view: what it shows, and when to show it.
-- **The remark,** in each procedure that writes: what its `app_remark` says.
+- **The remark,** in each procedure that writes: what its `remark` says.
 
-## Ask for `app_remark` with every write
+## Ask for `remark` with every write
 
-The history says who changed what, and when. `app_remark` says why: one line kept with the change. Cliquet asks agents for it with every change. Ask for it in `instructions.md` too: in each procedure that writes, say what this app's remark holds:
+The history says who changed what, and when. `remark` says why: one line kept with the change. Cliquet asks agents for it with every change. Ask for it in `instructions.md` too: in each procedure that writes, say what this app's remark holds:
 
 - **A write from a document:** where it came from, such as "statement of March, line 14".
 - **A write the person asked for:** what they asked, such as "asked to fix a typo in the name".
@@ -76,7 +76,7 @@ Say what to check before committing, with which query or view. Leave it out for 
 
 ## When to tell agents to read and write in one program
 
-A program that reads, then writes what it decided from it, runs again on the new data if someone changed the data meanwhile: so read and write in one program. When the agent must stop between the two, such as to ask the person, it passes the first program's `app_data_version` as `app_if_unchanged_since` to the second: that one is refused, without running, if the data changed meanwhile, and the agent reads again and decides again. Cliquet already tells agents how. Say in `instructions.md` *which* writes of this app depend on what was read:
+A program that reads, then writes what it decided from it, runs again on the new data if someone changed the data meanwhile: so read and write in one program. When the agent must stop between the two, such as to ask the person, it passes the first program's `data_version` as `if_unchanged_since` to the second: that one is refused, without running, if the data changed meanwhile, and the agent reads again and decides again. Cliquet already tells agents how. Say in `instructions.md` *which* writes of this app depend on what was read:
 
 - **A write decided from a count or a balance,** such as a reorder: "Read `app.to_reorder()` and call `app.order(...)` in one program."
 - **A write that replaces what was read,** such as a whole list sent back: "Read the connections with `app.environment(name=...)`, then send the whole list back to `app.set_connections(...)` in the same program."
@@ -108,10 +108,10 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - the caller's role, and that the functions a role can't use aren't given;
 - that every change is checked against the rules, and that a refused call changes nothing;
 - the built-in functions `cliquet.history()`, `cliquet.changes_since(...)` and `cliquet.revert(...)`;
-- `app_request_id`, for a call sent again after a lost connection;
-- what `app_remark` is, and its limits;
-- how to pass a query's `app_data_version` as `app_if_unchanged_since`, and what a refusal for changed data means;
-- how to use a transaction: `cliquet.begin_transaction()`, the `app_transaction` argument, `cliquet.transaction_calls(...)`, `cliquet.commit_transaction(...)` and `cliquet.rollback_transaction(...)`;
+- `request_id`, for a call sent again after a lost connection;
+- what `remark` is, and its limits;
+- how to pass a query's `data_version` as `if_unchanged_since`, and what a refusal for changed data means;
+- how to use a transaction: `cliquet.begin_transaction()`, the `transaction` argument, `cliquet.transaction_calls(...)`, `cliquet.commit_transaction(...)` and `cliquet.rollback_transaction(...)`;
 - how to claim: `cliquet.take_claim(...)`, `cliquet.renew_claim(...)` and `cliquet.release_claim(...)`, the `claims` argument of `execute`, the kinds the agent's role may claim, and what a refusal for a claimed key means;
 - how a program runs: `execute` and `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
 

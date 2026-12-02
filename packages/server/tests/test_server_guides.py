@@ -99,7 +99,7 @@ def test_the_guides_keep_the_app_rules(builder: Builder) -> None:
 
 def test_the_instructions_guide_asks_for_a_remark_with_every_write(builder: Builder) -> None:
     guide = builder.docs("instructions")
-    assert "## Ask for `app_remark` with every write" in guide
+    assert "## Ask for `remark` with every write" in guide
     assert "in each procedure that writes, say what this app's remark holds" in guide
     assert '"statement of March, line 14"' in guide
     assert "Never people's names or the values" in guide
@@ -377,8 +377,8 @@ def test_docs_reads_one_section_by_its_heading(builder: Builder) -> None:
     rules = builder.docs("views", "Design rules")
     assert "### The accent" in rules and "## A complete view" not in rules
     # Its words, whatever their case or code marks.
-    assert builder.docs("instructions", "ask for app_remark with every write").startswith(
-        "## Ask for `app_remark` with every write"
+    assert builder.docs("instructions", "ask for remark with every write").startswith(
+        "## Ask for `remark` with every write"
     )
     # A heading inside a block of code is no section.
     with pytest.raises(BuilderError) as missing:

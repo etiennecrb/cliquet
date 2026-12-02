@@ -226,7 +226,10 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     said = done.value
     assert "append doesn't take lin" in said["wrong"]
     assert said["unknown"] == "There is no function app.nothing: see describe_app."
-    assert said["theirs"].startswith("app_remark can't be given to append")
+    assert said["theirs"] == (
+        "app_remark can't be given to append: Cliquet's arguments apply to the whole program, so "
+        "give them to it, without the app_ prefix, and call append without them."
+    )
     assert said["transaction"].startswith("app_transaction can't be given to lines")
     assert said["no transaction"].startswith("transaction is required")
     assert said["file"].startswith("app_ask_for_file isn't a function of a program")
@@ -406,7 +409,7 @@ def test_a_retried_request_id_answers_without_running(rt: Runtime) -> None:
     # An id is one request's: an action can't use it again.
     with pytest.raises(InvalidArguments, match="already used"):
         rt.call(OWNER, "append", {"line": "x"}, request_id="r-1")
-    with pytest.raises(InvalidArguments, match="app_request_id must be"):
+    with pytest.raises(InvalidArguments, match="request_id must be"):
         execute(rt, program, request_id="no spaces allowed")
     rt.close()
 
@@ -788,7 +791,7 @@ def test_a_program_in_a_transaction_has_no_request_id_and_runs_on_its_version(
 ) -> None:
     transaction = rt.begin(OWNER)
     version = rt.version(OWNER, transaction)
-    with pytest.raises(InvalidArguments, match="app_request_id can't be given"):
+    with pytest.raises(InvalidArguments, match="request_id can't be given"):
         execute(rt, notes_two, transaction=transaction, request_id="r-1")
     rt.call(OWNER, "append", {"line": "one"}, transaction=transaction)
     interpreter = FunctionInterpreter(notes_two)
@@ -833,7 +836,7 @@ def test_a_program_begins_lists_and_commits_a_transaction(rt: Runtime) -> None:
 
     begun = execute(rt, begins)
     assert isinstance(begun, Executed) and begun.acted == ("begin_transaction",)
-    transaction, base = begun.value["transaction"], begun.value["app_data_version"]
+    transaction, base = begun.value["transaction"], begun.value["data_version"]
     assert base == rt.store.head() and begun.commit is None and branches(rt) == []
     assert isinstance(execute(rt, notes_two, transaction=transaction), Executed)
 
@@ -848,7 +851,7 @@ def test_a_program_begins_lists_and_commits_a_transaction(rt: Runtime) -> None:
     count, kept, changes = done.value
     head = rt.store.head()
     assert count == 2 and kept["files"] == ["extra/notes.txt"] and len(kept["commits"]) == 2
-    assert kept["app_data_version"] == head == done.version and done.commit is None
+    assert kept["data_version"] == head == done.version and done.commit is None
     assert changes == 3 and data(rt, "extra/notes.txt") == "two"
 
     def rolls_back(app: Any, cliquet: Any) -> Any:

@@ -21,6 +21,8 @@ from cliquet.tools import (
     BUILT_IN,
     CLIQUET,
     PREFIX,
+    REQUEST_ID,
+    SCREEN_CALL,
     NoSuchRole,
     app_role,
     listed,
@@ -243,10 +245,11 @@ class Trying:
         tool: str,
         arguments: dict[str, Any] | None = None,
         role: str | None = None,
+        request_id: str | None = None,
     ) -> Any:
         """Run one call from a shown view on its preview, which runs the draft as it is now, or
-        the last version that built: to an action, or to a view, which comes back laid out
-        again with its calls going to `preview_call`.
+        the last version that built: to an action, with its `request_id`, or to a view, which
+        comes back laid out again with its calls going to `preview_call`.
 
         When app.py changed since the one `app_py` names laid the screen out, a call to an
         action or a query isn't made: the screen may not fit the new code. A view is laid out
@@ -271,8 +274,13 @@ class Trying:
             if stale:
                 raise BuilderError(OUT_OF_DATE) from None
             raise
+        # As the screen's own server takes it: by its kind, Cliquet's arguments beside its own.
+        kind = "view" if view else "query" if _is_query(build.manifest, tool) else "action"
+        called = {"kind": kind, "name": tool, "arguments": arguments or {}}
+        if request_id is not None:
+            called[REQUEST_ID] = request_id
         with self._on(session, ENDED):
-            result = session.call(chosen, tool, dict(arguments or {}), draws_screens=True)
+            result = session.call(chosen, SCREEN_CALL, called, draws_screens=True)
         # Only a view's answer is a screen: any other is the app's own data, left as it is.
         if not view:
             return result
@@ -483,6 +491,11 @@ def _result_text(result: Any) -> str:
 def _is_view(manifest: dict[str, Any], name: str) -> bool:
     """Whether `name` is one of the app's views."""
     return any(view["name"] == name for view in manifest["views"])
+
+
+def _is_query(manifest: dict[str, Any], name: str) -> bool:
+    """Whether `name` is one of the app's queries."""
+    return any(query["name"] == name for query in manifest["queries"])
 
 
 def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:

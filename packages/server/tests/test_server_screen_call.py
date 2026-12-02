@@ -170,12 +170,12 @@ def test_a_screen_shown_in_a_transaction_keeps_its_calls_there(
     assert begun.structured_content is not None, text(begun)
     t = begun.structured_content["result"]["transaction"]
 
-    show(browser, person_s, "till", **shop, arguments={"app_transaction": t})
+    show(browser, person_s, "till", **shop, arguments={"transaction": t})
     sell(browser, "TEA-SEN", 1, "R-0960")
     shows(browser, "Receipt R-0960")
 
     for one in screen_calls(browser):
-        assert one["arguments"]["arguments"]["app_transaction"] == t
+        assert one["arguments"]["transaction"] == t
     listed = f'[one["action"] for one in cliquet.transaction_calls(transaction="{t}")["calls"]]'
     held = call(server, "etienne", RUN, {**shop, "code": listed, "read_only": True})
     assert held.structured_content is not None and held.structured_content["result"] == [

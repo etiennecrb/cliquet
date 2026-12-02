@@ -311,10 +311,11 @@ class Builder:
         tool: str,
         arguments: dict[str, Any] | None = None,
         role: str | None = None,
+        request_id: str | None = None,
     ) -> Any:
-        """Run one call from a shown view on its preview, unless app.py changed since the one
-        `app_py` names laid the view out."""
-        return self.trying.preview_call(login, preview, app_py, tool, arguments, role)
+        """Run one call from a shown view on its preview, an action's with its `request_id`,
+        unless app.py changed since the one `app_py` names laid the view out."""
+        return self.trying.preview_call(login, preview, app_py, tool, arguments, role, request_id)
 
     # Checks and publish: `Publishing`
 

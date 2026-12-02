@@ -277,13 +277,13 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
     assert "Give the person this link" in everything(linked)
     assert "The person now sees a panel" in everything(shown)
     imports = f'app.import_rows(statement="{reference}")'
-    early = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
+    early = me(rows, "etienne", RUN, app="etienne/rows", code=imports, remark="March")
     assert early.is_error and "hasn't uploaded the file" in everything(early)
 
     data = base64.b64encode(CSV).decode()
     upload = me(rows, "etienne", UPLOAD_FILE, reference=reference, name="mars.csv", size=len(CSV),
                 offset=0, data=data)  # fmt: skip
-    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
+    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, remark="March")
     again = me(rows, "etienne", RUN, app="etienne/rows", code=imports)
     history = me(rows, "etienne", RUN, app="etienne/rows", code="cliquet.history()")
 
@@ -313,7 +313,7 @@ def test_a_program_passes_the_reference_and_uses_it_up_once_kept(rows: Starlette
     # A program that stops gives the file back, for the next one.
     stopped = me(rows, "etienne", RUN, app="etienne/rows", code=f"{imports}\n1 / 0")
     assert stopped.is_error and "ZeroDivisionError" in everything(stopped)
-    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
+    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, remark="March")
     assert not done.is_error, everything(done)
     assert done.structured_content["result"] == 2
     again = me(rows, "etienne", RUN, app="etienne/rows", code=imports)

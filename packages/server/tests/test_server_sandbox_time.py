@@ -68,7 +68,7 @@ SALE = {
     **STOCK,
     "code": 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0951")',
     "read_only": False,
-    "app_remark": "A sale",
+    "remark": "A sale",
 }
 # A screen's call of the stock, as the app's page relays it.
 SCREEN_CALL = {
@@ -487,7 +487,7 @@ def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
     assert begun.structured_content is not None, text(begun)
     t = begun.structured_content["result"]["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0802")'
-    assert not run(sale, app_transaction=t).is_error
+    assert not run(sale, transaction=t).is_error
     spend(meter_of(capped), clock, "etienne", 600)
     # The history and the transaction's own functions run no app code: they still answer.
     ended = run(
@@ -525,7 +525,7 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
 
     t = result(run("cliquet.begin_transaction()"))["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0803")'
-    result(run(sale, app_transaction=t))
+    result(run(sale, transaction=t))
     meter = meter_of(capped)
     spend(meter, clock, "etienne", 600)
     # The program runs on a little time past the budget, enough to end the transaction.

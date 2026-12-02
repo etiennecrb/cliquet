@@ -39,7 +39,6 @@ from cliquet.errors import AppError, Problem
 from cliquet.files import holds_file, is_file_schema
 from cliquet.screens import Screen
 from cliquet.tools import (
-    DATA_VERSION,
     MAX_FULL_NAME,
     MAX_KEY,
     PREFIX,
@@ -48,6 +47,11 @@ from cliquet.tools import (
     reserved,
 )
 
+# Why no name of an app's own may start with `app_`.
+KEPT = (
+    f"which is kept for what Cliquet does itself, such as {REVERT_ACTION}, an undo, as the "
+    "history reads it"
+)
 _ARGUMENTS = ConfigDict(validate_by_name=True, validate_by_alias=True, extra="forbid")
 _SCRIPT_BLOCK = re.compile(
     r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
@@ -214,8 +218,8 @@ def _field_names(
     """Refuse a field of a model in a tool's schema, at any depth, whose key some MCP clients
     refuse: its alias, when it has one, or its name. With `arguments`, the top's properties
     are a function's arguments, which `_argument_names` checks with their Python names. With
-    `result`, the top's properties are the fields of a result, beside which Cliquet adds its
-    own, such as `app_data_version`: one that starts with `app_` is refused too.
+    `result`, the top's properties are the fields of a result: one that starts with `app_`,
+    which is kept for Cliquet's own names, is refused too.
 
     The problem names the model and the field, wherever the model is used, so it is said
     once for the file."""
@@ -231,8 +235,7 @@ def _field_names(
             problems.append(
                 Problem(
                     file,
-                    f"`{key}` starts with {PREFIX}, which is kept for what Cliquet adds to an "
-                    f"answer, such as {DATA_VERSION}. Rename {what}.",
+                    f"`{key}` starts with {PREFIX}, {KEPT}. Rename {what}.",
                 )
             )
         keep = _keep(_wording(holder, key))
@@ -853,18 +856,15 @@ def _argument_names(
     where: str,
     problems: list[Problem],
 ) -> None:
-    """Refuse an argument named, in Python or by its alias in `schema`, as Cliquet names the
-    arguments it adds, such as `app_transaction`, or by a name some MCP clients refuse. Its
-    Python name counts too, since an agent may send it."""
+    """Refuse an argument named, in Python or by its alias in `schema`, with Cliquet's prefix,
+    or by a name some MCP clients refuse. Its Python name counts too, since an agent may send
+    it."""
     if sig is None:
         return
     properties = (schema or {}).get("properties", {})
     used = set(list(sig.parameters)[1:]) | set(properties)
     for name in sorted(filter(reserved, used)):
-        message = (
-            f"`{name}` starts with {PREFIX}, which is kept for the arguments Cliquet adds to every "
-            "app's calls, such as app_request_id and app_transaction. Rename the argument."
-        )
+        message = f"`{name}` starts with {PREFIX}, {KEPT}. Rename the argument."
         problems.append(Problem(where, message))
     for name in sorted(used):
         named = "the argument" if name in sig.parameters else "the argument's alias"
@@ -909,7 +909,7 @@ def _output_schema(
 ) -> dict[str, Any] | None:
     """The JSON schema of what an action or a query returns, by alias, once its models' fields
     are checked, or None with a problem. A field of the result itself may not start with
-    `app_`: Cliquet adds its own beside it, such as `app_data_version`."""
+    `app_`, which is kept for Cliquet's own names."""
     try:
         adapter = return_adapter(fn)
         schema = adapter.json_schema(mode="serialization")
@@ -1010,10 +1010,7 @@ def _check_names(app: App, file: str, problems: list[Problem]) -> None:
         message = f"two actions, queries or views are named {name!r}. Rename one."
         problems.append(Problem(file, message))
     for name in sorted(filter(reserved, set(tools))):
-        message = (
-            f"{name!r} starts with {PREFIX}, which is kept for what Cliquet does itself, such "
-            f"as {REVERT_ACTION}, an undo, as the history reads it. Rename the function."
-        )
+        message = f"{name!r} starts with {PREFIX}, {KEPT}. Rename the function."
         problems.append(Problem(file, message))
     descriptions = [i.description for i in app.invariants]
     for d in sorted({d for d in descriptions if descriptions.count(d) > 1}):

@@ -180,10 +180,11 @@
   function callTool(name, args) {
     const screen = state.screen || {};
     const tool = toolOf(screen, name);
-    const params = { ...args };
-    // Every call of a screen shown in a transaction stays in it.
-    if (typeof screen.transaction === "string") params.app_transaction = screen.transaction;
-    if (tool.kind === "action") params.app_request_id = newRequestId();
+    // Cliquet's own go beside the call's arguments, never among the app's: every call of a
+    // screen shown in a transaction stays in it, and an action's has a request id.
+    const added = {};
+    if (typeof screen.transaction === "string") added.transaction = screen.transaction;
+    if (tool.kind === "action") added.request_id = newRequestId();
     // A screen shown by another server than the app's names, in `fixed`, what that server
     // needs to reach the app, such as the app and the role.
     const relay = isObject(screen.relay) ? screen.relay : {};
@@ -192,11 +193,11 @@
     const routes = isObject(relay.routes) ? relay.routes : {};
     const route = has(routes, tool.kind) ? routes[tool.kind] : null;
     if (isObject(route) && typeof route.tool === "string") {
-      const call = { ...fixed, [route.key]: name, arguments: params };
+      const call = { ...fixed, ...added, [route.key]: name, arguments: { ...args } };
       return request("tools/call", { name: route.tool, arguments: call });
     }
     // Every other call goes through the server's app_screen_call, which never reaches a model.
-    const call = { ...fixed, kind: tool.kind, name, arguments: params };
+    const call = { ...fixed, ...added, kind: tool.kind, name, arguments: { ...args } };
     return request("tools/call", { name: SCREEN_CALL, arguments: call });
   }
 

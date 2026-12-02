@@ -390,16 +390,16 @@ def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
     asked = mcp_call(server, ASK_FOR_FILE, {"action": "import_rows"})
     reference = asked.structured_content["reference"]
     assert asked.structured_content["link"].endswith(reference)
-    early = mcp_call(server, "import_rows", {"statement": reference, "app_remark": "March"})
+    early = server.call("import_rows", {"statement": reference}, added={"remark": "March"})
     assert early.is_error and "isn't uploaded yet" in everything(early)
 
     store.receive(reference, CSV.encode())
     begun = server.call_built_in("begin_transaction", {})
     transaction = begun.structured_content["transaction"]
-    done = mcp_call(
-        server,
+    done = server.call(
         "import_rows",
-        {"statement": reference, "app_remark": "March", "app_transaction": transaction},
+        {"statement": reference},
+        added={"remark": "March", "transaction": transaction},
     )
     calls = server.call_built_in("transaction_calls", {"transaction": transaction})
     kept = server.call_built_in("commit_transaction", {"transaction": transaction})

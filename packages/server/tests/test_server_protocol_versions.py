@@ -89,7 +89,7 @@ def test_an_app_endpoint_for_each_version(
 
             begun = await run("cliquet.begin_transaction()")
             t = begun.structured_content["result"]["transaction"]
-            await run(SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
+            await run(SELL.format(receipt=f"R-{mode}-t"), transaction=t)
             assert tea(await run(TEA)) == start - 2
             await run(f'cliquet.commit_transaction(transaction="{t}")')
             assert tea(await run(TEA)) == start - 4
@@ -132,7 +132,7 @@ def test_the_person_s_endpoint_for_each_version(
 
             begun = await use(RUN, code="cliquet.begin_transaction()")
             t = begun.structured_content["result"]["transaction"]
-            await use(RUN, code=SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
+            await use(RUN, code=SELL.format(receipt=f"R-{mode}-t"), transaction=t)
             assert tea(await use(RUN, code=TEA)) == start - 2
             await use(RUN, code=f'cliquet.commit_transaction(transaction="{t}")')
             assert tea(await use(RUN, code=TEA)) == start - 4
