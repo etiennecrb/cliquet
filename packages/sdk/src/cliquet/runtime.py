@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 from collections import Counter
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -870,9 +870,18 @@ class Runtime:
             length = self._claim_length(self._claim_keys(caller, record.keys), minutes)
             return self.claims.renew(record, now + length)
 
-    def release_claim(self, caller: Caller, claim: object = None, key: object = None) -> cl.Record:
+    def release_claim(
+        self,
+        caller: Caller,
+        claim: object = None,
+        key: object = None,
+        *,
+        relied: Collection[str] = (),
+    ) -> cl.Record:
         """End a claim now: by its id, one the caller took with the same token, or, for the
-        app's owner, anyone's, by its id or by a `key` it holds.
+        app's owner, anyone's, by its id or by a `key` it holds. One of `relied`, the claims a
+        program kept as one change relies on, raises `Denied`: its change would be kept with
+        no claim.
 
         The taker's release ends it `released`, the owner's of someone else's
         `released_by_owner`. A claim that ended already answers as it ended, and changes
@@ -896,10 +905,19 @@ class Runtime:
                 record = self.claims.find(claim, now)
             else:
                 record = self.claims.mine(caller.id, caller.token_id, claim, now)
+            if record.id in relied:
+                raise Denied(RELIED_FIRST.format(claim=record.id, name=RELEASE_CLAIM))
             if record.ended is None:
                 self._check_unrelied(caller, record, now)
             mine = record.taken_by(caller.id, caller.token_id)
             return self.claims.release(record, cl.RELEASED if mine else cl.RELEASED_BY_OWNER, now)
+
+    def release(self, caller: Caller, given: object, relied: Collection[str] = ()) -> cl.Record:
+        """End a claim named as a program or an app's endpoint names it: by its id, or, for the
+        app's owner, by a key it holds, as `release_claim` does, with `relied`."""
+        if cl.is_key(given):
+            return self.release_claim(caller, key=given, relied=relied)
+        return self.release_claim(caller, given, relied=relied)
 
     def _check_unrelied(self, caller: Caller, claim: cl.Record, now: datetime) -> None:
         """Raise `Denied` if calls of the caller's open transaction relied on `claim`: its
@@ -1556,14 +1574,7 @@ class Runtime:
             elif name == RENEW_CLAIM:
                 record = self.renew_claim(caller, given, minutes)
             else:
-                by_key = cl.is_key(given)
-                held = self.claims.holder(str(given), self._now()) if by_key else None
-                claim = held.id if held is not None else given
-                if run.one_change and claim in run.relied:
-                    return Raised(DENIED, RELIED_FIRST.format(claim=claim, name=name))
-                record = self.release_claim(
-                    caller, None if by_key else given, given if by_key else None
-                )
+                record = self.release(caller, given, run.relied if run.one_change else ())
         except cl.ClaimEnded as error:
             return Raised(REFUSED, str(error))
         if isinstance(record, Refusal):

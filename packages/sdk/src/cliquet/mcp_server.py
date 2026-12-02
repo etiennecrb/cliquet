@@ -30,7 +30,6 @@ from mcp.shared.exceptions import MCPError
 from cliquet import __version__, programs, tools, views
 from cliquet import transactions as tx
 from cliquet.claims import Record as ClaimRecord
-from cliquet.claims import is_key
 from cliquet.context import Caller
 from cliquet.errors import (
     AppError,
@@ -791,12 +790,7 @@ class AppServer:
     def _release_claim(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        given = arguments[CLAIM]
-        by_key = is_key(given)
-        record = self.runtime.release_claim(
-            self.caller, None if by_key else given, given if by_key else None
-        )
-        return _claimed(record)
+        return _claimed(self.runtime.release(self.caller, arguments[CLAIM]))
 
 
 # What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, and
