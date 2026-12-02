@@ -43,6 +43,7 @@ from cliquet.runtime import (
     Runtime,
     data_version,
 )
+from cliquet.tools import BUILT_IN
 
 # The code is the function's: the interpreter runs it whatever `code` says.
 PROGRAM = Program("the function", (Namespace("app", None),), Limits(10, 10**8, 100))
@@ -442,6 +443,8 @@ def test_the_history_tools_see_the_program_s_branch(rt: Runtime) -> None:
     ]
     assert data(rt) == "start\none\n" and done.files == ["log.txt"]
     assert [call["action"] for call in done.calls] == ["append", "note", "app_revert"]
+    # Agents are told those ids name nothing once the program ends.
+    assert "ids only an `app.app_revert(...)` in the same" in BUILT_IN["app_history"].does
     rt.close()
 
 

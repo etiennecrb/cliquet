@@ -523,7 +523,10 @@ BUILT_IN: dict[str, BuiltIn] = {
             f"reads as {EXECUTE}, with `calls`, each action it called in order. A new "
             f"version that changed the data reads as {PUBLISH}. With `since`, only those made "
             "after that version, or at that time or after: a time may list one made a little "
-            "before, and never misses one made after.",
+            "before, and never misses one made after. Inside a program kept as one change, "
+            "its own calls are listed too, with ids only an `app.app_revert(...)` in the same "
+            "program can use: once it ends they are one change, whose id is the answer's "
+            "`commit`.",
             lambda access: {"limit": _LIMIT, "since": _SINCE},
             in_transaction=True,
             instructions=lambda access: (
