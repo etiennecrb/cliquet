@@ -430,7 +430,9 @@ class Worker:
     ) -> dict[str, Any]:
         model = self._model(name, fn, context)
         try:
-            parsed = model.model_validate(arguments)
+            # A key a record doesn't have is refused, at any depth, rather than dropped: an
+            # agent's misspelt key would otherwise lose what it held, with no word said.
+            parsed = model.model_validate(arguments, extra="forbid")
         except ValidationError as e:
             takes = {_public(key, f): f.description for key, f in model.model_fields.items()}
             problems = wrong_arguments(name, e.errors(include_url=False), takes, arguments)

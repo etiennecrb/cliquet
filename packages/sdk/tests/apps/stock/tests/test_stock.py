@@ -141,6 +141,12 @@ def test_an_empty_delivery_is_an_invalid_argument() -> None:
         staff().call(receive_delivery, invoice="LI-131", lines=[])
 
 
+def test_a_key_a_line_doesn_t_have_is_an_invalid_argument() -> None:
+    with pytest.raises(InvalidArguments, match=r"lines\[0\] doesn't take qty"):
+        line = {"sku": "TEA-SEN", "quantity": 1, "qty": 3}
+        staff().call(record_receipt, receipt="R-0010", lines=[line])  # ty: ignore[invalid-argument-type]
+
+
 def test_past_sales_keep_their_price() -> None:
     o = owner()
     o.call(set_price, sku="CUP-CER", price=Decimal("7.90")).expect_ok()
