@@ -15,9 +15,16 @@ from mcp_types import CallToolResult, ImageContent, TextContent
 from cliquet import screenshot
 from cliquet.errors import AppFailed
 from cliquet.limits import MAX_QUERY_ANSWER
+from cliquet.screens import FORMAT
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
-from cliquet_server.builder.programs import NAME, in_program_words, stubs
+from cliquet_server.builder.programs import (
+    MAX_CLICKED_RESULT,
+    NAME,
+    clicked_call,
+    in_program_words,
+    stubs,
+)
 from cliquet_server.builder.server import BUILD_APP
 from cliquet_server.builder.steps import PROGRAM_STEPS
 from cliquet_server.executor import SandboxError
@@ -26,6 +33,7 @@ from cliquet_server.programs import CallerSandbox
 from cliquet_server.settings import Settings
 
 from .server_helpers import draft_files, me_server
+from .test_server_trying import STEPS as TILL_STEPS
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.slow]
 
@@ -371,6 +379,38 @@ def test_the_pictures_come_with_the_answer(shop, apps: Apps) -> None:
     assert kinds[-6:] == [TextContent, ImageContent] * 3
     lines = [part.text for part in answer.content[-6::2] if isinstance(part, TextContent)]
     assert [line.split(".")[0] for line in lines] == [*got["shots"], got["clicked"]]
+
+
+@needs_browser
+@pytest.mark.browser
+def test_a_click_answers_each_call_without_its_screen(shop, apps: Apps) -> None:
+    code = 'clicked = builder.click(view="till", steps=steps, role="staff")\nclicked["calls"]'
+    steps = json.dumps(TILL_STEPS)
+
+    answer = build_app(apps, app="shop", code=f"steps = {steps}\n{code}")
+
+    calls = value(answer)
+    assert [call["tool"] for call in calls] == ["till", "till", "record_receipt", "till"]
+    # A view is named, never laid out: its screen is the picture.
+    assert all(
+        set(call) == {"tool", "arguments", "error"} for call in calls if call["tool"] == "till"
+    )
+    (sold,) = [call for call in calls if call["tool"] == "record_receipt"]
+    assert sold["error"] is None and "result" in sold
+    assert len(json.dumps(calls)) < 2 * MAX_CLICKED_RESULT
+
+
+def test_a_click_s_call_keeps_a_small_result_and_says_a_large_one_was_cut() -> None:
+    screen = {"screen": FORMAT, "view": "till", "html": "<p>x</p>" * 1000}
+    view = {"tool": "till", "arguments": {}, "error": None, "result": screen}
+    assert clicked_call(view) == {"tool": "till", "arguments": {}, "error": None}
+    small = {"tool": "stock", "arguments": {}, "error": None, "result": {"TEA-SEN": 11}}
+    assert clicked_call(small) == small
+    large = {**small, "result": ["x" * 100] * 100}
+    cut = clicked_call(large)
+    assert "result" not in cut and cut["cut"].startswith("Its result is more than 2,000 bytes")
+    refused = {**small, "error": "Refused: out of stock", "result": None}
+    assert clicked_call(refused) == {"tool": "stock", "arguments": {}, "error": refused["error"]}
 
 
 def test_each_step_in_the_sandbox_counts_as_a_run(shop, apps: Apps, settings: Settings) -> None:
