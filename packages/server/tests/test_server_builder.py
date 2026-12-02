@@ -78,7 +78,7 @@ def test_read_app_overview_of_a_published_app(shop, builder: Builder) -> None:
     assert tools["record_sale"]["roles"] == ["owner", "staff"]
     assert tools["shelves"]["kind"] == "view"
     assert "Stock never goes below zero" in info["rules"]
-    # By app_history's keys, the commit first, which read_change takes.
+    # By history's keys, the commit first, which read_change takes.
     (published,) = info["latest_changes"]
     assert list(published) == [
         "commit",

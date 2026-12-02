@@ -230,7 +230,7 @@ class Connection:
 
     def take_claim(self, keys: list[str], minutes: int | None = None) -> Claimed:
         """Claim every key, such as `request:r-12`, for `minutes`, by default its kind's
-        length, as an agent's `app_take_claim` does: all of them, or none. In a transaction,
+        length, as an agent's `cliquet.take_claim` does: all of them, or none. In a transaction,
         the claim ends with it.
 
         Returns this caller holding the claim: its calls pass it. Raises `Refused` when a key
@@ -308,7 +308,7 @@ class Claimed(Connection):
 
     def renew(self, minutes: int | None = None) -> None:
         """Make the claim end `minutes` from now, by default its kind's length, as
-        `app_renew_claim` does. Raises `InvalidArguments` once it has ended, saying how, and
+        `cliquet.renew_claim` does. Raises `InvalidArguments` once it has ended, saying how, and
         `Refused` when this version of the app no longer declares its kind."""
         renewed = self.world.runtime.renew_claim(self.caller, self.id, minutes)
         if not isinstance(renewed, cl.Record):
@@ -316,7 +316,7 @@ class Claimed(Connection):
         self._record = renewed
 
     def release(self) -> None:
-        """End the claim now, as `app_release_claim` does. One that ended stays as it
+        """End the claim now, as `cliquet.release_claim` does. One that ended stays as it
         ended."""
         self.world.runtime.release_claim(self.caller, self.id)
 

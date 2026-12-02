@@ -242,7 +242,7 @@ def test_a_publish_is_told_from_the_app_s_own_action_named_publish(server) -> No
         own_page = client.get(f"{HISTORY}/{own.commit}").text
         migrated_page = client.get(f"{HISTORY}/{migrated}").text
         code_page = client.get(f"{HISTORY}/{code_only}")
-    told = program(server, "etienne", "app.app_history()", role="owner", read_only=True)
+    told = program(server, "etienne", "cliquet.history()", role="owner", read_only=True)
 
     # The app's own action is listed as any other, between the publishes that changed the data.
     # The one that changed only the code made no change to the data.
@@ -260,7 +260,7 @@ def test_a_publish_is_told_from_the_app_s_own_action_named_publish(server) -> No
     assert lines_of(migrated_page, "removed") == ["-TEA-ROO,Rooibos 100 g,5.40,8"]
     assert lines_of(migrated_page, "added") == ["+TEA-ROO,Rooibos tea 100 g,5.40,8"]
     assert code_page.status_code == 404
-    # app_history tells them apart the same way, for the owner's agent.
+    # cliquet.history tells them apart the same way, for the owner's agent.
     changes = program_value(told)
     assert [(one["commit"], one["action"]) for one in changes] == [
         (migrated, "app_publish"),

@@ -624,7 +624,7 @@ class OwnerBudget:
         graced = self.apps.over_budget(person) is not None
 
         def answered(call: Call) -> Answer:
-            if call_runs_app_code(call.function):
+            if call_runs_app_code(call):
                 if graced:
                     return Raised(DENIED, GRACE_TOLD)
                 over = self.apps.over_budget(self.login)

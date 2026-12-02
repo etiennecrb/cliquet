@@ -163,7 +163,7 @@ A file is at most 5 MB. Its reference works once, for you alone, and ends an hou
 
 ## Programs
 
-Your assistant reads and changes an app's data with a short Python program. The program calls the app's actions and queries as functions, such as `app.move(booking="B-0007", room="pine")`, and answers with what it did. A job of many calls, such as moving every booking of a week to another room, is one program, not one call per booking:
+Your assistant reads and changes an app's data with a short Python program. The program calls the app's actions and queries as functions of `app`, such as `app.move(booking="B-0007", room="pine")`, and answers with what it did. Cliquet's own functions, the same in every app, are on `cliquet`, such as `cliquet.history()`. A job of many calls, such as moving every booking of a week to another room, is one program, not one call per booking:
 
 ```python
 moved, stuck = [], []
@@ -181,7 +181,7 @@ for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
 - **Run again when the data moved.** If someone changes the data while it runs, it runs again from the start, on the new data.
 - **Walled off.** It runs in your own sandbox, with no files, network or clock. It reaches the data only through the app's functions your role may use.
 
-A program can also make its changes in a [transaction](history.md#transactions), for you to review before they are kept. It begins one with `app.app_begin_transaction()`. Your assistant then sends the program with that transaction's id as `app_transaction`: each of its calls goes into the transaction, and a program stopped by an error takes its calls back out. Another program lists them with `app.app_transaction_calls(...)`, then commits or rolls back the transaction. Beginning, committing and rolling back act at once, so a program that does one changes no data itself.
+A program can also make its changes in a [transaction](history.md#transactions), for you to review before they are kept. It begins one with `cliquet.begin_transaction()`. Your assistant then sends the program with that transaction's id as `app_transaction`: each of its calls goes into the transaction, and a program stopped by an error takes its calls back out. Another program lists them with `cliquet.transaction_calls(...)`, then commits or rolls back the transaction. Beginning, committing and rolling back act at once, so a program that does one changes no data itself.
 
 When an action takes a file, your assistant asks you for it with `ask_for_app_file`, and passes the reference it gives to the action in the program. The reference is used up only when the program's change is kept.
 
@@ -196,7 +196,7 @@ An app can let agents *claim* what they work on, so two agents never work on the
 Say the meeting rooms let admins claim bookings, by keys such as `booking:B-0007`. A routine that frees Pine for its repainting claims the bookings it will move, then moves them:
 
 ```python
-taken = app.app_take_claim(keys=["booking:B-0007", "booking:B-0012"])
+taken = cliquet.take_claim(keys=["booking:B-0007", "booking:B-0012"])
 app.move(booking="B-0007", room="oak")
 taken
 ```
@@ -204,7 +204,7 @@ taken
 - **Every key, or none.** A claim holds its keys until a time, such as 15 minutes from now, as the app sets. If another claim holds one of them, nothing is claimed, and the program is told until when.
 - **Others are refused.** While the claim lasts, a call that changes a claimed booking is refused, whether it comes from another agent, another run of the same routine, or a screen. A call on a booking nobody claimed runs as usual: claiming is the agent's job, and the app's instructions say when. But if another run claims that booking before the program ends, or before the transaction is committed, nothing is kept.
 - **The id holds the claim.** Within one program, calls pass the claims it took by themselves. A later program passes the claim's id, such as `c-7f3a…`, as `app_claim`: `app.move(booking="B-0012", room="oak", app_claim="c-7f3a…")`. Two runs of a routine share a token, never a claim. So a run that comes back after its claim ended is refused, even when the same token claimed the booking again since.
-- **Renew, then release.** `app.app_renew_claim(...)` makes a claim last longer, and `app.app_release_claim(...)` ends it, in a later program than the change made under it, and once a transaction that relied on it is committed or rolled back. A claim nobody releases ends at its time.
+- **Renew, then release.** `cliquet.renew_claim(...)` makes a claim last longer, and `cliquet.release_claim(...)` ends it, in a later program than the change made under it, and once a transaction that relied on it is committed or rolled back. A claim nobody releases ends at its time.
 - **The owner unblocks.** When a claim is refused, only the app's owner is told who holds it: anyone else reads "another run". The owner can release anyone's claim, such as a crashed routine's: ask your assistant, for example "Release the claim on booking B-0007 in the meeting rooms."
 
 A claim isn't a change to the data: Cliquet keeps it beside the data, and the app's rules and an undo ignore it. A change made under a claim names it in the [history](history.md#the-history). A claim taken in a [transaction](history.md#transactions) ends with it, and a publish leaves the others alone. The app's queries and screens can show who claimed what, as their author chooses. An app holds at most 1,000 live claims, and a claim at most 50 keys.

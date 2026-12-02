@@ -426,7 +426,8 @@ def add_builder(
 # What build_app says it does: a model reads it in every conversation, and docs() the rest.
 BUILD_APP = (
     "Write the draft's files, then run a Python program over builder, the builder's functions, "
-    "and app, the draft's actions and queries on its preview as role. files and edits are "
+    "app, the draft's actions and queries on its preview as role, and cliquet, its built-ins "
+    "there, such as cliquet.history(). files and edits are "
     "written first, all or nothing: put code there, never in the program's strings. The "
     "program's last expression is the answer, and what it prints follows it. A function that "
     "can't do what was asked raises ValueError saying what to call next. builder has "

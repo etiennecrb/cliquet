@@ -23,7 +23,7 @@ tested = builder.test() if checked["ok"] else None
 ```
 
 - `files` maps a path to a file's whole text, and `edits` lists edits, each with the arguments of `builder.edit_file`. Both are written first, all or nothing: if one edit can't be made, nothing is written and the program doesn't run. Write code there, never inside a string of the program. `code` may be left out, to only write.
-- The program calls the builder's functions as `builder.check()`, and the draft's own actions and queries as `app.book(room="oak", ...)`, with keyword arguments only and no import. It has no clock, no network and no files of its own.
+- The program calls the builder's functions as `builder.check()`, the draft's own actions and queries as `app.book(room="oak", ...)`, and the draft's built-in functions as `cliquet.history()`, with keyword arguments only and no import. It has no clock, no network and no files of its own.
 - Its last expression is the answer, as JSON. Answer only what you need: a count, the problems, a few lines.
 - What it prints with `print()` comes back after the answer, under `Printed:`, up to 10,000 characters, also when the program fails.
 - Each function answers a dict. One that can't do what was asked raises `ValueError`, whose message says what to call next: the program may catch it. The draft's functions raise `Refused` for a refusal and `Denied` for a call the role may not make, as in a program over a live app.

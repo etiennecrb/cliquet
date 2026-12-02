@@ -351,8 +351,8 @@ def test_the_app_s_own_names_are_reserved(write_app: WriteApp) -> None:
     for name in ("app_history", "App_Totals"):
         source = VALID.replace("def totals(", f"def {name}(")
         kept = (
-            f"'{name}' starts with app_, which is kept for the functions and tools every "
-            "Cliquet app has"
+            f"'{name}' starts with app_, which is kept for what Cliquet does itself, such as "
+            "app_revert, an undo, as the history reads it"
         )
         assert kept in problems(write_app(source))
     action = VALID.replace(

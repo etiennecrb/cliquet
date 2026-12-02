@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cliquet.files import declares, is_pattern
-from cliquet.tools import PUBLISH, REVERT
+from cliquet.tools import PUBLISH, REVERT_ACTION
 
 _log = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ CALLER = "App-Caller"
 ROLE = "App-Role"
 REVERTS = "App-Reverts"
 # The label an undo is stored under, with its `App-Reverts` trailer, as Cliquet always wrote
-# it. It reads as the tool that made it, `tools.REVERT`.
+# it. It reads as `tools.REVERT_ACTION`.
 UNDO = "revert"
 # The blob of `app.py` that made the change.
 CODE = "App-Code"
@@ -788,11 +788,11 @@ class GitStore:
 
 
 def _action(action: str, reverts: str, version: str) -> str | None:
-    """A commit's action. An undo reads as `REVERT` and a publish as `PUBLISH`, whatever their
-    label: only an undo has `App-Reverts`, and only a publish `App-Version`, which tell
-    them from an app's own action named `revert` or `publish`."""
+    """A commit's action. An undo reads as `REVERT_ACTION` and a publish as `PUBLISH`,
+    whatever their label: only an undo has `App-Reverts`, and only a publish `App-Version`,
+    which tell them from an app's own action named `revert` or `publish`."""
     if reverts.strip():
-        return REVERT
+        return REVERT_ACTION
     return PUBLISH if version.strip() else action.strip() or None
 
 

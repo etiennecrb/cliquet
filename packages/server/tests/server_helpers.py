@@ -43,10 +43,10 @@ from starlette.testclient import TestClient
 from cliquet import screenshot
 from cliquet.context import Caller
 from cliquet.execution import Call, Returned
-from cliquet.functions import NAME as APP
 from cliquet.runtime import Runtime
 from cliquet.sandbox import bundle_of, version_id
 from cliquet.scaffold import sdk_code_hash, sdk_files, set_sdk_source, write_template
+from cliquet.tools import APP
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
@@ -146,11 +146,12 @@ def on_preview(
     function: str,
     arguments: dict[str, Any] | None = None,
     role: str | None = None,
+    on: str = APP,
 ) -> dict[str, Any]:
-    """What a builder's program gets from `app.<function>(...)` on etienne's preview of `app`,
-    as `role`: whether it returned, its value or the message it raised with, and the preview's
-    notice, if it has one."""
-    call = Call(APP, function, dict(arguments or {}), 1)
+    """What a builder's program gets from `app.<function>(...)`, or a built-in `on` `cliquet`,
+    on etienne's preview of `app`, as `role`: whether it returned, its value or the message it
+    raised with, and the preview's notice, if it has one."""
+    call = Call(on, function, dict(arguments or {}), 1)
     answer, notice = builder.trying.answer_call("etienne", app, role, call)
     if isinstance(answer, Returned):
         got: dict[str, Any] = {"ok": True, "result": answer.value}

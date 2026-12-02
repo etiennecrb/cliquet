@@ -73,7 +73,7 @@ from cliquet.manifest import sdk_source_problem
 from cliquet.scaffold import ScaffoldError, set_sdk_source
 from cliquet.screenshot import THEMES, find_browser, no_sandbox_asked
 from cliquet.store import StoreError, write_atomically
-from cliquet.tools import TRANSACTION_CALLS
+from cliquet.tools import CLIQUET, TRANSACTION_CALLS
 from cliquet.wheels import MAX_WHEEL, sandbox_platform, sha256_problem, wheel_name_problem
 
 _log = logging.getLogger(__name__)
@@ -438,7 +438,7 @@ class WorkerPool:
             return _failed(
                 f"it stopped before the program ended, {how} If it ran in a transaction, the "
                 "calls it made there stay in it: list them with "
-                f"`app.{TRANSACTION_CALLS}(app_transaction=...)` before you send it again. "
+                f"`{CLIQUET}.{TRANSACTION_CALLS}(transaction=...)` before you send it again. "
                 f"Its last prints: {prints}"
             )
         if code == -signal.SIGXCPU:

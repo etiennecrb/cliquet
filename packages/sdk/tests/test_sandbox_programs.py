@@ -141,7 +141,7 @@ def test_a_program_whose_process_dies_is_told_so_in_its_own_words(tmp_path: Path
         )
         assert (
             "Make it work on less data at once. If it ran in a transaction, the calls it made "
-            "there stay in it: list them with `app.app_transaction_calls(app_transaction=...)` "
+            "there stay in it: list them with `cliquet.transaction_calls(transaction=...)` "
             "before you send it again."
         ) in told
         assert "the worker died" not in told and running(client) == []

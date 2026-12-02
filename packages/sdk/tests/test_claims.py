@@ -545,7 +545,7 @@ def test_only_an_app_with_kinds_of_claim_has_claims_in_its_history(
     newest, claimed, *_ = (history_entry(entry) for entry in office.rt.history(OWNER))
     assert claimed["claim"] == claims
     assert "claim" not in newest
-    assert "claim: " in str(app_functions(office.rt.manifest, "owner").namespace.stubs)
+    assert "claim: " in str(app_functions(office.rt.manifest, "owner").stubs)
     # An app that declares no kind of claim has the history, and the stubs, it had.
     plain = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner="sam")
     plain.call(OWNER, "append", {"line": "hello"})
@@ -553,7 +553,7 @@ def test_only_an_app_with_kinds_of_claim_has_claims_in_its_history(
     assert len(entries) == 2
     assert all("claim" not in entry for entry in entries)
     functions = app_functions(plain.manifest, "owner")
-    assert "claim" not in str(functions.namespace.stubs) and "claim" not in functions.text
+    assert "claim" not in str(functions.stubs) and "claim" not in functions.text
     plain.close()
 
 

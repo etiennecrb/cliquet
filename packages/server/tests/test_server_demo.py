@@ -36,7 +36,7 @@ def test_the_demo(server, address: str) -> None:
                 stock = await at_app(owner, LEVELS, read_only=True)
                 assert levels(stock)["TEA-SEN"] == 9
 
-                history = await at_app(owner, "app.app_history()", read_only=True)
+                history = await at_app(owner, "cliquet.history()", read_only=True)
                 latest = history.structured_content["result"][0]
                 assert latest["action"] == "app_execute"
                 assert latest["calls"][0]["action"] == "record_sale"
@@ -54,7 +54,7 @@ def test_the_demo(server, address: str) -> None:
                 again = await web.get("/manage/etienne/shop/history")
                 assert "app_execute" in again.text
 
-                undo = f'app.app_revert(commit="{latest["commit"]}")'
+                undo = f'cliquet.revert(commit="{latest["commit"]}")'
                 reverted = await at_app(owner, undo)
                 assert not reverted.is_error
                 back = await at_app(owner, LEVELS, read_only=True)

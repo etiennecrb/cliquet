@@ -8,7 +8,7 @@ A Cliquet app is one Python module, `app.py`, with three kinds of functions:
 
 It may also have **views**, the screens people read and tap: see `docs("views")`.
 
-Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents call actions and queries as functions in a short Python program, run with `execute`, or `app_execute` at the app's own address, such as `app.move(booking="B-0007", room="pine")`, each with the text of its docstring, its arguments and its return type. Each change that is kept is recorded, with who made it and when. Cliquet adds three functions to every app for that: `app.app_history()`, `app.app_changes_since(...)` and `app.app_revert(...)`. `app_changes_since` runs one of the caller's queries on the data as it was at a time and as it is now, with the current code, and answers what was added and removed: a reader learns what changed only through the queries it may use.
+Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents call actions and queries as functions in a short Python program, run with `execute`, or `app_execute` at the app's own address, such as `app.move(booking="B-0007", room="pine")`, each with the text of its docstring, its arguments and its return type. Each change that is kept is recorded, with who made it and when. Cliquet adds three functions to every app for that, which a program calls on `cliquet` rather than `app`: `cliquet.history()`, `cliquet.changes_since(...)` and `cliquet.revert(...)`. `changes_since` runs one of the caller's queries on the data as it was at a time and as it is now, with the current code, and answers what was added and removed: a reader learns what changed only through the queries it may use.
 
 Three complete apps show everything below. Read the one closest to yours first:
 
@@ -113,7 +113,7 @@ def _append(file: str, row: list[object]) -> None:
         writer.writerow(row)
 ```
 
-- **Adding a record** appends a row. **Changing one** rewrites the file: read the rows, change the one, write them all with `csv.DictWriter` and the header. See `update_room` in the meeting-rooms example. Pass `lineterminator="\n"` to every writer: its default, `\r\n`, changes every line of the file, and `app_revert` can then no longer undo earlier changes to it.
+- **Adding a record** appends a row. **Changing one** rewrites the file: read the rows, change the one, write them all with `csv.DictWriter` and the header. See `update_room` in the meeting-rooms example. Pass `lineterminator="\n"` to every writer: its default, `\r\n`, changes every line of the file, and `cliquet.revert` can then no longer undo earlier changes to it.
 - **Values are strings** in the file. Write dates with `.isoformat()` and decimals with `f"{price:.2f}"`. Read them back with `date.fromisoformat(row["date"])`, `Decimal(row["price"])` and `int(row["capacity"])`.
 
 ### Actions
@@ -209,7 +209,7 @@ def availability(
 - **Every name an agent must pass has a query that lists it,** such as `accounts` in the ledger or `rooms` in the meeting rooms, and the argument's description names that query: "as listed by `accounts`". Otherwise an agent guesses, and the call is refused.
 - A query may `raise Refused(...)`, for example when asked about something that doesn't exist. A filter given a value no record has, such as a misspelt customer, refuses and names the values there are: an empty list would read as "none".
 - **A write that may be refused has a query that says what would pass,** and why each other choice wouldn't, such as `availability` before `book`. Write each rule once, as a function that the invariant, the action and the query all call: their words then agree.
-- **A query over data that grows takes an argument that narrows it,** such as a period, a search or a limit, with a default that keeps the answer short. An answer goes into the caller's context: one larger than 1 MB as JSON isn't sent, and the caller is told to ask again with narrower arguments. So is what `app_changes_since` answers. A query that a view calls has no such limit: only the view's screen leaves the app.
+- **A query over data that grows takes an argument that narrows it,** such as a period, a search or a limit, with a default that keeps the answer short. An answer goes into the caller's context: one larger than 1 MB as JSON isn't sent, and the caller is told to ask again with narrower arguments. So is what `cliquet.changes_since` answers. A query that a view calls has no such limit: only the view's screen leaves the app.
 
 ### Claims
 
@@ -269,7 +269,7 @@ Arguments:
 - If a description says "as listed by `rooms`", the app needs that query: agents look values up before calling.
 - Times from another system, such as when an email was sent, arrive as `datetime` arguments with a time zone. Store them as ISO 8601 in UTC.
 - If an argument's natural name hides something, such as `date`, which hides the `date` type, give it a public name: `date_: Annotated[date, Field(alias="date")]`. Agents send `date`. Tests and Python code use the Python name: `call(add, date_=...)`.
-- Names that start with `app_`, in any case, are the functions and tools every Cliquet app has, such as `app_history`, and the arguments Cliquet adds, `app_request_id`, `app_remark`, `app_if_unchanged_since`, `app_transaction` and `app_claim`. No function or argument may use them: the app's check refuses it. Any other name is the app's, `history` and `transaction` included.
+- Names that start with `app_`, in any case, are the tools every Cliquet app has, such as `app_ask_for_file`, and the arguments Cliquet adds, `app_request_id`, `app_remark`, `app_if_unchanged_since`, `app_transaction` and `app_claim`. No function or argument may use them: the app's check refuses it. Any other name is the app's, `history` and `transaction` included.
 
 ### Names
 
@@ -302,12 +302,12 @@ When the app's code fails, only the app's owner reads the error's text. Anyone e
 
 ## Data formats
 
-Plain text by default: CSV with the `csv` module, Markdown, or a domain format read by a declared library. History then shows readable changes, and `app_revert` can undo any of them.
+Plain text by default: CSV with the `csv` module, Markdown, or a domain format read by a declared library. History then shows readable changes, and `cliquet.revert` can undo any of them.
 
 SQLite works, at a cost:
 
 - history holds binary copies;
-- `app_revert` only undoes the latest change;
+- `cliquet.revert` only undoes the latest change;
 - every write stores the whole file again;
 - connections must be closed inside the action, or its `-wal` and `-shm` files are refused;
 - queries and invariants open it read-only: `sqlite3.connect("file:x.sqlite?mode=ro", uri=True)`.

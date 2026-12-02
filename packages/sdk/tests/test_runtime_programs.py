@@ -46,7 +46,9 @@ from cliquet.runtime import (
 from cliquet.tools import BUILT_IN
 
 # The code is the function's: the interpreter runs it whatever `code` says.
-PROGRAM = Program("the function", (Namespace("app", None),), Limits(10, 10**8, 100))
+PROGRAM = Program(
+    "the function", (Namespace("app", None), Namespace("cliquet", None)), Limits(10, 10**8, 100)
+)
 OTHER = Caller("kim", "owner")
 FILES_APP = Path(__file__).parent / "files_app.py"
 
@@ -198,15 +200,20 @@ def test_the_app_failing_stops_the_program(rt: Runtime) -> None:
 
 
 def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
-    def program(app: Any) -> Any:
+    def program(app: Any, cliquet: Any) -> Any:
         said = {}
         for name, call in {
             "wrong": lambda: app.append(lin="x"),
             "unknown": lambda: app.nothing(),
             "theirs": lambda: app.append(line="x", app_remark="why"),
             "transaction": lambda: app.lines(app_transaction="t-0123456789abcdef"),
-            "no transaction": lambda: app.app_transaction_calls(),
+            "no transaction": lambda: cliquet.transaction_calls(),
             "file": lambda: app.app_ask_for_file(action="append"),
+            "old name": lambda: app.app_history(),
+            "built-in on app": lambda: app.revert(commit="x"),
+            "own on cliquet": lambda: cliquet.lines(),
+            "elsewhere": lambda: cliquet.nothing(),
+            "old argument": lambda: cliquet.transaction_calls(app_transaction="t-1"),
         }.items():
             try:
                 call()
@@ -221,8 +228,23 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     assert said["unknown"] == "There is no function app.nothing: see describe_app."
     assert said["theirs"].startswith("app_remark can't be given to append")
     assert said["transaction"].startswith("app_transaction can't be given to lines")
-    assert said["no transaction"].startswith("app_transaction is required")
+    assert said["no transaction"].startswith("transaction is required")
     assert said["file"].startswith("app_ask_for_file isn't a function of a program")
+    # A built-in called as it was before `cliquet` says where it went.
+    assert said["old name"] == (
+        "There is no function app.app_history: Cliquet's built-ins are called on cliquet, "
+        "without a prefix, as cliquet.history(...)."
+    )
+    assert said["built-in on app"].startswith("There is no function app.revert: ")
+    assert said["own on cliquet"] == (
+        "There is no function cliquet.lines: the app's own functions are called on app, as "
+        "app.lines(...)."
+    )
+    assert said["elsewhere"] == "There is no function cliquet.nothing: see describe_app."
+    assert said["old argument"] == (
+        "cliquet.transaction_calls takes transaction, not app_transaction: call "
+        "cliquet.transaction_calls(transaction=...)."
+    )
 
     def reads(app: Any, Denied: type[Exception]) -> Any:
         try:
@@ -247,11 +269,11 @@ def test_read_only_refuses_actions_takes_no_lock_and_keeps_nothing(
 
     monkeypatch.setattr(rt, "_locked", no_lock)
 
-    def program(app: Any, Denied: type[Exception]) -> Any:
+    def program(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
             app.append(line="one")
         except Denied as denied:
-            return str(denied), app.lines(), len(app.app_history())
+            return str(denied), app.lines(), len(cliquet.history())
 
     done = execute(rt, program, read_only=True)
     assert isinstance(done, Executed) and done.commit is None
@@ -399,10 +421,10 @@ def test_a_program_that_changes_nothing_keeps_nothing(rt: Runtime) -> None:
     assert isinstance(done, Executed) and done.value == "start"
     assert done.commit is None and done.version == head
 
-    def undoes(app: Any) -> None:
+    def undoes(app: Any, cliquet: Any) -> None:
         app.note(text="one")
-        (change, *_) = app.app_history(limit=1)
-        app.app_revert(commit=change["commit"])
+        (change, *_) = cliquet.history(limit=1)
+        cliquet.revert(commit=change["commit"])
 
     done = execute(rt, undoes)
     assert isinstance(done, Executed) and done.commit is None and done.files == []
@@ -413,12 +435,12 @@ def test_a_program_that_changes_nothing_keeps_nothing(rt: Runtime) -> None:
 def test_the_history_tools_see_the_program_s_branch(rt: Runtime) -> None:
     start = data_version(rt.store.head())
 
-    def program(app: Any) -> Any:
+    def program(app: Any, cliquet: Any) -> Any:
         app.append(line="one")
         app.note(text="a note")
-        (noted, appended, *_) = app.app_history()
-        undone = app.app_revert(commit=noted["commit"])
-        since = app.app_changes_since(query="lines", since=start)
+        (noted, appended, *_) = cliquet.history()
+        undone = cliquet.revert(commit=noted["commit"])
+        since = cliquet.changes_since(query="lines", since=start)
         return (
             appended["action"],
             sorted(undone),
@@ -444,7 +466,7 @@ def test_the_history_tools_see_the_program_s_branch(rt: Runtime) -> None:
     assert data(rt) == "start\none\n" and done.files == ["log.txt"]
     assert [call["action"] for call in done.calls] == ["append", "note", "app_revert"]
     # Agents are told those ids name nothing once the program ends.
-    assert "ids only an `app.app_revert(...)` in the same" in BUILT_IN["app_history"].does
+    assert "ids only a `cliquet.revert(...)` in the same" in BUILT_IN["history"].does
     rt.close()
 
 
@@ -457,10 +479,10 @@ def test_every_commit_a_program_kept_as_one_change_answers_is_in_the_history(
     noted = rt.store.head()
     start = data_version(noted)
 
-    def program(app: Any) -> Any:
+    def program(app: Any, cliquet: Any) -> Any:
         app.append(line="one")
-        undone = app.app_revert(commit=noted)
-        since = app.app_changes_since(query="lines", since=start)
+        undone = cliquet.revert(commit=noted)
+        since = cliquet.changes_since(query="lines", since=start)
         return [undone["commit"], since["then"], since["now"]]
 
     done = execute(rt, program)
@@ -561,14 +583,14 @@ def test_calls_cross_threads_without_holding_the_lock(rt: Runtime) -> None:
     rt.close()
 
 
-def test_app_history_lists_a_kept_program_s_calls(rt: Runtime) -> None:
+def test_history_lists_a_kept_program_s_calls(rt: Runtime) -> None:
     def program(app: Any) -> None:
         app.append(line="one")
 
     done = execute(rt, program)
     assert isinstance(done, Executed)
     server = AppServer(rt, OWNER)
-    answer = server.call("app_history", {"limit": 2}).structured_content
+    answer = server.call_built_in("history", {"limit": 2}).structured_content
     assert answer is not None
     kept, start = answer["changes"]
     assert (kept["action"], kept["commit"]) == ("app_execute", done.commit)
@@ -617,7 +639,8 @@ def test_a_direct_call_is_kept_at_once_as_a_write_of_its_own(rt: Runtime) -> Non
     start = rt.store.head()
 
     def answer(function: str, caller: Caller = OWNER, **arguments: Any) -> Answer:
-        return rt.answer(caller, Call("app", function, arguments, 1))
+        on = "cliquet" if function in BUILT_IN else "app"
+        return rt.answer(caller, Call(on, function, arguments, 1))
 
     assert answer("append", line="one") == Returned(None)
     assert rt.store.head() != start and data(rt, "log.txt") == "start\none\n"
@@ -629,9 +652,9 @@ def test_a_direct_call_is_kept_at_once_as_a_write_of_its_own(rt: Runtime) -> Non
     assert answer("note", text="kept") == Returned(None)
     noted = rt.store.head()
     # The history and undo read the data as it is now: an undo is a write of its own too.
-    history = answer("app_history", limit=1)
+    history = answer("history", limit=1)
     assert isinstance(history, Returned) and history.value[0]["commit"] == noted
-    undone = answer("app_revert", commit=noted)
+    undone = answer("revert", commit=noted)
     assert isinstance(undone, Returned) and undone.value["commit"] == rt.store.head() != noted
     assert not (rt.store.data_dir / "extra" / "notes.txt").exists()
     assert data(rt, "log.txt") == "start\none\n" and branches(rt) == []
@@ -656,10 +679,10 @@ def test_a_program_in_a_transaction_makes_each_call_in_it(rt: Runtime) -> None:
     head = rt.store.head()
     transaction = rt.begin(OWNER)
 
-    def program(app: Any) -> Any:
+    def program(app: Any, cliquet: Any) -> Any:
         app.append(line="one")
         app.append(line="two")
-        return app.lines(), len(app.app_history())
+        return app.lines(), len(cliquet.history())
 
     done = execute(rt, program, transaction=transaction, remark="March", agent="Nightly")
     assert isinstance(done, Executed) and done.transaction == transaction
@@ -692,11 +715,11 @@ def test_a_read_only_program_reads_a_transaction(rt: Runtime) -> None:
     transaction = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=transaction)
 
-    def program(app: Any, Denied: type[Exception]) -> Any:
+    def program(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
             app.append(line="two")
         except Denied:
-            listed = app.app_transaction_calls(app_transaction=transaction)
+            listed = cliquet.transaction_calls(transaction=transaction)
             return app.lines(), [call["action"] for call in listed["calls"]]
 
     done = execute(rt, program, transaction=transaction, read_only=True)
@@ -805,47 +828,47 @@ def test_a_program_lost_in_a_transaction_isn_t_run_again(rt: Runtime) -> None:
 
 
 def test_a_program_begins_lists_and_commits_a_transaction(rt: Runtime) -> None:
-    def begins(app: Any) -> Any:
-        return app.app_begin_transaction()
+    def begins(app: Any, cliquet: Any) -> Any:
+        return cliquet.begin_transaction()
 
     begun = execute(rt, begins)
-    assert isinstance(begun, Executed) and begun.acted == ("app_begin_transaction",)
+    assert isinstance(begun, Executed) and begun.acted == ("begin_transaction",)
     transaction, base = begun.value["transaction"], begun.value["app_data_version"]
     assert base == rt.store.head() and begun.commit is None and branches(rt) == []
     assert isinstance(execute(rt, notes_two, transaction=transaction), Executed)
 
-    def commits(app: Any) -> Any:
-        listed = app.app_transaction_calls(app_transaction=transaction)
-        kept = app.app_commit_transaction(app_transaction=transaction)
+    def commits(app: Any, cliquet: Any) -> Any:
+        listed = cliquet.transaction_calls(transaction=transaction)
+        kept = cliquet.commit_transaction(transaction=transaction)
         # From what acts at once on, it reads the data as it is.
-        return len(listed["calls"]), kept, len(app.app_history())
+        return len(listed["calls"]), kept, len(cliquet.history())
 
     done = execute(rt, commits)
-    assert isinstance(done, Executed) and done.acted == ("app_commit_transaction",)
+    assert isinstance(done, Executed) and done.acted == ("commit_transaction",)
     count, kept, changes = done.value
     head = rt.store.head()
     assert count == 2 and kept["files"] == ["extra/notes.txt"] and len(kept["commits"]) == 2
     assert kept["app_data_version"] == head == done.version and done.commit is None
     assert changes == 3 and data(rt, "extra/notes.txt") == "two"
 
-    def rolls_back(app: Any) -> Any:
-        begun = app.app_begin_transaction()
-        app.app_rollback_transaction(app_transaction=begun["transaction"])
+    def rolls_back(app: Any, cliquet: Any) -> Any:
+        begun = cliquet.begin_transaction()
+        cliquet.rollback_transaction(transaction=begun["transaction"])
         return begun["transaction"]
 
     done = execute(rt, rolls_back)
     assert isinstance(done, Executed)
-    assert done.acted == ("app_begin_transaction", "app_rollback_transaction")
+    assert done.acted == ("begin_transaction", "rollback_transaction")
     with pytest.raises(InvalidArguments, match="was rolled back"):
         rt.transaction_calls(OWNER, done.value)
     rt.close()
 
 
 def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) -> None:
-    def changes_first(app: Any, Denied: type[Exception]) -> Any:
+    def changes_first(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         app.append(line="one")
         try:
-            app.app_begin_transaction()
+            cliquet.begin_transaction()
         except Denied as denied:
             return str(denied)
 
@@ -854,8 +877,8 @@ def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) 
     assert done.value.startswith("This program changed data, which is kept only when it ends")
     assert rt.transactions.any_open() is False
 
-    def acts_first(app: Any, Denied: type[Exception]) -> Any:
-        begun = app.app_begin_transaction()
+    def acts_first(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
+        begun = cliquet.begin_transaction()
         try:
             app.append(line="two")
         except Denied as denied:
@@ -867,9 +890,9 @@ def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) 
     assert told.startswith("This program began, committed or rolled back a transaction")
     assert data(rt) == "start\none\n"
 
-    def commits_its_own(app: Any, Denied: type[Exception]) -> Any:
+    def commits_its_own(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
-            app.app_commit_transaction(app_transaction=transaction)
+            cliquet.commit_transaction(transaction=transaction)
         except Denied as denied:
             return str(denied)
 
@@ -881,9 +904,9 @@ def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) 
     assert rt.transaction_calls(OWNER, transaction)["calls"] == []
 
     # A begin refused, as when one is open already, takes no effect: the program goes on.
-    def begins_again(app: Any) -> Any:
+    def begins_again(app: Any, cliquet: Any) -> Any:
         try:
-            app.app_begin_transaction()
+            cliquet.begin_transaction()
         except TypeError as error:
             app.append(line="three")
             return str(error)
@@ -895,13 +918,13 @@ def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) 
 
 
 def test_a_program_that_acted_isn_t_run_again(rt: Runtime) -> None:
-    def begins(app: Any) -> Any:
-        return app.app_begin_transaction()
+    def begins(app: Any, cliquet: Any) -> Any:
+        return cliquet.begin_transaction()
 
     interpreter = LosesIt(begins, times=1)
     lost = rt.execute(OWNER, PROGRAM, interpreter, person="sam")
     assert isinstance(lost, NotKept) and lost.failed == runtime.LOST_RUN
-    assert lost.acted == ("app_begin_transaction",) and lost.calls == []
+    assert lost.acted == ("begin_transaction",) and lost.calls == []
     assert interpreter.runs == 1 and branches(rt) == [] and rt.transactions.any_open()
     rt.close()
 

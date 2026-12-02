@@ -179,15 +179,15 @@ def test_the_guides_name_only_tools_that_exist(builder: Builder) -> None:
 
 # The tools an agent used an app with before programs: nothing Cliquet says may name them.
 GONE = ("read_app_data", "write_app_data", "show_app_view")
-# The built-ins a program calls on `app`: none is a tool of its own any more.
+# The built-ins a program calls on `cliquet`: none is a tool of its own any more.
 BUILT_INS = (
-    "app_history",
-    "app_changes_since",
-    "app_revert",
-    "app_begin_transaction",
-    "app_transaction_calls",
-    "app_commit_transaction",
-    "app_rollback_transaction",
+    "history",
+    "changes_since",
+    "revert",
+    "begin_transaction",
+    "transaction_calls",
+    "commit_transaction",
+    "rollback_transaction",
 )
 # Where Cliquet's words are: its code, its guides and examples, its pages and its docs.
 SOURCES = (
@@ -204,7 +204,7 @@ def test_no_guide_example_or_answer_names_a_tool_that_went(builder: Builder) -> 
     for where, written in texts.items():
         for name in GONE:
             assert name not in written, (where, name)
-        # A built-in is called on `app` in a program, never as a tool.
+        # A built-in is called on `cliquet` in a program, never as a tool.
         for name in BUILT_INS:
             assert re.search(rf"(?<![.\w]){name}\(", written) is None, (where, name)
     for folder in SOURCES:

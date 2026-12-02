@@ -7,7 +7,7 @@ description: "Reference of the MCP tools Cliquet gives agents, the built-in func
 
 This reference lists the MCP tools an agent gets from Cliquet: the tools at your MCP server URL, the builder's tools and functions, the tools at an app's own URL, the built-in functions of every app, and the arguments Cliquet adds to a program. You never call them yourself, but they explain what your assistant can do.
 
-An agent reads and changes an app's data with a [program](../agents.md#programs): a short Python program over the app's functions, such as `app.book(...)`. It shows you the app's screens with a tool of their own.
+An agent reads and changes an app's data with a [program](../agents.md#programs): a short Python program over the app's functions, such as `app.book(...)`, and Cliquet's own, such as `cliquet.history()`. It shows you the app's screens with a tool of their own.
 
 ## Tools at your MCP server URL
 
@@ -50,7 +50,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 
 ### The builder's functions
 
-A program sent with `build_app` calls these as `builder.check()`, and the draft's own actions and queries as `app.book(...)`.
+A program sent with `build_app` calls these as `builder.check()`, the draft's own actions and queries as `app.book(...)`, and the draft's [built-in functions](#built-in-functions) as `cliquet.history()`.
 
 | Function | What it does |
 | --- | --- |
@@ -101,29 +101,29 @@ At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows
 
 ## Built-in functions
 
-Every app has the same built-in functions, next to its own, which a program calls as `app.app_history()`. Their names start with `app_`, a prefix no app may use, so they never clash with an app's own functions.
+Every app has the same built-in functions, which a program calls on `cliquet`, such as `cliquet.history()`. The app's own functions are on `app`, such as `app.book(...)`, so the two never clash: an app may have a query named `history` too.
 
-A role that can change data gets every built-in function but those on claims. A role that only reads gets `app_history`, and `app_changes_since` if the app has queries.
+A role that can change data gets every built-in function but those on claims. A role that only reads gets `history`, and `changes_since` if the app has queries.
 
-The functions on claims come only with an app that declares a kind of claim: see [Claims](../agents.md#claims). A role that a kind lists gets `app_take_claim`, `app_renew_claim` and `app_release_claim`, whether or not it can change data. The app's owner gets `app_release_claim`.
+The functions on claims come only with an app that declares a kind of claim: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
 
-### `app_history`
+### `history`
 
 ```text
-app.app_history(limit, since)
+cliquet.history(limit, since)
 ```
 
-Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only an `app_revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
+Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only a `cliquet.revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
 
 | Argument | Description |
 | --- | --- |
 | `limit` | How many changes to list, from 1 to 200. Default: 20 |
 | `since` | Only the changes after this point: a version of the data, or an ISO 8601 time with its time zone, such as `2026-11-01T00:00:00+01:00`. A time may also list a change made shortly before it |
 
-### `app_changes_since`
+### `changes_since`
 
 ```text
-app.app_changes_since(query, arguments, since)
+cliquet.changes_since(query, arguments, since)
 ```
 
 Says what changed in one of the app's answers since a point: it runs one query, with its arguments, on the data as it was then and as it is now. For a list, `added` holds the new items and `removed` the ones gone, so a changed item appears in both. Pass the answer's `now` as `since` the next time, and nothing is missed or told twice.
@@ -134,56 +134,56 @@ Says what changed in one of the app's answers since a point: it runs one query, 
 | `arguments` | The query's arguments |
 | `since` | A version of the data, such as an earlier answer's `now`, or an ISO 8601 time with its time zone, such as `2026-11-01T00:00:00+01:00`. A time may also count a change made shortly before it |
 
-### `app_revert`
+### `revert`
 
 ```text
-app.app_revert(commit)
+cliquet.revert(commit)
 ```
 
 Undoes one change, and keeps the later ones: one of your own, or anyone's for the owner. The undo is checked against the rules, and kept as the program's change. It also undoes a publish's change to the data, but not the publish's code: to go back to an earlier version, [restore it](../history.md#restore-an-earlier-version) instead.
 
 | Argument | Description |
 | --- | --- |
-| `commit` | The change to undo, from `app_history`: at least the first 7 characters of its commit |
+| `commit` | The change to undo, from `history`: at least the first 7 characters of its commit |
 
-### `app_begin_transaction`
+### `begin_transaction`
 
 ```text
-app.app_begin_transaction()
+cliquet.begin_transaction()
 ```
 
-Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `app_data_version` it began from. Pass that version as `since` to `app_changes_since` to see what the transaction changes. A program sent with the id as `app_transaction` makes its calls in the transaction.
+Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `app_data_version` it began from. Pass that version as `since` to `changes_since` to see what the transaction changes. A program sent with the id as `app_transaction` makes its calls in the transaction.
 
-### `app_transaction_calls`
+### `transaction_calls`
 
 ```text
-app.app_transaction_calls(app_transaction)
+cliquet.transaction_calls(transaction)
 ```
 
 Lists the calls made in an open transaction, oldest first, with the files each changed.
 
-### `app_commit_transaction`
+### `commit_transaction`
 
 ```text
-app.app_commit_transaction(app_transaction)
+cliquet.commit_transaction(transaction)
 ```
 
 Keeps the transaction's changes, one commit per call, and answers the commits and the `app_data_version` they leave. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
 
-### `app_rollback_transaction`
+### `rollback_transaction`
 
 ```text
-app.app_rollback_transaction(app_transaction)
+cliquet.rollback_transaction(transaction)
 ```
 
 Drops the transaction: nothing in it is kept. Called again, it says the transaction was rolled back. A transaction is also dropped an hour after its last change, and when a new version of the app goes live.
 
 Beginning, committing and rolling back a transaction act at once, outside the program's own change.
 
-### `app_take_claim`
+### `take_claim`
 
 ```text
-app.app_take_claim(keys, minutes)
+cliquet.take_claim(keys, minutes)
 ```
 
 Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it.
@@ -193,30 +193,30 @@ Claims every key, or none: if another claim holds one, it raises `Refused`, whic
 | `keys` | The keys to claim, at most 50, each a kind and a value, such as `booking:B-0007`, of the kinds your role may claim |
 | `minutes` | Optional. How long the claim lasts, from now. Default: the kind's own length. At most the kind's longest |
 
-### `app_renew_claim`
+### `renew_claim`
 
 ```text
-app.app_renew_claim(app_claim, minutes)
+cliquet.renew_claim(claim, minutes)
 ```
 
-Makes a live claim you took, with the same token, end `minutes` from now. It answers as `app_take_claim` does, with the new `until`.
+Makes a live claim you took, with the same token, end `minutes` from now. It answers as `take_claim` does, with the new `until`.
 
 | Argument | Description |
 | --- | --- |
-| `app_claim` | The claim's id, from `app_take_claim` |
-| `minutes` | Optional. As for `app_take_claim` |
+| `claim` | The claim's id, from `take_claim` |
+| `minutes` | Optional. As for `take_claim` |
 
-### `app_release_claim`
+### `release_claim`
 
 ```text
-app.app_release_claim(app_claim)
+cliquet.release_claim(claim)
 ```
 
-Ends a claim you took, with the same token, so another run may take its keys. It answers as `app_take_claim` does, with `until` the time it ended. A program kept as one change can't release a claim its change relies on: release it in a later program, once the change is kept. Nor can you release a claim the calls of your open transaction relied on: commit or roll back the transaction first.
+Ends a claim you took, with the same token, so another run may take its keys. It answers as `take_claim` does, with `until` the time it ended. A program kept as one change can't release a claim its change relies on: release it in a later program, once the change is kept. Nor can you release a claim the calls of your open transaction relied on: commit or roll back the transaction first.
 
 | Argument | Description |
 | --- | --- |
-| `app_claim` | The claim's id, from `app_take_claim`. The app's owner may release anyone's claim, by its id or by a key it holds, such as `booking:B-0007` |
+| `claim` | The claim's id, from `take_claim`. The app's owner may release anyone's claim, by its id or by a key it holds, such as `booking:B-0007` |
 
 Taking, renewing and releasing a claim act at once, outside the program's own change, and a claim outlives the program. A `read_only` program can't call them.
 

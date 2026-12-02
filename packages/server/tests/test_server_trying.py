@@ -125,7 +125,7 @@ def test_the_preview_s_caller_is_the_owner(shop, builder: Builder) -> None:
         assert session.runtime.is_owner(Caller("preview", role))
     # So the person building the app is told which commits were compared, in every role.
     asked = {"query": "stock", "since": "2020-01-01T00:00:00+00:00"}
-    changed = on_preview(builder, "shop", "app_changes_since", asked, role="staff")
+    changed = on_preview(builder, "shop", "changes_since", asked, role="staff", on="cliquet")
     assert changed["ok"] is True, changed["text"]
     assert changed["result"]["now"] == session.runtime.store.head()
 
@@ -477,8 +477,8 @@ def test_try_view_makes_only_the_draft_s_actions_again(shop, builder: Builder, m
     calls = scripted(
         {"tool": "wipe_everything", "arguments": {}},
         {"tool": "till", "arguments": {}},
-        {"tool": "app_history", "arguments": {}},
-        {"tool": "app_begin_transaction", "arguments": {}},
+        {"tool": "history", "arguments": {}},
+        {"tool": "begin_transaction", "arguments": {}},
     )
     answering(monkeypatch, builder, calls)
 

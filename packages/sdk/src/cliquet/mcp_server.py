@@ -4,7 +4,8 @@ MCP Apps.
 An agent uses the app with `app_execute`, a short Python program over the app's functions, and
 shows the person its views, each a tool. Screens call the app through `app_screen_call`, which
 hosts don't show their model. `AppServer.call` also answers each of the app's actions, queries
-and views, and Cliquet's built-ins, by name, for the server's own pages and the builder.
+and views by name, and `AppServer.call_built_in` Cliquet's built-ins, for the server's own
+pages and the builder.
 
 The server only uses the runtime's public methods, so a Cliquet server can later put a
 remote executor behind the same methods.
@@ -62,7 +63,9 @@ from cliquet.runtime import (
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
 from cliquet.tools import (
-    CLAIM,
+    CHANGES_SINCE,
+    CLAIM_ID,
+    CLIQUET,
     DATA_VERSION,
     EXECUTE,
     REMARK,
@@ -71,6 +74,7 @@ from cliquet.tools import (
     SCREEN_KINDS,
     STEPS,
     TRANSACTION,
+    TRANSACTION_ID,
     UNCHANGED,
 )
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
@@ -164,7 +168,7 @@ class AppServer:
         # A role that may call an action may check its changes in a transaction.
         self._transactions = self._access.writes
         # The built-ins this caller gets, by name, each answered by its `handler`: a program
-        # calls them as functions, and only `app_ask_for_file` is a tool.
+        # calls them as functions of `cliquet`, and only `app_ask_for_file` is a tool.
         self._built_ins = {tool.name: tool for tool in tools.built_ins(self._access)}
         # Every view is drawn by one page, Cliquet's renderer, served as an MCP App.
         self._renderer = views.renderer_uri() if self._views else None
@@ -351,10 +355,16 @@ class AppServer:
 
     def _no_tool(self, name: str) -> str:
         """What a call of a tool that isn't this caller's answers."""
-        if name in {*self._actions, *self._queries, *self._built_ins} - {tools.ASK_FOR_FILE}:
+        if name in {*self._actions, *self._queries}:
             return (
                 f"{name} is one of the app's functions, not a tool: call it as "
                 f"`{NAME}.{name}(...)` in a program, with {EXECUTE}."
+            )
+        built_in = name.removeprefix(tools.PREFIX)
+        if built_in in set(self._built_ins) - {tools.ASK_FOR_FILE}:
+            return (
+                f"{name} is one of Cliquet's built-in functions, not a tool: call it as "
+                f"`{CLIQUET}.{built_in}(...)` in a program, with {EXECUTE}."
             )
         role = f" for the role {self.caller.role}" if self.caller.role else ""
         names = tools.listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
@@ -381,6 +391,28 @@ class AppServer:
         """
         try:
             return self._call(name, arguments, draws_screens, advice)
+        except Exception as e:  # a fault of Cliquet or of the server
+            return self._crashed(name, e)
+
+    def call_built_in(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        advice: Callable[[str, str], str] | None = None,
+    ) -> types.CallToolResult:
+        """Run one of Cliquet's built-ins the caller gets, by its name, as a program calls it
+        on `cliquet`, with the arguments Cliquet adds to it as a tool, for the server's own
+        pages. An app's function of the same name is never called. `advice` is as `call`'s."""
+        try:
+            tool = self._built_ins.get(name)
+            if tool is None:
+                return _error(self._no_tool(name))
+            arguments = dict(arguments)
+            transaction = self._transaction(arguments) if tool.in_transaction else None
+            if isinstance(transaction, types.CallToolResult):
+                return transaction
+            return self._run(name, arguments, False, transaction, advice, built_in=True)
         except Exception as e:  # a fault of Cliquet or of the server
             return self._crashed(name, e)
 
@@ -449,16 +481,24 @@ class AppServer:
                 return _error(called)
             name, arguments = called
         transaction = None
-        if name in {*self._actions, *self._queries, *self._views, *tools.IN_TRANSACTION}:
-            transaction = arguments.pop(TRANSACTION, None)
-            if transaction is not None and not self._transactions:
-                return _error(
-                    "Your role only reads, so it has no transactions, and the call wasn't made. "
-                    f"Call it again without `{TRANSACTION}`."
-                )
-            if transaction is not None and not isinstance(transaction, str):
-                return _error(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
+        if name in {*self._actions, *self._queries, *self._views}:
+            transaction = self._transaction(arguments)
+            if isinstance(transaction, types.CallToolResult):
+                return transaction
         return self._run(name, arguments, draws_screens, transaction, advice)
+
+    def _transaction(self, arguments: dict[str, Any]) -> str | types.CallToolResult | None:
+        """The transaction a call is made in, taken out of its `arguments`, or the answer that
+        refuses it."""
+        transaction = arguments.pop(TRANSACTION, None)
+        if transaction is not None and not self._transactions:
+            return _error(
+                "Your role only reads, so it has no transactions, and the call wasn't made. "
+                f"Call it again without `{TRANSACTION}`."
+            )
+        if transaction is not None and not isinstance(transaction, str):
+            return _error(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
+        return transaction
 
     def _screen_called(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | str:
         """The app's action, query or view a screen calls with `app_screen_call`, and its
@@ -483,11 +523,13 @@ class AppServer:
         draws_screens: bool,
         transaction: str | None,
         advice: Callable[[str, str], str] | None = None,
+        *,
+        built_in: bool = False,
     ) -> types.CallToolResult:
-        """Run a call and turn what went wrong into an answer. One in a transaction starts
-        its text with the transaction's id."""
+        """Run a call, of one of Cliquet's built-ins when `built_in`, and turn what went wrong
+        into an answer. One in a transaction starts its text with the transaction's id."""
         try:
-            result = self._dispatch(name, arguments, draws_screens, transaction)
+            result = self._dispatch(name, arguments, draws_screens, transaction, built_in)
         except (NoSuchTransaction, TransactionEnded) as e:
             # About the transaction itself, which the answer already names.
             return _error(str(e))
@@ -541,9 +583,17 @@ class AppServer:
         return "\n".join([first, *rest])
 
     def _dispatch(
-        self, name: str, arguments: dict[str, Any], draws_screens: bool, transaction: str | None
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        draws_screens: bool,
+        transaction: str | None,
+        built_in: bool = False,
     ) -> types.CallToolResult | None:
-        """Run a call: None when there is no such tool for this caller."""
+        """Run a call, of one of Cliquet's built-ins when `built_in`: None when there is no
+        such tool for this caller."""
+        if built_in or name == tools.ASK_FOR_FILE:
+            return self._built_in(name, arguments, transaction)
         if name in self._actions:
             request_id = arguments.pop(REQUEST_ID, None)
             # Kept in the commit for the history: the app's code never sees it.
@@ -575,6 +625,12 @@ class AppServer:
             return _screen(view, self.runtime.view(self.caller, name, arguments, transaction))
         if name == EXECUTE and self.interpreter is not None:
             return self._execute(arguments, self.interpreter)
+        return None
+
+    def _built_in(
+        self, name: str, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult | None:
+        """Run one of Cliquet's built-ins: None when the caller doesn't get it."""
         tool = self._built_ins.get(name)
         if tool is None:
             return None
@@ -605,7 +661,7 @@ class AppServer:
             raise WrongArguments("read_only must be true or false.")
         if transaction is not None and not isinstance(transaction, str):
             raise WrongArguments(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
-        program = Program(code, (self.functions.namespace,), programs.LIMITS)
+        program = Program(code, self.functions.namespaces, programs.LIMITS)
         try:
             outcome = self.runtime.execute(
                 self.caller,
@@ -737,7 +793,7 @@ class AppServer:
         )
         if self._queries:
             text += (
-                f" To see what it changes in a query, call `{NAME}.app_changes_since(...)` in it "
+                f" To see what it changes in a query, call `{CLIQUET}.{CHANGES_SINCE}(...)` in it "
                 f"with `since` {base}."
             )
         structured = {"transaction": t, DATA_VERSION: base}
@@ -746,11 +802,11 @@ class AppServer:
     def _transaction_calls(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION])
+        listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION_ID])
         return _data(listed, listed)
 
     def _commit(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
-        t = arguments[TRANSACTION]
+        t = arguments[TRANSACTION_ID]
         outcome = self.runtime.commit_transaction(self.caller, t)
         if not isinstance(outcome, Committed):
             return _outcome(outcome, has_result=False)
@@ -763,7 +819,7 @@ class AppServer:
         return types.CallToolResult(content=_text(text), structured_content=structured)
 
     def _rollback(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
-        t = arguments[TRANSACTION]
+        t = arguments[TRANSACTION_ID]
         self.runtime.rollback(self.caller, t)
         return types.CallToolResult(
             content=_text(f"Rolled back transaction {t}. Nothing it did was kept.")
@@ -784,13 +840,15 @@ class AppServer:
     def _renew_claim(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        record = self.runtime.renew_claim(self.caller, arguments[CLAIM], arguments.get("minutes"))
+        record = self.runtime.renew_claim(
+            self.caller, arguments[CLAIM_ID], arguments.get("minutes")
+        )
         return _claimed(record)
 
     def _release_claim(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        return _claimed(self.runtime.release(self.caller, arguments[CLAIM]))
+        return _claimed(self.runtime.release(self.caller, arguments[CLAIM_ID]))
 
 
 # What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, and
@@ -806,7 +864,7 @@ _SCREEN_CALL_SCHEMA: dict[str, Any] = {
 }
 
 # What gives a transaction's id, as a program calls it.
-_BEGUN = f"{NAME}.{tools.BEGIN_TRANSACTION}()"
+_BEGUN = f"{CLIQUET}.{tools.BEGIN_TRANSACTION}()"
 
 # What a reference's answer says of it: what the person sees, and how long it lasts.
 REFERENCE_WORKS = (
@@ -948,9 +1006,9 @@ def _instructions(
         [
             f"About this server: the Cliquet app {manifest['name']!r}. You act as {who}. "
             f"Use the app with `{EXECUTE}`: one short Python program over the app's functions, "
-            "which its description gives for your role, kept as one change. The functions and "
-            f"arguments whose names start with `{tools.PREFIX}` are built-in, the same in every "
-            "Cliquet app.",
+            "which its description gives for your role, kept as one change. A program calls the "
+            f"app's functions on `{NAME}`, and Cliquet's built-ins, the same in every app, on "
+            f"`{CLIQUET}`. The arguments whose names start with `{tools.PREFIX}` are Cliquet's.",
             "Every change is checked against the app's rules before it is kept. A refused call "
             "raises Refused and changes nothing: read the reasons, fix the cause, and run again.",
             "When you send a program again after a timeout or a lost connection, send the same "

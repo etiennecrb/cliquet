@@ -74,22 +74,30 @@ from cliquet.store import (
     trailer_value,
 )
 from cliquet.tools import (
+    APP,
     ASK_FOR_FILE,
     BEGIN_TRANSACTION,
     BUILT_IN,
     CHANGE,
+    CHANGES_SINCE,
+    CLAIM_ID,
+    CLIQUET,
     COMMIT_TRANSACTION,
     DATA_VERSION,
-    EXECUTE,
+    EXECUTE_ACTION,
+    HISTORY,
     HISTORY_LIMIT,
     MAX_REMARK,
+    PREFIX,
     RELEASE_CLAIM,
     RENEW_CLAIM,
     REQUEST_ID,
     REVERT,
+    REVERT_ACTION,
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
+    TRANSACTION_ID,
     UNCHANGED,
     Access,
     access,
@@ -191,7 +199,7 @@ class Executed:
     transaction's."""
     acted: tuple[str, ...] = ()
     """The transaction functions it called that took effect at once, such as
-    `app_commit_transaction`, in order: a program that calls one changes no data of its own."""
+    `cliquet.commit_transaction`, in order: a program that calls one changes no data of its own."""
     printed: str = ""
     """What its last run printed, as `Finished.printed`."""
 
@@ -247,6 +255,22 @@ PROGRAM_ARGUMENTS = (
     "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
     "pass them with it, and call {name} without them."
 )
+# What a built-in takes, by the name a program gave it with before built-ins were on `cliquet`.
+_RENAMED = {TRANSACTION_ARGUMENT: TRANSACTION_ID, CLAIM_ARGUMENT: CLAIM_ID}
+
+
+def _program_arguments(name: str, given: list[str], built_in: bool) -> str:
+    """Why a program's call of `name` can't take Cliquet's arguments `given`: a built-in that
+    takes one of them by its own name says so."""
+    if built_in:
+        takes = BUILT_IN[name].required
+        renamed = [(old, new) for old, new in _RENAMED.items() if old in given and new in takes]
+        if renamed:
+            old, new = renamed[0]
+            return f"{CLIQUET}.{name} takes {new}, not {old}: call {CLIQUET}.{name}({new}=...)."
+    return PROGRAM_ARGUMENTS.format(names=listed(given), name=name)
+
+
 # What a program that asks for a file is told: the person uploads it before the program runs.
 ASK_IN_A_PROGRAM = (
     f"{ASK_FOR_FILE} isn't a function of a program, so it wasn't called: the person uploads "
@@ -265,7 +289,7 @@ A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
 )
 # The built-in tools a program reaches as functions of the app.
-PROGRAM_BUILT_INS = ("app_history", "app_changes_since", REVERT)
+PROGRAM_BUILT_INS = (HISTORY, CHANGES_SINCE, REVERT)
 # A transaction's tools, which a program reaches as functions of the app too.
 PROGRAM_TRANSACTIONS = (
     BEGIN_TRANSACTION,
@@ -306,7 +330,7 @@ IN_ITS_TRANSACTION = (
 NO_REQUEST_IN_TRANSACTION = (
     f"{REQUEST_ID} can't be given with {TRANSACTION_ARGUMENT}: a program in a transaction "
     "makes each call in it, and isn't one change found by its id. Leave it out; to see what a "
-    f"program did in the transaction, call {TRANSACTION_CALLS}."
+    f"program did in the transaction, call {CLIQUET}.{TRANSACTION_CALLS}."
 )
 # Where a program's run keeps its calls' commits: one branch per run, named by when it began.
 _PROGRAMS = "refs/app/programs/"
@@ -980,7 +1004,7 @@ class Runtime:
             return None
         if claim is not None and not isinstance(claim, str):
             raise InvalidArguments(
-                f"{CLAIM_ARGUMENT} must be the id app_take_claim gave a claim, such as c-…"
+                f"{CLAIM_ARGUMENT} must be the id {CLIQUET}.{TAKE_CLAIM} gave a claim, such as c-…"
             )
         given = frozenset() if claim is None else frozenset({claim})
         return _Claiming(kinds, arguments, passed | given, claim)
@@ -1253,7 +1277,7 @@ class Runtime:
         for runs in range(1, _ATTEMPTS + 1):
             base = self.store.head()
             known = None if read_only else request_id
-            answered = self._answered(caller, EXECUTE, known, version, base)
+            answered = self._answered(caller, EXECUTE_ACTION, known, version, base)
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
@@ -1356,21 +1380,19 @@ class Runtime:
         name, arguments = call.function, dict(call.arguments)
         if run.ref is not None:
             self._check_base(run)
-        if call.namespace != "app":
-            return Raised(WRONG_ARGUMENTS, f"There is no {call.namespace}: call app's functions.")
-        # A transaction's functions take the transaction as theirs, and an action, renewing
-        # and releasing a claim take a claim as theirs.
-        own = {TRANSACTION_ARGUMENT} if name in PROGRAM_TRANSACTIONS else set()
-        if name in self._actions or name in (RENEW_CLAIM, RELEASE_CLAIM):
-            own.add(CLAIM_ARGUMENT)
-        theirs = [key for key in arguments if reserved(key) and key not in own]
+        own = call.namespace == APP and (name in self._actions or name in self._queries)
+        built_in = call.namespace == CLIQUET and name in BUILT_IN
+        if not own and not built_in:
+            return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
+        # An action takes a claim as its own.
+        mine = {CLAIM_ARGUMENT} if name in self._actions and own else set()
+        theirs = [key for key in arguments if reserved(key) and key not in mine]
         if theirs:
-            names = listed(theirs)
-            return Raised(WRONG_ARGUMENTS, PROGRAM_ARGUMENTS.format(names=names, name=name))
+            return Raised(WRONG_ARGUMENTS, _program_arguments(name, theirs, built_in))
         try:
-            if name in self._actions:
+            if own and name in self._actions:
                 return self._program_action(caller, run, name, arguments)
-            if name in self._queries:
+            if own:
                 self._check_query(caller, name)
                 state = self._program_state(caller, run)
                 return Returned(self._query_at(caller, name, arguments, state))
@@ -1390,9 +1412,30 @@ class Runtime:
             # The caller asked for too much: the same kind as wrong arguments, since narrower
             # ones are the way out. Its size is told only to the owner, so never here.
             return Raised(WRONG_ARGUMENTS, error.caller_text())
+        return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
+
+    def _no_function(self, namespace: str, name: str) -> str:
+        """What a program's call of a function it doesn't have is told: where it is, when it
+        is on the other namespace or had an older name, or to look at the app's functions."""
         if name == ASK_FOR_FILE:
-            return Raised(WRONG_ARGUMENTS, ASK_IN_A_PROGRAM)
-        return Raised(WRONG_ARGUMENTS, f"There is no function app.{name}: see describe_app.")
+            return ASK_IN_A_PROGRAM
+        if namespace not in (APP, CLIQUET):
+            return (
+                f"There is no {namespace}: call the app's functions on {APP}, and Cliquet's "
+                f"built-ins on {CLIQUET}."
+            )
+        unprefixed = name.removeprefix(PREFIX)
+        if namespace == APP and unprefixed in BUILT_IN:
+            return (
+                f"There is no function {APP}.{name}: Cliquet's built-ins are called on "
+                f"{CLIQUET}, without a prefix, as {CLIQUET}.{unprefixed}(...)."
+            )
+        if namespace == CLIQUET and name in (*self._actions, *self._queries):
+            return (
+                f"There is no function {CLIQUET}.{name}: the app's own functions are called on "
+                f"{APP}, as {APP}.{name}(...)."
+            )
+        return f"There is no function {namespace}.{name}: see describe_app."
 
     def _program_action(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
@@ -1427,21 +1470,21 @@ class Runtime:
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
         """Answer a program's call of a built-in tool, on its branch. What it answers outlives
-        the run: the versions `app_changes_since` answers are kept ones (`_kept_version`), and
-        in a run kept as one change, `app_revert` answers no commit, since the program's own
+        the run: the versions `changes_since` answers are kept ones (`_kept_version`), and
+        in a run kept as one change, `revert` answers no commit, since the program's own
         commit keeps the undo."""
         tool = BUILT_IN[name]
-        problem = tool.problem(access(self.manifest, caller.role), arguments)
+        problem = tool.problem(access(self.manifest, caller.role), arguments, program=True)
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         given = {key: value for key, value in arguments.items() if value is not None}
         self._authorize(caller, None, "the history")
         state = self._program_state(caller, run)
-        if name == "app_history":
+        if name == HISTORY:
             limit = given.get("limit", HISTORY_LIMIT)
             entries = self._history(caller, state, limit, given.get("since"))
             return Returned(_bounded(name, [history_entry(entry) for entry in entries]))
-        if name == "app_changes_since":
+        if name == CHANGES_SINCE:
             query, since = given["query"], given["since"]
             more = given.get("arguments", {})
             self._check_changes(caller, query, more)
@@ -1456,7 +1499,7 @@ class Runtime:
             if isinstance(error, GitFailed):
                 raise
             return Raised(WRONG_ARGUMENTS, str(error))
-        outcome = self._program_write(caller, run, REVERT, write, trailers, kept)
+        outcome = self._program_write(caller, run, REVERT_ACTION, write, trailers, kept)
         if isinstance(outcome, Raised):
             return outcome
         # The run's own commits are squashed into one when it ends, and never kept.
@@ -1470,11 +1513,13 @@ class Runtime:
         transaction's calls only reads. Beginning, committing and rolling one back act at once,
         outside the program's own change, so a run kept as one change may do it only before
         it changes data, and then changes none (`_ProgramRun.acted`)."""
-        problem = BUILT_IN[name].problem(access(self.manifest, caller.role), arguments)
+        problem = BUILT_IN[name].problem(
+            access(self.manifest, caller.role), arguments, program=True
+        )
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         if name == TRANSACTION_CALLS:
-            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ARGUMENT]))
+            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ID]))
         if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=name))
         if run.transaction is not None:
@@ -1487,7 +1532,7 @@ class Runtime:
                 record = self.begin_record(caller)
                 run.act(name)
                 return Returned({"transaction": record.id, DATA_VERSION: record.base})
-            transaction = arguments[TRANSACTION_ARGUMENT]
+            transaction = arguments[TRANSACTION_ID]
             if name == ROLLBACK_TRANSACTION:
                 self.rollback(caller, transaction)
                 run.act(name)
@@ -1551,10 +1596,10 @@ class Runtime:
         change relies on, as its change would then be kept with none."""
         if run.ref is None:
             return Raised(DENIED, READ_ONLY_CLAIMS.format(name=name))
-        problem = BUILT_IN[name].problem(self._access(caller), arguments)
+        problem = BUILT_IN[name].problem(self._access(caller), arguments, program=True)
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
-        minutes, given = arguments.get("minutes"), arguments.get(CLAIM_ARGUMENT)
+        minutes, given = arguments.get("minutes"), arguments.get(CLAIM_ID)
         try:
             if name == TAKE_CLAIM:
                 keys = arguments["keys"]
@@ -1627,7 +1672,7 @@ class Runtime:
             self.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
-            message = _message(EXECUTE, caller, lines)
+            message = _message(EXECUTE_ACTION, caller, lines)
             commit = self.store.squash(run.base, tip, message, caller.id, now)
             self.store.advance(commit, run.base)
         return Executed(value, commit, files, calls, commit, runs, printed=printed)
@@ -1849,7 +1894,7 @@ class Runtime:
         run, trailers, arguments = self._undo(caller, commit, self._state(caller, transaction))
         return self._write(
             caller,
-            REVERT,
+            REVERT_ACTION,
             run,
             trailers,
             request_id,
@@ -1870,7 +1915,7 @@ class Runtime:
         if entry is None:
             if self._whose(caller):
                 raise Denied("You can only undo your own changes.")
-            listed = "Call app.app_history() for the commits you may undo."
+            listed = f"Call {CLIQUET}.{HISTORY}() for the commits you may undo."
             if visible is None:
                 raise StoreError(f"{commit} is not in this app's history. {listed}")
             raise StoreError(f"{commit} didn't change this app's data. {listed}")
@@ -1881,7 +1926,7 @@ class Runtime:
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             return self.engine.apply(
-                caller, REVERT, files, undo_files(files, before, after, entry.commit)
+                caller, REVERT_ACTION, files, undo_files(files, before, after, entry.commit)
             )
 
         return run, {REVERTS: entry.commit}, {"commit": entry.commit}
@@ -1891,7 +1936,7 @@ class Runtime:
         program, every action it called that the app still has. Any role that writes for a
         change of Cliquet's own, or of an action the app no longer has. None for any role."""
         actions = [entry.action or ""]
-        if entry.action == EXECUTE and entry.calls:
+        if entry.action == EXECUTE_ACTION and entry.calls:
             actions = [str(call.get("action")) for call in entry.calls]
         specs = [self._actions[name] for name in actions if name in self._actions]
         if not specs:
@@ -2201,7 +2246,7 @@ def _parse_time(since: object) -> datetime:
 
 
 def history_entry(entry: Entry) -> dict[str, Any]:
-    """A change as `app_history` answers it. `app` is the blob id of the app.py that checked
+    """A change as `history` answers it. `app` is the blob id of the app.py that checked
     it: kept in git, not useful to a caller. `claim` is there only for a change made under a
     claim, so an app that declares no kind of claim answers as before claims were."""
     return {

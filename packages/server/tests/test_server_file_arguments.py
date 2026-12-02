@@ -285,7 +285,7 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
                 offset=0, data=data)  # fmt: skip
     done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
     again = me(rows, "etienne", RUN, app="etienne/rows", code=imports)
-    history = me(rows, "etienne", RUN, app="etienne/rows", code="app.app_history()")
+    history = me(rows, "etienne", RUN, app="etienne/rows", code="cliquet.history()")
 
     assert upload.structured_content == {
         "reference": reference,

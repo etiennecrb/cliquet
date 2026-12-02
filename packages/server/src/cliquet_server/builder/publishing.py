@@ -598,7 +598,7 @@ def _changes(entries: list[Entry]) -> list[dict[str, Any]]:
 
 
 def _change(entry: Entry) -> dict[str, Any]:
-    """One change, by `app_history`'s keys: read_change takes its commit. A publish's remark is
+    """One change, by `history`'s keys: read_change takes its commit. A publish's remark is
     its note."""
     return {
         "commit": entry.commit,

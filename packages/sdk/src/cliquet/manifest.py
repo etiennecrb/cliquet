@@ -43,6 +43,7 @@ from cliquet.tools import (
     MAX_FULL_NAME,
     MAX_KEY,
     PREFIX,
+    REVERT_ACTION,
     full_name,
     reserved,
 )
@@ -1010,8 +1011,8 @@ def _check_names(app: App, file: str, problems: list[Problem]) -> None:
         problems.append(Problem(file, message))
     for name in sorted(filter(reserved, set(tools))):
         message = (
-            f"{name!r} starts with {PREFIX}, which is kept for the functions and tools every "
-            "Cliquet app has, such as app_history. Rename the function."
+            f"{name!r} starts with {PREFIX}, which is kept for what Cliquet does itself, such "
+            f"as {REVERT_ACTION}, an undo, as the history reads it. Rename the function."
         )
         problems.append(Problem(file, message))
     descriptions = [i.description for i in app.invariants]

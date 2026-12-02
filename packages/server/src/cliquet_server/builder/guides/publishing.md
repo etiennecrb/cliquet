@@ -13,7 +13,7 @@ Show both to the person, in your own words: which actions, queries and views wer
 
 After a publish, the preview ends: the next call of the draft's functions, `builder.click` or `builder.screenshot` starts another. The person's open preview page says the app was published. An agent with a session at the app's own address loses it: its next request doesn't run, and is told the app was published again. It connects again to get the new version's functions and views. An assistant at the person's own endpoint opens the app again instead.
 
-A publish leaves the app's claims alone (see `docs("app", "Claims")`), except those taken in a transaction: a publish drops open transactions, and their claims end with them. New lengths apply from the next claim or renewal. A kind the new version drops can't be claimed or renewed any more, and its claims end on time. When a run is stuck holding a claim, such as a routine that crashed, the owner's assistant releases it by its key in a program: `app.app_release_claim(app_claim="booking:B-0007")`. Otherwise it ends at its `until`.
+A publish leaves the app's claims alone (see `docs("app", "Claims")`), except those taken in a transaction: a publish drops open transactions, and their claims end with them. New lengths apply from the next claim or renewal. A kind the new version drops can't be claimed or renewed any more, and its claims end on time. When a run is stuck holding a claim, such as a routine that crashed, the owner's assistant releases it by its key in a program: `cliquet.release_claim(claim="booking:B-0007")`. Otherwise it ends at its `until`.
 
 ## Who can use the app
 
@@ -109,7 +109,7 @@ When a live version turns out wrong, restore an earlier one. Restoring publishes
 3. `builder.restart_preview()` runs the older version on a copy of today's data. Its `restore` says how many changes were made to the data since the first publish it undoes. The older version may drop fields of the data it doesn't know, the next time it writes them: tell the person.
 4. `builder.check()` prepares the app and checks the rules on the current data, and `builder.test()` runs the tests. `builder.publish(remark)` then runs every check again, as for any version. If one fails, nothing is published, and the live version stays.
 
-When a publish it undoes had a migration, the same publish also puts back the data from before that migration, by the rule of `app_revert`: `data` says which files. A change made since that touched the same lines stops it, with how many changes are in the way: undo them first, or publish a new version with a migration instead. Without a migration, the data stays as it is. A live data file the restored version doesn't declare stops it too: so once an action created a file only a pattern declares, such as `2026/02.beancount`, a version that declared names only can't be restored.
+When a publish it undoes had a migration, the same publish also puts back the data from before that migration, by the rule of `cliquet.revert`: `data` says which files. A change made since that touched the same lines stops it, with how many changes are in the way: undo them first, or publish a new version with a migration instead. Without a migration, the data stays as it is. A live data file the restored version doesn't declare stops it too: so once an action created a file only a pattern declares, such as `2026/02.beancount`, a version that declared names only can't be restored.
 
 Once you edit the draft, it is a new version of its own: publish then puts back no data.
 

@@ -167,16 +167,16 @@ def test_a_transaction_ended_once_is_refused_again(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
     server = AppServer(runtime, OWNER)
     try:
-        t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+        t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
         server.call("append", {"line": "one", "app_transaction": t})
-        first = server.call("app_rollback_transaction", {"app_transaction": t})
-        again = server.call("app_rollback_transaction", {"app_transaction": t})
+        first = server.call_built_in("rollback_transaction", {"transaction": t})
+        again = server.call_built_in("rollback_transaction", {"transaction": t})
         assert not first.is_error
         assert again.is_error and text(again) == f"Transaction {t} was rolled back."
-        kept = server.call("app_begin_transaction", {}).structured_content["transaction"]
+        kept = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
         server.call("append", {"line": "two", "app_transaction": kept})
-        committed = server.call("app_commit_transaction", {"app_transaction": kept})
-        twice = server.call("app_commit_transaction", {"app_transaction": kept})
+        committed = server.call_built_in("commit_transaction", {"transaction": kept})
+        twice = server.call_built_in("commit_transaction", {"transaction": kept})
         assert not committed.is_error and not twice.is_error
         assert twice.structured_content == committed.structured_content
         assert text(twice) == text(committed)
@@ -223,7 +223,7 @@ def test_calls_through_the_server(shop: Runtime) -> None:
     unknown = server.call("record_sale", {"sku": "TEA-XXX", "quantity": 1, "receipt": "R-0102"})
     assert text(unknown) == "Refused: There is no product TEA-XXX. See `stock` for the skus."
 
-    history = server.call("app_history", {"limit": 5})
+    history = server.call_built_in("history", {"limit": 5})
     (latest, *_) = history.structured_content["changes"]
     assert latest["subject"] == "record_sale" and "app" not in latest
     assert (latest["action"], latest["caller"], latest["request"]) == (
@@ -233,19 +233,19 @@ def test_calls_through_the_server(shop: Runtime) -> None:
     )
     assert latest["remark"] is None
     asked = {"commit": latest["commit"], "app_remark": "Sold twice by mistake"}
-    undone = server.call("app_revert", asked)
+    undone = server.call_built_in("revert", asked)
     assert not undone.is_error
-    (undo,) = (server.call("app_history", {"limit": 1})).structured_content["changes"]
+    (undo,) = (server.call_built_in("history", {"limit": 1})).structured_content["changes"]
     assert (undo["action"], undo["remark"]) == ("app_revert", "Sold twice by mistake")
 
     later = {"since": after(STARTED)}
-    since = server.call("app_history", later)
+    since = server.call_built_in("history", later)
     assert [c["action"] for c in since.structured_content["changes"]] == [
         "app_revert",
         "record_sale",
     ]
     # The sale was undone: the stock is as it was.
-    stock_since = server.call("app_changes_since", {"query": "stock", **later})
+    stock_since = server.call_built_in("changes_since", {"query": "stock", **later})
     changed = stock_since.structured_content
     assert (changed["query"], changed["added"], changed["removed"]) == ("stock", [], [])
     assert changed["now"] == shop.store.head() and changed["then"] is not None
@@ -257,7 +257,7 @@ def test_a_client_calls_the_app_s_functions_only_in_a_program(shop: Runtime) -> 
             sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0103"}
             return [
                 await client.call_tool("record_sale", sale),
-                await client.call_tool("app_history", {}),
+                await client.call_tool("history", {}),
                 await client.call_tool("set_price", {}),
             ]
 
@@ -267,7 +267,10 @@ def test_a_client_calls_the_app_s_functions_only_in_a_program(shop: Runtime) -> 
         "record_sale is one of the app's functions, not a tool: call it as "
         "`app.record_sale(...)` in a program, with app_execute."
     )
-    assert text(history).startswith("app_history is one of the app's functions, not a tool")
+    assert text(history) == (
+        "history is one of Cliquet's built-in functions, not a tool: call it as "
+        "`cliquet.history(...)` in a program, with app_execute."
+    )
     # One the role may not use is no more there than one the app hasn't.
     assert text(hidden) == (
         "There is no tool 'set_price' for the role staff. The tools are till, shelves and delivery."
@@ -282,11 +285,11 @@ def test_a_remark_goes_to_the_history_not_to_the_app(shop: Runtime) -> None:
     # The action takes no such argument: had the app's code seen it, the call would fail.
     done = server.call("record_sale", {**sale, "app_remark": "Paid in cash"})
     assert not done.is_error, text(done)
-    (latest,) = server.call("app_history", {"limit": 1}).structured_content["changes"]
+    (latest,) = server.call_built_in("history", {"limit": 1}).structured_content["changes"]
     assert (latest["action"], latest["remark"]) == ("record_sale", "Paid in cash")
     long = server.call("record_sale", {**sale, "receipt": "R-0111", "app_remark": "x" * 201})
     assert long.is_error and text(long).startswith("app_remark must be one line of at most 200")
-    wrong = server.call("app_revert", {"commit": latest["commit"], "app_remark": "x" * 201})
+    wrong = server.call_built_in("revert", {"commit": latest["commit"], "app_remark": "x" * 201})
     assert wrong.is_error and text(wrong).startswith("app_remark must be one line of at most 200")
     instructions = server.server.instructions or ""
     assert "Give every program that changes data `app_remark`, one line kept for good" in (
@@ -300,11 +303,11 @@ def test_a_server_keeps_its_agent_with_each_change(shop: Runtime) -> None:
     server = AppServer(shop, OWNER, agent="Stock routine")
     done = server.call("record_sale", {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0112"})
     assert not done.is_error, text(done)
-    (sale,) = server.call("app_history", {"limit": 1}).structured_content["changes"]
+    (sale,) = server.call_built_in("history", {"limit": 1}).structured_content["changes"]
     assert (sale["action"], sale["agent"]) == ("record_sale", "Stock routine")
-    undone = AppServer(shop, OWNER).call("app_revert", {"commit": sale["commit"]})
+    undone = AppServer(shop, OWNER).call_built_in("revert", {"commit": sale["commit"]})
     assert not undone.is_error, text(undone)
-    (undo,) = server.call("app_history", {"limit": 1}).structured_content["changes"]
+    (undo,) = server.call_built_in("history", {"limit": 1}).structured_content["changes"]
     assert (undo["action"], undo["agent"]) == ("app_revert", None)
 
 
@@ -323,13 +326,13 @@ def test_a_server_that_relays_a_call_gives_its_own_advice(tmp_path: Path) -> Non
     )
     assert text(wrong).endswith(". Open the app again to see what append takes.")
     # Only arguments that don't fit the schema get it: a built-in tool's too.
-    since = server.call("app_history", {"since": "yesterday"}, advice=advice)
+    since = server.call_built_in("history", {"since": "yesterday"}, advice=advice)
     assert "Open the app again" not in text(since)
-    limit = server.call("app_history", {"limit": 0}, advice=advice)
-    assert text(limit).endswith("Open the app again to see what app_history takes.")
+    limit = server.call_built_in("history", {"limit": 0}, advice=advice)
+    assert text(limit).endswith("Open the app again to see what history takes.")
     # A transaction already open is about the transaction, not the arguments.
-    server.call("app_begin_transaction", {})
-    second = server.call("app_begin_transaction", {}, advice=advice)
+    server.call_built_in("begin_transaction", {})
+    second = server.call_built_in("begin_transaction", {}, advice=advice)
     assert second.is_error and "Open the app again" not in text(second)
     assert "You have a transaction open in this app" in text(second)
     runtime.close()
@@ -446,7 +449,7 @@ def test_errors_an_agent_can_act_on(shop: Runtime) -> None:
     assert text(bad).startswith("quantity should be a valid integer, unable to parse")
     outcome = shop.call(OWNER, "set_price", {"sku": "TEA-SEN", "price": "9.00"})
     assert isinstance(outcome, Committed) and outcome.commit is not None
-    denied = server.call("app_revert", {"commit": outcome.commit})
+    denied = server.call_built_in("revert", {"commit": outcome.commit})
     assert denied.is_error
     assert "Denied: the role 'staff' may not use undoing set_price" in text(denied)
 
@@ -617,7 +620,7 @@ def test_serve_treats_its_caller_as_the_owner(served_app: Path) -> None:
 
     async def history() -> list[dict[str, Any]]:
         async with Client(serving("kim")) as client:
-            listed = {"code": "app.app_history()", "read_only": True}
+            listed = {"code": "cliquet.history()", "read_only": True}
             return (await client.call_tool("app_execute", listed)).structured_content["result"]
 
     run(sell)
@@ -706,38 +709,40 @@ def test_log_app_is_still_served(tmp_path: Path) -> None:
 def test_bad_arguments_to_built_in_tools_blame_the_arguments(shop: Runtime) -> None:
     server = AppServer(shop, OWNER)
     # Each argument is checked by the tool's schema before the call is made.
-    missing = server.call("app_changes_since", {})
+    missing = server.call_built_in("changes_since", {})
     assert missing.is_error and text(missing) == (
         "query is required: one of your queries. since is required: a time in ISO "
         "8601, with its zone, such as 2026-11-01T00:00:00+01:00, or a version of the "
         "data, such as an answer's `app_data_version`."
     )
-    no_time = server.call("app_changes_since", {"query": "stock"})
+    no_time = server.call_built_in("changes_since", {"query": "stock"})
     assert no_time.is_error and text(no_time).startswith("since is required: a time")
     # An empty string names nothing: it is as missing as a null.
-    empty = server.call("app_revert", {"commit": ""})
+    empty = server.call_built_in("revert", {"commit": ""})
     assert empty.is_error and text(empty).startswith("commit is required:")
-    unknown = server.call("app_changes_since", {"query": "nope", "since": "2026-11-01T00:00:00Z"})
+    unknown = server.call_built_in(
+        "changes_since", {"query": "nope", "since": "2026-11-01T00:00:00Z"}
+    )
     assert unknown.is_error and "there is no query 'nope'" in text(unknown)
-    odd = server.call(
-        "app_changes_since",
+    odd = server.call_built_in(
+        "changes_since",
         {"query": "stock", "arguments": [], "since": "2026-11-01T00:00:00Z"},
     )
     assert odd.is_error and "arguments must be an object" in text(odd)
-    bad_since = server.call("app_history", {"since": "HEAD"})
+    bad_since = server.call_built_in("history", {"since": "HEAD"})
     assert bad_since.is_error and "since must be a time" in text(bad_since)
-    bad = server.call("app_history", {"limit": "lots"})
+    bad = server.call_built_in("history", {"limit": "lots"})
     assert bad.is_error and "limit must be" in text(bad)
     for limit in (0, 201, True, 2.5):
-        past = server.call("app_history", {"limit": limit})
+        past = server.call_built_in("history", {"limit": limit})
         assert text(past) == "limit must be a whole number from 1 to 200.", limit
     # A null counts as left out.
-    nulls = server.call("app_history", {"limit": None, "since": None})
+    nulls = server.call_built_in("history", {"limit": None, "since": None})
     assert not nulls.is_error, text(nulls)
-    commit = server.call("app_revert", {"commit": 7})
+    commit = server.call_built_in("revert", {"commit": 7})
     assert text(commit) == "commit must be a string."
-    gone = server.call("app_revert", {"commit": None})
-    assert text(gone).startswith("commit is required: a commit id from app.app_history()")
+    gone = server.call_built_in("revert", {"commit": None})
+    assert text(gone).startswith("commit is required: a commit id from cliquet.history()")
 
 
 def test_a_query_can_refuse(tmp_path: Path) -> None:
@@ -825,43 +830,43 @@ def test_a_revert_never_shows_a_result() -> None:
 # Transactions
 
 TRANSACTION_TOOLS = {
-    "app_begin_transaction",
-    "app_transaction_calls",
-    "app_commit_transaction",
-    "app_rollback_transaction",
+    "begin_transaction",
+    "transaction_calls",
+    "commit_transaction",
+    "rollback_transaction",
 }
 
 
 def test_transaction_functions_for_writers_only(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    reader = app_functions(runtime.manifest, "reader").functions
-    owner = app_functions(runtime.manifest, "owner").functions
+    reader = app_functions(runtime.manifest, "reader").built_ins
+    owner = app_functions(runtime.manifest, "owner").built_ins
     assert not TRANSACTION_TOOLS & set(reader)
     # A role that only reads has made no change, so it has nothing to undo.
-    assert "app_revert" not in reader and {"app_history", "app_changes_since"} <= set(reader)
-    assert set(owner) >= TRANSACTION_TOOLS | {"app_revert"}
+    assert "revert" not in reader and {"history", "changes_since"} <= set(reader)
+    assert set(owner) >= TRANSACTION_TOOLS | {"revert"}
 
     def instructions(role: str) -> str:
         return AppServer(runtime, Caller("alex", role)).server.instructions or ""
 
-    assert "app.app_begin_transaction()" in instructions("owner")
+    assert "cliquet.begin_transaction()" in instructions("owner")
     read_only = instructions("reader")
-    assert "app_begin_transaction" not in read_only and "app_revert" not in read_only
-    assert "app.app_revert(...)" in instructions("owner")
+    assert "begin_transaction" not in read_only and "revert" not in read_only
+    assert "cliquet.revert(...)" in instructions("owner")
     runtime.close()
 
 
 def test_an_open_transaction_lists_its_calls(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
     owner = AppServer(runtime, OWNER)
-    t = owner.call("app_begin_transaction", {}).structured_content["transaction"]
-    empty = owner.call("app_transaction_calls", {"app_transaction": t})
+    t = owner.call_built_in("begin_transaction", {}).structured_content["transaction"]
+    empty = owner.call_built_in("transaction_calls", {"transaction": t})
     assert not empty.is_error and empty.structured_content["calls"] == []
     owner.call("append", {"line": "one", "app_transaction": t, "app_remark": "kept apart"})
     owner.call("append", {"line": "", "app_transaction": t})  # refused: not a call it holds
     owner.call("note", {"text": "two\nthree\n", "app_transaction": t})
     owner.call("note", {"text": "four\n", "app_transaction": t})
-    listed = owner.call("app_transaction_calls", {"app_transaction": t})
+    listed = owner.call_built_in("transaction_calls", {"transaction": t})
     assert not listed.is_error, text(listed)
     data = listed.structured_content
     assert (data["transaction"], data["began"]) == (t, NOW.isoformat())
@@ -875,13 +880,13 @@ def test_an_open_transaction_lists_its_calls(tmp_path: Path) -> None:
     assert len({first["commit"], second["commit"], third["commit"]}) == 3
     # Someone else's transaction is missing, and an ended one says how it ended.
     other = AppServer(runtime, Caller("pat", "owner"))
-    missing = other.call("app_transaction_calls", {"app_transaction": t})
+    missing = other.call_built_in("transaction_calls", {"transaction": t})
     assert missing.is_error and text(missing) == f"There is no transaction {t}."
-    owner.call("app_rollback_transaction", {"app_transaction": t})
-    ended = owner.call("app_transaction_calls", {"app_transaction": t})
+    owner.call_built_in("rollback_transaction", {"transaction": t})
+    ended = owner.call_built_in("transaction_calls", {"transaction": t})
     assert ended.is_error and text(ended) == f"Transaction {t} was rolled back."
     # A role that writes nothing has no transaction to list.
-    assert "app_transaction_calls" not in app_functions(runtime.manifest, "reader").functions
+    assert "transaction_calls" not in app_functions(runtime.manifest, "reader").built_ins
     runtime.close()
 
 
@@ -894,7 +899,7 @@ def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "tally", TALLY.read_text(), {"amounts.txt": "1\n"})
 
     server = AppServer(runtime, OWNER)
-    begun = server.call("app_begin_transaction", {})
+    begun = server.call_built_in("begin_transaction", {})
     assert not begun.is_error
     t = begun.structured_content["transaction"]
     assert t in text(begun)
@@ -914,7 +919,7 @@ def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
     refused = server.call("add", {"amounts": ["-1"], "app_transaction": t})
     assert refused.is_error and text(refused).startswith(inside + "Refused")
 
-    committed = server.call("app_commit_transaction", {"app_transaction": t})
+    committed = server.call_built_in("commit_transaction", {"transaction": t})
     assert not committed.is_error
     head = runtime.store.head()
     assert committed.structured_content == {
@@ -930,7 +935,7 @@ def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
     sure = {"amounts": ["1"], "app_if_unchanged_since": head}
     assert not (server.call("add", sure)).is_error
 
-    again = server.call("app_commit_transaction", {"app_transaction": t})
+    again = server.call_built_in("commit_transaction", {"transaction": t})
     assert not again.is_error
     assert text(again) == text(committed)
     assert again.structured_content == committed.structured_content
@@ -938,11 +943,11 @@ def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
     ended = server.call("total", {"app_transaction": t})
     assert ended.is_error and text(ended) == text(again)
 
-    second = (server.call("app_begin_transaction", {})).structured_content
-    rolled = server.call("app_rollback_transaction", {"app_transaction": second["transaction"]})
+    second = (server.call_built_in("begin_transaction", {})).structured_content
+    rolled = server.call_built_in("rollback_transaction", {"transaction": second["transaction"]})
     assert not rolled.is_error and second["transaction"] in text(rolled)
     assert rolled.structured_content is None
-    missing = server.call("app_rollback_transaction", {})
+    missing = server.call_built_in("rollback_transaction", {})
     assert missing.is_error and "transaction is required" in text(missing)
 
     runtime.close()
@@ -950,7 +955,7 @@ def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
 
 def test_a_view_in_a_transaction_keeps_its_calls_in_it(shop: Runtime) -> None:
     server = AppServer(shop, OWNER)
-    began = server.call("app_begin_transaction", {})
+    began = server.call_built_in("begin_transaction", {})
     t = began.structured_content["transaction"]
     kept: set[str] = set()
     for view in ("till", "catalogue", "delivery"):
@@ -1026,13 +1031,13 @@ def test_a_screen_call_names_what_the_role_may_use_by_its_kind(shop: Runtime) ->
 
 def test_a_screen_call_stays_in_its_transaction(shop: Runtime) -> None:
     server = AppServer(shop, OWNER)
-    t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+    t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
     sale = app_screen_call(
         "action", "record_sale", sku="TEA-SEN", quantity=1, receipt="R-0900", app_transaction=t
     )
     sold = server.call("app_screen_call", sale)
     assert not sold.is_error and text(sold).startswith(f"In transaction {t}: Done.")
-    calls = server.call("app_transaction_calls", {"app_transaction": t}).structured_content
+    calls = server.call_built_in("transaction_calls", {"transaction": t}).structured_content
     assert [call["action"] for call in calls["calls"]] == ["record_sale"]
     shown = server.call(
         "app_screen_call", app_screen_call("view", "till", app_transaction=t), draws_screens=True
@@ -1097,7 +1102,7 @@ def test_an_object_result_in_a_transaction(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "counter", COUNTER, {"count.txt": "1"})
 
     server = AppServer(runtime, Caller("sam", None))
-    t = (server.call("app_begin_transaction", {})).structured_content["transaction"]
+    t = (server.call_built_in("begin_transaction", {})).structured_content["transaction"]
     assert not (server.call("bump", {"app_transaction": t})).is_error
     inside = server.call("count", {"app_transaction": t})
     assert not inside.is_error
@@ -1118,12 +1123,12 @@ def test_a_view_without_screens_checks_its_transaction(
         raise AssertionError("the view was laid out")
 
     monkeypatch.setattr(shop, "view", no_layout)
-    t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+    t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
     shown = server.call("till", {"app_transaction": t})
     assert text(shown).startswith(f"In transaction {t}: The screen 'till' can't be shown here")
     other = AppServer(shop, Caller("kim", "owner")).call("till", {"app_transaction": t})
     assert other.is_error and text(other) == f"There is no transaction {t}."
-    server.call("app_rollback_transaction", {"app_transaction": t})
+    server.call_built_in("rollback_transaction", {"transaction": t})
     ended = server.call("till", {"app_transaction": t})
     assert ended.is_error and text(ended) == f"Transaction {t} was rolled back."
 
@@ -1131,46 +1136,46 @@ def test_a_view_without_screens_checks_its_transaction(
 def test_begin_answers_the_version_to_ask_changes_since(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner=OWNER.id)
     server = AppServer(runtime, OWNER)
-    begun = server.call("app_begin_transaction", {})
+    begun = server.call_built_in("begin_transaction", {})
     t, base = begun.structured_content["transaction"], begun.structured_content["app_data_version"]
     assert base == runtime.store.head()
     assert text(begun).startswith(f"Began transaction {t} from app_data_version {base}. Now ")
     assert text(begun).endswith(
-        f"To see what it changes in a query, call `app.app_changes_since(...)` in it with `since` "
+        f"To see what it changes in a query, call `cliquet.changes_since(...)` in it with `since` "
         f"{base}."
     )
     # The clock is fixed: the call is made in the second the transaction began, and counts.
     made = server.call("append", {"line": "one", "app_transaction": t}).structured_content
     asked = {"query": "lines", "since": base, "app_transaction": t}
-    changed = server.call("app_changes_since", asked).structured_content
+    changed = server.call_built_in("changes_since", asked).structured_content
     assert (changed["added"], changed["removed"], changed["now"]) == (["one"], [], made["commit"])
-    listed = server.call("app_history", {"since": base, "app_transaction": t})
+    listed = server.call_built_in("history", {"since": base, "app_transaction": t})
     assert [c["commit"] for c in listed.structured_content["changes"]] == [made["commit"]]
     runtime.close()
 
 
 def test_the_history_tools_in_a_transaction(shop: Runtime) -> None:
     server = AppServer(shop, OWNER)
-    t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+    t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
     inside = f"In transaction {t}: "
     head = shop.store.head()
     sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0900", "app_transaction": t}
     sold = server.call("record_sale", sale).structured_content["commit"]
-    listed = server.call("app_history", {"limit": 1, "app_transaction": t})
+    listed = server.call_built_in("history", {"limit": 1, "app_transaction": t})
     assert text(listed).startswith(inside)
     assert [change["commit"] for change in listed.structured_content["changes"]] == [sold]
     since = (NOW - timedelta(minutes=1)).isoformat()
     changes = {"query": "stock", "since": since, "app_transaction": t}
-    changed = server.call("app_changes_since", changes)
+    changed = server.call_built_in("changes_since", changes)
     assert text(changed).startswith(inside)
     assert changed.structured_content["now"] == sold and changed.structured_content["added"]
-    reverted = server.call("app_revert", {"commit": sold, "app_transaction": t})
+    reverted = server.call_built_in("revert", {"commit": sold, "app_transaction": t})
     assert text(reverted).startswith(inside + "Done. Committed ")
     assert "transaction" not in reverted.structured_content
     assert shop.store.head() == head
-    ended = server.call("app_rollback_transaction", {"app_transaction": t})
+    ended = server.call_built_in("rollback_transaction", {"transaction": t})
     assert not ended.is_error
-    after = server.call("app_history", {"app_transaction": t})
+    after = server.call_built_in("history", {"app_transaction": t})
     assert after.is_error and text(after) == f"Transaction {t} was rolled back."
 
 
@@ -1181,11 +1186,11 @@ def test_a_server_without_transactions(tmp_path: Path) -> None:
     names = {tool.name for tool in server.tools}
     assert not names & TRANSACTION_TOOLS
     assert all("app_transaction" not in t.input_schema.get("properties", {}) for t in server.tools)
-    assert "app_begin_transaction" not in (server.server.instructions or "")
-    begun = server.call("app_begin_transaction", {})
+    assert "begin_transaction" not in (server.server.instructions or "")
+    begun = server.call_built_in("begin_transaction", {})
     # It names the tools there are, as the app's endpoint lists them.
     assert begun.is_error and text(begun) == (
-        "There is no tool 'app_begin_transaction' for the role reader. The tools are "
+        "There is no tool 'begin_transaction' for the role reader. The tools are "
         f"{listed([tool.name for tool in server.tools])}."
     )
     stray = server.call("lines", {"app_transaction": "t-0123456789abcdef"})
@@ -1223,23 +1228,24 @@ def history(ctx: QueryContext) -> list[str]:
 )
 
 
-def test_the_app_s_own_names_start_with_app(tmp_path: Path) -> None:
+def test_the_app_s_own_names_are_apart_from_cliquet_s(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "bank", PLAIN_NAMES, {"bank.txt": ""})
     server = AppServer(runtime, Caller("sam", None))
-    names = list(app_functions(runtime.manifest, None).functions)
-    assert names[:2] == ["revert", "history"]
-    assert all(name.startswith("app_") for name in names[2:])
+    functions = app_functions(runtime.manifest, None)
+    assert list(functions.functions) == ["revert", "history"]
+    assert {"revert", "history"} <= set(functions.built_ins)
     # The instructions say Cliquet's are the same in every app.
     assert (
-        "The functions and arguments whose names start with `app_` are built-in, the same in "
-        "every Cliquet app." in (server.server.instructions or "")
+        "A program calls the app's functions on `app`, and Cliquet's built-ins, the same in every "
+        "app, on `cliquet`. The arguments whose names start with `app_` are Cliquet's."
+        in (server.server.instructions or "")
     )
 
-    t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+    t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
     # A built-in tool takes only its own arguments: `transaction` there isn't Cliquet's.
-    stale = server.call("app_history", {"transaction": t})
+    stale = server.call_built_in("history", {"transaction": t})
     assert stale.is_error and text(stale) == (
-        "app_history doesn't take transaction. It takes limit, since and app_transaction."
+        "history doesn't take transaction. It takes limit, since and app_transaction."
     )
     asked = {"transaction": "TX-9", "request_id": "bank-1"}
     done = server.call("revert", {**asked, "app_transaction": t, "app_request_id": "r-1"})
@@ -1247,18 +1253,18 @@ def test_the_app_s_own_names_start_with_app(tmp_path: Path) -> None:
     inside = server.call("history", {"app_transaction": t})
     assert versionless(inside) == {"result": ["TX-9 bank-1"]}
     assert versionless(server.call("history", {})) == {"result": []}
-    assert not server.call("app_commit_transaction", {"app_transaction": t}).is_error
+    assert not server.call_built_in("commit_transaction", {"transaction": t}).is_error
 
     # Cliquet's undo is recorded as its tool, never as the app's action of the same name.
-    change = server.call("app_history", {"limit": 1}).structured_content["changes"][0]
+    change = server.call_built_in("history", {"limit": 1}).structured_content["changes"][0]
     assert (change["action"], change["request"]) == ("revert", "r-1")
     stale = {"commit": change["commit"], "transaction": t, "request_id": "r-2"}
-    refused = server.call("app_revert", stale)
+    refused = server.call_built_in("revert", stale)
     assert refused.is_error and text(refused).startswith(
-        "app_revert doesn't take transaction and request_id."
+        "revert doesn't take transaction and request_id."
     )
-    assert not server.call("app_revert", {"commit": change["commit"]}).is_error
-    undone = server.call("app_history", {"limit": 1}).structured_content["changes"]
+    assert not server.call_built_in("revert", {"commit": change["commit"]}).is_error
+    undone = server.call_built_in("history", {"limit": 1}).structured_content["changes"]
     assert undone[0]["action"] == "app_revert"
     runtime.close()
 
@@ -1355,7 +1361,7 @@ def test_an_error_is_hidden_from_members(tmp_path: Path, caplog: pytest.LogCaptu
     assert log.store.head() == head
     # In a transaction, the answer says so, as any other.
     sam = AppServer(log, Caller("sam", "owner"))
-    t = (sam.call("app_begin_transaction", {}).structured_content or {})["transaction"]
+    t = (sam.call_built_in("begin_transaction", {}).structured_content or {})["transaction"]
     inside = sam.call("append", {"line": "boom", "app_transaction": t})
     assert inside.is_error
     assert text(inside).startswith(f"In transaction {t}: The app failed: RuntimeError: it went")
@@ -1427,7 +1433,7 @@ def test_a_query_result_that_does_not_fit_is_the_owner_s_to_read(
     asked = {"query": "count", "since": after(STARTED)}
     told = f"count can't run on the data of {after(STARTED)}. Ask about a later time or version."
     caplog.clear()
-    member = AppServer(days, Caller("pat", "reader")).call("app_changes_since", dict(asked))
+    member = AppServer(days, Caller("pat", "reader")).call_built_in("changes_since", dict(asked))
     assert member.is_error
     assert re.fullmatch(
         re.escape(f"{told} It failed.") + rf" Error {ERROR_ID} has the details, for the app's "
@@ -1435,7 +1441,7 @@ def test_a_query_result_that_does_not_fit_is_the_owner_s_to_read(
         text(member),
     )
     assert "count returned 'none'" in taken_log(caplog)
-    owner = AppServer(days, OWNER).call("app_changes_since", dict(asked))
+    owner = AppServer(days, OWNER).call_built_in("changes_since", dict(asked))
     assert text(owner) == (
         f"{told} It failed:\n- count returned 'none', which doesn't match `-> int`"
     )
@@ -1531,10 +1537,10 @@ def test_changes_since_lists_the_queries(tmp_path: Path) -> None:
     runtime = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner=EVERYONE)
 
     def changes_since(role: str) -> dict[str, Any]:
-        return app_functions(runtime.manifest, role).functions["app_changes_since"].arguments
+        return app_functions(runtime.manifest, role).built_ins["changes_since"].arguments
 
-    other = AppServer(runtime, Caller("alex", "reader")).call(
-        "app_changes_since", {"query": "scribble", "since": NOW.isoformat()}
+    other = AppServer(runtime, Caller("alex", "reader")).call_built_in(
+        "changes_since", {"query": "scribble", "since": NOW.isoformat()}
     )
     assert other.is_error
     assert text(other) == "Denied: the role 'reader' may not use the query 'scribble'"
@@ -1547,13 +1553,13 @@ def test_changes_since_lists_the_queries(tmp_path: Path) -> None:
 
     # A role without queries learns nothing through changes_since: it isn't given.
     quiet = make_app(tmp_path / "quiet", QUIET, {"n.txt": "0"})
-    assert "app_changes_since" not in app_functions(quiet.manifest, "writer").functions
-    assert "app_changes_since" in app_functions(quiet.manifest, "owner").functions
+    assert "changes_since" not in app_functions(quiet.manifest, "writer").built_ins
+    assert "changes_since" in app_functions(quiet.manifest, "owner").built_ins
     # Nor do the instructions tell it of the function: they say what the role gets.
     writer, owner_server = AppServer(quiet, Caller("kim", "writer")), AppServer(quiet, OWNER)
-    assert "app_changes_since" not in (writer.server.instructions or "")
-    assert "app_begin_transaction" in (writer.server.instructions or "")
-    assert "app_changes_since" in (owner_server.server.instructions or "")
+    assert "changes_since" not in (writer.server.instructions or "")
+    assert "begin_transaction" in (writer.server.instructions or "")
+    assert "changes_since" in (owner_server.server.instructions or "")
     quiet.close()
 
 
@@ -1602,12 +1608,12 @@ def test_changes_since_on_old_data_hides_the_app_s_error(
     told = f"count can't run on the data of {T1.isoformat()}. Ask about a later time or version."
     caplog.clear()
 
-    owner = AppServer(runtime, OWNER).call("app_changes_since", dict(asked))
+    owner = AppServer(runtime, OWNER).call_built_in("changes_since", dict(asked))
     assert owner.is_error and text(owner).startswith(told)
     assert text(owner).startswith(f"{told} It failed with: FileNotFoundError: ")
     assert "rows.json" in text(owner)
 
-    member = AppServer(runtime, Caller("pat", "reader")).call("app_changes_since", dict(asked))
+    member = AppServer(runtime, Caller("pat", "reader")).call_built_in("changes_since", dict(asked))
     assert member.is_error
     assert re.fullmatch(
         re.escape(f"{told} It failed with a FileNotFoundError.")
@@ -1624,13 +1630,15 @@ def test_changes_since_on_old_data_hides_the_app_s_error(
         )
 
     monkeypatch.setattr(runtime, "changes_since", hosted)
-    sandboxed = AppServer(runtime, Caller("pat", "reader")).call("app_changes_since", dict(asked))
+    sandboxed = AppServer(runtime, Caller("pat", "reader")).call_built_in(
+        "changes_since", dict(asked)
+    )
     assert re.fullmatch(
         r"count can't run on the data of then\. It failed with a KeyError\. "
         rf"Error {ERROR_ID} has the details, for the app's owner\.",
         text(sandboxed),
     )
-    owned = AppServer(runtime, OWNER).call("app_changes_since", dict(asked))
+    owned = AppServer(runtime, OWNER).call_built_in("changes_since", dict(asked))
     # The app's own error, which from the sandbox already starts with its type.
     assert text(owned).endswith("It failed with: KeyError: 'Landlord owes 1200'")
     assert "Landlord owes 1200" in taken_log(caplog)
@@ -1639,7 +1647,7 @@ def test_changes_since_on_old_data_hides_the_app_s_error(
     log = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner="sam")
     assert isinstance(log.call(OWNER, "append", {"line": "hello"}), Committed)
     line = {"query": "line", "arguments": {"number": 2}, "since": after(STARTED)}
-    refused = AppServer(log, Caller("pat", "reader")).call("app_changes_since", line)
+    refused = AppServer(log, Caller("pat", "reader")).call_built_in("changes_since", line)
     assert refused.is_error
     assert text(refused) == (
         f"line can't run on the data of {after(STARTED)}. Ask about a later time or version. "
@@ -1718,7 +1726,7 @@ def test_a_version_in_a_transaction_through_the_tools(tmp_path: Path) -> None:
         tmp_path / "counter", BOARD, {"count.txt": "1", "names.txt": ""}, owner="sam"
     )
     member = AppServer(runtime, Caller("pat", None))
-    t = member.call("app_begin_transaction", {}).structured_content["transaction"]
+    t = member.call_built_in("begin_transaction", {}).structured_content["transaction"]
     _, live = answer(member.call("count", {}))
     result_text, inside = answer(member.call("count", {"app_transaction": t}))
     assert result_text.startswith(f"In transaction {t}: ") and inside == live
@@ -1829,13 +1837,13 @@ def test_changes_past_1_mb_are_not_sent(tmp_path: Path) -> None:
     # The data from before the first change.
     since = {"query": "lines", "since": (STARTED + timedelta(minutes=1)).isoformat()}
     assert isinstance(runtime.call(OWNER, "put", {"text": "x" * half + "\ny"}), Committed)
-    small = member.call("app_changes_since", dict(since))
+    small = member.call_built_in("changes_since", dict(since))
     assert not small.is_error and small.structured_content is not None
     assert small.structured_content["added"] == ["y"]
 
     clock.now = T2
     assert isinstance(runtime.call(OWNER, "put", {"text": "z" * half}), Committed)
-    changes = member.call("app_changes_since", dict(since))
+    changes = member.call_built_in("changes_since", dict(since))
     assert changes.is_error
     assert text(changes).startswith(
         "What changed in the answer of lines is more than the 1 MB of JSON a query may answer, "
@@ -1846,8 +1854,8 @@ def test_changes_past_1_mb_are_not_sent(tmp_path: Path) -> None:
     grown = "z" * half + "\n" + "w" * half
     assert isinstance(runtime.call(OWNER, "put", {"text": grown}), Committed)
     assert text(member.call("lines", {})).startswith(f"{TOO_LARGE} Error ")
-    later = member.call(
-        "app_changes_since", {"query": "lines", "since": (T2 + timedelta(minutes=1)).isoformat()}
+    later = member.call_built_in(
+        "changes_since", {"query": "lines", "since": (T2 + timedelta(minutes=1)).isoformat()}
     )
     assert not later.is_error and later.structured_content is not None
     assert later.structured_content["added"] == ["w" * half]

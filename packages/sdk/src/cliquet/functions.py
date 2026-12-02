@@ -1,12 +1,12 @@
 """What a program and its agent see of an app's functions, from its manifest and a role.
 
-A program calls the app's actions and queries, and Cliquet's built-ins on its history and
-transactions, as methods of `app`: `app.move(booking="B-0007", room="pine")`. `app_functions`
-gives, for one role, the `Namespace` whose stubs a program is type-checked against, the table
-the server routes and checks each `Call` by, and the text an agent reads to write the program.
-Each
-function answers what its call's result holds, as plain dicts and lists: an action its
-result, a query its answer, with nothing Cliquet adds.
+A program calls the app's actions and queries as methods of `app`:
+`app.move(booking="B-0007", room="pine")`, and Cliquet's built-ins on its history,
+transactions and claims as methods of `cliquet`: `cliquet.history(limit=5)`. `app_functions`
+gives, for one role, the two `Namespace`s whose stubs a program is type-checked against, the
+tables the server routes and checks each `Call` by, and the text an agent reads to write the
+program. Each function answers what its call's result holds, as plain dicts and lists: an
+action its result, a query its answer, with nothing Cliquet adds.
 """
 
 from dataclasses import dataclass
@@ -32,43 +32,45 @@ from cliquet.schema_types import (
 )
 from cliquet.store import Entry
 from cliquet.tools import (
+    APP,
     ASK_FOR_FILE,
     BEGIN_TRANSACTION,
     BUILT_IN,
+    CHANGES_SINCE,
     CLAIM,
+    CLIQUET,
     COMMIT_SCHEMA,
     COMMIT_TRANSACTION,
     DATA_VERSION,
     FILES_SCHEMA,
+    HISTORY,
     RELEASE_CLAIM,
-    REMARK,
     RENEW_CLAIM,
-    REQUEST_ID,
     REVERT,
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION,
     TRANSACTION_CALLS,
+    TRANSACTION_ID,
     Access,
     access,
     file_actions,
 )
 
-NAME: Final = "app"
+NAME: Final = APP
 """The name a program reaches an app's functions by."""
 CLASS: Final = "_App"
 """The class of `app` in the stubs."""
-
-# What Cliquet adds to a tool's arguments for a whole call, which a program's call doesn't take:
-# the program has them.
-_PROGRAM_ARGUMENTS = frozenset({REQUEST_ID, REMARK, TRANSACTION})
+_CLIQUET_CLASS: Final = "_Cliquet"
+"""The class of `cliquet`, Cliquet's built-ins, in the stubs."""
 
 type FunctionKind = Literal["action", "query", "builtin"]
 
 
 @dataclass(frozen=True)
 class Function:
-    """One of the functions a program calls as `app.<name>(...)`."""
+    """One of the functions a program calls as `app.<name>(...)`, or a built-in as
+    `cliquet.<name>(...)`."""
 
     name: str
     kind: FunctionKind
@@ -78,17 +80,25 @@ class Function:
 
 @dataclass(frozen=True)
 class AppFunctions:
-    """An app's functions for one role: their stubs, their table and their text."""
+    """An app's functions for one role: their stubs, their tables and their text."""
 
-    namespace: Namespace
+    namespaces: tuple[Namespace, Namespace]
+    """`app`, then `cliquet`, whose stubs come after the app's and use its records."""
     functions: dict[str, Function]
-    """By name, the functions the role may call, the built-in ones included."""
+    """By name, the app's own functions the role may call, on `app`."""
+    built_ins: dict[str, Function]
+    """By name, the built-ins the role may call, on `cliquet`."""
     text: str
     """The functions as an agent reads them, after a short guide to calling them."""
 
+    @property
+    def stubs(self) -> str:
+        """Both namespaces' stubs, as a program is type-checked against them."""
+        return "".join(space.stubs or "" for space in self.namespaces)
+
 
 def _entry(*, claims: bool) -> dict[str, Any]:
-    """The JSON schema of an entry of the history, as `app_history` answers it: an `Entry`
+    """The JSON schema of an entry of the history, as `history` answers it: an `Entry`
     without `app`, the blob of the code that checked it. Only an app that declares kinds of
     claim has `claim`, the claims a change was made under."""
     schema = TypeAdapter(Entry).json_schema(mode="serialization")
@@ -113,7 +123,7 @@ _CHANGES: dict[str, Any] = {
     },
     "required": ["query", "since", "then", "now", "added", "removed"],
 }
-# What `app_revert` answers in a program: the undo's commit, and the files it wrote.
+# What `revert` answers in a program: the undo's commit, and the files it wrote.
 _UNDONE: dict[str, Any] = {
     "title": "AppUndone",
     "type": "object",
@@ -200,8 +210,8 @@ _COMMITTED: dict[str, Any] = {
 # The built-ins a program calls as functions, in their order, each with the JSON schema
 # of what it answers, and what a program is told of it, when the table's own words don't fit.
 _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
-    "app_history": ({"type": "array", "items": _entry(claims=True)}, None),
-    "app_changes_since": (_CHANGES, None),
+    HISTORY: ({"type": "array", "items": _entry(claims=True)}, None),
+    CHANGES_SINCE: (_CHANGES, None),
     REVERT: (_UNDONE, None),
     BEGIN_TRANSACTION: (
         _BEGUN,
@@ -222,7 +232,7 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     RENEW_CLAIM: (_CLAIM, None),
     RELEASE_CLAIM: (_CLAIM, None),
 }
-# What `app_history` answers in an app that declares no kind of claim.
+# What `history` answers in an app that declares no kind of claim.
 _UNCLAIMED_HISTORY = {"type": "array", "items": _entry(claims=False)}
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
@@ -282,15 +292,14 @@ def app_functions(
     types = Types()
     # The built-in functions' records are named first, so their names never depend on the
     # app's; then what the functions answer, which programs read most, before what they take.
-    answers = {source.name: source.answer(types) for source in built_in}
+    answers = [source.answer(types) for source in built_in]
     ours = len(types.records)
-    answers |= {source.name: source.answer(types) for source in own}
-    methods = [source.method(answers[source.name], types) for source in [*own, *built_in]]
-    functions = {
-        source.name: Function(source.name, source.kind, source.arguments)
-        for source in [*own, *built_in]
-    }
-    namespace = Namespace(NAME, _stubs(types.records, methods))
+    answers = [*(source.answer(types) for source in own), *answers]
+    sources = [*own, *built_in]
+    methods = [
+        source.method(answer, types) for source, answer in zip(sources, answers, strict=True)
+    ]
+    namespaces = _namespaces(types.records, methods[: len(own)], methods[len(own) :])
     # The text gives the app's own types first.
     records = types.records[ours:] + types.records[:ours]
     text = _text(
@@ -300,7 +309,12 @@ def app_functions(
         transactions=usable.writes,
         usable=usable,
     )
-    return AppFunctions(namespace, functions, text)
+    return AppFunctions(
+        namespaces,
+        {source.name: Function(source.name, source.kind, source.arguments) for source in own},
+        {source.name: Function(source.name, source.kind, source.arguments) for source in built_in},
+        text,
+    )
 
 
 @dataclass(frozen=True)
@@ -338,15 +352,12 @@ class _Source:
         transaction's functions take the transaction as their own. `claims` says whether the
         app declares kinds of claim, whose history names them."""
         tool = BUILT_IN[name]
-        schema = tool.schema(usable)
-        added = _PROGRAM_ARGUMENTS - set(tool.required)
-        properties = {k: v for k, v in schema["properties"].items() if k not in added}
-        if TRANSACTION in properties:
+        arguments = tool.schema(usable, program=True)
+        if TRANSACTION_ID in arguments["properties"]:
             # Its description says only where the id comes from, as the function's does.
-            properties[TRANSACTION] = {"type": "string"}
-        arguments = {**schema, "properties": properties}
+            arguments["properties"][TRANSACTION_ID] = {"type": "string"}
         output, told = _BUILT_INS[name]
-        if name == "app_history" and not claims:
+        if name == HISTORY and not claims:
             output = _UNCLAIMED_HISTORY
         return cls(name, "builtin", arguments, output, told or tool.does, False)
 
@@ -390,10 +401,14 @@ def _parameters(schema: Any, types: Types, hint: str) -> tuple[_Parameter, ...]:
     return tuple(sorted(found, key=lambda one: not one.required))
 
 
-def _stubs(records: list[Record], methods: list[_Method]) -> str:
-    """The stubs a program is type-checked against: the records, then `_App`, then `app`."""
+def _namespaces(
+    records: list[Record], own: list[_Method], built_in: list[_Method]
+) -> tuple[Namespace, Namespace]:
+    """`app` and `cliquet`, with the stubs a program is type-checked against: the records,
+    `_App` and `app`, then `_Cliquet` and `cliquet`, which use the records."""
     # A method named like a built-in type, such as `list`, hides it in the class's body: there,
     # the stubs name the type through `builtins`.
+    methods = [*own, *built_in]
     used = {
         name
         for method in methods
@@ -408,7 +423,15 @@ def _stubs(records: list[Record], methods: list[_Method]) -> str:
     lines.append("")
     for record in records:
         lines += [record.declaration(notes=False), ""]
-    lines.append(f"class {CLASS}:")
+    app = "\n".join(lines) + "\n" + _class(CLASS, NAME, own, names)
+    return Namespace(NAME, app), Namespace(
+        CLIQUET, _class(_CLIQUET_CLASS, CLIQUET, built_in, names)
+    )
+
+
+def _class(name: str, instance: str, methods: list[_Method], names: dict[str, str]) -> str:
+    """The stubs of a class of `methods`, then of its one `instance`."""
+    lines = [f"class {name}:"]
     for method in methods:
         lines.append(
             f"    def {method.name}({_stub_parameters(method, names)}) -> "
@@ -416,7 +439,9 @@ def _stubs(records: list[Record], methods: list[_Method]) -> str:
         )
         body = docstring(method.description, " " * 8) if method.description else "..."
         lines.append(f"        {body}")
-    lines += ["", f"{NAME}: {CLASS}", ""]
+    if not methods:
+        lines.append("    ...")
+    lines += ["", f"{instance}: {name}", ""]
     return "\n".join(lines)
 
 
@@ -451,8 +476,9 @@ def _default(value: Any) -> str:
 
 # The guide to the functions, before them.
 _GUIDE = (
-    "A program calls the app's functions as methods of `app`, with keyword arguments only, "
-    "such as `app.{example}`. Each answers plain dicts and lists, as the types below say: read "
+    f"A program calls the app's functions as methods of `{NAME}`, and Cliquet's built-ins, the "
+    f"same in every app, as methods of `{CLIQUET}`, with keyword arguments only, such as "
+    "`{example}`. Each answers plain dicts and lists, as the types below say: read "
     '`answer["key"]`, never `answer.key`; a date is its ISO text. A refusal raises '
     "`Refused`, and a call your role may not make raises `Denied`: the program may catch "
     "either, and `str(error)` says why. Wrong arguments raise `TypeError`. Actions change the "
@@ -465,8 +491,9 @@ _SPREAD = (
 
 
 _TRANSACTIONS = (
-    f" {', '.join(_AT_ONCE[:-1])} and {_AT_ONCE[-1]} act at once, outside the program's "
-    "change: call them in a program that changes no data, run without app_transaction."
+    f" {', '.join(f'{CLIQUET}.{name}' for name in _AT_ONCE[:-1])} and "
+    f"{CLIQUET}.{_AT_ONCE[-1]} act at once, outside the program's change: call them in a "
+    f"program that changes no data, run without {TRANSACTION}."
 )
 _FILES = (
     f" A file argument takes the reference {ASK_FOR_FILE} gave, once the person uploaded the "
@@ -474,7 +501,7 @@ _FILES = (
 )
 _CLAIMS = (
     " Before you work on something another run may work on too, claim it with "
-    f"`{NAME}.{TAKE_CLAIM}(keys=[...])`, each key <kind>:<value>, of these kinds: {{kinds}}. A "
+    f"`{CLIQUET}.{TAKE_CLAIM}(keys=[...])`, each key <kind>:<value>, of these kinds: {{kinds}}. A "
     "call on a key another run claimed is refused, and one on a key nobody claimed runs; but "
     "the program keeps nothing if another run claims that key before it ends. Within one "
     "program, calls pass the claims it took by themselves; in a later program, give a call "
@@ -482,9 +509,8 @@ _CLAIMS = (
     "under it is kept."
 )
 _OWNER_RELEASES = (
-    f" As the app's owner, you may release anyone's claim with `{NAME}.{RELEASE_CLAIM}(...)`, "
-    "by its id or "
-    "by a key it holds, for a run that is stuck."
+    " As the app's owner, you may release anyone's claim with "
+    f"`{CLIQUET}.{RELEASE_CLAIM}(...)`, by its id or by a key it holds, for a run that is stuck."
 )
 
 
@@ -501,10 +527,11 @@ def _text(
     transaction's functions act at once, and with `usable`, what the caller may use, the
     kinds of claim it may take and how to claim them."""
     example = next((m for m in methods if m.kind != "builtin" and not m.spread), None)
-    call = "app_history(limit=5)"
+    call = f"{CLIQUET}.{HISTORY}(limit=5)"
     if example is not None:
         first = next((one for one in example.parameters if one.required), None)
-        call = f"{example.name}({first.name}=...)" if first else f"{example.name}()"
+        given = f"{first.name}=..." if first else ""
+        call = f"{NAME}.{example.name}({given})"
     guide = _GUIDE.format(example=call)
     spread = next((m for m in methods if m.spread), None)
     if spread is not None:
@@ -532,7 +559,8 @@ def _block(method: _Method) -> str:
     """One function as an agent reads it: its call, with what kind it is, its docstring, then
     a line for each argument with a note."""
     kind = _KINDS["destructive" if method.destructive else method.kind]
-    call = f"{NAME}.{method.name}({_call_parameters(method)})"
+    on = CLIQUET if method.kind == "builtin" else NAME
+    call = f"{on}.{method.name}({_call_parameters(method)})"
     lines = [f"{call} -> {render(method.answer)}  # {kind}"]
     lines += [f"    {line}" if line else "" for line in method.description.strip().splitlines()]
     if method.unpacked is None:  # else its arguments' record says each one
