@@ -88,6 +88,8 @@ SETTING_UP = (
     "the first time and after an update"
 )
 """Why a program didn't run yet: its caller's sandbox is starting."""
+SETTING_UP_TOLD = f"Not done: {SETTING_UP}. Nothing was changed. Try again in a minute."
+"""What a caller whose program waited for their sandbox is told, as an app's server says it."""
 
 
 class StartFault(SandboxError, SafeError):
@@ -264,6 +266,14 @@ class Apps:
         background. Raises `SandboxError`."""
         return self._waited_sandbox(login, self.start_wait, SETTING_UP)
 
+    async def own_sandbox_ready(self, login: str) -> None:
+        """Wait for the person's own sandbox to be set up, on the event loop and holding no
+        thread, before a request that runs their program takes one: `SandboxStarting` once it
+        waited `start_wait`, while its start goes on. A start that failed is left for
+        `own_sandbox` to raise, in the request's thread."""
+        if not await _awaited(self._sandbox_start(login), self.start_wait):
+            raise SandboxStarting(SETTING_UP)
+
     def _waited_sandbox(self, login: str, wait: float, starting: str = "") -> SandboxClient:
         """The person's sandbox, once its start ended within `wait` seconds, else
         `SandboxStarting`, saying `starting`, kept as their use."""
@@ -361,25 +371,10 @@ class Apps:
         if cached is not None:
             return cached
         start = self.start(login, name)
-        if not start.done():
-            if wait == 0:
-                raise AppStarting(f"{login}/{name} is starting")
-            loop = asyncio.get_running_loop()
-            done = asyncio.Event()
-
-            def wake(_: Future[Live]) -> None:
-                # A loop that closed has no one waiting on it any more.
-                with contextlib.suppress(RuntimeError):
-                    loop.call_soon_threadsafe(done.set)
-
-            start.add_done_callback(wake)
-            if wait is None:
-                wait = self.page_wait if self._page.get() else self.start_wait
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(wait):
-                    await done.wait()
-            if not start.done():
-                raise AppStarting(f"{login}/{name} is starting")
+        if wait is None:
+            wait = self.page_wait if self._page.get() else self.start_wait
+        if not await _awaited(start, wait):
+            raise AppStarting(f"{login}/{name} is starting")
         live = _outcome(start)
         # A publish may have served another version as soon as the start ended.
         return self._cache.get((login, name)) or live
@@ -971,6 +966,26 @@ _RETRY = "try again in a minute"
 def _start_fault(error: BaseException) -> StartFault:
     """A start that failed for the server's reason, `error`, in Cliquet's fixed words."""
     return StartFault(f"the server failed to start it ({type(error).__name__}): {_RETRY}")
+
+
+async def _awaited(start: Future[Any], seconds: float) -> bool:
+    """Whether `start` ended, waiting for it `seconds` at most on the event loop, holding no
+    thread."""
+    if start.done() or seconds <= 0:
+        return start.done()
+    loop = asyncio.get_running_loop()
+    done = asyncio.Event()
+
+    def wake(_: Future[Any]) -> None:
+        # A loop that closed has no one waiting on it any more.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(done.set)
+
+    start.add_done_callback(wake)
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(seconds):
+            await done.wait()
+    return start.done()
 
 
 def _ended(start: Future[Any], seconds: float) -> bool:
