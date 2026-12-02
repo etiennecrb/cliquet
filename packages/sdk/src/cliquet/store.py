@@ -54,6 +54,9 @@ RESTORES = "App-Restores"
 AGENT = "App-Agent"
 # The action calls of a kept program, in order, as JSON on one line with no space (`calls_value`).
 CALLS = "App-Calls"
+# The claims a change was made under, by their ids, joined by ", ": a commit holds one value per
+# trailer.
+CLAIM = "App-Claim"
 # Each trailer's name before Sundry was renamed Cliquet. History written then still reads:
 # every trailer is read under both names.
 _FORMERLY = {CODE: "Sundry-App"}
@@ -102,6 +105,7 @@ _TRAILERS = (
     RESTORES,
     AGENT,
     CALLS,
+    CLAIM,
 )
 # Where a folder's record lives: the commit its files and their index entries last matched,
 # so a write cut off after its commit is finished even once HEAD moved on. One ref per folder
@@ -154,6 +158,8 @@ class Entry:
     # A kept program's action calls, in order: each `{"action": name, "arguments": {...}}`,
     # its arguments None once they were too long to keep. None for any other change.
     calls: list[dict[str, Any]] | None = None
+    # The ids of the claims it was made under, joined by ", ", if any.
+    claim: str | None = None
 
 
 @dataclass(frozen=True)
@@ -739,7 +745,7 @@ class GitStore:
         for record in out.split(_RECORD)[1:]:
             fields = record.split(_FIELD)
             commit, time, subject, action, caller, role, reverts, app, request = fields[:9]
-            transaction, remark, version, restores, agent, calls, names = fields[9:16]
+            transaction, remark, version, restores, agent, calls, claim, names = fields[9:17]
             entries.append(
                 Entry(
                     commit=commit,
@@ -759,6 +765,7 @@ class GitStore:
                     restores=restores.strip() or None,
                     agent=agent.strip() or None,
                     calls=_calls(calls),
+                    claim=claim.strip() or None,
                 )
             )
         if whose is not None:

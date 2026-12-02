@@ -83,12 +83,15 @@ class AppFunctions:
     """The functions as an agent reads them, after a short guide to calling them."""
 
 
-def _entry() -> dict[str, Any]:
+def _entry(*, claims: bool) -> dict[str, Any]:
     """The JSON schema of an entry of the history, as `app_history` answers it: an `Entry`
-    without `app`, the blob of the code that checked it."""
+    without `app`, the blob of the code that checked it. Only an app that declares kinds of
+    claim has `claim`, the claims a change was made under."""
     schema = TypeAdapter(Entry).json_schema(mode="serialization")
     del schema["properties"]["app"]
     schema["required"].remove("app")
+    if not claims:
+        del schema["properties"]["claim"]
     return {**schema, "title": "AppChange"}
 
 
@@ -175,7 +178,7 @@ _COMMITTED: dict[str, Any] = {
 # The built-ins a program calls as functions, in their order, each with the JSON schema
 # of what it answers, and what a program is told of it, when the table's own words don't fit.
 _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
-    "app_history": ({"type": "array", "items": _entry()}, None),
+    "app_history": ({"type": "array", "items": _entry(claims=True)}, None),
     "app_changes_since": (_CHANGES, None),
     REVERT: (_UNDONE, None),
     BEGIN_TRANSACTION: (
@@ -194,6 +197,8 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     ),
     ROLLBACK_TRANSACTION: (None, "Roll back a transaction: nothing its calls changed is kept."),
 }
+# What `app_history` answers in an app that declares no kind of claim.
+_UNCLAIMED_HISTORY = {"type": "array", "items": _entry(claims=False)}
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
 
@@ -238,7 +243,9 @@ def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
     app without roles. Only the actions, queries and built-ins the role may use."""
     usable = access(manifest, role)
     built_in = [
-        _Source.built_in(name, usable) for name in _BUILT_INS if BUILT_IN[name].gets(usable)
+        _Source.built_in(name, usable, claims=bool(manifest.get("claimables")))
+        for name in _BUILT_INS
+        if BUILT_IN[name].gets(usable)
     ]
     own = [
         *(_Source.of(spec, "action") for spec in usable.actions.values()),
@@ -287,9 +294,10 @@ class _Source:
         )
 
     @classmethod
-    def built_in(cls, name: str, usable: Access) -> _Source:
+    def built_in(cls, name: str, usable: Access, *, claims: bool) -> _Source:
         """A built-in's, without the arguments Cliquet adds for a whole program: a
-        transaction's functions take the transaction as their own."""
+        transaction's functions take the transaction as their own. `claims` says whether the
+        app declares kinds of claim, whose history names them."""
         tool = BUILT_IN[name]
         schema = tool.schema(usable)
         added = _PROGRAM_ARGUMENTS - set(tool.required)
@@ -299,6 +307,8 @@ class _Source:
             properties[TRANSACTION] = {"type": "string"}
         arguments = {**schema, "properties": properties}
         output, told = _BUILT_INS[name]
+        if name == "app_history" and not claims:
+            output = _UNCLAIMED_HISTORY
         return cls(name, "builtin", arguments, output, told or tool.does, False)
 
     def answer(self, types: Types) -> PyType:
