@@ -109,18 +109,6 @@ class Record:
         return datetime.fromisoformat(self.ended_at or self.until) + KEPT
 
 
-@dataclass(frozen=True)
-class ClaimView:
-    """A live key as a caller sees it: who holds it, with which token, until when, and
-    whether the caller took it, by the same person with the same token."""
-
-    key: str
-    by: str
-    token_name: str | None
-    until: datetime
-    mine: bool
-
-
 class Records:
     """The claim records of one repository: those not marked ended in `.git/app/claims/`,
     and those that ended in its `ended/` folder, kept `KEPT`. So a read of the live claims

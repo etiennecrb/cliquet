@@ -24,7 +24,7 @@ from typing import Any
 from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import transactions as tx
-from cliquet.context import Caller
+from cliquet.context import Caller, Claim
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
 from cliquet.execution import (
     DENIED,
@@ -640,10 +640,18 @@ class Runtime:
     def _query_at(
         self, caller: Caller, query: str, arguments: dict[str, Any], state: str | None
     ) -> Any:
-        """Run a query the caller may use on the data at `state`, as `query_json` does."""
+        """Run a query the caller may use on the data at `state`, as `query_json` does, with
+        the live claims."""
         files = self.store.read_declared(state, self._files)
-        data = self.engine.query_json(caller, self._now(), query, arguments, files, state)
+        now = self._now()
+        claims = self._shown_claims(caller, now)
+        data = self.engine.query_json(caller, now, query, arguments, files, state, claims=claims)
         return _bounded(query, data)
+
+    def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
+        """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
+        app that declares no kind of claim, which reads none."""
+        return self.live_claims(caller, now) if self._kinds else {}
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
@@ -678,7 +686,11 @@ class Runtime:
             raise InvalidArguments(f"there is no view {view!r}")
         self._authorize(caller, spec["roles"], f"the view {view!r}")
         state, files = self._data(caller, transaction)
-        raw = self.engine.view(caller, self._now(), view, dict(arguments or {}), files, state)
+        now = self._now()
+        claims = self._shown_claims(caller, now)
+        raw = self.engine.view(
+            caller, now, view, dict(arguments or {}), files, state, claims=claims
+        )
         screen = finish(raw, self.manifest, caller.role, view)
         if transaction is None:
             return screen
@@ -900,13 +912,13 @@ class Runtime:
             ):
                 raise Denied(RELIED_IN_TRANSACTION.format(claim=claim.id, transaction=record.id))
 
-    def live_claims(self, caller: Caller, now: datetime | None = None) -> dict[str, cl.ClaimView]:
+    def live_claims(self, caller: Caller, now: datetime | None = None) -> dict[str, Claim]:
         """Each live key at `now`, by default the clock's, with who holds it, until when,
-        and whether the caller took it, by the same person with the same token. It takes no
-        lock and writes nothing."""
+        and whether the caller took it, by the same person with the same token: what a
+        query's `ctx.claims` holds. It takes no lock and writes nothing."""
         at = now or self._now()
         return {
-            key: cl.ClaimView(
+            key: Claim(
                 key,
                 record.caller,
                 record.token_name,
@@ -1749,6 +1761,8 @@ class Runtime:
         """What changed in a query's answer since `since`, in `head`'s history, as
         `changes_since` says, once `_check_changes` let the call through."""
         now = self._now()
+        # The same claims on both sides: what changed is the data's.
+        claims = self._shown_claims(caller, now)
         then, shown = self._then(since, head)
         current = self.store.read_declared(head, self._files)
         old = current if then == head else self.store.read_declared(then, self._files)
@@ -1758,15 +1772,19 @@ class Runtime:
             # The old data first, so a failure there throws no work away. No state: the
             # worker keeps one snapshot of the data, which stays the current one.
             try:
-                before = self.engine.query_json(caller, now, query, arguments, old, None)
+                before = self.engine.query_json(
+                    caller, now, query, arguments, old, None, claims=claims
+                )
             except (AppFailed, AppError, Refused) as error:
                 told = f"{query} can't run on the data of {shown}."
                 raise OldData(f"{told} Ask about a later time or version.") from error
-            answer = self.engine.query_json(caller, now, query, arguments, current, head)
+            answer = self.engine.query_json(
+                caller, now, query, arguments, current, head, claims=claims
+            )
             added, removed = _difference(before, answer)
         else:
             # The same data: the same answer. Run once, so bad arguments are still told.
-            self.engine.query_json(caller, now, query, arguments, current, head)
+            self.engine.query_json(caller, now, query, arguments, current, head, claims=claims)
         changes = {
             "query": query,
             "since": shown,

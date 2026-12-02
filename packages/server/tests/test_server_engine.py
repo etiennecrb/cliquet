@@ -11,7 +11,7 @@ import httpx
 import pytest
 from mcp_types import TextContent
 
-from cliquet.context import Caller
+from cliquet.context import Caller, Claim
 from cliquet.errors import AppError, Denied, Problem, Refused, from_app
 from cliquet.icons import drawings
 from cliquet.limits import MAX_DATA
@@ -317,6 +317,25 @@ def test_the_engine_passes_the_validated_values_of_claimed_arguments() -> None:
         engine, _ = made([{**answer, "claimed": claimed}], manifest=manifest)
         with pytest.raises(AppFailed, match="no values for the arguments the action claims"):
             engine.run_action(OWNER, NOW, "claim", {"sku": "tea"}, {})
+
+
+def test_the_engine_sends_the_live_claims_only_when_there_are_some() -> None:
+    until = datetime(2026, 11, 10, 19, 0, tzinfo=UTC)
+    claims = {"item:tea": Claim("item:tea", "sam", "nightly", until, True)}
+    engine, fake = made([{"result": []}, {"result": []}, {"result": {"arguments": {}}}])
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, claims=claims)
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, claims={})
+    engine.view(OWNER, NOW, "overview", {}, {}, None, claims=claims)
+    sent, empty, view = fake.requests
+    expected = {
+        "key": "item:tea",
+        "by": "sam",
+        "token_name": "nightly",
+        "until": "2026-11-10T19:00:00+00:00",
+        "mine": True,
+    }
+    assert sent["claims"] == view["claims"] == [expected]
+    assert "claims" not in empty
 
 
 def test_a_migration_may_remove_a_file_the_repository_has() -> None:

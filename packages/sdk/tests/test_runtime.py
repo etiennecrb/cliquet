@@ -2168,9 +2168,9 @@ def test_changes_since_through_a_query(tmp_path: Path) -> None:
     runs = []
     query_json = rt.engine.query_json
 
-    def counted(*args: Any) -> Any:
+    def counted(*args: Any, **options: Any) -> Any:
         runs.append(args)
-        return query_json(*args)
+        return query_json(*args, **options)
 
     rt.engine.query_json = counted  # ty: ignore[invalid-assignment]
     later = rt.changes_since(SAM, "count", {}, after(T2))
@@ -2453,10 +2453,10 @@ class Hosted:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.worker, name)
 
-    def query_json(self, *args: Any) -> Any:
+    def query_json(self, *args: Any, **kwargs: Any) -> Any:
         if args[-1] is None:  # the old data
             raise self.fail
-        return self.worker.query_json(*args)
+        return self.worker.query_json(*args, **kwargs)
 
 
 def test_only_the_app_s_failure_on_old_data_is_old_data(tmp_path: Path) -> None:
