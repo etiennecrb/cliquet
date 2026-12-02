@@ -165,7 +165,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
     assert all(tool.output_schema is None for tool in user)
     run = next(tool for tool in user if tool.name == RUN)
     assert run.input_schema["required"] == ["app", "code"]
-    assert "kept for good" in run.input_schema["properties"]["app_remark"]["description"]
+    assert "kept for good" in run.input_schema["properties"]["remark"]["description"]
 
 
 def test_a_user_can_t_build(server: Starlette, address: str) -> None:
@@ -529,15 +529,15 @@ def test_a_program_goes_through_the_app_s_own_call(server: Starlette) -> None:
         "`app.record_sale(...)` in a program, with execute."
     )
     # Every write is asked for its reason, kept in the history.
-    assert "Send `app_remark` with every program that changes data" in INSTRUCTIONS
-    # Cliquet's arguments pass through to the program: app_request_id, app_remark and the rest.
+    assert "Send `remark` with every program that changes data" in INSTRUCTIONS
+    # Cliquet's arguments pass through to the program: request_id, remark and the rest.
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0800")'
-    asked = {**shop, "code": sale, "app_request_id": "r-1", "app_remark": "Paid in cash"}
+    asked = {**shop, "code": sale, "request_id": "r-1", "remark": "Paid in cash"}
     done = call(server, "sam", RUN, asked)
     assert not done.is_error, text(done)
     assert done.structured_content["commit"] is not None
     again = call(server, "sam", RUN, asked)
-    assert texts(again)[1].startswith("This app_request_id was already kept as commit ")
+    assert texts(again)[1].startswith("This request_id was already kept as commit ")
     latest_change = {**shop, "code": "cliquet.history(limit=1)", "read_only": True}
     (latest,) = call(server, "sam", RUN, latest_change).structured_content["result"]
     assert (latest["caller"], latest["role"], latest["remark"]) == ("sam", "staff", "Paid in cash")
@@ -548,20 +548,20 @@ def test_a_write_that_depends_on_a_read(server: Starlette) -> None:
     shop = {"app": "etienne/shop"}
     read_stock = {**shop, "code": "len(app.stock())", "read_only": True}
     stock = call(server, "sam", RUN, read_stock)
-    read = stock.structured_content["app_data_version"]
+    read = stock.structured_content["data_version"]
     # The version is the live commit's id, for a member as for the owner.
     assert read == server.state.apps.live("etienne", "shop").runtime.store.head()
 
     def sell(receipt: str, version: str) -> types.CallToolResult:
         code = f'app.record_sale(sku="TEA-SEN", quantity=1, receipt="{receipt}")'
-        return call(server, "sam", RUN, {**shop, "code": code, "app_if_unchanged_since": version})
+        return call(server, "sam", RUN, {**shop, "code": code, "if_unchanged_since": version})
 
     first = sell("R-0901", read)
     assert not first.is_error, text(first)
     refused = sell("R-0902", read)
     assert refused.is_error and "The data changed since you read it" in text(refused)
     again = call(server, "sam", RUN, read_stock)
-    assert not sell("R-0902", again.structured_content["app_data_version"]).is_error
+    assert not sell("R-0902", again.structured_content["data_version"]).is_error
     # Claims given to a program reach the app's own: this one declares no kind of claim.
     claimed = call(server, "sam", RUN, {**shop, "code": "1", "claims": ["c-0123456789abcdef"]})
     assert claimed.is_error and "app_execute doesn't take claims." in text(claimed)
@@ -613,8 +613,8 @@ def test_wrong_arguments_to_the_endpoint_s_tools_get_plain_words(shop, apps: App
             missing = await wrong(RUN, shop)
             assert missing.startswith("code is required: the program: Python that calls ")
             assert missing.endswith(
-                "execute takes app, code, role, read_only, app_request_id, app_remark, "
-                "app_if_unchanged_since, app_transaction and claims."
+                "execute takes app, code, role, read_only, request_id, remark, "
+                "if_unchanged_since, transaction and claims."
             )
             # One it doesn't take names what it takes, once.
             assert await wrong(SHOW, {**shop, "view": "till", "query": "stock"}) == (
@@ -654,7 +654,7 @@ def test_a_transaction_through_the_person_s_endpoint(server: Starlette) -> None:
 
     t = run("cliquet.begin_transaction()")["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0802")'
-    sold = call(server, "sam", RUN, {**shop, "code": sale, "app_transaction": t})
+    sold = call(server, "sam", RUN, {**shop, "code": sale, "transaction": t})
     assert texts(sold)[1].startswith(f"Made 1 action call in transaction {t}")
     calls = run(f'cliquet.transaction_calls(transaction="{t}")["calls"]', read_only=True)
     assert [one["action"] for one in calls] == ["record_sale"]
@@ -675,10 +675,9 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     till = shown.structured_content
     assert till["relay"] == {"routes": {}, "fixed": shop}
     assert "'data-call': 'record_receipt'" in str(till["body"])
-    sale = {**SALE, "receipt": "R-0805", "app_request_id": "r-0805"}
-    sold = call(
-        server, "sam", SCREEN, {**shop, "kind": "action", "name": "record_sale", "arguments": sale}
-    )
+    # Cliquet's arguments go beside the action's own.
+    sale = {"kind": "action", "name": "record_sale", "arguments": {**SALE, "receipt": "R-0805"}}
+    sold = call(server, "sam", SCREEN, {**shop, **sale, "request_id": "r-0805"})
     assert not sold.is_error and text(sold).startswith("Done. Committed ")
     # A view comes back with its calls going through app_screen_call again.
     again = {**shop, "kind": "view", "name": "till", "arguments": {}}
@@ -690,13 +689,13 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
         server, "sam", SCREEN, {**shop, "kind": "action", "name": "record_sale", "arguments": over}
     )
     assert refused.is_error and text(refused).startswith("Refused by: ")
-    # Wrong arguments: the answer says what the action takes, Cliquet's arguments too.
+    # Wrong arguments: the answer says what the action takes, its own: Cliquet's go beside them.
     odd = {**SALE, "receipt": "R-0807", "colour": "green"}
     wrong_arguments = call(
         server, "sam", SCREEN, {**shop, "kind": "action", "name": "record_sale", "arguments": odd}
     )
     assert wrong_arguments.is_error
-    assert "app_request_id" in text(wrong_arguments)
+    assert "It takes sku, quantity and receipt." in text(wrong_arguments)
     assert "may have changed: call describe_app again." not in text(wrong_arguments)
     # Only what the role may use, by its kind: as anything else, it may have changed.
     owners = {**shop, "kind": "action", "name": "set_price", "arguments": {}}

@@ -793,7 +793,7 @@ def test_request_ids_match_exactly(rt: Runtime) -> None:
     # A final newline isn't dropped: kept without it, the id would never be found again,
     # and a retry would run twice.
     for wrong in ("req-2\n", "\nreq-2", "req 2"):
-        with pytest.raises(InvalidArguments, match="app_request_id must be"):
+        with pytest.raises(InvalidArguments, match="request_id must be"):
             rt.call(OWNER, "append", {"line": "never"}, request_id=wrong)
     assert data(rt) == "start\na\nb\n"
 
@@ -808,7 +808,7 @@ def test_a_remark_is_kept_with_its_change(rt: Runtime) -> None:
     # One line, at most 200 characters: nothing runs otherwise.
     wrong: list[Any] = ["two\nlines", "a tab\there", "x" * 201, 3]
     for remark in wrong:
-        with pytest.raises(InvalidArguments, match="app_remark must be"):
+        with pytest.raises(InvalidArguments, match="remark must be"):
             rt.call(OWNER, "append", {"line": "never"}, remark=remark)
     assert "never" not in data(rt)
     rt.call(OWNER, "append", {"line": "plain"}, remark="   ")
@@ -1084,7 +1084,7 @@ def test_a_transaction_is_kept_on_commit(rt: Runtime) -> None:
     assert str(ended.value) == (
         f"Transaction {t} was committed as 2 commits, one per call, oldest first: "
         f"{one.commit[:12]}, {two.commit[:12]}, changing log.txt. "
-        f"It left the data at app_data_version {done.commit}."
+        f"It left the data at data_version {done.commit}."
     )
     assert f"App-Transaction: {t}" in git(rt.store.root, "log", "-1", "--format=%B")
     assert branches(rt) == []
@@ -1227,7 +1227,7 @@ def test_a_retried_commit_says_what_happened(rt: Runtime) -> None:
         rt.call(OWNER, "append", {"line": "x"}, transaction=t)
     assert str(ended.value) == (
         f"Transaction {t} was committed as {kept(rt)[:12]}, changing log.txt. "
-        f"It left the data at app_data_version {first.commit}."
+        f"It left the data at data_version {first.commit}."
     )
 
 
@@ -1862,7 +1862,7 @@ def test_changes_since_another_callers_commit(tmp_path: Path) -> None:
     answer = rt.changes_since(PAT, "read", {"name": "b.txt"}, since)
     assert (answer["removed"], answer["added"]) == ([""], ["2"])
     # Or a version: a commit's full id names exactly the data after it, the member's own or
-    # not, as a query's app_data_version does.
+    # not, as a query's data_version does.
     assert [e.commit for e in rt.history(SAM, since=theirs)] == [later]
     answer = rt.changes_since(PAT, "read", {"name": "a.txt"}, theirs)
     assert (answer["since"], answer["then"], answer["removed"], answer["added"]) == (
@@ -1970,9 +1970,7 @@ def test_no_owner_means_nobody_is(tmp_path: Path) -> None:
     assert isinstance(rt.call(PAT, "put", arguments, request_id="r-1"), Committed)
     with pytest.raises(InvalidArguments) as error:
         rt.call(SAM, "put", arguments, request_id="r-1")
-    assert str(error.value) == (
-        "app_request_id 'r-1' was already used. Use a new id for a new call."
-    )
+    assert str(error.value) == ("request_id 'r-1' was already used. Use a new id for a new call.")
 
 
 def test_no_caller_is_named_everyone(tmp_path: Path) -> None:
@@ -2002,9 +2000,7 @@ def test_a_request_id_says_nothing_of_another_callers_change(tmp_path: Path) -> 
     assert isinstance(rt.call(SAM, "put", arguments, request_id="r-1"), Committed)
     with pytest.raises(InvalidArguments) as error:
         rt.call(PAT, "put", arguments, request_id="r-1")
-    assert str(error.value) == (
-        "app_request_id 'r-1' was already used. Use a new id for a new call."
-    )
+    assert str(error.value) == ("request_id 'r-1' was already used. Use a new id for a new call.")
     other = {"name": "b.txt", "text": "2"}
     assert put_outcome(rt.call(PAT, "put", other, request_id="r-2"))
     # The owner is told whose it was.
@@ -2632,7 +2628,7 @@ def test_an_action_is_refused_when_the_data_changed_since(tmp_path: Path) -> Non
     assert refused == Refusal(message=CHANGED)
     assert CHANGED == (
         "The data changed since you read it, so the call wasn't made. Read it again, decide "
-        "again, and call with the new app_data_version."
+        "again, and call with the new data_version."
     )
     assert rt.store.head() == theirs and data(rt, "b.txt") == ""
     # Read again: the call runs on the version it names, and that version is then old.
@@ -2675,7 +2671,7 @@ def test_a_version_that_is_none_is_an_argument_error(tmp_path: Path, sent: Any) 
         with pytest.raises(InvalidArguments) as error:
             rt.call(PAT, "put", {"name": "a.txt", "text": "x"}, if_unchanged_since=wrong)
         assert str(error.value) == (
-            "app_if_unchanged_since must be the app_data_version of a query's answer, a "
+            "if_unchanged_since must be the data_version of a query's answer, a "
             "commit's id of 40 lower-case hexadecimal characters: call the query again and pass "
             "the one it gives"
         )

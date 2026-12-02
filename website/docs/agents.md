@@ -181,7 +181,7 @@ for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
 - **Run again when the data moved.** If someone changes the data while it runs, it runs again from the start, on the new data.
 - **Walled off.** It runs in your own sandbox, with no files, network or clock. It reaches the data only through the app's functions your role may use.
 
-A program can also make its changes in a [transaction](history.md#transactions), for you to review before they are kept. It begins one with `cliquet.begin_transaction()`. Your assistant then sends the program with that transaction's id as `app_transaction`: each of its calls goes into the transaction, and a program stopped by an error takes its calls back out. Another program lists them with `cliquet.transaction_calls(...)`, then commits or rolls back the transaction. Beginning, committing and rolling back act at once, so a program that does one changes no data itself.
+A program can also make its changes in a [transaction](history.md#transactions), for you to review before they are kept. It begins one with `cliquet.begin_transaction()`. Your assistant then sends the program with that transaction's id as `transaction`: each of its calls goes into the transaction, and a program stopped by an error takes its calls back out. Another program lists them with `cliquet.transaction_calls(...)`, then commits or rolls back the transaction. Beginning, committing and rolling back act at once, so a program that does one changes no data itself.
 
 When an action takes a file, your assistant asks you for it with `ask_for_app_file`, and passes the reference it gives to the action in the program. The reference is used up only when the program's change is kept.
 
@@ -293,7 +293,7 @@ A routine at an app's URL usually keeps a session open between its requests. Pub
 
 - Its next request doesn't run. Cliquet answers that the app was published again, and that the routine must connect again.
 - The routine connects again, and lists the new version's tools.
-- Nothing it sent is half-done. A call already running at the publish may lose its answer, but its change is kept whole or not at all. Send a change again with the same [`app_request_id`](guides/mcp-tools.md#added-arguments), so it isn't made twice.
+- Nothing it sent is half-done. A call already running at the publish may lose its answer, but its change is kept whole or not at all. Send a change again with the same [`request_id`](guides/mcp-tools.md#added-arguments), so it isn't made twice.
 
 A session also ends after 30 minutes without a request. The routine is then told that its session ended, and connects again the same way. A client on MCP's newest version, 2026-07-28, opens no session: its next request gets the new tools, with nothing to do.
 

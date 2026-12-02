@@ -1675,8 +1675,9 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
                 "with app_ask_for_file."
             )
             required = required - {upload}
+        # A form may also give the person's remark on the change, as `app_remark`.
         problems += _argument_problems(
-            f'data-call="{tool}"', tool, takes | {tools.REMARK}, required, given, names
+            f'data-call="{tool}"', tool, takes | {tools.FORM_REMARK}, required, given, names
         )
 
 

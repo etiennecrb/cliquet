@@ -55,10 +55,10 @@ def test_app_execute_is_listed_with_the_role_s_functions_only_with_an_interprete
     assert list(owner.input_schema["properties"]) == [
         "code",
         "read_only",
-        "app_request_id",
-        "app_remark",
-        "app_if_unchanged_since",
-        "app_transaction",
+        "request_id",
+        "remark",
+        "if_unchanged_since",
+        "transaction",
     ]
     reader = {tool.name: tool for tool in served(rt, notes, READER).tools}[EXECUTE]
     assert reader.description is not None and "app.note(" not in reader.description
@@ -74,11 +74,11 @@ def test_app_execute_is_listed_with_the_role_s_functions_only_with_an_interprete
 
 
 def test_a_program_answers_its_value_version_and_commit(rt: Runtime) -> None:
-    answer = served(rt, notes).call(EXECUTE, {"code": "the function", "app_remark": "two notes"})
+    answer = served(rt, notes).call(EXECUTE, {"code": "the function", "remark": "two notes"})
     assert not answer.is_error, text(answer)
     head = rt.store.head()
-    assert answer.structured_content == {"result": 1, "app_data_version": head, "commit": head}
-    assert text(answer) == f'{{"result":1,"app_data_version":"{head}","commit":"{head}"}}'
+    assert answer.structured_content == {"result": 1, "data_version": head, "commit": head}
+    assert text(answer) == f'{{"result":1,"data_version":"{head}","commit":"{head}"}}'
     (entry, *_) = rt.history(OWNER, 1)
     assert (entry.action, entry.remark) == (EXECUTE, "two notes")
 
@@ -89,14 +89,14 @@ def test_a_program_answers_its_value_version_and_commit(rt: Runtime) -> None:
         ({}, f"{EXECUTE} takes the program as `code`, its Python text."),
         ({"code": "  "}, f"{EXECUTE} takes the program as `code`, its Python text."),
         ({"code": "x", "read_only": "yes"}, "read_only must be true or false."),
-        ({"code": "x", "app_transaction": 7}, "app_transaction must be the id"),
-        ({"code": "x", "app_transaction": "t-1"}, "There is no transaction 't-1'."),
+        ({"code": "x", "transaction": 7}, "transaction must be the id"),
+        ({"code": "x", "transaction": "t-1"}, "There is no transaction 't-1'."),
         (
-            {"code": "x", "app_transaction": "t-0123456789abcdef", "app_request_id": "r-1"},
-            "app_request_id can't be given with app_transaction",
+            {"code": "x", "transaction": "t-0123456789abcdef", "request_id": "r-1"},
+            "request_id can't be given with transaction",
         ),
         ({"code": "x", "room": "oak"}, f"{EXECUTE} doesn't take room. It takes code, read_only"),
-        ({"code": "x", "app_request_id": "a b"}, "app_request_id must be 1 to 200 letters"),
+        ({"code": "x", "request_id": "a b"}, "request_id must be 1 to 200 letters"),
     ],
 )
 def test_wrong_arguments_say_what_it_takes(
@@ -133,7 +133,7 @@ def test_what_a_program_prints_follows_its_answer_in_text_only(rt: Runtime) -> N
     answer = server.call(EXECUTE, {"code": code})
     assert not answer.is_error, text(answer)
     head = rt.store.head()
-    assert answer.structured_content == {"result": 1, "app_data_version": head, "commit": head}
+    assert answer.structured_content == {"result": 1, "data_version": head, "commit": head}
     texts = [block.text for block in answer.content if isinstance(block, types.TextContent)]
     assert len(texts) == 3 and texts[2] == "Printed:\nnoting\n1 line\n"
     # Also when it fails, and keeps nothing.
@@ -158,7 +158,7 @@ def test_an_answer_too_large_keeps_the_change_and_says_so(rt: Runtime) -> None:
     assert not answer.is_error
     assert answer.structured_content == {
         "result": None,
-        "app_data_version": rt.store.head(),
+        "data_version": rt.store.head(),
         "commit": rt.store.head(),
     }
     assert "so it wasn't sent" in answer.content[1].model_dump()["text"]
@@ -189,13 +189,13 @@ def test_a_lost_program_says_what_stays(rt: Runtime) -> None:
         rt.call(OWNER, "append", {"line": "theirs"}, transaction=transaction)
 
     server = AppServer(rt, OWNER, interpreter=LosesAfter(interleaved))
-    lost = server.call(EXECUTE, {"code": "x", "app_transaction": transaction})
+    lost = server.call(EXECUTE, {"code": "x", "transaction": transaction})
     assert lost.is_error and text(lost).endswith(
         f"The 1 action call it made stays in transaction {transaction}, where another call came "
         "meanwhile: see them with `cliquet.transaction_calls(...)` before you send it again."
     )
     lost = AppServer(rt, OWNER, interpreter=LosesAfter(notes)).call(
-        EXECUTE, {"code": "x", "app_transaction": transaction}
+        EXECUTE, {"code": "x", "transaction": transaction}
     )
     assert lost.is_error and text(lost).endswith(
         f"Nothing was kept: transaction {transaction} is as it was before the program, without "
@@ -243,33 +243,33 @@ def test_a_program_in_a_transaction_says_its_calls_wait_there(rt: Runtime) -> No
     begun = server.call_built_in("begin_transaction", {}).structured_content
     assert begun is not None
     transaction = begun["transaction"]
-    answer = server.call(EXECUTE, {"code": "the function", "app_transaction": transaction})
+    answer = server.call(EXECUTE, {"code": "the function", "transaction": transaction})
     assert not answer.is_error, text(answer)
     version = rt.version(OWNER, transaction)
     assert answer.structured_content == {
         "result": 1,
-        "app_data_version": version,
+        "data_version": version,
         "commit": None,
     }
     said = answer.content[1].model_dump()["text"]
     assert said == (
         f"Made 2 action calls in transaction {transaction}, changing extra/notes.txt: they are "
         "kept only once the transaction is committed, and `cliquet.transaction_calls(...)` lists "
-        f"them. It left the transaction's data at app_data_version {version}."
+        f"them. It left the transaction's data at data_version {version}."
     )
 
     def stops(app: Any) -> None:
         app.note(text="three")
         app.append(line="")
 
-    stopped = served(rt, stops).call(EXECUTE, {"code": "x", "app_transaction": transaction})
+    stopped = served(rt, stops).call(EXECUTE, {"code": "x", "transaction": transaction})
     assert stopped.is_error and text(stopped).endswith(
         f"Nothing was kept: transaction {transaction} is as it was before the program, without "
         "the 1 action call it made. Fix the program, then send it again."
     )
     # A role that only reads has no transaction to name.
-    reader = served(rt, notes, READER).call(EXECUTE, {"code": "x", "app_transaction": "t-1"})
-    assert reader.is_error and "app_execute doesn't take app_transaction" in text(reader)
+    reader = served(rt, notes, READER).call(EXECUTE, {"code": "x", "transaction": "t-1"})
+    assert reader.is_error and "app_execute doesn't take transaction" in text(reader)
 
 
 def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -> None:
@@ -284,12 +284,12 @@ def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -
     head = rt.store.head()
     assert answer.structured_content == {
         "result": ["log.txt"],
-        "app_data_version": head,
+        "data_version": head,
         "commit": None,
     }
     assert answer.content[1].model_dump()["text"] == (
         "commit_transaction took effect as the program ran. It changed no data of its own, "
-        f"and left the data at app_data_version {head}."
+        f"and left the data at data_version {head}."
     )
 
 

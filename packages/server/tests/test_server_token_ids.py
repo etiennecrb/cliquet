@@ -111,7 +111,7 @@ def test_two_tokens_of_one_person_share_a_transaction(server: Starlette, address
             assert not begun.is_error, begun.content
             t = begun.structured_content["result"]["transaction"]
             sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0900")'
-            sold = await other.call_tool(RUN, {**SHOP, "code": sale, "app_transaction": t})
+            sold = await other.call_tool(RUN, {**SHOP, "code": sale, "transaction": t})
             assert not sold.is_error, sold.content
             # The transaction is the person's: one token commits what another began.
             commit = f'cliquet.commit_transaction(transaction="{t}")'

@@ -185,11 +185,11 @@ def test_a_transaction_through_an_app_endpoint(server: Starlette, address: str) 
             assert not begun.is_error
             t = begun.structured_content["result"]["transaction"]
             start = level(await at_app(client, LEVEL, read_only=True))
-            done = await at_app(client, SALE.format(receipt="R-0300"), app_transaction=t)
+            done = await at_app(client, SALE.format(receipt="R-0300"), transaction=t)
             assert not done.is_error and f"in transaction {t}" in texts(done)[1]
-            inside = await at_app(client, LEVEL, read_only=True, app_transaction=t)
+            inside = await at_app(client, LEVEL, read_only=True, transaction=t)
             # A transaction's version is its branch's commit, not the live one.
-            assert inside.structured_content["app_data_version"] != before
+            assert inside.structured_content["data_version"] != before
             assert level(inside) == start - 1
             assert level(await at_app(client, LEVEL, read_only=True)) == start
             assert git(folder, "rev-parse", "HEAD").strip() == before

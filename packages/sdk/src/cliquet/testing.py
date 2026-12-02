@@ -210,13 +210,13 @@ class Connection:
 
     @property
     def data_version(self) -> str:
-        """The `app_data_version` a query's answer gives this caller now: the version of the
+        """The `data_version` a program's answer gives this caller now: the version of the
         data it reads, live or in its transaction."""
         return self.world.runtime.version(self.caller, self._transaction)
 
     def if_unchanged_since(self, version: str) -> Self:
         """This caller, whose calls run only on the data of `version`, as an agent passes it
-        as `app_if_unchanged_since`: on any other, a call is refused without running."""
+        as `if_unchanged_since`: on any other, a call is refused without running."""
         unchanged = copy.copy(self)
         unchanged._unchanged = version
         return unchanged

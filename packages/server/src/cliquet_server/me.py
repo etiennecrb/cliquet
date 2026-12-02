@@ -288,10 +288,15 @@ class Me:
         arguments: dict[str, Any] | None = None,
         draws_screens: bool = False,
         agent: ApiToken | None = None,
+        transaction: str | None = None,
+        request_id: str | None = None,
     ) -> types.CallToolResult:
         """Make one call of a screen shown here, by the app's own `app_screen_call`: to one of its
-        actions, queries or views, by its `kind`."""
+        actions, queries or views, by its `kind`, with Cliquet's arguments beside its own, the
+        `transaction` it was shown in and an action's `request_id`."""
         given = {"kind": kind, "name": name, "arguments": arguments or {}}
+        added = {TRANSACTION: transaction, REQUEST_ID: request_id}
+        given |= {key: value for key, value in added.items() if value is not None}
         return await self._relay(
             person, SCREEN, app, SCREEN_CALL, role, given, draws_screens, agent
         )
@@ -303,20 +308,20 @@ class Me:
         code: str,
         role: str | None = None,
         read_only: bool = False,
-        app_request_id: str | None = None,
-        app_remark: str | None = None,
-        app_if_unchanged_since: str | None = None,
+        request_id: str | None = None,
+        remark: str | None = None,
+        if_unchanged_since: str | None = None,
         agent: ApiToken | None = None,
-        app_transaction: str | None = None,
+        transaction: str | None = None,
         claims: list[str] | None = None,
     ) -> types.CallToolResult:
         """Run a program over the app's functions, by the app's own `app_execute`."""
         given: dict[str, Any] = {programs.CODE: code, programs.READ_ONLY: read_only}
         added = {
-            REQUEST_ID: app_request_id,
-            REMARK: app_remark,
-            UNCHANGED: app_if_unchanged_since,
-            TRANSACTION: app_transaction,
+            REQUEST_ID: request_id,
+            REMARK: remark,
+            UNCHANGED: if_unchanged_since,
+            TRANSACTION: transaction,
             tools.CLAIMS: claims,
         }
         given |= {name: value for name, value in added.items() if value is not None}
@@ -652,10 +657,10 @@ def make_me(
         read_only: Annotated[
             bool, Field(description=programs.READ_ONLY_SCHEMA["description"])
         ] = False,
-        app_request_id: _REQUEST_ID = None,
-        app_remark: _REMARK = None,
-        app_if_unchanged_since: _UNCHANGED = None,
-        app_transaction: _TRANSACTION = None,
+        request_id: _REQUEST_ID = None,
+        remark: _REMARK = None,
+        if_unchanged_since: _UNCHANGED = None,
+        transaction: _TRANSACTION = None,
         claims: _CLAIMS = None,
     ) -> types.CallToolResult:
         called = core.execute(
@@ -664,11 +669,11 @@ def make_me(
             code,
             role,
             read_only,
-            app_request_id,
-            app_remark,
-            app_if_unchanged_since,
+            request_id,
+            remark,
+            if_unchanged_since,
             api_token(),
-            app_transaction,
+            transaction,
             claims,
         )
         return await answered(RUN, called)
@@ -706,12 +711,17 @@ def make_me(
         name: str,
         arguments: dict[str, Any] | None = None,
         role: str | None = None,
+        transaction: str | None = None,
+        request_id: str | None = None,
     ) -> types.CallToolResult:
         """Used by the screens show_app shows. Don't call it yourself."""
         # One call of a shown screen: `kind` and `name` say which of the app's actions,
-        # queries and views, as the role the screen was shown as.
+        # queries and views, as the role the screen was shown as, and Cliquet's arguments go
+        # beside the call's own: the transaction it was shown in, and an action's request id.
         draws, token = draws_screens(), api_token()
-        called = core.app_screen_call(person(), app, kind, name, role, arguments, draws, token)
+        called = core.app_screen_call(
+            person(), app, kind, name, role, arguments, draws, token, transaction, request_id
+        )
         return await answered(SCREEN, called)
 
     @mcp.tool(

@@ -405,6 +405,8 @@ def add_builder(
         # A digest of the app.py that laid the view out. Missing only from a screen shown
         # before servers asked for it, whose preview ended.
         app_py: str = "",
+        # An action's, which a screen gives beside its arguments.
+        request_id: str | None = None,
     ) -> ToolResult:
         """Used by a view shown with preview_app. Don't call it yourself."""
         # One call from the view, on the preview it was shown on, as the role it was shown
@@ -412,7 +414,9 @@ def add_builder(
         login = caller(apps).login
         # A screen's call into the sandbox is never a run of its own.
         admit(apps, limits, login, runs=False)
-        result = await run(core.preview_call, login, preview, app_py, tool, arguments, role)
+        result = await run(
+            core.preview_call, login, preview, app_py, tool, arguments, role, request_id
+        )
         text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
         if result.is_error:
             raise ToolError(text)

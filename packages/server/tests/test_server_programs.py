@@ -113,12 +113,12 @@ def rooms_now(server: Starlette) -> dict[str, str]:
 
 def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: Starlette) -> None:
     before = rooms_now(office)
-    done = run(office, WEEK, app_remark="asked to free pine and the lounge")
+    done = run(office, WEEK, remark="asked to free pine and the lounge")
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
     answer = done.structured_content
     assert isinstance(answer, dict)
     commit = answer["commit"]
-    assert answer["app_data_version"] == commit
+    assert answer["data_version"] == commit
     assert (
         f"Kept as one change, commit {commit}, changing bookings.csv, by 4 action"
         in (texts(done)[1])
@@ -139,7 +139,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     ]
 
     # One undo takes it all back.
-    undone = run(office, f'cliquet.revert(commit="{commit}")', app_remark="moved by mistake")
+    undone = run(office, f'cliquet.revert(commit="{commit}")', remark="moved by mistake")
     assert not undone.is_error, text(undone)
     assert rooms_now(office) == before
 
@@ -166,7 +166,7 @@ def test_what_a_program_prints_comes_back_after_its_answer(office: Starlette) ->
     assert value(done) == 1
     # The structured answer keeps its shape: what it printed is text only.
     assert isinstance(done.structured_content, dict)
-    assert set(done.structured_content) == {"result", "app_data_version", "commit"}
+    assert set(done.structured_content) == {"result", "data_version", "commit"}
     assert texts(done)[2] == "Printed:\nmoving B-0003\nmoved\n"
     failed = run(office, 'print("moving B-0002")\napp.move(booking="B-0002", room="oak")')
     assert failed.is_error and texts(failed)[0].startswith("The program stopped with Refused")
@@ -190,7 +190,7 @@ except Denied as error:
     assert "runs read_only" in found["denied"] and "without read_only" in found["denied"]
     assert answered.structured_content == {
         "result": found,
-        "app_data_version": head,
+        "data_version": head,
         "commit": None,
     }
     assert office.state.apps.repo("etienne", "rooms").head() == head
@@ -200,16 +200,16 @@ def test_a_retried_request_id_answers_its_commit_without_running_again(
     office: Starlette,
 ) -> None:
     move = 'app.move(booking="B-0003", room="oak")\n"moved"\n'
-    first = run(office, move, app_request_id="free-pine-1")
+    first = run(office, move, request_id="free-pine-1")
     assert value(first) == "moved"
     assert isinstance(first.structured_content, dict)
     commit = first.structured_content["commit"]
     # Another program under the same id doesn't run: its move would be refused otherwise.
-    again = run(office, 'app.move(booking="B-0002", room="oak")\n', app_request_id="free-pine-1")
+    again = run(office, 'app.move(booking="B-0002", room="oak")\n', request_id="free-pine-1")
     assert not again.is_error, text(again)
     assert again.structured_content == {
         "result": None,
-        "app_data_version": commit,
+        "data_version": commit,
         "commit": commit,
         "replayed": True,
     }
@@ -439,14 +439,14 @@ def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Star
     assert "cliquet.history()" in tool.description
     assert tool.input_schema["required"] == ["code"]
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
-    assert "app_transaction" in tool.input_schema["properties"]
+    assert "transaction" in tool.input_schema["properties"]
 
 
 def test_programs_begin_fill_and_commit_a_transaction(office: Starlette) -> None:
     before = rooms_now(office)
     begun = value(run(office, "cliquet.begin_transaction()"))
     transaction = begun["transaction"]
-    done = run(office, WEEK, app_transaction=transaction, app_remark="free pine and the lounge")
+    done = run(office, WEEK, transaction=transaction, remark="free pine and the lounge")
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
     assert isinstance(done.structured_content, dict) and done.structured_content["commit"] is None
     assert f"Made 4 action calls in transaction {transaction}" in texts(done)[1]

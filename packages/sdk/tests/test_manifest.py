@@ -365,11 +365,14 @@ def test_the_app_s_own_names_are_reserved(write_app: WriteApp) -> None:
 
 
 def test_a_result_s_fields_are_not_cliquet_s(write_app: WriteApp) -> None:
-    # Cliquet adds app_data_version to a query's answer, beside the app's own fields.
+    # A name that starts with app_ is Cliquet's: a field of the result may not take it.
     one = VALID.replace(") -> list[Total]:", ") -> Total:").replace("return []", "return None")
-    named = one.replace("    total: Decimal\n", "    total: Decimal\n    app_data_version: str\n")
-    told = "`app_data_version` starts with app_, which is kept for what Cliquet adds to an answer"
+    named = one.replace("    total: Decimal\n", "    total: Decimal\n    app_version: str\n")
+    told = "`app_version` starts with app_, which is kept for what Cliquet does itself"
     assert told in problems(write_app(named))
+    # One that only names what Cliquet adds to a program's answer is the app's.
+    own = one.replace("    total: Decimal\n", "    total: Decimal\n    data_version: str\n")
+    manifest(write_app(own))
     alias = '    total: Decimal\n    seen: Annotated[str, Field(alias="app_seen")]\n'
     aliased = one.replace("    total: Decimal\n", alias)
     assert "`app_seen` starts with app_" in problems(write_app(aliased))

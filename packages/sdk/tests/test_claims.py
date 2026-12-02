@@ -371,7 +371,7 @@ def test_a_program_run_again_gets_back_the_claim_it_took(office: Office) -> None
     office.rt.release_claim(RUN, taken.id)
     assert [one.ended for one in office.rt.claims_of_request(RUN, "run-7")] == [cl.RELEASED, None]
     assert office.take(RUN, *keys, request_id="run-7").id != taken.id
-    with pytest.raises(InvalidArguments, match="app_request_id must be"):
+    with pytest.raises(InvalidArguments, match="request_id must be"):
         office.rt.take_claim(RUN, ["request:r-9"], request_id="no spaces")
 
 

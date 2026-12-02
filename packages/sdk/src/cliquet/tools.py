@@ -7,8 +7,9 @@ of `cliquet`, apart from the app's own on `app`, but `app_ask_for_file`, a tool,
 panel. The MCP server answers them, and checks a call's arguments against it. It imports
 nothing of MCP, so the worker checks a screen's calls without loading it.
 
-Every name Cliquet adds to an app's tools and to the arguments of its calls starts with
-`app_`, which no app may use: it names what the built-ins act on, the app itself.
+What Cliquet adds to a program, and to a view's tool, is named without a prefix:
+`request_id`, `remark`, `if_unchanged_since`, `transaction` and `claims`. A screen's call
+gives an action's or a query's beside its arguments, never among them.
 """
 
 import re
@@ -20,17 +21,22 @@ from pydantic_core.core_schema import ErrorType
 
 from cliquet import claim_rules
 
+# What no name of an app's own may start with: what Cliquet does itself has names that do,
+# such as an undo's `app_revert` in the history.
 PREFIX = "app_"
-# The arguments the server adds: `app_request_id`, `app_remark` and `app_if_unchanged_since`
-# to every action, and `app_transaction` to every action, query and view, and to the built-in
-# tools on the history, for a role that writes.
-REQUEST_ID = "app_request_id"
-TRANSACTION = "app_transaction"
-REMARK = "app_remark"
-UNCHANGED = "app_if_unchanged_since"
-# What the server adds to every query's answer: the version of the data the query read, the
-# id of its commit, which an action takes back as `app_if_unchanged_since`.
-DATA_VERSION = "app_data_version"
+# The arguments the server adds: `request_id`, `remark` and `if_unchanged_since` to a program
+# that changes data, and `transaction` to a program and a view, and to the built-in tools on
+# the history, for a role that writes.
+REQUEST_ID = "request_id"
+TRANSACTION = "transaction"
+REMARK = "remark"
+# A form's field for the person's remark on the change its action makes: a name no argument of
+# an app's may have, so it is never one of the action's own.
+FORM_REMARK = "app_remark"
+UNCHANGED = "if_unchanged_since"
+# What the server adds to a program's answer: the version of the data it read or left, the id
+# of its commit, which a program takes back as `if_unchanged_since`.
+DATA_VERSION = "data_version"
 # How long a remark may be, in characters, on one line.
 MAX_REMARK = 200
 REQUEST_ID_SCHEMA: dict[str, Any] = {
@@ -144,9 +150,7 @@ ROLLBACK_TRANSACTION = "rollback_transaction"
 TAKE_CLAIM = "take_claim"
 RENEW_CLAIM = "renew_claim"
 RELEASE_CLAIM = "release_claim"
-# What a transaction's own functions take, its id, and what renewing and releasing a claim
-# take, its id: their own arguments, unlike those Cliquet adds to a whole call.
-TRANSACTION_ID = "transaction"
+# What renewing and releasing a claim take, its id.
 CLAIM_ID = "claim"
 # The claims a program is given, taken in earlier programs: every call it makes passes them.
 CLAIMS = "claims"
@@ -287,7 +291,7 @@ class BuiltIn:
     arguments: Callable[[Access], dict[str, Any]]
     required: tuple[str, ...] = ()
     gets: Callable[[Access], bool] = lambda access: True
-    # Whether it takes `app_transaction`, as an action, a query or a view does: the call
+    # Whether it takes `transaction`, as a program and a view do: the call
     # then reads or changes that transaction's data.
     in_transaction: bool = False
     # What the server's instructions say of it, to a caller who gets it.
@@ -712,8 +716,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             "List the calls of your open transaction, oldest first: each one's action, its "
             "arguments, and the files it changed, with how many lines it added and removed. "
             "Use it to say what the transaction holds before you commit it.",
-            lambda access: {TRANSACTION_ID: _ID},
-            (TRANSACTION_ID,),
+            lambda access: {TRANSACTION: _ID},
+            (TRANSACTION,),
             gets=_writes,
         ),
         BuiltIn(
@@ -722,16 +726,16 @@ BUILT_IN: dict[str, BuiltIn] = {
             "Commit a transaction: keep what its calls changed, as one commit per call, and "
             f"answer each commit, oldest first, and the `{DATA_VERSION}` of the data it leaves. "
             "If someone else changed the data since it began, nothing is kept.",
-            lambda access: {TRANSACTION_ID: _ID},
-            (TRANSACTION_ID,),
+            lambda access: {TRANSACTION: _ID},
+            (TRANSACTION,),
             gets=_writes,
         ),
         BuiltIn(
             ROLLBACK_TRANSACTION,
             "_rollback",
             "Roll back a transaction: nothing its calls changed is kept.",
-            lambda access: {TRANSACTION_ID: _ID},
-            (TRANSACTION_ID,),
+            lambda access: {TRANSACTION: _ID},
+            (TRANSACTION,),
             gets=_writes,
         ),
         BuiltIn(
@@ -772,8 +776,6 @@ BUILT_IN: dict[str, BuiltIn] = {
         ),
     )
 }
-# The built-in tools that take `app_transaction`, as an action, a query or a view does.
-IN_TRANSACTION = frozenset(name for name, tool in BUILT_IN.items() if tool.in_transaction)
 
 
 # Some MCP clients accept a tool's full name, which starts with its server's, only up to this

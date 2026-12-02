@@ -166,8 +166,8 @@ def test_a_view_takes_its_arguments_and_says_how_to_draw_it_again(tmp_path: Path
     # The arguments left at their default aren't repeated.
     assert runtime.view(OWNER, "overview")["arguments"] == {}
     # An argument the view doesn't take is refused, as for a query.
-    with pytest.raises(WrongArguments, match=r"app_transaction|extra"):
-        runtime.view(OWNER, "overview", {"app_transaction": "t-old"})
+    with pytest.raises(WrongArguments, match=r"transaction|extra"):
+        runtime.view(OWNER, "overview", {"transaction": "t-old"})
     runtime.close()
 
 
@@ -1710,7 +1710,7 @@ def test_a_view_is_a_tool_drawn_by_the_renderer(
             assert overview.meta == {"ui": {"resourceUri": views.renderer_uri()}}
             assert (overview.description or "").startswith("The tasks, with a search")
             assert overview.annotations is not None and overview.annotations.read_only_hint
-            assert set(overview.input_schema["properties"]) == {"containing", "app_transaction"}
+            assert set(overview.input_schema["properties"]) == {"containing", "transaction"}
             # A query is a function of a program, never a tool.
             assert "tasks" not in tools
 

@@ -89,7 +89,7 @@ def test_members_cannot_add_rooms() -> None:
 - **Views.** `view(view, **args)` lays a view out for that caller and returns the screen: see `docs("tests", "Testing views")`.
 - **Errors.** An argument breaking its `Field` raises `InvalidArguments`. A role that may not call raises `Denied`. Test them with `pytest.raises`. `cliquet.testing` exports both, and `Refused`.
 - **Testing an invariant alone.** `world.change(file, replace=(old, new))` or `append=` edits a file directly, bypassing actions, and returns an outcome like `call`. A file a pattern declares may be a new one, in a new folder. The invariants see it as `ctx.action == "app_change"`.
-- **A write that depends on a read.** `connection.data_version` is the `app_data_version` a query's answer gives it now, and `connection.if_unchanged_since(version).call(...)` makes a call as an agent that passes it: refused if the data changed meanwhile. Use it when `instructions.md` tells agents to pass it: read, let another caller change the data, and check that the call is refused, then that it runs with the new version.
+- **A write that depends on a read.** `connection.data_version` is the `data_version` a query's answer gives it now, and `connection.if_unchanged_since(version).call(...)` makes a call as an agent that passes it: refused if the data changed meanwhile. Use it when `instructions.md` tells agents to pass it: read, let another caller change the data, and check that the call is refused, then that it runs with the new version.
 - **Transactions.** `connection.begin()` returns a `Transaction`, with the same `call`, `query` and `view`, which read and change its data only, then `commit()`, which returns an outcome like `call`, and `rollback()`. Use it when `instructions.md` tells agents to use one: check that the calls together pass, that a query inside sees them and one outside doesn't, then commit. A refusal inside a transaction counts for the rule that every invariant refuses once. A call with a transaction that ended raises `InvalidArguments`, saying how it ended.
 - **Arguments by name.** Pass them by name, through small typed helpers like `staff()` above.
 
@@ -157,5 +157,5 @@ except Refused as refusal:
 app.bookings(since="2026-11-23", room="pine")
 ```
 
-It shows how a call reads to an agent. It doesn't replace a test. It takes no transaction and none of Cliquet's `app_` arguments, and it can't give an action a file: the preview takes no upload. Rehearse a transaction, a write that depends on a read, and an action that takes a file in the tests.
+It shows how a call reads to an agent. It doesn't replace a test. It takes no transaction and none of the arguments Cliquet adds to a program, such as `remark`, and it can't give an action a file: the preview takes no upload. Rehearse a transaction, a write that depends on a read, and an action that takes a file in the tests.
 

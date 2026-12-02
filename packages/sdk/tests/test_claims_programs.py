@@ -372,7 +372,7 @@ def test_a_retried_program_gives_back_the_claims_it_took(office: Office) -> None
         app.record_findings(request="r-12", findings="found")
 
     server = AppServer(office.rt, RUN, interpreter=FunctionInterpreter(program))
-    sent = {"code": "the program", "app_request_id": "run-7", "app_remark": "findings"}
+    sent = {"code": "the program", "request_id": "run-7", "remark": "findings"}
     first = server.call("app_execute", dict(sent))
     assert not first.is_error and first.structured_content is not None
     assert "claims" not in first.structured_content
@@ -520,7 +520,7 @@ def test_an_app_without_kinds_of_claim_has_no_claim_function(tmp_path: Path) -> 
     assert value(execute(rt, program, OWNER)) == (
         "There is no function cliquet.take_claim: see describe_app."
     )
-    sent = {"code": "x", "app_request_id": "run-1", "app_remark": "hello"}
+    sent = {"code": "x", "request_id": "run-1", "remark": "hello"}
     server = AppServer(
         rt, OWNER, interpreter=FunctionInterpreter(lambda app: app.append(line="hello"))
     )

@@ -255,15 +255,17 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
     board = screen("board", [form], transaction="t-0123", relay={"routes": {}, "fixed": fixed})
     show(browser, host, {"board": board}, "board")
     sent = wait_for(browser, "window.sent.length >= 1 && window.sent")
-    # When the frame opens, the view is laid out again, through app_screen_call, in the transaction.
+    # When the frame opens, the view is laid out again, through app_screen_call, in the
+    # transaction, which goes beside the call's own arguments.
     assert sent[0] == {
         "tool": "app_screen_call",
         "arguments": {
             "app": "sam/board",
             "role": "staff",
+            "transaction": "t-0123",
             "kind": "view",
             "name": "board",
-            "arguments": {"app_transaction": "t-0123"},
+            "arguments": {},
         },
     }
     for _ in range(2):
@@ -276,17 +278,14 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
         **fixed,
         "name": "add",
     }
-    first, second = (call["arguments"]["arguments"] for call in writes)
-    assert {key: first[key] for key in ("task", "count", "app_transaction")} == {
-        "task": "Tea",
-        "count": 2,
-        "app_transaction": "t-0123",
-    }
-    assert first["app_request_id"] != second["app_request_id"]
+    first, second = (call["arguments"] for call in writes)
+    assert first["arguments"] == {"task": "Tea", "count": 2}
+    assert first["transaction"] == "t-0123"
+    assert first["request_id"] != second["request_id"]
     # After the call, the view is laid out again, its arguments changed by data-then.
     after = sent[sent.index(writes[0]) + 1]["arguments"]
-    assert (after["kind"], after["name"]) == ("view", "board")
-    assert after["arguments"] == {"note": "added", "app_transaction": "t-0123"}
+    assert (after["kind"], after["name"], after["transaction"]) == ("view", "board", "t-0123")
+    assert after["arguments"] == {"note": "added"}
 
 
 def test_a_screen_of_the_app_s_own_server_calls_its_screen_call(
@@ -305,7 +304,7 @@ def test_a_screen_of_the_app_s_own_server_calls_its_screen_call(
     assert [call["tool"] for call in sent] == ["app_screen_call"] * 3
     add = sent[1]["arguments"]
     # Nothing fixed: the server that showed it is the app's own.
-    assert set(add) == {"kind", "name", "arguments"}
+    assert set(add) == {"kind", "name", "arguments", "request_id"}
     assert (add["kind"], add["name"], add["arguments"]["task"]) == ("action", "add", "Tea")
 
 

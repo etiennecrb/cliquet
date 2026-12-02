@@ -69,13 +69,13 @@ from cliquet.tools import (
     CLIQUET,
     DATA_VERSION,
     EXECUTE,
+    FORM_REMARK,
     REMARK,
     REQUEST_ID,
     SCREEN_CALL,
     SCREEN_KINDS,
     STEPS,
     TRANSACTION,
-    TRANSACTION_ID,
     UNCHANGED,
 )
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
@@ -100,18 +100,10 @@ _WRITE = types.ToolAnnotations(
 )
 _READ = types.ToolAnnotations(read_only_hint=True, open_world_hint=False)
 # An action that says it removes what one call can't add back. Neither is idempotent: only
-# the same `app_request_id` makes a call safe to repeat, which a hint can't say.
+# the same `request_id` makes a call safe to repeat, which a hint can't say.
 _DESTROY = types.ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
 )
-
-
-# What Cliquet adds to an action's arguments, as a screen's call passes them.
-_ACTION_ADDS = {
-    REQUEST_ID: tools.REQUEST_ID_SCHEMA,
-    REMARK: tools.REMARK_SCHEMA,
-    UNCHANGED: tools.UNCHANGED_SCHEMA,
-}
 
 
 class AppServer:
@@ -161,10 +153,10 @@ class AppServer:
         self._views = self._access.views
         # The caller's actions that take a file, each with its file argument.
         self._file_arguments = tools.file_actions(self._access)
-        # The queries whose result isn't an object, which an answer wraps as {"result": ...}.
+        # The queries whose answer is wrapped as {"result": ...}, by their output schema alone,
+        # so each answers in one shape (`_wraps`).
         self._wrapped = {
-            name: tools.result_is_wrapped(spec["output_schema"])
-            for name, spec in self._queries.items()
+            name: _wraps(spec["output_schema"]) for name, spec in self._queries.items()
         }
         # A role that may call an action may check its changes in a transaction.
         self._transactions = self._access.writes
@@ -252,25 +244,23 @@ class AppServer:
             meta={"ui": {"visibility": ["app"]}},
         )
 
-    def _inputs(
-        self, schema: dict[str, Any], added: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
-        """A tool's input schema, with the arguments Cliquet `added`, then `app_transaction` for
-        a role that may use transactions: after the app's own, in the order said to agents."""
+    def _inputs(self, schema: dict[str, Any]) -> dict[str, Any]:
+        """A view's tool's input schema: the view's own arguments, then `transaction` for a
+        role that may use transactions, the one argument Cliquet adds to a view's tool."""
         schema = copy.deepcopy(schema)
         properties = schema.setdefault("properties", {})
-        properties.update(added or {})
         if self._transactions:
             properties[TRANSACTION] = tools.TRANSACTION_SCHEMA
         return schema
 
     def takes(self, name: str) -> dict[str, Any] | None:
-        """The input schema of the caller's action, query or view `name`, with the arguments
-        Cliquet adds, as a screen's call or a program's passes them: None if there is none."""
-        if name in self._actions:
-            return self._inputs(self._actions[name]["input_schema"], _ACTION_ADDS)
-        found = self._queries.get(name) or self._views.get(name)
-        return None if found is None else self._inputs(found["input_schema"])
+        """The input schema of the caller's action, query or view `name`: an action's and a
+        query's own arguments, and a view's tool's: None if there is none. A screen's call
+        gives Cliquet's beside an action's or a query's arguments, never among them."""
+        if name in self._views:
+            return self._inputs(self._views[name]["input_schema"])
+        found = self._actions.get(name) or self._queries.get(name)
+        return None if found is None else found["input_schema"]
 
     @property
     def views(self) -> list[types.Tool]:
@@ -378,11 +368,13 @@ class AppServer:
         draws_screens: bool = False,
         *,
         advice: Callable[[str, str], str] | None = None,
+        added: dict[str, Any] | None = None,
     ) -> types.CallToolResult:
         """Run one call and turn its outcome into a result an agent can act on: of one of the
         caller's tools, or, for the server's own pages and the builder, of one of the app's
-        actions, queries and built-ins by name. A client's call is checked with `unlisted`
-        first.
+        actions, queries and views by name, with Cliquet's arguments `added` beside its own, as
+        a screen's call gives them: `transaction`, and an action's `request_id`, `remark` and
+        `if_unchanged_since`. A client's call is checked with `unlisted` first.
 
         `draws_screens` says the client told us it shows MCP Apps. Without it, a view's
         tool answers with a line of text, not the screen. When the app's code fails, the app's
@@ -391,7 +383,7 @@ class AppServer:
         call's arguments don't fit the tool's schema, as a server that relays the call knows it.
         """
         try:
-            return self._call(name, arguments, draws_screens, advice)
+            return self._call(name, arguments, draws_screens, advice, dict(added or {}))
         except Exception as e:  # a fault of Cliquet or of the server
             return self._crashed(name, e)
 
@@ -475,18 +467,23 @@ class AppServer:
         arguments: dict[str, Any],
         draws_screens: bool,
         advice: Callable[[str, str], str] | None = None,
+        added: dict[str, Any] | None = None,
     ) -> types.CallToolResult:
+        added = {} if added is None else added
         if name == SCREEN_CALL:
             called = self._screen_called(arguments)
             if isinstance(called, str):
                 return _error(called)
-            name, arguments = called
+            name, arguments, added = called
+        if name in self._views and TRANSACTION in arguments:
+            # A view's tool takes it among its arguments: no view's own may be named so.
+            added[TRANSACTION] = arguments.pop(TRANSACTION)
         transaction = None
         if name in {*self._actions, *self._queries, *self._views}:
-            transaction = self._transaction(arguments)
+            transaction = self._transaction(added)
             if isinstance(transaction, types.CallToolResult):
                 return transaction
-        return self._run(name, arguments, draws_screens, transaction, advice)
+        return self._run(name, arguments, draws_screens, transaction, advice, added=added)
 
     def _transaction(self, arguments: dict[str, Any]) -> str | types.CallToolResult | None:
         """The transaction a call is made in, taken out of its `arguments`, or the answer that
@@ -501,9 +498,12 @@ class AppServer:
             return _error(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
         return transaction
 
-    def _screen_called(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | str:
-        """The app's action, query or view a screen calls with `app_screen_call`, and its
-        arguments, or what is wrong with the call, as the screen shows it under its button."""
+    def _screen_called(
+        self, arguments: dict[str, Any]
+    ) -> tuple[str, dict[str, Any], dict[str, Any]] | str:
+        """The app's action, query or view a screen calls with `app_screen_call`, its
+        arguments, and Cliquet's beside them, its transaction and an action's request id, or
+        what is wrong with the call, as the screen shows it under its button."""
         kind, name = arguments.get("kind"), arguments.get("name")
         given = arguments.get("arguments") or {}
         if kind not in SCREEN_KINDS or not isinstance(name, str) or not isinstance(given, dict):
@@ -515,7 +515,8 @@ class AppServer:
         if name not in found:
             role = f" for the role {self.caller.role}" if self.caller.role else ""
             return f"The app has no {kind} {name!r}{role}: it may have changed. Open it again."
-        return name, dict(given)
+        added = {key: arguments[key] for key in (TRANSACTION, REQUEST_ID) if key in arguments}
+        return name, dict(given), added
 
     def _run(
         self,
@@ -526,11 +527,15 @@ class AppServer:
         advice: Callable[[str, str], str] | None = None,
         *,
         built_in: bool = False,
+        added: dict[str, Any] | None = None,
     ) -> types.CallToolResult:
-        """Run a call, of one of Cliquet's built-ins when `built_in`, and turn what went wrong
-        into an answer. One in a transaction starts its text with the transaction's id."""
+        """Run a call, of one of Cliquet's built-ins when `built_in`, and an action's with
+        Cliquet's arguments `added`, and turn what went wrong into an answer. One in a
+        transaction starts its text with the transaction's id."""
         try:
-            result = self._dispatch(name, arguments, draws_screens, transaction, built_in)
+            result = self._dispatch(
+                name, arguments, draws_screens, transaction, built_in, added or {}
+            )
         except (NoSuchTransaction, TransactionEnded) as e:
             # About the transaction itself, which the answer already names.
             return _error(str(e))
@@ -572,12 +577,13 @@ class AppServer:
 
     def _with_added(self, name: str, text: str) -> str:
         """The answer to arguments that don't fit the app's tool `name`, with what it takes
-        said in full: the app's code names its own arguments, and the server adds Cliquet's."""
+        said in full: the app's code names a view's own arguments, and the server adds
+        `transaction`."""
         schema = self.takes(name)
         if schema is None:
             return text
         takes = list(schema.get("properties", {}))
-        own = [key for key in takes if not tools.reserved(key)]
+        own = [key for key in takes if name not in self._views or key != TRANSACTION]
         first, *rest = text.split("\n")
         if first.startswith(f"{name} doesn't take "):
             first = first.replace(tools.takes_text(own), tools.takes_text(takes), 1)
@@ -590,24 +596,24 @@ class AppServer:
         draws_screens: bool,
         transaction: str | None,
         built_in: bool = False,
+        added: dict[str, Any] | None = None,
     ) -> types.CallToolResult | None:
-        """Run a call, of one of Cliquet's built-ins when `built_in`: None when there is no
-        such tool for this caller."""
+        """Run a call, of one of Cliquet's built-ins when `built_in`, and an action's with
+        Cliquet's arguments `added`: None when there is no such tool for this caller."""
         if built_in or name == tools.ASK_FOR_FILE:
             return self._built_in(name, arguments, transaction)
         if name in self._actions:
-            request_id = arguments.pop(REQUEST_ID, None)
-            # Kept in the commit for the history: the app's code never sees it.
-            remark = arguments.pop(REMARK, None)
-            unchanged = arguments.pop(UNCHANGED, None)
+            added = added or {}
             outcome = self.runtime.call(
                 self.caller,
                 name,
                 arguments,
-                request_id,
+                added.get(REQUEST_ID),
                 transaction=transaction,
-                remark=remark,
-                if_unchanged_since=unchanged,
+                # Kept in the commit for the history: the app's code never sees it. A form
+                # gives it as its field `app_remark`, a name no argument of an app's may have.
+                remark=added.get(REMARK, arguments.pop(FORM_REMARK, None)),
+                if_unchanged_since=added.get(UNCHANGED),
                 agent=self.agent,
                 inputs=self._uploads(name, arguments),
             )
@@ -809,11 +815,11 @@ class AppServer:
     def _transaction_calls(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION_ID])
+        listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION])
         return _data(listed, listed)
 
     def _commit(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
-        t = arguments[TRANSACTION_ID]
+        t = arguments[TRANSACTION]
         outcome = self.runtime.commit_transaction(self.caller, t)
         if not isinstance(outcome, Committed):
             return _outcome(outcome, has_result=False)
@@ -826,7 +832,7 @@ class AppServer:
         return types.CallToolResult(content=_text(text), structured_content=structured)
 
     def _rollback(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
-        t = arguments[TRANSACTION_ID]
+        t = arguments[TRANSACTION]
         self.runtime.rollback(self.caller, t)
         return types.CallToolResult(
             content=_text(f"Rolled back transaction {t}. Nothing it did was kept.")
@@ -858,14 +864,17 @@ class AppServer:
         return _claimed(self.runtime.release(self.caller, arguments[CLAIM_ID]))
 
 
-# What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, and
-# its arguments, with those Cliquet adds, such as `app_request_id`.
+# What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, its
+# arguments, and beside them those Cliquet adds: the transaction the screen was shown in, and an
+# action's request id.
 _SCREEN_CALL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "kind": {"type": "string", "enum": list(SCREEN_KINDS)},
         "name": {"type": "string"},
         "arguments": {"type": "object"},
+        TRANSACTION: {"type": "string"},
+        REQUEST_ID: {"type": "string"},
     },
     "required": ["kind", "name"],
 }
@@ -946,6 +955,20 @@ def _screen(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResul
     return types.CallToolResult(content=_text(text), structured_content=screen)
 
 
+def _wraps(output_schema: Any) -> bool:
+    """Whether a query's answer is `{"result": ...}`, beside the `data_version` Cliquet adds:
+    when it isn't an object, or is one whose fields may hold a `data_version` of its own, as
+    one that declares it, or a dict of any keys, may. Else the version goes beside its fields."""
+    if tools.result_is_wrapped(output_schema):
+        return True
+    if not isinstance(output_schema, dict):
+        return False
+    properties = output_schema.get("properties")
+    if not isinstance(properties, dict) or DATA_VERSION in properties:
+        return True
+    return output_schema.get("additionalProperties", False) is not False
+
+
 def _no_screen(view: dict[str, Any]) -> types.CallToolResult:
     """A view's result for a client that didn't say it draws MCP Apps: no screen to send."""
     text = (
@@ -1015,7 +1038,7 @@ def _instructions(
             f"Use the app with `{EXECUTE}`: one short Python program over the app's functions, "
             "which its description gives for your role, kept as one change. A program calls the "
             f"app's functions on `{NAME}`, and Cliquet's built-ins, the same in every app, on "
-            f"`{CLIQUET}`. The arguments whose names start with `{tools.PREFIX}` are Cliquet's.",
+            f"`{CLIQUET}`.",
             "Every change is checked against the app's rules before it is kept. A refused call "
             "raises Refused and changes nothing: read the reasons, fix the cause, and run again.",
             "When you send a program again after a timeout or a lost connection, send the same "
