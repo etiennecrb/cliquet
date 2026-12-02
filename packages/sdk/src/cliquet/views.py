@@ -17,6 +17,7 @@ from typing import Any
 
 from cliquet import icons, vocabulary
 from cliquet.screens import FORMAT
+from cliquet.tools import SCREEN_CALL
 
 EXTENSION = "io.modelcontextprotocol/ui"
 MIME_TYPE = "text/html;profile=mcp-app"
@@ -121,7 +122,12 @@ def renderer_html() -> str:
     """The page that draws every screen: Cliquet's fork of Oat, its tokens and its styles,
     Chart.js and Cliquet's script, inlined, so it loads nothing from the network. It holds no
     icon: a screen brings the drawings of its own."""
-    allowed = {**vocabulary.for_renderer(), "icon_parts": icons.for_renderer(), "format": FORMAT}
+    allowed = {
+        **vocabulary.for_renderer(),
+        "icon_parts": icons.for_renderer(),
+        "format": FORMAT,
+        "app_screen_call": SCREEN_CALL,
+    }
     chart = vocabulary.renderer_file(f"chart-{vocabulary.CHART_JS}.umd.min.js")
     return trusted_page(
         "Cliquet screen",
@@ -144,9 +150,10 @@ def relay_calls(
     """A copy of a screen whose calls go to another server's tools, which relay them to the
     app, as a screen shown by another server than the app's needs. Its body isn't touched.
 
-    `routes` gives, for each kind of call (`action` and `view`), the tool that relays it and
-    the argument that names the app's tool there. That tool takes `fixed` too, and the call's
-    own arguments under `arguments`.
+    Every call goes to that server's `app_screen_call` with `fixed` too, such as the app and the
+    role, but a kind of call (`action` or `view`) that `routes` sends to a tool of its own,
+    with the argument that names the app's action or view there. That tool takes `fixed` too,
+    and the call's own arguments under `arguments`.
     """
     kinds = {kind: {"tool": tool, "key": key} for kind, (tool, key) in routes.items()}
     return {**screen, "relay": {"routes": kinds, "fixed": fixed}}

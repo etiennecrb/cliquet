@@ -25,8 +25,8 @@ from cliquet_server.me import (
     LIST,
     READ,
     RUN,
+    SCREEN,
     SHOW,
-    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
 )
@@ -240,7 +240,7 @@ TOOLS = {
 
 
 # Only the screens and the builder's panels call these: the model never sees them.
-APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE, SHOW_VIEW}
+APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE, SCREEN}
 # The person's endpoint's own tools, which a builder sees before the builder's.
 ME_TOOLS = {
     LIST,
@@ -249,7 +249,7 @@ ME_TOOLS = {
     WRITE,
     RUN,
     SHOW,
-    SHOW_VIEW,
+    SCREEN,
     ACCEPT,
     DECLINE,
     ASK_FILE,

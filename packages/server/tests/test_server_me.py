@@ -29,8 +29,8 @@ from cliquet_server.me import (
     LIST,
     READ,
     RUN,
+    SCREEN,
     SHOW,
-    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
     _listed,
@@ -77,7 +77,7 @@ PERSON_TOOLS = [
     WRITE,
     RUN,
     SHOW,
-    SHOW_VIEW,
+    SCREEN,
     ACCEPT,
     DECLINE,
     ASK_FILE,
@@ -133,7 +133,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         WRITE: False,
         RUN: False,
         SHOW: True,
-        SHOW_VIEW: True,
+        SCREEN: False,
         ACCEPT: False,
         DECLINE: False,
         ASK_FILE: True,
@@ -154,7 +154,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
         WRITE: "Change an app's data",
         RUN: "Run a program over an app",
         SHOW: "Show an app",
-        SHOW_VIEW: "Show an app's view from a screen",
+        SCREEN: "Call an app from a screen",
         ACCEPT: "Accept a share",
         DECLINE: "Decline a share",
         ASK_FILE: "Ask for a file",
@@ -163,9 +163,9 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
     show = next(tool for tool in user if tool.name == SHOW)
     assert (show.meta or {})["ui"]["resourceUri"] == renderer_uri()
     assert "required" not in show.input_schema or "view" not in show.input_schema["required"]
-    # Only the screens shown before show_app had its name call show_app_view.
-    old = next(tool for tool in user if tool.name == SHOW_VIEW)
-    assert (old.meta or {})["ui"] == {"visibility": ["app"]}
+    # Only the screens show_app shows call app_screen_call.
+    screens = next(tool for tool in user if tool.name == SCREEN)
+    assert (screens.meta or {})["ui"] == {"visibility": ["app"]}
     # The file panel asks for a file, and only the panel sends it.
     ask = next(tool for tool in user if tool.name == ASK_FILE)
     upload = next(tool for tool in user if tool.name == UPLOAD_FILE)
@@ -425,9 +425,10 @@ def test_describe_app_gives_the_app_s_instructions_and_tools(server: Starlette) 
     assert listed == [
         _untitled({k: v for k, v in tool.items() if k not in ("_meta", "annotations")})
         for tool in own
-        if tool["name"] != EXECUTE
+        if tool["name"] not in (EXECUTE, SCREEN)
     ]
-    # The program's tool is said apart, with the role's functions.
+    # The program's tool is said apart, with the role's functions, and app_screen_call is only
+    # the screens'.
     assert EXECUTE not in {tool["name"] for tool in data["tools"]}
     assert data["functions"] == app_server.functions.text
     assert "app.record_sale(" in data["functions"] and "app.set_price(" not in data["functions"]
@@ -766,24 +767,42 @@ def test_a_transaction_through_the_person_s_endpoint(server: Starlette) -> None:
     assert not committed.is_error and len(committed.structured_content["commits"]) == 1
 
 
-def test_a_screen_s_calls_go_through_write_or_show(server: Starlette) -> None:
+def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     sam(server)
     shop = {"app": "etienne/shop", "role": "staff"}
 
     shown = call(server, "sam", SHOW, {"app": "etienne/shop", "view": "till"}, draws=True)
     assert not shown.is_error, text(shown)
     assert text(shown).startswith("The person now sees the screen 'till'")
-    # The app's own tools aren't on this endpoint: each of the screen's calls is relayed
-    # through this endpoint's tool for it, and the body is left as the app laid it out.
+    # The app's own tools aren't on this endpoint: each of the screen's calls goes through this
+    # endpoint's app_screen_call, naming the app and the role, and the body is left as the app
+    # laid it out.
     till = shown.structured_content
-    assert till["relay"] == {
-        "routes": {
-            "action": {"tool": WRITE, "key": "tool"},
-            "view": {"tool": SHOW, "key": "view"},
-        },
-        "fixed": shop,
-    }
+    assert till["relay"] == {"routes": {}, "fixed": shop}
     assert "'data-call': 'record_receipt'" in str(till["body"])
+    sale = {**SALE, "receipt": "R-0805", "app_request_id": "r-0805"}
+    sold = call(
+        server, "sam", SCREEN, {**shop, "kind": "action", "name": "record_sale", "arguments": sale}
+    )
+    assert not sold.is_error and text(sold).startswith("Done. Committed ")
+    # A view comes back with its calls going through app_screen_call again.
+    again = {**shop, "kind": "view", "name": "till", "arguments": {}}
+    laid_out = call(server, "sam", SCREEN, again, draws=True)
+    assert laid_out.structured_content["relay"] == {"routes": {}, "fixed": shop}
+    # A refusal is the app's, which the screen shows under its button.
+    over = {**SALE, "quantity": 10_000, "receipt": "R-0806"}
+    refused = call(
+        server, "sam", SCREEN, {**shop, "kind": "action", "name": "record_sale", "arguments": over}
+    )
+    assert refused.is_error and text(refused).startswith("Refused by: ")
+    # Only what the role may use, by its kind: as anything else, it may have changed.
+    owners = {**shop, "kind": "action", "name": "set_price", "arguments": {}}
+    assert text(call(server, "sam", SCREEN, owners)) == (
+        "The app has no action 'set_price' for the role staff: it may have changed. Open it again."
+    )
+    # The model is never meant to use it, even by show_app.
+    wrong = call(server, "sam", SHOW, {"app": "etienne/shop", "view": SCREEN})
+    assert text(wrong) == "app_screen_call is for the app's screens only: it wasn't called."
     # A client that draws nothing gets the line of text it gets today.
     plain = call(server, "sam", SHOW, {"app": "etienne/shop", "view": "till"})
     assert plain.structured_content is None
@@ -820,7 +839,7 @@ def test_show_lays_a_view_out_with_its_arguments(server: Starlette) -> None:
     assert screen["arguments"] == {"lines": [line]}
     assert "Sencha green tea 100 g 2 units" in shown_text(screen["body"])
     assert screen["relay"]["fixed"] == {"app": "etienne/shop", "role": "staff"}
-    assert screen["relay"]["routes"]["view"] == {"tool": SHOW, "key": "view"}
+    assert screen["relay"]["routes"] == {}
     # The screen's "Add to receipt" form lays it out again through show_app, with its lines.
     more = {**screen["arguments"], "sku": "TEA-SEN", "quantity": 1}
     again = call(server, "sam", SHOW, {**till, "arguments": more}, draws=True)

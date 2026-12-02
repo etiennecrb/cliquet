@@ -435,7 +435,7 @@ def _preview(
         )
         try:
             server = AppServer(runtime, caller)
-            available = [t.name for t in server.tools if t.meta and "ui" in t.meta]
+            available = [tool.name for tool in server.views]
             if requested:
                 missing = [name for name in requested if name not in available]
                 if missing:

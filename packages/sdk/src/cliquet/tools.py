@@ -166,6 +166,11 @@ BEGIN_TRANSACTION = "app_begin_transaction"
 TRANSACTION_CALLS = "app_transaction_calls"
 # The tool that makes a reference to a file the person uploads, for an action's file argument.
 ASK_FOR_FILE = "app_ask_for_file"
+# The hidden tool a screen calls the app with, on the app's address and the person's alike:
+# one of the app's actions, queries or views, by its kind and name. No function of an app may
+# take its name.
+SCREEN_CALL = "app_screen_call"
+SCREEN_KINDS = ("action", "query", "view")
 # A publish: the action it reads as in the history, by its `App-Version` trailer, whatever
 # its label, and the action its migration's change is checked as, since the publish keeps it.
 PUBLISH = "app_publish"

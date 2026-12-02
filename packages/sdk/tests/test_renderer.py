@@ -24,8 +24,9 @@ pytestmark = [pytest.mark.browser, pytest.mark.slow, needs_browser]
 
 # A host for the renderer: it hands the frame `window.screens[view]` for each view laid out,
 # answers each other call with `window.answers[tool]`, or "done", and keeps every call and
-# notification. Its capabilities add `window.capabilities`. While `window.holding`, the nth
-# call waits for `window.release(n)`.
+# notification: in `window.sent` as the frame sent it, and in `window.calls` as the call of the
+# app it makes, through `app_screen_call` or a relay's tool. Its capabilities add
+# `window.capabilities`. While `window.holding`, the nth call waits for `window.release(n)`.
 HOST = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Host</title></head>
@@ -36,6 +37,7 @@ HOST = """\
 "use strict";
 const frame = document.getElementById("frame");
 window.calls = [];
+window.sent = [];
 window.answers = {};
 window.screens = {};
 window.contexts = [];
@@ -61,14 +63,13 @@ async function answer({method, params}) {
   }
   if (method === "tools/call") {
     const n = window.calls.length;
-    window.calls.push({tool: params.name, arguments: params.arguments || {}});
+    const given = params.arguments || {};
+    window.sent.push({tool: params.name, arguments: given});
+    const name = params.name === "app_screen_call" ? given.name : given.tool;
+    const args = given.arguments || {};
+    window.calls.push({tool: name, arguments: args});
     if (window.holding) await new Promise((go) => held.set(n, go));
-    const inner = params.arguments && params.arguments.view || params.arguments &&
-      params.arguments.tool;
-    const relays = ["write_app_data", "read_app_data", "show_app_view"];
-    const name = relays.includes(params.name) ? inner : params.name;
-    const args = name === params.name ? params.arguments : params.arguments.arguments;
-    return result(name, args || {});
+    return result(name, args);
   }
   if (method === "ui/update-model-context") { window.contexts.push(params); return {}; }
   if (method === "ui/open-link") { window.links.push(params.url); return {}; }
@@ -250,36 +251,31 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
         ["input", {"name": "task", "aria-label": "Task", "value": "Tea"}],
         ["button", {}, "Add"],
     ]
-    board = screen(
-        "board",
-        [form],
-        transaction="t-0123",
-        relay={
-            "routes": {
-                "action": {"tool": "write_app_data", "key": "tool"},
-                "view": {"tool": "show_app_view", "key": "view"},
-            },
-            "fixed": {"app": "sam/board"},
-        },
-    )
+    fixed = {"app": "sam/board", "role": "staff"}
+    board = screen("board", [form], transaction="t-0123", relay={"routes": {}, "fixed": fixed})
     show(browser, host, {"board": board}, "board")
-    calls = wait_for(browser, "window.calls.length >= 1 && window.calls")
-    # When the frame opens, the view is laid out again, through the relay, in the transaction.
-    assert calls[0] == {
-        "tool": "show_app_view",
+    sent = wait_for(browser, "window.sent.length >= 1 && window.sent")
+    # When the frame opens, the view is laid out again, through app_screen_call, in the transaction.
+    assert sent[0] == {
+        "tool": "app_screen_call",
         "arguments": {
             "app": "sam/board",
-            "view": "board",
+            "role": "staff",
+            "kind": "view",
+            "name": "board",
             "arguments": {"app_transaction": "t-0123"},
         },
     }
     for _ in range(2):
         submit(browser, "form")
-        wait_for(browser, "window.calls.filter(c => c.tool === 'write_app_data').length")
-        wait_for(browser, f"window.calls.length >= {len(calls) + 2}")
-        calls = browser.evaluate("window.calls")
-    writes = [call for call in calls if call["tool"] == "write_app_data"]
+        wait_for(browser, f"window.sent.length >= {len(sent) + 2}")
+        sent = browser.evaluate("window.sent")
+    writes = [call for call in sent if call["arguments"]["kind"] == "action"]
     assert len(writes) == 2
+    assert {key: writes[0]["arguments"][key] for key in ("app", "role", "name")} == {
+        **fixed,
+        "name": "add",
+    }
     first, second = (call["arguments"]["arguments"] for call in writes)
     assert {key: first[key] for key in ("task", "count", "app_transaction")} == {
         "task": "Tea",
@@ -288,9 +284,50 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
     }
     assert first["app_request_id"] != second["app_request_id"]
     # After the call, the view is laid out again, its arguments changed by data-then.
-    after = calls[calls.index(writes[0]) + 1]
-    assert after["tool"] == "show_app_view"
-    assert after["arguments"]["arguments"] == {"note": "added", "app_transaction": "t-0123"}
+    after = sent[sent.index(writes[0]) + 1]["arguments"]
+    assert (after["kind"], after["name"]) == ("view", "board")
+    assert after["arguments"] == {"note": "added", "app_transaction": "t-0123"}
+
+
+def test_a_screen_of_the_app_s_own_server_calls_its_screen_call(
+    browser: Browser, host: str
+) -> None:
+    form = [
+        "form",
+        {"data-call": "add"},
+        ["input", {"name": "task", "value": "Tea"}],
+        ["button", {}, "Add"],
+    ]
+    show(browser, host, {"board": screen("board", [form])}, "board")
+    wait_for(browser, "window.sent.length >= 1")
+    submit(browser, "form")
+    sent = wait_for(browser, "window.sent.length >= 3 && window.sent")
+    assert [call["tool"] for call in sent] == ["app_screen_call"] * 3
+    add = sent[1]["arguments"]
+    # Nothing fixed: the server that showed it is the app's own.
+    assert set(add) == {"kind", "name", "arguments"}
+    assert (add["kind"], add["name"], add["arguments"]["task"]) == ("action", "add", "Tea")
+
+
+def test_a_relay_s_route_sends_its_kind_of_call_to_its_own_tool(
+    browser: Browser, host: str
+) -> None:
+    # As the builder's preview does: every call to its preview_call, naming the app's tool.
+    route = {"tool": "preview_call", "key": "tool"}
+    relay = {"routes": {"action": route, "view": route}, "fixed": {"preview": "p1"}}
+    form = [
+        "form",
+        {"data-call": "add"},
+        ["input", {"name": "task", "value": "Tea"}],
+        ["button", {}, "Add"],
+    ]
+    show(browser, host, {"board": screen("board", [form], relay=relay)}, "board")
+    wait_for(browser, "window.sent.length >= 1")
+    submit(browser, "form")
+    sent = wait_for(browser, "window.sent.length >= 3 && window.sent")
+    assert [call["tool"] for call in sent] == ["preview_call"] * 3
+    add = sent[1]["arguments"]
+    assert (add["preview"], add["tool"], add["arguments"]["task"]) == ("p1", "add", "Tea")
 
 
 def test_a_call_s_result_sets_the_view_s_arguments(browser: Browser, host: str) -> None:

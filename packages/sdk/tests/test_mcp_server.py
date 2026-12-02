@@ -105,6 +105,7 @@ def test_tools_follow_the_caller_s_role(shop: Runtime) -> None:
             "till",
             "shelves",
             "delivery",
+            "app_screen_call",
         }
         | built_in
     )
@@ -1013,6 +1014,81 @@ def test_a_view_in_a_transaction_keeps_its_calls_in_it(shop: Runtime) -> None:
         plain = server.call(view, {}, draws_screens=True).structured_content
         assert plain["transaction"] is None and plain["tools"] == screen["tools"]
     assert {"record_receipt", "add_product", "set_price"} <= kept
+
+
+def app_screen_call(kind: str, name: str, **arguments: Any) -> dict[str, Any]:
+    """What a screen sends `app_screen_call` for one of the app's actions, queries or views."""
+    return {"kind": kind, "name": name, "arguments": arguments}
+
+
+def stock_quantity(answer: types.CallToolResult, sku: str = "TEA-SEN") -> int:
+    """How many units of a product the stock query answered."""
+    assert answer.structured_content is not None
+    (line,) = [one for one in answer.structured_content["result"] if one["sku"] == sku]
+    return line["quantity"]
+
+
+def test_a_screen_calls_the_app_through_its_hidden_tool(shop: Runtime) -> None:
+    server = AppServer(shop, STAFF)
+    (tool,) = [tool for tool in server.tools if tool.name == "app_screen_call"]
+    assert tool.meta == {"ui": {"visibility": ["app"]}}
+    assert tool.input_schema["required"] == ["kind", "name"]
+
+    shown = server.call("app_screen_call", app_screen_call("view", "till"), draws_screens=True)
+    assert not shown.is_error and shown.structured_content["view"] == "till"
+    before = stock_quantity(server.call("app_screen_call", app_screen_call("query", "stock")))
+    sale = app_screen_call(
+        "action",
+        "record_sale",
+        sku="TEA-SEN",
+        quantity=1,
+        receipt="R-0900",
+        app_request_id="r-1",
+        app_remark="Sold at the till",
+    )
+    sold = server.call("app_screen_call", sale)
+    assert not sold.is_error and sold.structured_content["commit"]
+    # Its request id holds, as an action's does.
+    again = server.call("app_screen_call", sale)
+    assert text(again).startswith("This app_request_id was already committed as ")
+    after = server.call("app_screen_call", app_screen_call("query", "stock"))
+    assert stock_quantity(after) == before - 1
+    # Its refusal is the app's, which the screen shows under its button.
+    over = app_screen_call(
+        "action", "record_sale", sku="TEA-SEN", quantity=10_000, receipt="R-0901"
+    )
+    assert text(server.call("app_screen_call", over)).startswith("Refused by: ")
+
+
+def test_a_screen_call_names_what_the_role_may_use_by_its_kind(shop: Runtime) -> None:
+    server = AppServer(shop, STAFF)
+    for kind, name in (("view", "record_sale"), ("action", "set_price"), ("query", "nope")):
+        wrong = server.call("app_screen_call", app_screen_call(kind, name))
+        assert wrong.is_error and text(wrong) == (
+            f"The app has no {kind} {name!r} for the role staff: it may have changed. Open it "
+            "again."
+        )
+    shapeless = server.call("app_screen_call", {"kind": "tool", "name": "till"})
+    assert text(shapeless) == (
+        "app_screen_call takes the kind of call, one of action, query and view, the name of the "
+        "app's action, query or view, and its arguments as an object."
+    )
+
+
+def test_a_screen_call_stays_in_its_transaction(shop: Runtime) -> None:
+    server = AppServer(shop, OWNER)
+    t = server.call("app_begin_transaction", {}).structured_content["transaction"]
+    sale = app_screen_call(
+        "action", "record_sale", sku="TEA-SEN", quantity=1, receipt="R-0900", app_transaction=t
+    )
+    sold = server.call("app_screen_call", sale)
+    assert not sold.is_error and text(sold).startswith(f"In transaction {t}: Done.")
+    calls = server.call("app_transaction_calls", {"app_transaction": t}).structured_content
+    assert [call["action"] for call in calls["calls"]] == ["record_sale"]
+    shown = server.call(
+        "app_screen_call", app_screen_call("view", "till", app_transaction=t), draws_screens=True
+    )
+    assert shown.structured_content["transaction"] == t
 
 
 # The block is built, not written at the start of a line, so ty doesn't take this file

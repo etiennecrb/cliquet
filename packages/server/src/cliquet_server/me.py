@@ -40,6 +40,7 @@ from cliquet.tools import (
     REMARK,
     REQUEST_ID,
     REVERT,
+    SCREEN_CALL,
     TRANSACTION,
     UNCHANGED,
     listed,
@@ -110,9 +111,9 @@ LIST, DESCRIBE, READ, WRITE, SHOW, ACCEPT, DECLINE, RUN = (
     "decline_share",
     "execute",
 )
-# What `SHOW` was named: only the screens shown before it was renamed call it, to lay out
-# another view, so the model never sees it.
-SHOW_VIEW = "show_app_view"
+# The tool a screen calls its app with: the app's own `app_screen_call`, relayed, which the model
+# never sees.
+SCREEN = SCREEN_CALL
 # The tool that asks the person for a file an action takes, by the app's `app_ask_for_file`,
 # and the one its panel sends the file to, which the model never sees.
 ASK_FILE, UPLOAD_FILE = "ask_for_app_file", "upload_app_file"
@@ -250,9 +251,12 @@ class Me:
         """The app's instructions, and the tools of the person's role."""
         opened = await self._opened(person, app, role, agent)
         actions = {spec["name"]: spec for spec in opened.live.runtime.manifest["actions"]}
-        # A program is run with `RUN`, over the functions said apart.
+        # A program is run with `RUN`, over the functions said apart, and only screens call
+        # `SCREEN`.
         listed_tools = [
-            _listed(tool, actions) for tool in opened.server.tools if tool.name != EXECUTE
+            _listed(tool, actions)
+            for tool in opened.server.tools
+            if tool.name not in (EXECUTE, SCREEN_CALL)
         ]
         taken = {name for tool in listed_tools for name in tool.get("also_takes", [])}
         added = {name: schema for name, schema in ADDED.items() if name in taken}
@@ -334,8 +338,26 @@ class Me:
         agent: ApiToken | None = None,
     ) -> types.CallToolResult:
         """Show one of the app's views, the role's first when none is named, as the app's page
-        opens: its buttons call `WRITE` for an action, `SHOW` for a view."""
+        opens: its buttons call `SCREEN`, naming the app and the role."""
         return await self._relay(person, SHOW, app, view, role, arguments, draws_screens, agent)
+
+    async def app_screen_call(
+        self,
+        person: PersonInfo,
+        app: str,
+        kind: str,
+        name: str,
+        role: str | None = None,
+        arguments: dict[str, Any] | None = None,
+        draws_screens: bool = False,
+        agent: ApiToken | None = None,
+    ) -> types.CallToolResult:
+        """Make one call of a screen shown here, by the app's own `app_screen_call`: to one of its
+        actions, queries or views, by its `kind`."""
+        given = {"kind": kind, "name": name, "arguments": arguments or {}}
+        return await self._relay(
+            person, SCREEN, app, SCREEN_CALL, role, given, draws_screens, agent
+        )
 
     async def execute(
         self,
@@ -529,7 +551,9 @@ class Me:
                 limiter=self.apps.calls,
             )
         # Only a view's answer is a screen: any other is the app's own data, left as it is.
-        return relayed(result, _ROUTES, _fixed(opened)) if how == SHOW else result
+        if how == SHOW or (how == SCREEN and given["kind"] == "view"):
+            return relayed(result, {}, _fixed(opened))
+        return result
 
     @contextlib.contextmanager
     def _admitted(self, key: str, app: str, who: str) -> Generator[None]:
@@ -598,6 +622,7 @@ _WRONG_USE = {
     SHOW: f"{{name}} is a view: show it with {SHOW}.",
     ASK_FILE: f"{{name}} asks the person for a file: call {ASK_FILE}.",
     RUN: f"{{name}} runs a program: call {RUN}, giving the program as `code`.",
+    SCREEN: "{name} is for the app's screens only: it wasn't called.",
 }
 
 
@@ -761,17 +786,24 @@ def make_me(
         return await answered(SHOW, called)
 
     @mcp.tool(
-        name=SHOW_VIEW,
-        title="Show an app's view from a screen",
-        annotations=READS,
+        name=SCREEN,
+        title="Call an app from a screen",
+        annotations=WRITES,
         meta={"ui": {"visibility": ["app"]}},
     )
-    async def show_app_view(
-        app: str, view: str, role: str | None = None, arguments: dict[str, Any] | None = None
+    async def app_screen_call(
+        app: str,
+        kind: Literal["action", "query", "view"],
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        role: str | None = None,
     ) -> types.CallToolResult:
-        """Used by a screen shown before show_app was named so. Don't call it yourself."""
-        called = core.show_app(person(), app, view, role, arguments, draws_screens(), api_token())
-        return await answered(SHOW_VIEW, called)
+        """Used by the screens show_app shows. Don't call it yourself."""
+        # One call of a shown screen: `kind` and `name` say which of the app's actions,
+        # queries and views, as the role the screen was shown as.
+        draws, token = draws_screens(), api_token()
+        called = core.app_screen_call(person(), app, kind, name, role, arguments, draws, token)
+        return await answered(SCREEN, called)
 
     @mcp.tool(
         name=ACCEPT,
@@ -899,7 +931,8 @@ def _find(opened: Opened, name: str) -> types.Tool:
     if tool is None:
         who = f" for the role {opened.role}" if opened.role is not None else ""
         raise Refusal(
-            f"{opened.app} has no tool {name!r}{who}. Its tools are {listed(list(opened.tools))}. "
+            f"{opened.app} has no tool {name!r}{who}. Its tools are "
+            f"{listed([one for one in opened.tools if one != SCREEN_CALL])}. "
             f"The app may have changed: call {DESCRIBE} again."
         )
     return tool
@@ -907,12 +940,16 @@ def _find(opened: Opened, name: str) -> types.Tool:
 
 def _use(
     tool: types.Tool,
-) -> Literal["read_app_data", "write_app_data", "show_app", "ask_for_app_file", "execute"]:
+) -> Literal[
+    "read_app_data", "write_app_data", "show_app", "ask_for_app_file", "execute", "app_screen_call"
+]:
     """Which of the person's tools calls this one of the app's."""
     if tool.name == tools.ASK_FOR_FILE:
         return ASK_FILE
     if tool.name == EXECUTE:
         return RUN
+    if tool.name == SCREEN_CALL:
+        return SCREEN
     if tool.meta is not None and "ui" in tool.meta:
         return SHOW
     annotations = tool.annotations
@@ -1114,13 +1151,9 @@ def _advice(opened: Opened) -> Callable[[str, str], str]:
     return advice
 
 
-# A screen shown here calls this endpoint's `WRITE` for an action and `SHOW` for a view: the
-# app's own tools don't exist here.
-_ROUTES = {"action": (WRITE, "tool"), "view": (SHOW, "view")}
-
-
 def _fixed(opened: Opened) -> dict[str, Any]:
-    """What every relayed call of a screen names: the app, and the role it was shown as."""
+    """What every call of a screen shown here names, beside the call itself: the app, and the
+    role it was shown as."""
     fixed: dict[str, Any] = {"app": opened.app}
     if opened.role is not None:
         fixed["role"] = opened.role

@@ -25,8 +25,8 @@ from cliquet_server.me import (
     LIST,
     READ,
     RUN,
+    SCREEN,
     SHOW,
-    SHOW_VIEW,
     UPLOAD_FILE,
     WRITE,
 )
@@ -55,7 +55,7 @@ PERSON_TOOLS = {
     WRITE,
     RUN,
     SHOW,
-    SHOW_VIEW,
+    SCREEN,
     ACCEPT,
     DECLINE,
     ASK_FILE,

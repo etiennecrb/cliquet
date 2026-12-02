@@ -61,7 +61,7 @@ from cliquet_server.executor import (
     SdkArchive,
 )
 from cliquet_server.limiter import Limits
-from cliquet_server.me import SHOW, Me, answered, make_me
+from cliquet_server.me import SCREEN, SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 from cliquet_server.sprites import SpritesApi, SpritesExecutor
@@ -426,7 +426,7 @@ def call(
     state = server.state
     me = Me(state.apps, state.registry, state.settings.base_url, state.builder)
     person = state.apps.database.person_by_login(login)
-    extra = {"draws_screens": draws} if name == SHOW else {}
+    extra = {"draws_screens": draws} if name in (SHOW, SCREEN) else {}
     return anyio.run(lambda: answered(name, getattr(me, name)(person, **arguments, **extra)))
 
 
@@ -1108,7 +1108,7 @@ async function answer({method, params}) {
   if (method === "tools/call") {
     const args = params.arguments || {};
     window.calls.push({tool: params.name, size: JSON.stringify(args).length,
-                       offset: args.offset});
+                       offset: args.offset, arguments: args});
     return tool(params.name, args);
   }
   if (method === "ui/update-model-context") { window.contexts.push(params); return {}; }
@@ -1210,14 +1210,22 @@ TELL = f"{PANEL}.getElementById('tell')"
 
 
 @contextlib.contextmanager
-def panel_host(mcp: FastMCP, pages: dict[str, bytes]) -> Generator[str]:
+def panel_host(
+    mcp: FastMCP | Callable[[], contextlib.AbstractAsyncContextManager[Client]],
+    pages: dict[str, bytes],
+) -> Generator[str]:
     """Serve `HOST` at / and the panels' `pages` on this machine, with `mcp` behind the
-    frame's tool calls, for the length of the block, and give the host's address."""
+    frame's tool calls, for the length of the block, and give the host's address. `mcp` is a
+    server in memory, or what opens a client of one at an address, such as an app's."""
     served = {"/": HOST.encode(), **pages}
 
     async def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        async with BuilderClient(mcp) as client:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
+        if isinstance(mcp, FastMCP):
+            async with BuilderClient(mcp) as client:
+                result = await client.call_tool(name, arguments, raise_on_error=False)
+        else:
+            async with mcp() as opened:
+                result = await opened.call_tool(name, arguments)
         return {
             "content": [part.model_dump(exclude_none=True) for part in result.content],
             "structuredContent": result.structured_content,

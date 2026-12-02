@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 
 from cliquet.errors import shortened
 from cliquet.mcp_server import AppServer
+from cliquet.tools import SCREEN_CALL
 
 # What a caller who isn't the app's owner reads of a call Cliquet couldn't answer.
 _FAILED = "Cliquet couldn't answer this call."
@@ -66,13 +67,8 @@ async def answer_rpc(
 
 def _tools(server: AppServer, allowed: set[str] | None) -> types.ListToolsResult:
     """The tools a screen may list: all but the views that aren't `allowed`."""
-    tools = [
-        tool
-        for tool in server.tools
-        if allowed is None
-        or not (tool.meta is not None and "ui" in tool.meta)
-        or tool.name in allowed
-    ]
+    hidden = {tool.name for tool in server.views} - (allowed or set())
+    tools = [tool for tool in server.tools if allowed is None or tool.name not in hidden]
     return types.ListToolsResult(tools=tools)
 
 
@@ -87,7 +83,9 @@ def host_page(driver: bool = False) -> str:
     Only with `driver` may `?driver` give the page the screen's document, for
     `cliquet preview --script`. Without it the screen's frame keeps its sandbox.
     """
-    return _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "")
+    return _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "").replace(
+        "/*SCREEN_CALL*/", SCREEN_CALL
+    )
 
 
 def _dump(model: BaseModel) -> Any:
@@ -285,14 +283,18 @@ async function answer(message) {
     window.cliquetBusy += 1;
     try {
       const result = await rpc("tools/call", params);
+      // A screen calls the app through app_screen_call: kept as the call of the app it makes.
+      const given = params.arguments || {};
+      const screen = params.name === "/*SCREEN_CALL*/";
+      const name = screen ? given.name : params.name;
       window.cliquetCalls.push({
-        tool: params.name,
-        arguments: params.arguments || {},
+        tool: name,
+        arguments: (screen ? given.arguments : given) || {},
         error: result.isError ? textOf(result) : null,
         result: result.isError ? null : (result.structuredContent ?? textOf(result)),
       });
       // A refusal is the app's answer, shown by the screen itself: log it, it isn't an error.
-      if (result.isError) log(`${params.name} refused: ${textOf(result)}`);
+      if (result.isError) log(`${name} refused: ${textOf(result)}`);
       return result;
     } finally {
       window.cliquetBusy -= 1;
