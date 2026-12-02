@@ -289,6 +289,18 @@ def test_a_publish_reads_by_its_trailer_whatever_its_label(store: GitStore) -> N
     assert store.entry(published) == newest
 
 
+def test_a_change_made_under_claims_names_them(store: GitStore) -> None:
+    claims = "c-0123456789abcdef, c-fedcba9876543210"
+    trailers = f"App-Action: note\nApp-Caller: test\nApp-Claim: {claims}\n"
+    claimed = store.commit(store.head(), {"log.txt": b"one\n"}, f"note\n\n{trailers}", "test", NOW)
+    store.commit(claimed, {"log.txt": b"two\n"}, message("note"), "test", NOW)
+
+    newest, older = store.log(limit=2)
+
+    assert (older.commit, older.claim) == (claimed, claims)
+    assert newest.claim is None
+
+
 def test_history_from_before_the_rename_reads_as_it_did(store: GitStore) -> None:
     # Commits that Sundry wrote, before it was renamed Cliquet.
     old = (

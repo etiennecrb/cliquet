@@ -55,6 +55,7 @@ from cliquet.store import (
     AGENT,
     CALLER,
     CALLS,
+    CLAIM,
     CODE,
     FULL_ID,
     NULL_ID,
@@ -1804,8 +1805,13 @@ def _parse_time(since: object) -> datetime:
 
 def history_entry(entry: Entry) -> dict[str, Any]:
     """A change as `app_history` answers it. `app` is the blob id of the app.py that checked
-    it: kept in git, not useful to a caller."""
-    return {key: value for key, value in asdict(entry).items() if key != "app"}
+    it: kept in git, not useful to a caller. `claim` is there only for a change made under a
+    claim, so an app that declares no kind of claim answers as before claims were."""
+    return {
+        key: value
+        for key, value in asdict(entry).items()
+        if key != "app" and not (key == "claim" and value is None)
+    }
 
 
 def _kept_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1860,6 +1866,12 @@ def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str
     if agent:
         trailers[AGENT] = agent
     return trailers
+
+
+def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
+    """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
+    order: unchanged under none."""
+    return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
 
 
 def _remark(remark: object) -> str | None:
