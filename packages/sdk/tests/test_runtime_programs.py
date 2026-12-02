@@ -2,11 +2,14 @@
 moved. The programs are Python functions, run by `FunctionInterpreter`."""
 
 import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import FunctionType
 from typing import Any
 
 import pytest
+from test_file_arguments import CSV, Counted
 from test_runtime import LOG_APP, NOW, OWNER, READER, _names, data, git, git_init, make_app
 
 from cliquet import Caller, limits, runtime
@@ -26,6 +29,7 @@ from cliquet.execution import (
     Returned,
 )
 from cliquet.function_interpreter import FunctionInterpreter
+from cliquet.inputs import Asked, Claim, Given
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import (
     CHANGED,
@@ -217,7 +221,7 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     assert said["theirs"].startswith("app_remark can't be given to append")
     assert said["transaction"].startswith("app_transaction can't be given to lines")
     assert said["no transaction"].startswith("app_transaction is required")
-    assert said["file"].startswith("A program can't pass files yet")
+    assert said["file"].startswith("app_ask_for_file isn't a function of a program")
 
     def reads(app: Any, Denied: type[Exception]) -> Any:
         try:
@@ -475,24 +479,6 @@ def test_a_program_makes_the_first_commit_of_a_new_repository(tmp_path: Path) ->
     assert done.commit == rt.store.head()
     assert git(app_dir, "rev-list", "--count", "HEAD").strip() == "1"
     assert data(rt) == "first\nsecond\n" and branches(rt) == []
-    rt.close()
-
-
-def test_a_program_can_t_pass_a_file_yet(tmp_path: Path) -> None:
-    source = FILES_APP.read_text()
-    rt = make_app(tmp_path / "rows", source, {"rows.csv": "start,1\n"}, owner=EVERYONE)
-
-    def program(app: Any) -> Any:
-        try:
-            app.maybe_import(statement="f-0123")
-        except TypeError as error:
-            return str(error), app.maybe_import()
-
-    done = execute(rt, program)
-    assert isinstance(done, Executed)
-    told, counted = done.value
-    assert told.startswith("maybe_import takes a file as statement, which a program can't")
-    assert counted == 1
     rt.close()
 
 
@@ -890,3 +876,150 @@ def test_a_program_that_acted_isn_t_run_again(rt: Runtime) -> None:
     assert lost.acted == ("app_begin_transaction",) and lost.calls == []
     assert interpreter.runs == 1 and branches(rt) == [] and rt.transactions.any_open()
     rt.close()
+
+
+# ---------------------------------------------------------------- File arguments
+
+
+@dataclass
+class Uploads:
+    """References kept in memory, each with its claim, which counts what the runtime did."""
+
+    claims: dict[str, Counted]
+    asked: list[tuple[str, str, str, str]] = field(default_factory=list)
+
+    def ask(self, person: str, action: str, argument: str) -> Asked:
+        raise AssertionError("a program never asks for a file")
+
+    def claim(self, person: str, action: str, argument: str, reference: str) -> Claim:
+        self.asked.append((person, action, argument, reference))
+        return self.claims[reference]
+
+
+@pytest.fixture
+def rows(tmp_path: Path) -> Iterator[Runtime]:
+    found = make_app(tmp_path / "rows", FILES_APP.read_text(), {"rows.csv": "start,1\n"})
+    yield found
+    found.close()
+
+
+def counts(claim: Counted) -> tuple[int, int, int]:
+    return claim.claims, claim.uses, claim.releases
+
+
+def test_a_file_argument_in_a_kept_program_is_used_up(rows: Runtime) -> None:
+    claim = Counted()
+    uploads = Uploads({"r-1": claim})
+
+    def program(app: Any) -> Any:
+        imported = app.import_rows(statement="r-1")
+        return imported["rows"], app.listed()
+
+    done = execute(rows, program, files=uploads)
+    assert isinstance(done, Executed) and done.commit is not None
+    assert done.value == [2, ["start,1", *CSV.splitlines()]]
+    assert counts(claim) == (1, 1, 0)
+    assert uploads.asked == [("sam", "import_rows", "statement", "r-1")]
+    assert rows.history(OWNER)[0].calls == [
+        {"action": "import_rows", "arguments": {"statement": "r-1"}}
+    ]
+
+
+def test_a_file_argument_in_a_program_that_fails_is_given_back(rows: Runtime) -> None:
+    claim = Counted()
+
+    def program(app: Any) -> None:
+        app.import_rows(statement="r-1")
+        app.import_rows(statement="r-1")
+        raise ValueError("changed my mind")
+
+    stopped = execute(rows, program, files=Uploads({"r-1": claim}))
+    assert isinstance(stopped, NotKept) and stopped.failed.kind == "ValueError"
+    # Claimed once for the whole program: a call that takes it again gets the same.
+    assert counts(claim) == (1, 0, 1)
+    assert (rows.store.data_dir / "rows.csv").read_text() == "start,1\n"
+
+
+def test_a_file_argument_survives_a_run_again(rows: Runtime) -> None:
+    claim = Counted()
+    interpreter: FunctionInterpreter
+
+    def program(app: Any) -> None:
+        app.import_rows(statement="r-1")
+        if interpreter.runs == 1:
+            theirs = {"statement": Given.of(b"theirs,2\n")}
+            rows.call(OWNER, "maybe_import", {"statement": "r-0"}, inputs=theirs)
+        app.listed()
+
+    interpreter = FunctionInterpreter(program)
+    uploads = Uploads({"r-1": claim})
+    done = rows.execute(OWNER, PROGRAM, interpreter, person="sam", files=uploads)
+    assert isinstance(done, Executed) and done.runs == 2 and done.commit is not None
+    assert counts(claim) == (1, 1, 0)
+    assert len(uploads.asked) == 1
+
+
+def test_a_file_whose_call_keeps_nothing_is_given_back(rows: Runtime) -> None:
+    refused, looked, kept = Counted(content=b"REFUSE"), Counted(), Counted()
+    uploads = Uploads({"r-1": refused, "r-2": looked, "r-3": kept})
+
+    def program(app: Any, Refused: type[Exception]) -> Any:
+        try:
+            app.import_rows(statement="r-1")
+        except Refused as error:
+            said = str(error)
+        app.look(statement="r-2")
+        app.maybe_import(statement="r-3")
+        return said
+
+    done = execute(rows, program, files=uploads)
+    assert isinstance(done, Executed) and done.value == "The file asks to be refused."
+    assert counts(refused) == (1, 0, 1) and counts(looked) == (1, 0, 1)
+    assert counts(kept) == (1, 1, 0)
+
+
+def test_a_file_argument_is_a_reference(rows: Runtime) -> None:
+    claim = Counted(refused="There is no file r-9 for you.")
+
+    def program(app: Any, Refused: type[Exception]) -> Any:
+        said = []
+        for statement in (12, "r-9"):
+            try:
+                app.import_rows(statement=statement)
+            except (TypeError, Refused) as error:
+                said.append(str(error))
+        return said
+
+    done = execute(rows, program, files=Uploads({"r-9": claim}))
+    assert isinstance(done, Executed)
+    assert done.value == [
+        "statement must be the reference app_ask_for_file gave, a string: never the file's "
+        "contents.",
+        "There is no file r-9 for you.",
+    ]
+    nowhere = execute(rows, program)
+    assert isinstance(nowhere, Executed) and nowhere.value[1] == runtime.NO_FILES
+
+
+def test_a_file_argument_in_a_transaction_is_used_up_once_the_program_ends(
+    rows: Runtime,
+) -> None:
+    transaction = rows.begin(OWNER)
+    kept, given_back = Counted(), Counted()
+    uploads = Uploads({"r-1": kept, "r-2": given_back})
+
+    def imports(app: Any) -> None:
+        app.import_rows(statement="r-1")
+
+    assert isinstance(execute(rows, imports, transaction=transaction, files=uploads), Executed)
+    assert counts(kept) == (1, 1, 0)
+
+    def fails(app: Any) -> None:
+        app.import_rows(statement="r-2")
+        raise ValueError("stop")
+
+    assert isinstance(execute(rows, fails, transaction=transaction, files=uploads), NotKept)
+    assert counts(given_back) == (1, 0, 1)
+    assert [call["action"] for call in rows.transaction_calls(OWNER, transaction)["calls"]] == [
+        "import_rows"
+    ]

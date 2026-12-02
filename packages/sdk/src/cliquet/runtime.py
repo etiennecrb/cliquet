@@ -39,7 +39,7 @@ from cliquet.execution import (
     Raised,
     Returned,
 )
-from cliquet.inputs import Claim, Input
+from cliquet.inputs import Claim, Input, Inputs
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
     MAX_QUERY_ANSWER,
@@ -231,14 +231,22 @@ PROGRAM_ARGUMENTS = (
     "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
     "pass them with it, and call {name} without them."
 )
-# What a program is told of what comes in a later version: file arguments.
-NO_FILES_YET = (
-    "{name} takes a file as {argument}, which a program can't pass yet, so it wasn't called. "
-    "Call {name} on its own with the reference app_ask_for_file gives."
+# What a program that asks for a file is told: the person uploads it before the program runs.
+ASK_IN_A_PROGRAM = (
+    f"{ASK_FOR_FILE} isn't a function of a program, so it wasn't called: the person uploads "
+    f"the file before a program can pass it. Call the tool {ASK_FOR_FILE} (ask_for_app_file on "
+    "the person's endpoint), then pass the reference it gives once the person says the file is "
+    "in."
 )
-NO_FILES_AT_ALL_YET = (
-    "A program can't pass files yet, so {name} wasn't called. Call it, then the action that "
-    "takes the file, on their own."
+# What a server that keeps no reference answers a call that names a file: `cliquet serve` and
+# the builder's preview, where a test gives an action its file.
+NO_FILES = (
+    "This server takes no files, so an action's file argument can't be given here. On a "
+    "preview, try the action in the app's tests, which give it a file."
+)
+# What a file argument must be, in a call or a program.
+A_REFERENCE = (
+    f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
 )
 # The built-in tools a program reaches as functions of the app.
 PROGRAM_BUILT_INS = ("app_history", "app_changes_since", REVERT)
@@ -281,11 +289,53 @@ _LIVE: set[tuple[Path, str]] = set()
 _LIVE_LOCK = threading.Lock()
 
 
+type _FileKey = tuple[str, str, str]
+"""A file a program's call takes: the action, its file argument and the reference."""
+
+
+class _ProgramClaims:
+    """The files a program's calls claim, each claimed once, the first time a call takes it,
+    then held while the program runs, again and again: so a run again gets the same. Only
+    those `kept` are used up at the end; the others are given back."""
+
+    def __init__(self, files: Inputs | None, person: str) -> None:
+        self._files, self._person = files, person
+        self._held: dict[_FileKey, Claim] = {}
+        self._given: dict[_FileKey, Input] = {}
+        self._kept: set[_FileKey] = set()
+
+    def take(self, key: _FileKey) -> Input:
+        """The file of `key`, claimed now if it wasn't yet. Raises `Refused` for one that
+        can't be had, that is past `MAX_FILE_ARGUMENT`, or on a server that takes no file."""
+        if key not in self._given:
+            if self._files is None:
+                raise Refused(NO_FILES)
+            claim = self._files.claim(self._person, *key)
+            given = claim.claim()
+            self._held[key], self._given[key] = claim, given
+        given = self._given[key]
+        if len(given.content) > MAX_FILE_ARGUMENT:
+            raise Refused(file_too_big("changed"))
+        return given
+
+    def keep(self, keys: set[_FileKey]) -> None:
+        """Use up the files of `keys` at the end: those of calls whose change was kept."""
+        self._kept = set(keys)
+
+    def settle(self) -> None:
+        """Use up the files kept, and give back the others."""
+        for key, claim in self._held.items():
+            if key in self._kept:
+                claim.use()
+            else:
+                claim.release()
+
+
 @dataclass
 class _ProgramRun:
     """One run of a program: the commit it began from, `ref`, where its action calls commit
     (None for a read-only run, which writes nothing), and the action calls that changed its
-    data, with their commits.
+    data, with their commits and the files they took.
 
     A run on its own branch is kept as one change when it ends. One in a `transaction` makes
     each call on the transaction's branch. A `direct` run reads the data as it is at each
@@ -294,8 +344,10 @@ class _ProgramRun:
 
     base: str | None
     ref: str | None
+    claims: _ProgramClaims
     calls: list[dict[str, Any]] = field(default_factory=list)
     commits: list[str] = field(default_factory=list)
+    taken: set[_FileKey] = field(default_factory=set)
     direct: bool = False
     transaction: str | None = None
     trailers: dict[str, str] = field(default_factory=dict)
@@ -642,6 +694,7 @@ class Runtime:
         if_unchanged_since: str | None = None,
         agent: str | None = None,
         transaction: str | None = None,
+        files: Inputs | None = None,
     ) -> Executed | NotKept | Outcome:
         """Run an agent's program over the app's functions as `caller`, in the sandbox of
         `person`, and keep what it changes as one commit, or nothing.
@@ -671,19 +724,43 @@ class Runtime:
         with `app_transaction` is, for a person to review: see `_execute_in`. A program that
         begins, commits or rolls back a transaction acts at once, outside its own change: from
         then on it reads the data as it is, changes none, and never runs again.
+
+        A file argument is the reference `app_ask_for_file` gave, which `files` claims for the
+        caller the first time a call takes it. It is held while the program runs, again too,
+        and used up only when the change of the call that took it is kept; else given back.
         """
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
-        if transaction is not None:
-            if request_id is not None:
-                raise InvalidArguments(NO_REQUEST_IN_TRANSACTION)
-            return self._execute_in(
-                caller, program, interpreter, person, transaction, read_only, trailers, version
+        claims = _ProgramClaims(files, caller.id)
+        try:
+            if transaction is not None:
+                if request_id is not None:
+                    raise InvalidArguments(NO_REQUEST_IN_TRANSACTION)
+                return self._execute_in(
+                    caller,
+                    program,
+                    interpreter,
+                    person,
+                    transaction,
+                    read_only,
+                    trailers,
+                    version,
+                    claims,
+                )
+            return self._execute_alone(
+                caller,
+                program,
+                interpreter,
+                person,
+                read_only,
+                request_id,
+                trailers,
+                version,
+                claims,
             )
-        return self._execute_alone(
-            caller, program, interpreter, person, read_only, request_id, trailers, version
-        )
+        finally:
+            claims.settle()
 
     def _execute_alone(
         self,
@@ -695,6 +772,7 @@ class Runtime:
         request_id: str | None,
         trailers: dict[str, str],
         version: str | None,
+        claims: _ProgramClaims,
     ) -> Executed | NotKept | Outcome:
         """Run a program on a branch of its own, and keep its change as one commit: see
         `execute`."""
@@ -708,7 +786,7 @@ class Runtime:
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
-            run = _ProgramRun(base, branch)
+            run = _ProgramRun(base, branch, claims)
             try:
                 ended = interpreter.run(person, program, partial(self._answer, caller, run))
                 acted = tuple(run.acted)
@@ -716,7 +794,10 @@ class Runtime:
                     return NotKept(ended, run.calls, acted=acted)
                 if read_only:
                     return Executed(ended.value, None, [], [], data_version(base), runs)
-                return self._keep(caller, run, ended.value, trailers, runs)
+                done = self._keep(caller, run, ended.value, trailers, runs)
+                if done.commit is not None:
+                    claims.keep(run.taken)
+                return done
             except Lost as error:
                 if run.acted:
                     # What it did at once can't be done again, nor be undone.
@@ -741,6 +822,7 @@ class Runtime:
         read_only: bool,
         trailers: dict[str, str],
         version: str | None,
+        claims: _ProgramClaims,
     ) -> Executed | NotKept | Outcome:
         """Run a program in the caller's open transaction: each action call commits on the
         transaction's branch, as a tool call in it does, with the program's remark and agent,
@@ -755,7 +837,9 @@ class Runtime:
         if version is not None and version != data_version(start):
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
-        run = _ProgramRun(start, branch, direct=True, transaction=transaction, trailers=trailers)
+        run = _ProgramRun(
+            start, branch, claims, direct=True, transaction=transaction, trailers=trailers
+        )
         ended: Ended | None = None
         stayed = False
         try:
@@ -770,6 +854,8 @@ class Runtime:
                         caller.id, transaction, start, run.commits, now
                     )
                 stayed = not dropped
+            if isinstance(ended, Finished) or stayed:
+                claims.keep(run.taken)
         if isinstance(ended, Failed):
             return NotKept(ended, run.calls, transaction, stayed)
         assert ended is not None
@@ -782,8 +868,10 @@ class Runtime:
         """Answer one call of a program whose every change is kept at once, as a write of its
         own, as a builder's program on a preview: its run is never one change, and never runs
         again. A refusal, a call the role may not make and wrong arguments are the `Raised`
-        the program gets; anything else, such as the app's code failing, raises."""
-        return self._answer(caller, _ProgramRun(None, "HEAD", direct=True), call)
+        the program gets; anything else, such as the app's code failing, raises. It takes no
+        file: a preview has none."""
+        run = _ProgramRun(None, "HEAD", _ProgramClaims(None, caller.id), direct=True)
+        return self._answer(caller, run, call)
 
     def _answer(self, caller: Caller, run: _ProgramRun, call: Call) -> Answer:
         """Answer one call of a program's run. Raises `_DataMoved` when someone committed
@@ -821,24 +909,34 @@ class Runtime:
             # ones are the way out. Its size is told only to the owner, so never here.
             return Raised(WRONG_ARGUMENTS, error.caller_text())
         if name == ASK_FOR_FILE:
-            return Raised(WRONG_ARGUMENTS, NO_FILES_AT_ALL_YET.format(name=name))
+            return Raised(WRONG_ARGUMENTS, ASK_IN_A_PROGRAM)
         return Raised(WRONG_ARGUMENTS, f"There is no function app.{name}: see describe_app.")
 
     def _program_action(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
-        """Run an action on a program's branch, as `call` runs one."""
+        """Run an action on a program's branch, as `call` runs one. Its file argument is the
+        reference `app_ask_for_file` gave, whose file the run's claims take."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
         argument = spec.get("file_argument")
-        if isinstance(argument, str) and arguments.get(argument) is not None:
-            return Raised(WRONG_ARGUMENTS, NO_FILES_YET.format(name=name, argument=argument))
+        reference = arguments.get(argument) if isinstance(argument, str) else None
+        key: _FileKey | None = None
+        if isinstance(argument, str) and reference is not None:
+            if not isinstance(reference, str) or not reference:
+                return Raised(WRONG_ARGUMENTS, A_REFERENCE.format(argument=argument))
+            key = (name, argument, reference)
 
         def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
-            return self.engine.run_action(caller, now, name, arguments, files)
+            inputs = None if key is None else {key[1]: run.claims.take(key)}
+            return self.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
         outcome = self._program_write(caller, run, name, write, {}, arguments)
-        return outcome if isinstance(outcome, Raised) else Returned(outcome.result)
+        if isinstance(outcome, Raised):
+            return outcome
+        if key is not None and outcome.commit is not None:
+            run.taken.add(key)
+        return Returned(outcome.result)
 
     def _program_built_in(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
