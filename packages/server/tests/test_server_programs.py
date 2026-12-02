@@ -128,7 +128,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     )
 
     # The history lists it once, call by call, with its remark.
-    (latest, *_) = value(run(office, "app.app_history()", read_only=True))
+    (latest, *_) = value(run(office, "cliquet.history()", read_only=True))
     assert (latest["commit"], latest["action"], latest["remark"]) == (
         commit,
         EXECUTE,
@@ -139,7 +139,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     ]
 
     # One undo takes it all back.
-    undone = run(office, f'app.app_revert(commit="{commit}")', app_remark="moved by mistake")
+    undone = run(office, f'cliquet.revert(commit="{commit}")', app_remark="moved by mistake")
     assert not undone.is_error, text(undone)
     assert rooms_now(office) == before
 
@@ -436,7 +436,7 @@ def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Star
     assert tool.annotations is not None and tool.annotations.destructive_hint
     assert tool.description is not None
     assert "app.move(booking: str" in tool.description
-    assert "app.app_history()" in tool.description
+    assert "cliquet.history()" in tool.description
     assert tool.input_schema["required"] == ["code"]
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
     assert "app_transaction" in tool.input_schema["properties"]
@@ -444,7 +444,7 @@ def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Star
 
 def test_programs_begin_fill_and_commit_a_transaction(office: Starlette) -> None:
     before = rooms_now(office)
-    begun = value(run(office, "app.app_begin_transaction()"))
+    begun = value(run(office, "cliquet.begin_transaction()"))
     transaction = begun["transaction"]
     done = run(office, WEEK, app_transaction=transaction, app_remark="free pine and the lounge")
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
@@ -452,10 +452,10 @@ def test_programs_begin_fill_and_commit_a_transaction(office: Starlette) -> None
     assert f"Made 4 action calls in transaction {transaction}" in texts(done)[1]
     # Nothing is kept until the transaction is: the person reviews its calls first.
     assert rooms_now(office) == before
-    listed = f'app.app_transaction_calls(app_transaction="{transaction}")["calls"]'
+    listed = f'cliquet.transaction_calls(transaction="{transaction}")["calls"]'
     actions = value(run(office, f'[call["action"] for call in {listed}]', read_only=True))
     assert actions == ["move"] * 4
-    kept = value(run(office, f'app.app_commit_transaction(app_transaction="{transaction}")'))
+    kept = value(run(office, f'cliquet.commit_transaction(transaction="{transaction}")'))
     assert len(kept["commits"]) == 4 and kept["files"] == ["bookings.csv"]
     assert {one for one, room in rooms_now(office).items() if room == "oak"} >= set(MOVED)
 

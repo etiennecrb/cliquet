@@ -128,7 +128,7 @@ def test_a_change_names_its_token_to_its_person_and_the_owner_only(
 
     async def history(token: str) -> list[dict]:
         async with app_client(address, path, token) as client:
-            answer = await at_app(client, "app.app_history(limit=5)", read_only=True)
+            answer = await at_app(client, "cliquet.history(limit=5)", read_only=True)
             return answer.structured_content["result"]
 
     async def scenario() -> None:
@@ -136,7 +136,7 @@ def test_a_change_names_its_token_to_its_person_and_the_owner_only(
             done = await at_app(client, SALE.format(receipt="R-0210"))
             assert not done.is_error, text(done)
             # The token's person reads its name.
-            answer = await at_app(client, "app.app_history(limit=1)", read_only=True)
+            answer = await at_app(client, "cliquet.history(limit=1)", read_only=True)
             (own,) = answer.structured_content["result"]
             assert (own["caller"], own["role"], own["agent"]) == ("sam", "staff", "Stock routine")
         # The owner reads it too, and another member doesn't see the change at all.
@@ -145,7 +145,7 @@ def test_a_change_names_its_token_to_its_person_and_the_owner_only(
         async with app_client(address, path, app_token(server, "staff", person=pat)) as client:
             done = await at_app(client, SALE.format(receipt="R-0211"))
             assert not done.is_error, text(done)
-            answer = await at_app(client, "app.app_history(limit=5)", read_only=True)
+            answer = await at_app(client, "cliquet.history(limit=5)", read_only=True)
             theirs = answer.structured_content["result"]
         assert theirs and {change["caller"] for change in theirs} == {"pat"}
         assert "Stock routine" not in str(theirs)
@@ -181,7 +181,7 @@ def test_a_transaction_through_an_app_endpoint(server: Starlette, address: str) 
         async with app_client(
             address, "/apps/etienne/shop/mcp", app_token(server, "staff")
         ) as client:
-            begun = await at_app(client, "app.app_begin_transaction()")
+            begun = await at_app(client, "cliquet.begin_transaction()")
             assert not begun.is_error
             t = begun.structured_content["result"]["transaction"]
             start = level(await at_app(client, LEVEL, read_only=True))
@@ -199,7 +199,7 @@ def test_a_transaction_through_an_app_endpoint(server: Starlette, address: str) 
             )
             # The screen's calls carry the transaction, so its clicks stay in it.
             assert screen["transaction"] == t
-            committed = await at_app(client, f'app.app_commit_transaction(app_transaction="{t}")')
+            committed = await at_app(client, f'cliquet.commit_transaction(transaction="{t}")')
             assert not committed.is_error, committed.content
             assert level(await at_app(client, LEVEL, read_only=True)) == start - 1
 
@@ -577,9 +577,9 @@ def test_a_member_sees_their_own_history(
             # The latest, so that the owner can undo it.
             mine = await sale(member, "R-0603")
 
-            own = await result(member, "app.app_history()")
+            own = await result(member, "cliquet.history()")
             assert [change["commit"] for change in own] == [mine]
-            every = await result(owner, "app.app_history()")
+            every = await result(owner, "cliquet.history()")
             assert [change["commit"] for change in every][:3] == [mine, later, theirs]
             assert {change["caller"] for change in every} >= {"etienne", "sam"}
 
@@ -587,7 +587,7 @@ def test_a_member_sees_their_own_history(
             earlier = (NOW - timedelta(days=1)).isoformat()
 
             def history(since: str) -> str:
-                return f'[one["commit"] for one in app.app_history(since="{since}")]'
+                return f'[one["commit"] for one in cliquet.history(since="{since}")]'
 
             assert await result(member, history(earlier)) == [mine]
             # A change made in the second of `since` counts as made since.
@@ -597,7 +597,7 @@ def test_a_member_sees_their_own_history(
 
             # What changed, only through a query: here, nothing since the second after NOW.
             def changes(since: str) -> str:
-                return f'app.app_changes_since(query="stock", since="{since}")'
+                return f'cliquet.changes_since(query="stock", since="{since}")'
 
             stock = await result(member, changes(later_on))
             assert (stock["added"], stock["removed"]) == ([], [])
@@ -616,10 +616,10 @@ def test_a_member_sees_their_own_history(
             for commit in (theirs[:7], "HEAD"):
                 refused = await read(member, changes(commit))
                 assert refused.is_error and "since must be a time" in text(refused)
-            undone = await at_app(member, f'app.app_revert(commit="{theirs}")')
+            undone = await at_app(member, f'cliquet.revert(commit="{theirs}")')
             assert undone.is_error
             assert "Denied: You can only undo your own changes." in text(undone)
-            reverted = await at_app(owner, f'app.app_revert(commit="{mine}")')
+            reverted = await at_app(owner, f'cliquet.revert(commit="{mine}")')
             assert not reverted.is_error, reverted.content
 
     run(scenario)

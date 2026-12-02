@@ -3,18 +3,18 @@ built-in functions and tools, the same in every app.
 
 `BUILT_IN` is the one table of the built-ins: for each, what it takes, who gets it, what
 answers it, and what the server's instructions say of it. A program calls each as a function
-of the app, but `app_ask_for_file`, a tool, which opens a panel. The MCP server answers them,
-and checks a call's arguments against it. It imports nothing of MCP, so the worker checks a
-screen's calls without loading it.
+of `cliquet`, apart from the app's own on `app`, but `app_ask_for_file`, a tool, which opens a
+panel. The MCP server answers them, and checks a call's arguments against it. It imports
+nothing of MCP, so the worker checks a screen's calls without loading it.
 
-Every name Cliquet adds to an app's functions and tools starts with `app_`, which no app may
-use: it names what the built-ins act on, the app itself.
+Every name Cliquet adds to an app's tools and to the arguments of its calls starts with
+`app_`, which no app may use: it names what the built-ins act on, the app itself.
 """
 
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, get_args
+from typing import Any, Final, get_args
 
 from pydantic_core.core_schema import ErrorType
 
@@ -124,39 +124,51 @@ def _model_of(schema: object, root: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+# The names a program reaches the app's own functions by, and Cliquet's built-ins.
+APP: Final = "app"
+CLIQUET: Final = "cliquet"
 TRANSACTION_SCHEMA: dict[str, Any] = {
     "type": "string",
     "description": (
-        "Optional. The id app.app_begin_transaction() gave: the call reads or changes that "
+        f"Optional. The id {CLIQUET}.begin_transaction() gave: the call reads or changes that "
         "transaction's data, which is kept only once you commit it."
     ),
 }
-# How to use a transaction: in the instructions, and app_begin_transaction's description and
+# The built-in functions a program calls on `cliquet`, with no prefix: an app's own function
+# may have the same name, which a program calls on `app`.
+HISTORY = "history"
+CHANGES_SINCE = "changes_since"
+REVERT = "revert"
+BEGIN_TRANSACTION = "begin_transaction"
+TRANSACTION_CALLS = "transaction_calls"
+COMMIT_TRANSACTION = "commit_transaction"
+ROLLBACK_TRANSACTION = "rollback_transaction"
+TAKE_CLAIM = "take_claim"
+RENEW_CLAIM = "renew_claim"
+RELEASE_CLAIM = "release_claim"
+# What a transaction's own functions take, its id, and what renewing and releasing a claim
+# take, its id: their own arguments, unlike those Cliquet adds to a whole call.
+TRANSACTION_ID = "transaction"
+CLAIM_ID = "claim"
+# How to use a transaction: in the instructions, and begin_transaction's description and
 # answer.
 STEPS = (
     f"run programs with its id as `{TRANSACTION}`, read the result with the app's queries or "
-    "show it with a view, then call app.app_commit_transaction(...) or "
-    "app.app_rollback_transaction(...)"
+    f"show it with a view, then call {CLIQUET}.{COMMIT_TRANSACTION}(...) or "
+    f"{CLIQUET}.{ROLLBACK_TRANSACTION}(...)"
 )
-# What Cliquet does itself has a name no app's action can have: an invariant's `ctx.action`,
-# and what the history reads a change as.
-# The tool that undoes a change, and the action its change reads as, by its trailer.
-REVERT = "app_revert"
-# The tool that runs a program over the app's functions, and the action its kept change reads
-# as, with the action calls it made.
+# What Cliquet does itself reads in the history as an action no app's action can have: an
+# invariant's `ctx.action`, and what the history reads a change as. Kept in each commit, so
+# never renamed.
+# The action an undo's change reads as, by its trailer.
+REVERT_ACTION = "app_revert"
+# The tool that runs a program over the app's functions.
 EXECUTE = "app_execute"
-# The tool that keeps a transaction, and the action of the commit that keeps it, which the
-# history never lists: it is Cliquet's, so a write cut off after it is finished (`repair`).
-COMMIT_TRANSACTION = "app_commit_transaction"
-# The tool that drops a transaction.
-ROLLBACK_TRANSACTION = "app_rollback_transaction"
-# The tools that begin a transaction, and list its calls.
-BEGIN_TRANSACTION = "app_begin_transaction"
-TRANSACTION_CALLS = "app_transaction_calls"
-# The functions that take, renew and release a claim.
-TAKE_CLAIM = "app_take_claim"
-RENEW_CLAIM = "app_renew_claim"
-RELEASE_CLAIM = "app_release_claim"
+# The action a program's kept change reads as, with the action calls it made.
+EXECUTE_ACTION = "app_execute"
+# The action of the commit that keeps a transaction, which the history never lists: it is
+# Cliquet's, so a write cut off after it is finished (`repair`).
+COMMIT_ACTION = "app_commit_transaction"
 # The tool that makes a reference to a file the person uploads, for an action's file argument.
 ASK_FOR_FILE = "app_ask_for_file"
 # The hidden tool a screen calls the app with, on the app's address and the person's alike:
@@ -262,7 +274,7 @@ class BuiltIn:
     handler: str
     # What it does: its description says that, then that every app has it.
     does: str
-    # The tool's arguments, for a caller with this access.
+    # Its own arguments, for a caller with this access.
     arguments: Callable[[Access], dict[str, Any]]
     required: tuple[str, ...] = ()
     gets: Callable[[Access], bool] = lambda access: True
@@ -271,28 +283,36 @@ class BuiltIn:
     in_transaction: bool = False
     # What the server's instructions say of it, to a caller who gets it.
     instructions: Callable[[Access], str] = lambda access: ""
+    # What Cliquet adds to its arguments as a tool, as to an action's: a program gives them to
+    # the whole program instead.
+    adds: Callable[[Access], dict[str, Any]] = lambda access: {}
 
     @property
     def description(self) -> str:
         """The tool's description: what it does, and that it is the same in every app."""
         return f"{self.does} {SAME}"
 
-    def schema(self, access: Access) -> dict[str, Any]:
-        """The tool's input schema, for a caller with `access`."""
+    def schema(self, access: Access, *, program: bool = False) -> dict[str, Any]:
+        """The tool's input schema, for a caller with `access`: as a function of a `program`,
+        only its own arguments."""
         properties = self.arguments(access)
-        if self.in_transaction and access.writes:
-            properties = {**properties, TRANSACTION: TRANSACTION_SCHEMA}
+        if not program:
+            properties |= self.adds(access)
+            if self.in_transaction and access.writes:
+                properties[TRANSACTION] = TRANSACTION_SCHEMA
         schema: dict[str, Any] = {"type": "object", "properties": properties}
         if self.required:
             schema["required"] = list(self.required)
         return schema
 
-    def problem(self, access: Access, arguments: dict[str, Any]) -> str | None:
+    def problem(
+        self, access: Access, arguments: dict[str, Any], *, program: bool = False
+    ) -> str | None:
         """What is wrong with a call's `arguments`, by the tool's schema for a caller with
-        `access`, or None: an argument it doesn't take, a required one missing, or a value of
-        the wrong type or past a limit. A null, or an empty required string, counts as left out.
-        """
-        properties = self.schema(access)["properties"]
+        `access`, or as a function of a `program`, or None: an argument it doesn't take, a
+        required one missing, or a value of the wrong type or past a limit. A null, or an
+        empty required string, counts as left out."""
+        properties = self.schema(access, program=program)["properties"]
         found: list[str] = []
         unknown = [key for key in arguments if key not in properties]
         if unknown:
@@ -463,14 +483,14 @@ _SINCE = {
         f"of the data, such as an answer's `{DATA_VERSION}`."
     ),
 }
-# How many changes `app_history` lists when the caller doesn't say.
+# How many changes `history` lists when the caller doesn't say.
 HISTORY_LIMIT = 20
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 200, "default": HISTORY_LIMIT}
 _COMMIT = {
     "type": "string",
-    "description": "A commit id from app.app_history(), in full or its first 7+ characters.",
+    "description": f"A commit id from {CLIQUET}.{HISTORY}(), in full or its first 7+ characters.",
 }
-_ID = {"type": "string", "description": "The id app.app_begin_transaction() gave."}
+_ID = {"type": "string", "description": f"The id {CLIQUET}.{BEGIN_TRANSACTION}() gave."}
 
 
 def _changes_since(access: Access) -> dict[str, Any]:
@@ -494,7 +514,7 @@ def _writes(access: Access) -> bool:
 
 
 def _queries(access: Access) -> bool:
-    """Whether the caller gets `app_changes_since`: a role without queries would learn
+    """Whether the caller gets `changes_since`: a role without queries would learn
     nothing from it."""
     return bool(access.queries)
 
@@ -526,7 +546,7 @@ def _ask_for_file(access: Access) -> dict[str, Any]:
 
 
 def _claims(access: Access) -> bool:
-    """Whether the caller gets `app_take_claim` and `app_renew_claim`: its role may claim a
+    """Whether the caller gets `take_claim` and `renew_claim`: its role may claim a
     kind the app declares."""
     return bool(access.kinds)
 
@@ -565,29 +585,31 @@ def _take_claim(access: Access) -> dict[str, Any]:
     }
 
 
-_CLAIM_ID = {"type": "string", "description": "The id app.app_take_claim() gave, such as c-…"}
+_CLAIM_ID = {
+    "type": "string",
+    "description": f"The id {CLIQUET}.{TAKE_CLAIM}() gave, such as c-…",
+}
 
 
 def _release_claim(access: Access) -> dict[str, Any]:
     if not access.owner:
-        return {CLAIM: _CLAIM_ID}
+        return {CLAIM_ID: _CLAIM_ID}
     described = (
-        "The id app.app_take_claim() gave, such as c-…, or, as you are the app's owner, a key the "
-        "claim holds, such as request:r-12: you may release anyone's."
+        f"The id {CLIQUET}.{TAKE_CLAIM}() gave, such as c-…, or, as you are the app's owner, a "
+        "key the claim holds, such as request:r-12: you may release anyone's."
     )
-    return {CLAIM: {"type": "string", "description": described}}
+    return {CLAIM_ID: {"type": "string", "description": described}}
 
 
 def _begin_instructions(access: Access) -> str:
-    text = (
-        f"To check changes before they are kept, call `app.app_begin_transaction()`, then {STEPS}."
-    )
+    begin = f"`{CLIQUET}.{BEGIN_TRANSACTION}()`"
+    text = f"To check changes before they are kept, call {begin}, then {STEPS}."
     if _queries(access):
         text += (
-            f" In a transaction, `app.app_changes_since(...)` from the `{DATA_VERSION}` "
-            "`app.app_begin_transaction()` answers shows what your calls change in a query."
+            f" In a transaction, `{CLIQUET}.{CHANGES_SINCE}(...)` from the `{DATA_VERSION}` "
+            f"{begin} answers shows what your calls change in a query."
         )
-    text += " `app.app_transaction_calls(...)` lists the calls a transaction holds."
+    text += f" `{CLIQUET}.{TRANSACTION_CALLS}(...)` lists the calls a transaction holds."
     return text + " A transaction is dropped an hour after its last change."
 
 
@@ -595,26 +617,26 @@ BUILT_IN: dict[str, BuiltIn] = {
     tool.name: tool
     for tool in (
         BuiltIn(
-            "app_history",
+            HISTORY,
             "_history",
             "Your latest changes to the data, or every change if you are the app's owner, "
             "newest first: who made each, with which action and which files changed, and "
             "`agent`, the name of the API token it was made with, if any. A program's change "
-            f"reads as {EXECUTE}, with `calls`, each action it called in order. A new "
+            f"reads as {EXECUTE_ACTION}, with `calls`, each action it called in order. A new "
             f"version that changed the data reads as {PUBLISH}. With `since`, only those made "
             "after that version, or at that time or after: a time may list one made a little "
             "before, and never misses one made after. Inside a program kept as one change, "
-            "its own calls are listed too, with ids only an `app.app_revert(...)` in the same "
+            f"its own calls are listed too, with ids only a `{CLIQUET}.{REVERT}(...)` in the same "
             "program can use: once it ends they are one change, whose id is the answer's "
             "`commit`.",
             lambda access: {"limit": _LIMIT, "since": _SINCE},
             in_transaction=True,
             instructions=lambda access: (
-                "Every change is recorded: see yours with `app.app_history()`."
+                f"Every change is recorded: see yours with `{CLIQUET}.{HISTORY}()`."
             ),
         ),
         BuiltIn(
-            "app_changes_since",
+            CHANGES_SINCE,
             "_changes_since",
             "What changed in one of your queries' answers since a version of the data or a "
             "time: the query runs on the data as it was then and as it is now. For a list, "
@@ -630,7 +652,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             in_transaction=True,
             instructions=lambda access: (
                 "To see what changed in a query's answer since a time, call "
-                "`app.app_changes_since(...)`."
+                f"`{CLIQUET}.{CHANGES_SINCE}(...)`."
             ),
         ),
         BuiltIn(
@@ -638,16 +660,13 @@ BUILT_IN: dict[str, BuiltIn] = {
             "_revert",
             "Undo one of your changes, or anyone's if you are the app's owner, keeping later "
             "ones. It goes through the app's rules like any other change.",
-            lambda access: {
-                "commit": _COMMIT,
-                REQUEST_ID: REQUEST_ID_SCHEMA,
-                REMARK: REVERT_REMARK_SCHEMA,
-            },
+            lambda access: {"commit": _COMMIT},
             ("commit",),
             # A role that only reads has made no change to undo.
             gets=_writes,
             in_transaction=True,
-            instructions=lambda access: "Undo one of your changes with `app.app_revert(...)`.",
+            instructions=lambda access: f"Undo one of your changes with `{CLIQUET}.{REVERT}(...)`.",
+            adds=lambda access: {REQUEST_ID: REQUEST_ID_SCHEMA, REMARK: REVERT_REMARK_SCHEMA},
         ),
         BuiltIn(
             ASK_FOR_FILE,
@@ -684,8 +703,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             "List the calls of your open transaction, oldest first: each one's action, its "
             "arguments, and the files it changed, with how many lines it added and removed. "
             "Use it to say what the transaction holds before you commit it.",
-            lambda access: {TRANSACTION: _ID},
-            (TRANSACTION,),
+            lambda access: {TRANSACTION_ID: _ID},
+            (TRANSACTION_ID,),
             gets=_writes,
         ),
         BuiltIn(
@@ -694,16 +713,16 @@ BUILT_IN: dict[str, BuiltIn] = {
             "Commit a transaction: keep what its calls changed, as one commit per call, and "
             f"answer each commit, oldest first, and the `{DATA_VERSION}` of the data it leaves. "
             "If someone else changed the data since it began, nothing is kept.",
-            lambda access: {TRANSACTION: _ID},
-            (TRANSACTION,),
+            lambda access: {TRANSACTION_ID: _ID},
+            (TRANSACTION_ID,),
             gets=_writes,
         ),
         BuiltIn(
             ROLLBACK_TRANSACTION,
             "_rollback",
             "Roll back a transaction: nothing its calls changed is kept.",
-            lambda access: {TRANSACTION: _ID},
-            (TRANSACTION,),
+            lambda access: {TRANSACTION_ID: _ID},
+            (TRANSACTION_ID,),
             gets=_writes,
         ),
         BuiltIn(
@@ -720,7 +739,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             in_transaction=True,
             instructions=lambda access: (
                 "Before you work on something another run may work on too, claim it with "
-                f"`app.{TAKE_CLAIM}(...)`, and pass the claim's id as `{CLAIM}` in a later "
+                f"`{CLIQUET}.{TAKE_CLAIM}(...)`, and pass the claim's id as `{CLAIM}` in a later "
                 "program."
             ),
         ),
@@ -729,8 +748,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             "_renew_claim",
             "Make a live claim you took last longer: it ends `minutes` from now, and answers "
             "its id, its keys and its new `until`.",
-            lambda access: {CLAIM: _CLAIM_ID, "minutes": _MINUTES},
-            (CLAIM,),
+            lambda access: {CLAIM_ID: _CLAIM_ID, "minutes": _MINUTES},
+            (CLAIM_ID,),
             gets=_claims,
         ),
         BuiltIn(
@@ -740,7 +759,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             "another run may take its keys. It answers its id, its keys, and `until`, when it "
             "ended.",
             _release_claim,
-            (CLAIM,),
+            (CLAIM_ID,),
             gets=_releases,
         ),
     )

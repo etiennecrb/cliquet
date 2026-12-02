@@ -22,7 +22,7 @@ Each change records:
 
 The history is never rewritten. An undo, a publish and a restore each add an entry of their own.
 
-A [program](agents.md#programs)'s change is one entry, whose action is `app_execute`: the **History** tab and `app_history` list each action it called, in order, and one undo reverses them all.
+A [program](agents.md#programs)'s change is one entry, whose action is `app_execute`: the **History** tab and `cliquet.history` list each action it called, in order, and one undo reverses them all.
 
 The owner reads every change on the app's **History** tab, and opens one to see what it did to the data. If the owner builds apps, their assistant can show that too, such as "What did this morning's booking change?". Everyone else sees their own changes, through their assistant.
 

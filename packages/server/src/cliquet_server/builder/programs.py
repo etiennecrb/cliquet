@@ -1,13 +1,14 @@
 """A builder's program, as `build_app` runs it: the draft's files written first, then a Python
-program over `builder`, the builder's steps, and `app`, the draft's own functions on its
-preview.
+program over `builder`, the builder's steps, `app`, the draft's own functions on its preview,
+and `cliquet`, the draft's built-ins there.
 
 The program runs once, in the owner's sandbox, and is never run again: it isn't one change, so
 what its calls wrote stays when it fails. Each call of `builder.<step>(...)` does what the
 step's tool does, with its own deadline for the starts it waits for, and each step that runs in
 the sandbox counts as a run. A step that can't do what was asked raises `ValueError` in the
-program, saying what to call next. Each call of `app.<name>(...)` runs on the preview as the
-program's role, which the first one starts, and keeps what it changes there at once.
+program, saying what to call next. Each call of `app.<name>(...)` or `cliquet.<name>(...)`
+runs on the preview as the program's role, which the first one starts, and keeps what it
+changes there at once.
 """
 
 import json
@@ -30,10 +31,9 @@ from cliquet.execution import (
     Raised,
     Returned,
 )
-from cliquet.functions import NAME as APP
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text, size_text
 from cliquet.programs import printed_block
-from cliquet.tools import listed
+from cliquet.tools import APP, CLIQUET, listed
 from cliquet.worker import json_length
 from cliquet_server.apps import AppStarting, SandboxStarting
 from cliquet_server.executor import Picture, SandboxError, png_height
@@ -161,7 +161,8 @@ class BuildRun:
 
     def run(self, interpreter: Interpreter, code: str) -> None:
         """Run the program once, in the owner's sandbox, and keep how it ended in `built`."""
-        program = Program(code, (Namespace(NAME, stubs()), Namespace(APP, None)), LIMITS)
+        namespaces = (Namespace(NAME, stubs()), Namespace(APP, None), Namespace(CLIQUET, None))
+        program = Program(code, namespaces, LIMITS)
         built = self.built
         try:
             # The sandbox up first, within the call's deadline: one still starting is told so.
@@ -173,7 +174,7 @@ class BuildRun:
             built.raised = failed.index
             built.stopped = (
                 f"The program stopped at line {call.line}: the draft's code failed in "
-                f"{APP}.{call.function}: {failed}"
+                f"{call.namespace}.{call.function}: {failed}"
             )
             return
         except SandboxStarting:
@@ -205,7 +206,7 @@ class BuildRun:
     def answer(self, call: Call) -> Answer:
         """Answer one of the program's calls: a step's, or one of the draft's functions."""
         self.built.calls.append(call)
-        if call.namespace == APP:
+        if call.namespace in (APP, CLIQUET):
             return self._app(call)
         return self._step(call)
 
@@ -249,7 +250,7 @@ class BuildRun:
                     self.login, self.app, self.role, call
                 )
         except (BuilderError, OverBudget, SandboxStarting, AppStarting) as error:
-            return _cant(f"{APP}.{call.function}", error)
+            return _cant(f"{call.namespace}.{call.function}", error)
         except (AppFailed, AppError) as error:
             # The draft's code failed: the program stops, and its owner reads why.
             raise _DraftFailed(len(self.built.calls) - 1, _failure(error)) from error

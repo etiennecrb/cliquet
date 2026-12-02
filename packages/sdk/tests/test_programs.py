@@ -173,13 +173,13 @@ class LosesAfter(FunctionInterpreter):
 
 
 def test_a_lost_program_says_what_stays(rt: Runtime) -> None:
-    def begins(app: Any) -> Any:
-        return app.app_begin_transaction()
+    def begins(app: Any, cliquet: Any) -> Any:
+        return cliquet.begin_transaction()
 
     lost = AppServer(rt, OWNER, interpreter=LosesAfter(begins)).call(EXECUTE, {"code": "x"})
     assert lost.is_error and text(lost) == (
         "The sandbox lost the program while it ran, as when it restarts.\n"
-        "app_begin_transaction took effect as it ran, and stays. Nothing else was "
+        "begin_transaction took effect as it ran, and stays. Nothing else was "
         "kept: see what took effect before you send it again."
     )
     (transaction,) = [record.id for record in rt.transactions.records.every()]
@@ -192,7 +192,7 @@ def test_a_lost_program_says_what_stays(rt: Runtime) -> None:
     lost = server.call(EXECUTE, {"code": "x", "app_transaction": transaction})
     assert lost.is_error and text(lost).endswith(
         f"The 1 action call it made stays in transaction {transaction}, where another call came "
-        "meanwhile: see them with `app.app_transaction_calls(...)` before you send it again."
+        "meanwhile: see them with `cliquet.transaction_calls(...)` before you send it again."
     )
     lost = AppServer(rt, OWNER, interpreter=LosesAfter(notes)).call(
         EXECUTE, {"code": "x", "app_transaction": transaction}
@@ -233,13 +233,14 @@ def test_a_program_runs_in_its_person_s_sandbox_with_its_limits(rt: Runtime) -> 
     )
     ((person, program),) = seen
     assert (person, program.code, program.limits) == ("sam-login", "len(app.lines())", LIMITS)
-    (namespace,) = program.namespaces
-    assert namespace.name == "app" and namespace.stubs is not None
+    app, cliquet = program.namespaces
+    assert (app.name, cliquet.name) == ("app", "cliquet")
+    assert app.stubs is not None and cliquet.stubs is not None
 
 
 def test_a_program_in_a_transaction_says_its_calls_wait_there(rt: Runtime) -> None:
     server = served(rt, notes)
-    begun = server.call("app_begin_transaction", {}).structured_content
+    begun = server.call_built_in("begin_transaction", {}).structured_content
     assert begun is not None
     transaction = begun["transaction"]
     answer = server.call(EXECUTE, {"code": "the function", "app_transaction": transaction})
@@ -253,7 +254,7 @@ def test_a_program_in_a_transaction_says_its_calls_wait_there(rt: Runtime) -> No
     said = answer.content[1].model_dump()["text"]
     assert said == (
         f"Made 2 action calls in transaction {transaction}, changing extra/notes.txt: they are "
-        "kept only once the transaction is committed, and `app.app_transaction_calls(...)` lists "
+        "kept only once the transaction is committed, and `cliquet.transaction_calls(...)` lists "
         f"them. It left the transaction's data at app_data_version {version}."
     )
 
@@ -275,8 +276,8 @@ def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -
     transaction = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=transaction)
 
-    def commits(app: Any) -> Any:
-        return app.app_commit_transaction(app_transaction=transaction)["files"]
+    def commits(app: Any, cliquet: Any) -> Any:
+        return cliquet.commit_transaction(transaction=transaction)["files"]
 
     answer = served(rt, commits).call(EXECUTE, {"code": "the function"})
     assert not answer.is_error, text(answer)
@@ -287,7 +288,7 @@ def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -
         "commit": None,
     }
     assert answer.content[1].model_dump()["text"] == (
-        "app_commit_transaction took effect as the program ran. It changed no data of its own, "
+        "commit_transaction took effect as the program ran. It changed no data of its own, "
         f"and left the data at app_data_version {head}."
     )
 

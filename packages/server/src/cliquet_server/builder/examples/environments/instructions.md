@@ -33,7 +33,7 @@ Access the register doesn't know counts as a possible write. When a reason says 
 - "Tell me about contoso-acc2": `app.environment(name="contoso-acc2")`: connections, engine and who shares it, feeds, Slack channel, guardrails and gaps, in one call.
 - "Which environments does Fabrikam have?": `app.environments(customer=...)`; `include_retired=True` for the ones that are gone.
 - "What does the register still miss?": `app.scorecard()`, then fill what you can.
-- "What changed in the register since last month?": `app.app_changes_since(query="environments", since=...)`, or with `systems`, and the date.
+- "What changed in the register since last month?": `cliquet.changes_since(query="environments", since=...)`, or with `systems`, and the date.
 
 ## Recording (editor)
 

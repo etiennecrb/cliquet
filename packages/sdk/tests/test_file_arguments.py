@@ -95,7 +95,7 @@ def test_the_manifest_says_which_argument_is_a_file() -> None:
     optional = actions["maybe_import"]["input_schema"]["properties"]["statement"]
     assert optional["anyOf"][0]["format"] == FILE_FORMAT and optional["default"] is None
     # The tool's name leaves an app's name the room it had.
-    assert len(ASK_FOR_FILE) < len("app_rollback_transaction") == max(map(len, BUILT_IN))
+    assert len(ASK_FOR_FILE) < len("rollback_transaction") == max(map(len, BUILT_IN))
 
 
 @pytest.mark.parametrize(
@@ -394,16 +394,16 @@ def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
     assert early.is_error and "isn't uploaded yet" in everything(early)
 
     store.receive(reference, CSV.encode())
-    begun = mcp_call(server, "app_begin_transaction", {})
+    begun = server.call_built_in("begin_transaction", {})
     transaction = begun.structured_content["transaction"]
     done = mcp_call(
         server,
         "import_rows",
         {"statement": reference, "app_remark": "March", "app_transaction": transaction},
     )
-    calls = mcp_call(server, "app_transaction_calls", {"app_transaction": transaction})
-    kept = mcp_call(server, "app_commit_transaction", {"app_transaction": transaction})
-    history = mcp_call(server, "app_history", {})
+    calls = server.call_built_in("transaction_calls", {"transaction": transaction})
+    kept = server.call_built_in("commit_transaction", {"transaction": transaction})
+    history = server.call_built_in("history", {})
     twice = mcp_call(server, "import_rows", {"statement": reference})
 
     assert not done.is_error and done.structured_content["result"]["rows"] == 2

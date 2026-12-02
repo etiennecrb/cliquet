@@ -443,13 +443,13 @@ def test_describe_app_lists_the_kinds_a_role_may_claim(server: Starlette) -> Non
     assert opened.structured_content is not None
     functions = opened.structured_content["functions"]
     assert "of these kinds: delivery (A delivery, by its supplier's note)." in functions
-    assert "app.app_take_claim(keys: list[str], minutes: int | None = None)" in functions
+    assert "cliquet.take_claim(keys: list[str], minutes: int | None = None)" in functions
     assert functions in text(opened)
     # The owner's role claims no kind, but the owner releases anyone's claim.
     owner = call(server, "etienne", DESCRIBE, {"app": "etienne/shop", "role": "owner"})
     assert owner.structured_content is not None
     told = owner.structured_content["functions"]
-    assert "app.app_take_claim(keys" not in told and "app.app_release_claim(" in told
+    assert "cliquet.take_claim(keys" not in told and "cliquet.release_claim(" in told
     assert "As the app's owner, you may release anyone's claim" in told
 
 
@@ -538,7 +538,7 @@ def test_a_program_goes_through_the_app_s_own_call(server: Starlette) -> None:
     assert done.structured_content["commit"] is not None
     again = call(server, "sam", RUN, asked)
     assert texts(again)[1].startswith("This app_request_id was already kept as commit ")
-    latest_change = {**shop, "code": "app.app_history(limit=1)", "read_only": True}
+    latest_change = {**shop, "code": "cliquet.history(limit=1)", "read_only": True}
     (latest,) = call(server, "sam", RUN, latest_change).structured_content["result"]
     assert (latest["caller"], latest["role"], latest["remark"]) == ("sam", "staff", "Paid in cash")
 
@@ -649,13 +649,13 @@ def test_a_transaction_through_the_person_s_endpoint(server: Starlette) -> None:
         assert not answer.is_error, text(answer)
         return answer.structured_content["result"]
 
-    t = run("app.app_begin_transaction()")["transaction"]
+    t = run("cliquet.begin_transaction()")["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0802")'
     sold = call(server, "sam", RUN, {**shop, "code": sale, "app_transaction": t})
     assert texts(sold)[1].startswith(f"Made 1 action call in transaction {t}")
-    calls = run(f'app.app_transaction_calls(app_transaction="{t}")["calls"]', read_only=True)
+    calls = run(f'cliquet.transaction_calls(transaction="{t}")["calls"]', read_only=True)
     assert [one["action"] for one in calls] == ["record_sale"]
-    committed = run(f'app.app_commit_transaction(app_transaction="{t}")')
+    committed = run(f'cliquet.commit_transaction(transaction="{t}")')
     assert len(committed["commits"]) == 1
 
 
@@ -842,7 +842,7 @@ def test_a_change_names_the_token_but_not_a_sign_in(
             sale = f'app.record_sale(sku="TEA-SEN", quantity=1, receipt="{receipt}")'
             done = await client.call_tool(RUN, {**shop, "code": sale})
             assert not done.is_error, done.content
-            asked = {**shop, "code": "app.app_history(limit=1)", "read_only": True}
+            asked = {**shop, "code": "cliquet.history(limit=1)", "read_only": True}
             answer = await client.call_tool(RUN, asked)
             return answer.structured_content["result"][0]
 

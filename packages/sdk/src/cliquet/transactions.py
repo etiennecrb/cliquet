@@ -27,7 +27,7 @@ from cliquet.store import (
     trailer_value,
     write_atomically,
 )
-from cliquet.tools import COMMIT_TRANSACTION, DATA_VERSION
+from cliquet.tools import COMMIT_ACTION, DATA_VERSION
 from cliquet.worker import Committed, InvalidArguments, Outcome, Refusal
 
 # A transaction is dropped this long after its last change.
@@ -233,7 +233,7 @@ _LISTED = (MOVED, CLAIM_LOST)
 def committed_text(
     transaction: str, commits: list[str], files: list[str], version: str | None
 ) -> str:
-    """What a committed transaction answers, to `app_commit_transaction`, first or again, and
+    """What a committed transaction answers, to `commit_transaction`, first or again, and
     to any later call with its id: every commit it kept, oldest first, so each can be undone,
     and the `version` of the data it left."""
     if not commits:
@@ -342,7 +342,7 @@ class Transactions:
                 # Kept as one commit of the live history, dated now: a check made since its
                 # calls ran, before now, would otherwise never see them.
                 message = (
-                    f"Commit transaction {record.id}\n\n{ACTION}: {COMMIT_TRANSACTION}\n"
+                    f"Commit transaction {record.id}\n\n{ACTION}: {COMMIT_ACTION}\n"
                     f"{CALLER}: {trailer_value(caller)}\n{TRANSACTION}: {record.id}\n"
                 )
                 merged = self.store.merge(record.base, tip.commit, message, caller, now)

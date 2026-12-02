@@ -87,11 +87,11 @@ def test_an_app_endpoint_for_each_version(
             assert tea(await run(TEA)) == start - 2
             assert shows_screen(await client.call_tool("till"))
 
-            begun = await run("app.app_begin_transaction()")
+            begun = await run("cliquet.begin_transaction()")
             t = begun.structured_content["result"]["transaction"]
             await run(SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
             assert tea(await run(TEA)) == start - 2
-            await run(f'app.app_commit_transaction(app_transaction="{t}")')
+            await run(f'cliquet.commit_transaction(transaction="{t}")')
             assert tea(await run(TEA)) == start - 4
 
         # A client that doesn't say it draws MCP Apps gets the view's words, not its screen.
@@ -130,11 +130,11 @@ def test_the_person_s_endpoint_for_each_version(
             screens = await client.call_tool(SCREEN, {**shop, "kind": "view", "name": "till"})
             assert shows_screen(screens)
 
-            begun = await use(RUN, code="app.app_begin_transaction()")
+            begun = await use(RUN, code="cliquet.begin_transaction()")
             t = begun.structured_content["result"]["transaction"]
             await use(RUN, code=SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
             assert tea(await use(RUN, code=TEA)) == start - 2
-            await use(RUN, code=f'app.app_commit_transaction(app_transaction="{t}")')
+            await use(RUN, code=f'cliquet.commit_transaction(transaction="{t}")')
             assert tea(await use(RUN, code=TEA)) == start - 4
 
         async with app_client(address, ME, mode=mode) as client:

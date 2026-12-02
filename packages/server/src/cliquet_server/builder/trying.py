@@ -15,7 +15,17 @@ from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.sandbox import version_id
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
-from cliquet.tools import ASK_FOR_FILE, BUILT_IN, NoSuchRole, app_role, listed, reserved
+from cliquet.tools import (
+    APP,
+    ASK_FOR_FILE,
+    BUILT_IN,
+    CLIQUET,
+    PREFIX,
+    NoSuchRole,
+    app_role,
+    listed,
+    reserved,
+)
 from cliquet_server.apps import PublishRefused, SandboxStarting, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
@@ -476,34 +486,38 @@ def _is_view(manifest: dict[str, Any], name: str) -> bool:
 
 
 def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
-    """Why a program can't call `app.<name>` on the preview, or None when it can: the draft
-    has no such function, or it takes what the preview can't give, a file or a transaction."""
+    """Why a program can't call `app.<name>` or `cliquet.<name>` on the preview, or None when
+    it can, or the runtime says why it can't: the draft has no such function, or it takes
+    what the preview can't give, a file, a transaction or a claim."""
     name, arguments = call.function, call.arguments
+    shown = f"{call.namespace}.{name}"
     actions = {spec["name"]: spec for spec in manifest["actions"]}
     functions = [*actions, *(spec["name"] for spec in manifest["queries"])]
-    argument = actions.get(name, {}).get("file_argument")
+    argument = actions.get(name, {}).get("file_argument") if call.namespace == APP else None
     if name == ASK_FOR_FILE or (argument is not None and arguments.get(argument) is not None):
         return (
-            f"The preview takes no file, so app.{name} wasn't called. Try it in the app's "
+            f"The preview takes no file, so {shown} wasn't called. Try it in the app's "
             "tests, where `call` takes a file's bytes or a Path, with builder.test()."
         )
     given = [key for key in arguments if reserved(key)]
     if given:
         return (
-            f"app.{name} takes none of Cliquet's own arguments in a builder's program: call it "
+            f"{shown} takes none of Cliquet's own arguments in a builder's program: call it "
             f"without {listed(given)}."
         )
-    if name in BUILT_IN and name not in PROGRAM_BUILT_INS:
-        return (
-            f"A program can't use transactions yet, so app.{name} wasn't called. Rehearse a "
-            "transaction in the app's tests, with builder.test()."
-        )
+    if call.namespace == CLIQUET:
+        if name in BUILT_IN and name not in PROGRAM_BUILT_INS:
+            return (
+                f"A program can't use transactions or claims on the preview yet, so {shown} "
+                "wasn't called. Rehearse them in the app's tests, with builder.test()."
+            )
+        return None
     if _is_view(manifest, name):
         return (
             f"{name} is a view, not a function. Look at it with builder.screenshot(view="
             f'"{name}"), or click through it with builder.click(view="{name}", steps=[...]).'
         )
-    if name not in functions and name not in PROGRAM_BUILT_INS:
+    if name not in functions and name.removeprefix(PREFIX) not in BUILT_IN:
         return (
             f"The draft has no function app.{name}. Its actions and queries are "
             f"{listed(functions) if functions else 'none yet'}: write it in app.py first."

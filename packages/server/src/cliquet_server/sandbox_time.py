@@ -27,11 +27,14 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from cliquet.execution import Call
 from cliquet.tools import (
     ASK_FOR_FILE,
     BEGIN_TRANSACTION,
+    CLIQUET,
     COMMIT_TRANSACTION,
     EXECUTE,
+    HISTORY,
     ROLLBACK_TRANSACTION,
     TRANSACTION_CALLS,
 )
@@ -62,7 +65,7 @@ GRACE_TOLD = (
 # The functions a program calls that never run the app's code: the history, and its
 # transactions, which an agent must still end once the month's sandbox time is used.
 _OUTSIDE = frozenset(
-    {"app_history", BEGIN_TRANSACTION, TRANSACTION_CALLS, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION}
+    {HISTORY, BEGIN_TRANSACTION, TRANSACTION_CALLS, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION}
 )
 
 
@@ -73,11 +76,11 @@ def runs_app_code(tool: str) -> bool:
     return tool not in (ASK_FOR_FILE, EXECUTE) and "://" not in tool
 
 
-def call_runs_app_code(function: str) -> bool:
-    """Whether a program's call of one of an app's functions may run in its owner's sandbox:
-    every action and query, and the history's functions that run one, but not reading the
-    history or a transaction's own functions."""
-    return function not in _OUTSIDE
+def call_runs_app_code(call: Call) -> bool:
+    """Whether a program's call may run in its owner's sandbox: of every action and query on
+    `app`, and the built-ins on `cliquet` that run one, but not reading the history or a
+    transaction's own functions."""
+    return call.namespace != CLIQUET or call.function not in _OUTSIDE
 
 
 def month_of(moment: datetime) -> str:

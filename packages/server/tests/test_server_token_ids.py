@@ -107,14 +107,14 @@ def test_two_tokens_of_one_person_share_a_transaction(server: Starlette, address
             app_client(address, "/me/mcp", first) as one,
             app_client(address, "/me/mcp", second) as other,
         ):
-            begun = await one.call_tool(RUN, {**SHOP, "code": "app.app_begin_transaction()"})
+            begun = await one.call_tool(RUN, {**SHOP, "code": "cliquet.begin_transaction()"})
             assert not begun.is_error, begun.content
             t = begun.structured_content["result"]["transaction"]
             sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0900")'
             sold = await other.call_tool(RUN, {**SHOP, "code": sale, "app_transaction": t})
             assert not sold.is_error, sold.content
             # The transaction is the person's: one token commits what another began.
-            commit = f'app.app_commit_transaction(app_transaction="{t}")'
+            commit = f'cliquet.commit_transaction(transaction="{t}")'
             committed = await other.call_tool(RUN, {**SHOP, "code": commit})
             assert not committed.is_error, committed.content
             assert len(committed.structured_content["result"]["commits"]) == 1

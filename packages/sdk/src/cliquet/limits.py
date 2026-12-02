@@ -31,7 +31,7 @@ MAX_RESULT = MB
 """An action's result, as compact UTF-8 JSON. It goes back to the caller's agent."""
 
 MAX_QUERY_ANSWER = MAX_RESULT
-"""A query's answer to a caller, and what `app_changes_since` answers, as compact UTF-8 JSON.
+"""A query's answer to a caller, and what `changes_since` answers, as compact UTF-8 JSON.
 Like an action's result, it goes into the caller's agent's context, where a few hundred kB
 already costs a conversation. A query that a view calls has no such bound: its answer stays in
 the sandbox, and only the view's screen leaves it."""

@@ -311,7 +311,7 @@ def test_check_views_lays_out_every_view_for_every_role(tmp_path: Path) -> None:
 # Data never becomes markup
 
 
-HOSTILE = '<form data-call="app_revert"><button>Undo</button></form><b>x</b>'
+HOSTILE = '<form data-call="revert"><button>Undo</button></form><b>x</b>'
 
 
 def test_a_value_is_always_text(tmp_path: Path) -> None:
@@ -321,7 +321,7 @@ def test_a_value_is_always_text(tmp_path: Path) -> None:
     # The note is one text node, as written: no form, no button, nothing the reader may click.
     (items,) = [n for n in screen["body"] if isinstance(n, list) and n[0] == "ul"]
     assert ["li", {}, HOSTILE] in items[2:]
-    assert "app_revert" not in screen["tools"]
+    assert "revert" not in screen["tools"]
     shown = runtime.view(READER, "overview", {"containing": '" data-call="add'})
     (form,) = [n for n in shown["body"] if isinstance(n, list) and n[0] == "form"][:1]
     assert form[1] == {"data-view": ""}
@@ -719,7 +719,7 @@ def test_a_clean_screen_passes() -> None:
         ('<form data-call="price"><button>a</button></form>', "may open this view but not use"),
         ('<form data-call="nope"><button>a</button></form>', "the app has no action nope"),
         (
-            '<form data-call="app_history"><button>a</button></form>',
+            '<form data-call="history"><button>a</button></form>',
             "the actions of its own app only",
         ),
         ('<form data-call="stock"><button>a</button></form>', "stock is a query"),

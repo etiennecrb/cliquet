@@ -15,6 +15,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet import views
+from cliquet.execution import Call
 from cliquet_server.app import create_app
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import LocalExecutor, SandboxClient
@@ -342,10 +343,17 @@ def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
     never = ("app_ask_for_file", "ui://cliquet/screens", "app_execute")
     assert not any(runs_app_code(name) for name in never)
     assert all(runs_app_code(name) for name in ("till", "app_screen_call"))
+
     # A program's own calls are checked, but for the history and its transactions.
-    assert all(call_runs_app_code(name) for name in ("stock", "app_changes_since", "app_revert"))
-    outside = ("app_history", "app_begin_transaction", "app_commit_transaction")
-    assert not any(call_runs_app_code(name) for name in outside)
+    def call(namespace: str, function: str) -> Call:
+        return Call(namespace, function, {}, 1)
+
+    inside = [call("cliquet", "changes_since"), call("cliquet", "revert"), call("app", "stock")]
+    assert all(call_runs_app_code(one) for one in inside)
+    outside = ("history", "begin_transaction", "commit_transaction")
+    assert not any(call_runs_app_code(call("cliquet", name)) for name in outside)
+    # An app's own query named like a built-in runs its code.
+    assert call_runs_app_code(call("app", "history"))
 
 
 def test_the_budgets_are_settings(tmp_path: Path) -> None:
@@ -475,7 +483,7 @@ def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
     def run(code: str, **more: Any) -> types.CallToolResult:
         return call(capped, "sam", RUN, {**shop, "code": code, **more})
 
-    begun = run("app.app_begin_transaction()")
+    begun = run("cliquet.begin_transaction()")
     assert begun.structured_content is not None, text(begun)
     t = begun.structured_content["result"]["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0802")'
@@ -483,17 +491,17 @@ def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
     spend(meter_of(capped), clock, "etienne", 600)
     # The history and the transaction's own functions run no app code: they still answer.
     ended = run(
-        f'calls = app.app_transaction_calls(app_transaction="{t}")["calls"]\n'
-        f'app.app_commit_transaction(app_transaction="{t}")\n'
-        'app.app_history(limit=1)[0]["action"] if calls else None'
+        f'calls = cliquet.transaction_calls(transaction="{t}")["calls"]\n'
+        f'cliquet.commit_transaction(transaction="{t}")\n'
+        'cliquet.history(limit=1)[0]["action"] if calls else None'
     )
     assert not ended.is_error, text(ended)
     assert ended.structured_content is not None
     assert ended.structured_content["result"] == "record_sale"
     # Each call that runs it is refused, and the program may catch the refusal.
     caught = run(
-        "rolled = app.app_begin_transaction()\n"
-        'app.app_rollback_transaction(app_transaction=rolled["transaction"])\n'
+        "rolled = cliquet.begin_transaction()\n"
+        'cliquet.rollback_transaction(transaction=rolled["transaction"])\n'
         "try:\n    app.stock()\n    told = None\nexcept Denied as denied:\n    told = str(denied)\n"
         "told"
     )
@@ -515,18 +523,18 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
         assert answer.structured_content is not None
         return answer.structured_content["result"]
 
-    t = result(run("app.app_begin_transaction()"))["transaction"]
+    t = result(run("cliquet.begin_transaction()"))["transaction"]
     sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0803")'
     result(run(sale, app_transaction=t))
     meter = meter_of(capped)
     spend(meter, clock, "etienne", 600)
     # The program runs on a little time past the budget, enough to end the transaction.
-    commit = f'app.app_commit_transaction(app_transaction="{t}")'
-    ended = run(f'{commit}\napp.app_history(limit=1)[0]["action"]')
+    commit = f'cliquet.commit_transaction(transaction="{t}")'
+    ended = run(f'{commit}\ncliquet.history(limit=1)[0]["action"]')
     assert result(ended) == "record_sale"
     caught = run(
-        "rolled = app.app_begin_transaction()\n"
-        'app.app_rollback_transaction(app_transaction=rolled["transaction"])\n'
+        "rolled = cliquet.begin_transaction()\n"
+        'cliquet.rollback_transaction(transaction=rolled["transaction"])\n'
         "try:\n    app.stock()\n    told = None\nexcept Denied as denied:\n    told = str(denied)\n"
         "told"
     )
@@ -535,7 +543,7 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
 
     async def history(address: str) -> types.CallToolResult:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            code = 'app.app_history(limit=1)[0]["action"]'
+            code = 'cliquet.history(limit=1)[0]["action"]'
             return await client.call_tool("app_execute", {"code": code})
 
     # The same holds at the app's address.
@@ -543,7 +551,7 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
         assert result(anyio.run(history, address)) == "record_sale"
     # The grace is bounded: once it is used too, the program is refused before it runs.
     spend(meter, clock, "etienne", PROGRAM_GRACE)
-    refused = run("app.app_history(limit=1)")
+    refused = run("cliquet.history(limit=1)")
     assert refused.is_error and text(refused) == OWNER_WORDS
 
 

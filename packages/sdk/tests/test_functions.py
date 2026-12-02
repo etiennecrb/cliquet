@@ -19,7 +19,7 @@ from cliquet.functions import NAME, app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
 from cliquet.scaffold import local_sdk, set_sdk_source
-from cliquet.tools import BUILT_IN, access
+from cliquet.tools import BUILT_IN, CLIQUET, access
 
 # Every example agents read, and every app the tests run, with the roles each has. The ledger
 # needs its own libraries: its manifest comes from its own environment.
@@ -161,13 +161,15 @@ def sample(schema: Any, root: dict[str, Any]) -> str:
 def calls(app: str, role: str) -> str:
     """A program that calls each of the role's functions with every argument it takes: none of
     these apps names one like a Python keyword."""
-    functions = app_functions(manifest(app), role).functions
+    functions = app_functions(manifest(app), role)
     lines = []
-    for name, function in functions.items():
-        schema = function.arguments
-        given = {key: sample(sub, schema) for key, sub in schema.get("properties", {}).items()}
-        arguments = ", ".join(f"{k}={v}" for k, v in given.items())
-        lines.append(f"{name}_answer = {NAME}.{name}({arguments})")
+    for on, table in ((NAME, functions.functions), (CLIQUET, functions.built_ins)):
+        for name, function in table.items():
+            schema = function.arguments
+            properties = schema.get("properties", {})
+            given = {key: sample(sub, schema) for key, sub in properties.items()}
+            arguments = ", ".join(f"{k}={v}" for k, v in given.items())
+            lines.append(f"{on}_{name}_answer = {on}.{name}({arguments})")
     return "\n".join(lines)
 
 
@@ -178,7 +180,7 @@ def calls(app: str, role: str) -> str:
 def test_stubs_check_and_take_every_call_the_schemas_allow(
     app: str, role: str, monty: Monty, tmp_path: Path
 ) -> None:
-    stubs = app_functions(manifest(app), role).namespace.stubs
+    stubs = app_functions(manifest(app), role).stubs
     assert stubs is not None
     ty_check(tmp_path, stubs)
     assert type_errors(monty, stubs, calls(app, role)) is None
@@ -187,7 +189,7 @@ def test_stubs_check_and_take_every_call_the_schemas_allow(
 @pytest.mark.parametrize(("app", "role"), each_role())
 def test_stubs_refuse_what_the_app_does_not_take(app: str, role: str, monty: Monty) -> None:
     functions = app_functions(manifest(app), role)
-    stubs = functions.namespace.stubs
+    stubs = functions.stubs
     assert stubs is not None
     # A function the app hasn't, or a role without it doesn't have.
     everything = {spec["name"] for kind in ("actions", "queries") for spec in manifest(app)[kind]}
@@ -195,8 +197,8 @@ def test_stubs_refuse_what_the_app_does_not_take(app: str, role: str, monty: Mon
         found = type_errors(monty, stubs, f"{NAME}.{name}()")
         assert found is not None and "unresolved-attribute" in found, name
     # A positional argument, and a key no change has.
-    assert "positional" in (type_errors(monty, stubs, f"{NAME}.app_history(5)") or "")
-    unknown = type_errors(monty, stubs, f'{NAME}.app_history()[0]["nope"]')
+    assert "positional" in (type_errors(monty, stubs, "cliquet.history(5)") or "")
+    unknown = type_errors(monty, stubs, 'cliquet.history()[0]["nope"]')
     assert unknown is not None and "invalid-key" in unknown
     # A number for each text argument.
     for name, function in functions.functions.items():
@@ -210,30 +212,32 @@ def test_stubs_refuse_what_the_app_does_not_take(app: str, role: str, monty: Mon
 @pytest.mark.parametrize(("app", "role"), each_role())
 def test_the_table_is_the_roles_functions(app: str, role: str) -> None:
     made = manifest(app)
-    table = app_functions(made, role).functions
+    functions = app_functions(made, role)
     usable = access(made, role)
     expected = {
         **{name: ("action", spec["input_schema"]) for name, spec in usable.actions.items()},
         **{name: ("query", spec["input_schema"]) for name, spec in usable.queries.items()},
     }
-    for name in ("app_history", "app_changes_since", "app_revert"):
+    built_ins = {}
+    for name in ("history", "changes_since", "revert"):
         if BUILT_IN[name].gets(usable):
             schema = BUILT_IN[name].schema(usable)
             kept = {k: v for k, v in schema["properties"].items() if k != "app_transaction"}
             kept = {k: v for k, v in kept.items() if k not in ("app_request_id", "app_remark")}
-            expected[name] = ("builtin", {**schema, "properties": kept})
+            built_ins[name] = ("builtin", {**schema, "properties": kept})
     # A transaction's own functions take it as theirs.
     if usable.writes:
-        expected["app_begin_transaction"] = ("builtin", {"type": "object", "properties": {}})
+        built_ins["begin_transaction"] = ("builtin", {"type": "object", "properties": {}})
         takes = {
             "type": "object",
-            "properties": {"app_transaction": {"type": "string"}},
-            "required": ["app_transaction"],
+            "properties": {"transaction": {"type": "string"}},
+            "required": ["transaction"],
         }
-        for name in ("app_transaction_calls", "app_commit_transaction", "app_rollback_transaction"):
-            expected[name] = ("builtin", takes)
-    assert {name: (f.kind, f.arguments) for name, f in table.items()} == expected
-    assert all(name == f.name for name, f in table.items())
+        for name in ("transaction_calls", "commit_transaction", "rollback_transaction"):
+            built_ins[name] = ("builtin", takes)
+    for table, wanted in ((functions.functions, expected), (functions.built_ins, built_ins)):
+        assert {name: (f.kind, f.arguments) for name, f in table.items()} == wanted
+        assert all(name == f.name for name, f in table.items())
 
 
 @pytest.mark.parametrize("app", each_app())
@@ -254,16 +258,16 @@ def test_a_role_sees_only_its_own_functions() -> None:
     member = app_functions(manifest("meeting-rooms"), "member")
     admin = app_functions(manifest("meeting-rooms"), "admin")
     assert "add_room" in admin.functions and "add_room" not in member.functions
-    assert member.namespace.stubs is not None and "def add_room" not in member.namespace.stubs
+    assert member.stubs is not None and "def add_room" not in member.stubs
     assert "app.add_room(" not in member.text and "app.add_room(" in admin.text
     # A role that changes nothing has nothing to undo.
     reader = app_functions(manifest("environments"), "reader")
-    assert "app_revert" not in reader.functions and "app_history" in reader.functions
+    assert "revert" not in reader.built_ins and "history" in reader.built_ins
     assert not [f for f in reader.functions.values() if f.kind == "action"]
 
 
 def test_the_issues_job_type_checks(monty: Monty) -> None:
-    stubs = app_functions(manifest("meeting-rooms"), "member").namespace.stubs
+    stubs = app_functions(manifest("meeting-rooms"), "member").stubs
     assert stubs is not None
     job = """
 moved, stuck = [], []
@@ -284,12 +288,12 @@ for booking in app.bookings(room="oak", days=5):
 
 def test_a_program_reads_what_an_undo_answers(monty: Monty) -> None:
     functions = app_functions(manifest("meeting-rooms"), "member")
-    stubs = functions.namespace.stubs
+    stubs = functions.stubs
     assert stubs is not None
-    assert "app.app_revert(commit: str) -> AppUndone" in functions.text
+    assert "cliquet.revert(commit: str) -> AppUndone" in functions.text
     program = """
-change = app.app_history(limit=1)[0]
-undone = app.app_revert(commit=change["commit"])
+change = cliquet.history(limit=1)[0]
+undone = cliquet.revert(commit=change["commit"])
 [undone["commit"], *undone["files"]]
 """
     assert type_errors(monty, stubs, program) is None
@@ -340,7 +344,7 @@ def test_names_python_reads_otherwise_still_type_check(
     path = write_app(ODD)
     made = build_manifest(path, module_name(path))
     functions = app_functions(made, None)
-    stubs = functions.namespace.stubs
+    stubs = functions.stubs
     assert stubs is not None
     ty_check(tmp_path, stubs)
     # An argument named like a keyword is passed in a dict, which the text shows.
@@ -382,14 +386,14 @@ def test_an_app_without_roles_and_queries_gets_no_changes_since(write_app: Write
         '''
     )
     functions = app_functions(build_manifest(path, module_name(path)), None)
-    assert list(functions.functions) == [
-        "note",
-        "app_history",
-        "app_revert",
-        "app_begin_transaction",
-        "app_transaction_calls",
-        "app_commit_transaction",
-        "app_rollback_transaction",
+    assert list(functions.functions) == ["note"]
+    assert list(functions.built_ins) == [
+        "history",
+        "revert",
+        "begin_transaction",
+        "transaction_calls",
+        "commit_transaction",
+        "rollback_transaction",
     ]
     assert "app.note(text: str) -> None  # action" in functions.text
 
@@ -404,6 +408,6 @@ def test_a_list_of_records_built_before_the_call_runs() -> None:
         calls.append(call)
         return Returned(None)
 
-    program = Program(code, (functions.namespace,), Limits(seconds=5, memory=64 << 20, calls=10))
+    program = Program(code, functions.namespaces, Limits(seconds=5, memory=64 << 20, calls=10))
     assert MontyInterpreter().run("sam", program, answer) == Finished(None)
     assert [call.arguments["lines"] for call in calls] == [json.loads(lines)]

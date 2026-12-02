@@ -841,6 +841,12 @@ def _find(opened: Opened, name: str) -> types.Tool:
             f"{name} is one of the app's functions, not a view: call it as `app.{name}(...)` in "
             f"a program, with {RUN}."
         )
+    built_in = name.removeprefix(tools.PREFIX)
+    if functions is not None and built_in in functions.built_ins:
+        raise Refusal(
+            f"{name} is one of Cliquet's built-in functions, not a view: call it as "
+            f"`{tools.CLIQUET}.{built_in}(...)` in a program, with {RUN}."
+        )
     who = f" for the role {opened.role}" if opened.role is not None else ""
     shown = listed([one.name for one in opened.server.views]) or "none"
     raise Refusal(

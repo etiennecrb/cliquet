@@ -166,7 +166,7 @@ def test_a_screen_shown_in_a_transaction_keeps_its_calls_there(
     server: Starlette, browser: screenshot.Browser, person_s: str
 ) -> None:
     shop = {"app": SHOP, "role": "owner"}
-    begun = call(server, "etienne", RUN, {**shop, "code": "app.app_begin_transaction()"})
+    begun = call(server, "etienne", RUN, {**shop, "code": "cliquet.begin_transaction()"})
     assert begun.structured_content is not None, text(begun)
     t = begun.structured_content["result"]["transaction"]
 
@@ -176,7 +176,7 @@ def test_a_screen_shown_in_a_transaction_keeps_its_calls_there(
 
     for one in screen_calls(browser):
         assert one["arguments"]["arguments"]["app_transaction"] == t
-    listed = f'[one["action"] for one in app.app_transaction_calls(app_transaction="{t}")["calls"]]'
+    listed = f'[one["action"] for one in cliquet.transaction_calls(transaction="{t}")["calls"]]'
     held = call(server, "etienne", RUN, {**shop, "code": listed, "read_only": True})
     assert held.structured_content is not None and held.structured_content["result"] == [
         "record_receipt"
