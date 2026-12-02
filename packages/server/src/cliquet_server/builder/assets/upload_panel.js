@@ -234,7 +234,8 @@
     const text = `The person uploaded ${path} to the draft of ${app}: ${bytes(size)}.`;
     const message =
       `I uploaded ${path} to the draft of ${app}: ${bytes(size)}. ` +
-      `Read its first lines with read_file, then call check_app to see that ${app} reads it.`;
+      `Read its first lines with builder.read_file, then call builder.check() to see that ` +
+      `${app} reads it.`;
     tell(text, { app, path, size }, message);
   }
 

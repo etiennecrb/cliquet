@@ -97,7 +97,9 @@ class DraftFiles:
             name = path[len("data/") :]
             content = self.apps.repo(login, app).data([name]).get(name)
             if content is None:
-                raise BuilderError(f"{path} isn't in the app. Call list_files to see its data.")
+                raise BuilderError(
+                    f"{path} isn't in the app. Call builder.list_files() to see its data."
+                )
             return {
                 "path": path,
                 "size": len(content),
@@ -105,7 +107,9 @@ class DraftFiles:
             }
         target = self.drafts.folder(login, app) / path
         if not target.is_file():
-            raise BuilderError(f"{path} isn't in the draft. Call list_files to see the files.")
+            raise BuilderError(
+                f"{path} isn't in the draft. Call builder.list_files() to see the files."
+            )
         with target.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             return {"path": path, "size": size, **_lines(stream, path, offset, limit, most)}
@@ -121,9 +125,10 @@ class DraftFiles:
             "link": self.workshop.build_url(app, f"upload?path={quote(path)}"),
             "limit": MAX_DATA_FILE,
             "files": self.uploaded(info),
-            "next": "Once the person says the file is uploaded, call list_files. Look at the "
-            "file's start with read_file, then check it with check_app, and ask the app's "
-            "queries about it with start_preview and try_call.",
+            "next": "Once the person says the file is uploaded, call builder.list_files(). Look "
+            "at the file's start with builder.read_file(path=..., limit=20), then check it with "
+            "builder.check(), and ask the app's queries about it on the preview, with "
+            "app.<query>().",
         }
 
     def check_upload(self, info: AppInfo, path: str) -> None:
@@ -157,13 +162,13 @@ class DraftFiles:
     def write_file(self, login: str, app: str, path: str, content: str) -> dict[str, Any]:
         """Create or replace a draft file the owner may write."""
         (written,) = self.change(login, app, files={path: content})
-        return {**written, "next": "Call check_app when the files are ready."}
+        return {**written, "next": "Call builder.check() when the files are ready."}
 
     def edit_file(self, login: str, app: str, edit: Edit) -> dict[str, Any]:
         """Replace `old`, or a range of lines, by `new` in a draft file: refused when `size`,
-        the file's size as read_file gave it, says the file changed since."""
+        the file's size as builder.read_file gave it, says the file changed since."""
         (edited,) = self.change(login, app, edits=[edit])
-        return {**edited, "next": "Call check_app when the files are ready."}
+        return {**edited, "next": "Call builder.check() when the files are ready."}
 
     def change(
         self,
@@ -190,13 +195,13 @@ class DraftFiles:
                 try:
                     if isinstance(one, Edit):
                         path, text, did = _edited(info, folder, texts, one)
-                        tool = "edit_file"
+                        how = "edited"
                     else:
-                        (path, text), did, tool = one, {}, "write_file"
+                        (path, text), did, how = one, {}, "written"
                     kind = check_path(path)
                     _may_write(info, path, kind)
                     data = text.encode()
-                    _typed(tool, path, kind, len(data))
+                    _typed(how, path, kind, len(data))
                 except BuilderError as error:
                     if len(changes) == 1:
                         raise
@@ -215,15 +220,15 @@ class DraftFiles:
                 raise BuilderError("app.py can't be deleted. Write it instead.")
             _may_write(info, path, check_path(path))
             self.drafts.delete(login, app, path)
-            return {"path": path, "next": "Call list_files to see what is left."}
+            return {"path": path, "next": "Call builder.list_files() to see what is left."}
 
 
 @dataclass(frozen=True)
 class Edit:
-    """One edit of a draft's file, as edit_file takes it: the exact text `old`, every one with
-    `replace_all`, or lines `first_line` to `last_line`, given with their whole text, replaced
-    by `new`. With `size`, the file's size as read_file gave it, an edit of a file changed since
-    is refused."""
+    """One edit of a draft's file, as `builder.edit_file` takes it: the exact text `old`, every
+    one with `replace_all`, or lines `first_line` to `last_line`, given with their whole text,
+    replaced by `new`. With `size`, the file's size as it was read, an edit of a file changed
+    since is refused."""
 
     path: str
     new: str
@@ -248,7 +253,7 @@ class Edit:
         if any(one is None for one in given):
             raise BuilderError(
                 "A range of lines takes first_line, last_line, first_text and last_text: the "
-                "whole text of its first and last lines, as read_file returned them."
+                "whole text of its first and last lines, as builder.read_file returned them."
             )
         if self.old or self.replace_all:
             raise BuilderError(
@@ -271,31 +276,33 @@ def _edited(
     _may_write(info, path, kind)
     target = folder / path
     if path not in texts and not target.is_file():
-        raise BuilderError(f"{path} isn't in the draft. Read it again with read_file.")
+        raise BuilderError(
+            f"{path} isn't in the draft. Call builder.list_files() to see the draft's files."
+        )
     if edit.size is not None and path in texts:
         raise BuilderError(
-            f"{path} is changed earlier in this call, so a size from read_file can't say "
+            f"{path} is changed earlier in this call, so a size read before can't say "
             "whether it changed since: leave size out for a file this call already changes."
         )
     if edit.size is not None:
-        # Against the file as read_file gave it: the draft's, before this call.
+        # Against the file as it was read: the draft's, before this call.
         found = target.stat().st_size if target.is_file() else 0
         if edit.size != found:
             raise BuilderError(
                 f"{path} is {found:,} bytes now, not {edit.size:,}: it changed since you read "
-                "it. Read it again with read_file."
+                "it. Read it again with builder.read_file(path)."
             )
     if path in texts:
         text = texts[path]
     else:
-        _typed("edit_file", path, kind, target.stat().st_size)
-        # As read_file reads it: UTF-8, with each line's own ending kept.
+        _typed("edited", path, kind, target.stat().st_size)
+        # As builder.read_file reads it: UTF-8, with each line's own ending kept.
         try:
             text = target.read_bytes().decode()
         except UnicodeDecodeError:
             raise BuilderError(
-                f"{path} isn't UTF-8 text, so edit_file can't change it. Replace it with "
-                "write_file, or have the person upload a data file with ask_for_data_file."
+                f"{path} isn't UTF-8 text, so it can't be edited. Write it whole instead, or "
+                "have the person upload a data file with ask_for_data_file."
             ) from None
     if lines is None:
         changed, done = _replace_text(text, path, edit.old, edit.new, edit.replace_all)
@@ -317,7 +324,9 @@ def _replace_text(
     """The text with `old` replaced by `new`, once or everywhere, and how many were replaced."""
     count = text.count(old)
     if count == 0:
-        raise BuilderError(f"{old!r} was not found in {path}. Read the file again with read_file.")
+        raise BuilderError(
+            f"{old!r} was not found in {path}. Read the file again with builder.read_file(path)."
+        )
     if count > 1 and not replace_all:
         raise BuilderError(
             f"{old!r} appears {count} times in {path}. Give more of the text around it, "
@@ -330,8 +339,8 @@ def _replace_text(
 def _replace_lines(text: str, path: str, lines: LineRange, new: str) -> tuple[str, dict[str, Any]]:
     """The text with the range of lines replaced by `new`, and how many lines it has now.
 
-    Lines end at "\\n" only, and keep it, as read_file counts them. When the range's last line
-    ends with "\\n", so does `new`, so that it doesn't run into the line after it.
+    Lines end at "\\n" only, and keep it, as `builder.read_file` counts them. When the range's
+    last line ends with "\\n", so does `new`, so that it doesn't run into the line after it.
     """
     if not 1 <= lines.first <= lines.last:
         raise BuilderError("first_line is counted from 1, and last_line is at least first_line.")
@@ -339,14 +348,15 @@ def _replace_lines(text: str, path: str, lines: LineRange, new: str) -> tuple[st
     if lines.last > len(rows):
         raise BuilderError(
             f"{path} has {len(rows):,} lines, so it has no line {lines.last:,}. "
-            "Read the lines again with read_file."
+            "Read the lines again with builder.read_file(path)."
         )
     for number, given in ((lines.first, lines.first_text), (lines.last, lines.last_text)):
         found = rows[number - 1].removesuffix("\n")
         if given.removesuffix("\n") != found:
             raise BuilderError(
                 f"Line {number:,} of {path} reads {shortened(found, 200)!r}, not "
-                f"{shortened(given, 200)!r}. Read the lines again with read_file, then give "
+                f"{shortened(given, 200)!r}. Read the lines again with builder.read_file(path), "
+                "then give "
                 "each line's whole text."
             )
     if new and rows[lines.last - 1].endswith("\n") and not new.endswith("\n"):
@@ -374,12 +384,15 @@ def _may_write(info: AppInfo, path: str, kind: Kind) -> None:
         )
 
 
-def _typed(tool: str, path: str, kind: Kind, size: int) -> None:
-    """Refuse a file the assistant would write or edit past MAX_FILE: what it types passes
-    through the model. A bigger data file comes from the person, through the upload page."""
+def _typed(how: str, path: str, kind: Kind, size: int) -> None:
+    """Refuse a file the assistant would write or edit, `how`, past MAX_FILE: what it types
+    passes through the model. A bigger data file comes from the person, through the upload
+    page."""
     if size <= MAX_FILE:
         return
-    sentence = f"{tool} takes a file of at most {MAX_FILE:,} bytes; {path} would be {size:,}."
+    sentence = (
+        f"A file {how} by the builder is at most {MAX_FILE:,} bytes; {path} would be {size:,}."
+    )
     if kind is Kind.DATA:
         sentence += (
             " A data file this big comes from the person: have them upload it with "
@@ -419,8 +432,8 @@ def _lines(
             line = raw.decode()
         except UnicodeDecodeError:
             raise BuilderError(
-                f"{path} isn't UTF-8 text, so read_file can't show it. Ask the app's queries "
-                "about it with try_call instead."
+                f"{path} isn't UTF-8 text, so it can't be read as text. Ask the app's queries "
+                "about it on the preview instead, with app.<query>()."
             ) from None
         length = size(line)
         if used + length > bound:
@@ -441,8 +454,8 @@ def _lines(
     if cut:
         notes.append(
             f"Line {offset:,} is longer than {MAX_READ_CHARS:,} characters: only its start is "
-            "here, and read_file can't read the rest of that line. Ask the app's queries about "
-            "it with try_call instead."
+            "here, and the rest of that line can't be read. Ask the app's queries about it on "
+            "the preview instead, with app.<query>()."
         )
     if not taken and last_read < count:
         notes.append(
@@ -452,7 +465,8 @@ def _lines(
     elif last_read < count:
         notes.append(
             f"Lines {last_read + 1:,} to {count:,} weren't read. Read more with "
-            f"offset={last_read + 1}, or ask the app's queries with try_call."
+            f"offset={last_read + 1}, or ask the app's queries on the preview, with "
+            "app.<query>()."
         )
     if notes:
         answer["next"] = " ".join(notes)

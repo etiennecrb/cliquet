@@ -40,11 +40,11 @@
     {% if published %}
     <h1 id="preview-title">{{ title }} was published</h1>
     <p class="text-base-content/70">Publishing ended this preview, so its calls no longer work. Ask your assistant for a
-      new preview: it calls <code>start_preview</code>. Then reload this page.</p>
+      new preview: it calls <code>builder.restart_preview()</code>. Then reload this page.</p>
     {% else %}
     <h1 id="preview-title">No preview is running</h1>
     <p class="text-base-content/70">A preview shows your draft of {{ title }} on a copy of its data. Ask your assistant to
-      start one: it calls <code>start_preview</code>. Then reload this page.</p>
+      start one: it calls <code>builder.restart_preview()</code>. Then reload this page.</p>
     {% endif %}
   </section>
   {% else %}

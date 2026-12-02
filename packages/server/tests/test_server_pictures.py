@@ -190,9 +190,7 @@ def test_a_long_screen_s_picture_is_cut_and_the_answer_says_so(builder: Builder)
         assert line.text.startswith(
             "shelves, as wide as a phone (390 pixels): The picture is cut: it shows the top 1,600"
         )
-        assert 'try_view(app="shop", view="shelves", steps=[...], role="staff", width=390)' in (
-            line.text
-        )
+        assert 'builder.click(view="shelves", steps=[...], role="staff", width=390)' in line.text
         # try_view draws the same picture, and says the same of it.
         text, picture = tried.content
         assert int.from_bytes(base64.b64decode(picture.data)[20:24]) == screenshot.MAX_HEIGHT
@@ -217,15 +215,15 @@ def test_a_failed_picture_says_what_to_call_next(
     with pytest.raises(BuilderError) as every:
         builder.take_screenshots("etienne", "shop", role="staff")
     assert str(every.value).endswith(
-        'Unable to capture screenshot. Take that view alone with take_screenshots(app="shop", '
-        'role="staff", view="<view>"), or look at it as wide as a phone with '
-        'try_view(app="shop", view="<view>", steps=[], role="staff", width=390).'
+        "Unable to capture screenshot. Take that view alone with builder.screenshot("
+        'view="<view>", role="staff"), or look at it as wide as a phone with '
+        'builder.click(view="<view>", steps=[], role="staff", width=390).'
     )
     with pytest.raises(BuilderError) as one:
         builder.take_screenshots("etienne", "shop", role="staff", view="shelves")
     assert str(one.value).endswith(
         "Look at it as wide as a phone with "
-        'try_view(app="shop", view="shelves", steps=[], role="staff", width=390).'
+        'builder.click(view="shelves", steps=[], role="staff", width=390).'
     )
 
 
@@ -242,8 +240,8 @@ def test_a_failed_dark_picture_says_to_look_at_it_dark(
     with pytest.raises(BuilderError) as error:
         builder.take_screenshots("etienne", "shop", role="staff", theme="dark")
     assert str(error.value).endswith(
-        'Take that view alone with take_screenshots(app="shop", role="staff", view="<view>", '
-        'theme="dark"), or look at it as wide as a phone with try_view(app="shop", '
+        'Take that view alone with builder.screenshot(view="<view>", role="staff", '
+        'theme="dark"), or look at it as wide as a phone with builder.click('
         'view="<view>", steps=[], role="staff", width=390, theme="dark").'
     )
 

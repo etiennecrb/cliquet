@@ -788,7 +788,7 @@ def class_problem(name: str, *, hint: bool = True) -> str | None:
     suggestion = f" Did you mean {close[0]!r}?" if close else ""
     return (
         f"class {name!r} isn't one of Cliquet's.{suggestion} A screen uses Cliquet's few "
-        "classes and its layout- classes: find_classes lists them."
+        "classes and its layout- classes: builder.find_classes(text) lists them."
     )
 
 

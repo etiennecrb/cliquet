@@ -1395,7 +1395,8 @@ class _Checking:
             self._hinted += 1
             self._icons[name] = (
                 f"data-icon=\"{name[:60]}\" isn't one of Cliquet's icons.{hint} Find one with "
-                "find_icons, by a word for what it stands for, such as delete, plus or money."
+                "builder.find_icons(text), by a word for what it stands for, such as delete, plus "
+                "or money."
             )
         return self._icons[name]
 

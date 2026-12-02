@@ -128,7 +128,9 @@ class Workshop:
         try:
             return self.build(login, app, code, version, revision)
         except BuildProblems as error:
-            raise BuilderError("The app can't be prepared. Call check_app to see why.") from error
+            raise BuilderError(
+                "The app can't be prepared. Call builder.check() to see why."
+            ) from error
         except SandboxError as error:
             raise BuilderError(f"{what}: {error}") from error
 

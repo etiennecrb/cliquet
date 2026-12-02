@@ -61,8 +61,8 @@ def icon_problem(name: str) -> str | None:
     if isinstance(name, str) and name in tags():
         return None
     return (
-        f"icon={name!r} isn't one of Lucide's icons.{suggestion(name)} Find one with find_icons, "
-        "by a word for the app's subject, such as film or money."
+        f"icon={name!r} isn't one of Lucide's icons.{suggestion(name)} Find one with "
+        "builder.find_icons(text), by a word for the app's subject, such as film or money."
     )
 
 

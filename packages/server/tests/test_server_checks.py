@@ -23,8 +23,8 @@ def test_check_app_on_the_template(builder: Builder) -> None:
     assert "Item names are unique" in checked["definition"]["rules"]
     assert "app.py.lock" in draft_files(builder.drafts, "etienne", "tasks")
     assert checked["next"] == (
-        "Run the tests with run_tests. Before publish_app, tell the person what changes and "
-        "data say."
+        "Run the tests with builder.test(). Before builder.publish(remark), tell the person what "
+        "changes and data say."
     )
 
 
@@ -213,7 +213,8 @@ def test_run_tests_pass(builder: Builder) -> None:
     assert result["passed"] is True
     assert "passed" in result["output"]
     assert result["next"] == (
-        "Start a preview with start_preview to try the app, or call check_app and publish_app."
+        "Try the app's functions on the preview with app.<name>(...), or call builder.check() "
+        "and builder.publish(remark)."
     )
 
 
@@ -256,7 +257,7 @@ def test_run_tests_when_the_app_can_t_be_built(builder: Builder) -> None:
 
     assert result["passed"] is False
     assert result["output"].startswith("The app can't be prepared")
-    assert result["next"] == "Call check_app, fix app.py, then run the tests again."
+    assert result["next"] == "Call builder.check(), fix app.py, then run the tests again."
 
 
 def test_the_tools_over_mcp(builder: Builder) -> None:

@@ -559,7 +559,7 @@ def test_the_preview_rpc(server) -> None:
         stranger = client.post(rpc, json=call("record_sale", SALE), headers=own)
 
     assert none.status_code == 404
-    assert "start_preview" in none.json()["error"]
+    assert "ask your assistant for a new one" in none.json()["error"]
     assert sale.status_code == 200, sale.text
     assert sale.json().get("isError") is not True
     assert "app_screen_call" in {tool["name"] for tool in listed.json()["tools"]}
@@ -622,11 +622,10 @@ def test_the_preview_page_says_a_publish_ended_it(server) -> None:
         stopped = client.get("/build/shop/preview/staff")
 
     assert "Shop was published" in page.text
-    assert "start_preview" in page.text
+    assert "builder.restart_preview()" in page.text
     assert clicked.status_code == 404
     assert clicked.json()["error"] == (
-        "shop was published, which ended its preview: "
-        "ask your assistant for a new one with start_preview"
+        "shop was published, which ended its preview: ask your assistant for a new one"
     )
     assert "was published" not in stopped.text
     assert "No preview is running" in stopped.text

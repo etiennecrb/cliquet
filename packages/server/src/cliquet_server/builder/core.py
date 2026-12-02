@@ -70,7 +70,7 @@ class Builder:
             raise BuilderError(
                 f"{app} has no error with the id {shortened(error, 40)!r}. An error is kept "
                 f"{ERRORS_KEPT_FOR.days} days, and an app's last {ERRORS_KEPT} at most: call "
-                "read_app_overview to see the latest ones."
+                "builder.overview() to see the latest ones."
             )
         return app_errors.record(found)
 
@@ -93,7 +93,7 @@ class Builder:
             self.apps.database.create_app(login, app, datetime.now(UTC))
         except AppExists:
             raise BuilderError(
-                f"You already have an app named {app}. Change it with write_file, "
+                f"You already have an app named {app}. Change its files with build_app, "
                 "or choose another name."
             ) from None
         try:
@@ -104,8 +104,8 @@ class Builder:
         return {
             "app": app,
             "files": sorted(self.drafts.sizes(login, app)),
-            "next": 'Call docs("app"), then change app.py with edit_file or write_file. '
-            "Nothing is live until publish_app.",
+            "next": 'Read docs("app"), then change app.py with build_app\'s files or edits. '
+            "Nothing is live until builder.publish(remark).",
         }
 
     def discard_draft(self, login: str, app: str) -> dict[str, Any]:
@@ -117,7 +117,10 @@ class Builder:
                 "again to start over."
             )
         self.drafts.remove(login, app)
-        return {"app": app, "next": "The draft is the live version again. Call list_files."}
+        return {
+            "app": app,
+            "next": "The draft is the live version again: builder.list_files() lists it.",
+        }
 
     def delete_app(self, login: str, app: str, confirm: str) -> dict[str, Any]:
         """Delete an app, its data and its draft."""

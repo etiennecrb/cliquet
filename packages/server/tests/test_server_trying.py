@@ -105,7 +105,7 @@ def test_start_preview_says_what_it_runs_on(shop, builder: Builder) -> None:
         {"path": f"data/{name}", "size": size} for name, size in sorted(sizes.items())
     ]
     assert started["link"] == "http://127.0.0.1:8800/build/shop/preview"
-    assert "try_call" in started["next"] and "preview_app" in started["next"]
+    assert "app.<name>(...)" in started["next"] and "preview_app" in started["next"]
 
 
 def test_a_preview_keeps_its_data(shop, builder: Builder) -> None:
@@ -218,7 +218,7 @@ def test_a_preview_says_when_the_current_data_changed(builder: Builder) -> None:
     # Each preview tool's answer says it, from the lookup the tool made.
     assert after["notice"] == (
         "The current data changed since this preview started. "
-        "Call start_preview to start again from it."
+        "Call builder.restart_preview() to start again from it."
     )
     assert "one" in json.dumps(after["result"])
 
@@ -765,7 +765,8 @@ def test_start_preview_says_when_it_ran_the_migration(builder: Builder) -> None:
     assert "migration" not in plain
     assert migrated["migration"] == (
         "The draft's migrate.py ran on the preview's copy of the data. The migration "
-        "rewrites: items.csv. The live data is unchanged: publish_app runs the migration on it."
+        "rewrites: items.csv. The live data is unchanged: builder.publish(remark) runs the "
+        "migration on it."
     )
     assert "MILK" in json.dumps(builder.try_call("etienne", "tasks", "items")["result"])
     assert names(builder) == ["milk", "eggs"]

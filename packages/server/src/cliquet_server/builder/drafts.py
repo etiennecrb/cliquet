@@ -140,7 +140,9 @@ class Drafts:
         target = self.folder(login, app) / path
         with self._lock(login, app):
             if not target.is_file():
-                raise BuilderError(f"{path} isn't in the draft. Call list_files to see the files.")
+                raise BuilderError(
+                    f"{path} isn't in the draft. Call builder.list_files() to see the files."
+                )
             target.unlink()
             self._wrote_kind(kind, login, app)
 
@@ -226,7 +228,7 @@ class Drafts:
         """Refuse files of these sizes, by path, in a draft that doesn't exist, or that they
         would grow past `MAX_DRAFT`. Expects the lock."""
         if not self.folder(login, app).is_dir():
-            raise BuilderError(f"{app} has no draft. Call list_files to see its files.")
+            raise BuilderError(f"{app} has no draft. Call builder.list_files() to see its files.")
         current = self.sizes(login, app)
         total = sum(one for name, one in current.items() if name not in sizes)
         total += sum(sizes.values())
@@ -345,5 +347,5 @@ def _too_big_draft(total: int) -> str:
     """The refusal of a draft that would grow past `MAX_DRAFT`, and what to do instead."""
     return (
         f"A draft is at most {MAX_DRAFT:,} bytes; it would be {total:,}. Delete a data file it "
-        "no longer needs with delete_file, or make this one smaller."
+        "no longer needs with builder.delete_file(path), or make this one smaller."
     )

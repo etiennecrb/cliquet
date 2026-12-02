@@ -1,5 +1,5 @@
-"""Restoring an earlier version of an app: restore_version puts its code in the draft, and
-publish_app makes it live, with every check."""
+"""Restoring an earlier version of an app: `builder.restore(version)` puts its code in the
+draft, and `builder.publish(remark)` makes it live, with every check."""
 
 from typing import Any
 
@@ -12,16 +12,16 @@ from .workshop import Workshop
 # What refuses a restore while the draft holds changes of its own.
 UNPUBLISHED = (
     "The draft of {app} has changes that aren't published. Publish them, or throw them away "
-    "with discard_draft(app), then call restore_version again."
+    "with builder.discard(), then call builder.restore(version) again."
 )
-# What the older version may do to the data, as start_preview says it.
+# What the older version may do to the data, as the preview's start says it.
 DROPS_FIELDS = (
     "The older version may drop fields of the data it doesn't know, the next time it writes them."
 )
 
 
 class Restoring:
-    """The builder's tool that puts an earlier version in the draft, and the console's restore,
+    """The builder's step that puts an earlier version in the draft, and the console's restore,
     which publishes it at once."""
 
     def __init__(self, workshop: Workshop, publishing: Publishing) -> None:
@@ -32,7 +32,7 @@ class Restoring:
 
     def restore_version(self, login: str, app: str, version: str) -> dict[str, Any]:
         """Put the code of an earlier version in the draft, as the publish that made it live
-        holds it, without its migration. Nothing is live until publish_app."""
+        holds it, without its migration. Nothing is live until a publish."""
         info = self.workshop.find(login, app)
         if info.published_at is None:
             raise BuilderError(f"{app} was never published, so it has no version to restore.")
@@ -45,14 +45,14 @@ class Restoring:
             chosen = _find(publishes, version.strip())
             if chosen is None:
                 raise BuilderError(
-                    f"{app} has no version {version.strip()[:40]!r}. Call read_app_overview: its "
-                    "versions name each one by its version and its commit."
+                    f"{app} has no version {version.strip()[:40]!r}. Call builder.overview(): "
+                    "its versions name each one by its version and its commit."
                 )
             if chosen is publishes[0]:
                 raise BuilderError(
                     f"{chosen.commit[:7]} published the live version of {app}, so there is "
                     "nothing to restore. Name an earlier publish by its commit, from "
-                    "read_app_overview's versions."
+                    "builder.overview()'s versions."
                 )
             head = repo.head()
             assert head is not None
@@ -72,9 +72,9 @@ class Restoring:
             "undoes": [version_row(one) for one in undone],
             "data": data_sentence(current, restored),
             "files": sorted(self.drafts.sizes(login, app)),
-            "next": "Call start_preview to try the older version on a copy of today's data, "
-            "then check_app, and publish_app(app, remark) to make it live, with every check. "
-            "discard_draft(app) leaves the live version as it is.",
+            "next": "Call builder.restart_preview() to try the older version on a copy of "
+            "today's data, then builder.check(), and builder.publish(remark) to make it live, "
+            "with every check. builder.discard() leaves the live version as it is.",
         }
 
     def restore_and_publish(self, login: str, app: str, commit: str) -> dict[str, Any]:
@@ -110,7 +110,8 @@ class Restoring:
 
 
 def preview_note(repo: AppRepo, commit: str) -> str:
-    """What start_preview says of a draft that restores the version `commit` published."""
+    """What the preview's start says of a draft that restores the version `commit`
+    published."""
     publishes = repo.publishes()
     chosen = next(one for one in publishes if one.commit == commit)
     first = publishes[publishes.index(chosen) - 1].commit
@@ -118,7 +119,7 @@ def preview_note(repo: AppRepo, commit: str) -> str:
     made = f"{since} change{'s were' if since != 1 else ' was'}"
     return (
         f"This draft restores version {chosen.version}, which {commit[:7]} published on "
-        f"{chosen.time}. The preview runs it on a copy of today's data, as publish_app will "
+        f"{chosen.time}. The preview runs it on a copy of today's data, as a publish will "
         f"leave it. {made} made to the data since {first[:7]}, the first publish it "
         f"undoes. {DROPS_FIELDS}"
     )

@@ -72,13 +72,13 @@ def record(error: ErrorInfo) -> dict[str, Any]:
 
 
 def described(apps: Apps, login: str, name: str, latest: int = 5) -> dict[str, Any]:
-    """What `read_app_overview` says of the app's errors: how many are kept, and the latest ones
-    without their traceback, each with the id that `read_error` takes."""
+    """What `builder.overview()` says of the app's errors: how many are kept, and the latest
+    ones without their traceback, each with the id that `builder.read_error` takes."""
     now = apps.now()
     return {
         "count": apps.database.error_count(login, name, now),
         "latest": [summary(error) for error in apps.database.errors(login, name, now, latest)],
         "note": f"The calls the app's code failed, and the app's starts that failed, in the last "
-        f"{ERRORS_KEPT_FOR.days} days: the last {ERRORS_KEPT} at most. read_error(app, error) "
-        "gives one with its traceback.",
+        f"{ERRORS_KEPT_FOR.days} days: the last {ERRORS_KEPT} at most. "
+        "builder.read_error(error) gives one with its traceback.",
     }

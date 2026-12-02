@@ -166,7 +166,7 @@ def test_an_edit_that_can_t_be_made_writes_nothing(builder: Builder) -> None:
 
     assert str(refused.value) == (
         "The edit of tests/notes.py, change 4, was refused, so nothing was written: "
-        "'three' was not found in tests/notes.py. Read the file again with read_file."
+        "'three' was not found in tests/notes.py. Read the file again with builder.read_file(path)."
     )
     assert draft_files(builder.drafts, "etienne", "tasks") == before
     # A file refused is named the same way, and one alone in its own words, as edit_file's.
@@ -298,8 +298,8 @@ def test_an_edit_by_lines_read_before_another_is_refused(builder: Builder) -> No
             "etienne", "tasks", "tests/notes.py", "", "", lines=LineRange(2, 3, "two", "three")
         )
     assert str(refused.value) == (
-        "Line 2 of tests/notes.py reads 'one', not 'two'. Read the lines again with read_file, "
-        "then give each line's whole text."
+        "Line 2 of tests/notes.py reads 'one', not 'two'. Read the lines again with "
+        "builder.read_file(path), then give each line's whole text."
     )
     with pytest.raises(BuilderError, match="Read the lines again"):
         builder.edit_file(
@@ -334,7 +334,7 @@ def test_an_edit_by_lines_is_refused_when_the_size_changed(builder: Builder) -> 
         )
     assert str(refused.value) == (
         "tests/notes.py is 12 bytes now, not 9: it changed since you read it. "
-        "Read it again with read_file."
+        "Read it again with builder.read_file(path)."
     )
     text = "z\n\na\n\nb\n\nc\n\n"
     assert builder.read_file("etienne", "tasks", "tests/notes.py")["text"] == text
@@ -391,8 +391,9 @@ def test_an_uploaded_file_is_too_big_to_edit(builder: Builder) -> None:
         builder.edit_file("etienne", "tasks", "data/big.csv", "x", "y")
 
     assert str(refused.value) == (
-        f"edit_file takes a file of at most {MAX_FILE:,} bytes; data/big.csv would be 300,000. "
-        "A data file this big comes from the person: have them upload it with ask_for_data_file."
+        f"A file edited by the builder is at most {MAX_FILE:,} bytes; data/big.csv would be "
+        "300,000. A data file this big comes from the person: have them upload it with "
+        "ask_for_data_file."
     )
     with pytest.raises(BuilderError, match="ask_for_data_file"):
         builder.write_file("etienne", "tasks", "data/big.csv", "y" * 300_000)

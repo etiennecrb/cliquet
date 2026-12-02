@@ -1398,7 +1398,7 @@ def test_an_icon_is_a_name_from_cliquet_s_set() -> None:
     row = '<li><span data-icon="tag"></span>Tea</li>'
     assert found(f'<ul class="list">{row}</ul>') == ""
     assert "Did you mean plus" in found('<h2><span data-icon="plsu"></span> Add</h2>')
-    assert "Find one with find_icons" in found('<span data-icon=""></span>')
+    assert "Find one with builder.find_icons(text)" in found('<span data-icon=""></span>')
     assert "must be empty" in found('<span data-icon="plus">+</span>')
     assert "data-icon on a span" in found('<i data-icon="plus"></i>')
 
