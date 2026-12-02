@@ -1,5 +1,6 @@
 # Run the executor against a real Docker, on Linux: build the sandbox image, run an app in a
-# container, take a picture, and check that the app reaches no network. Docker Desktop on macOS
+# container, take a picture, check that the app reaches no network, and that a member's program
+# runs in a container of its own. Docker Desktop on macOS
 # can't pass a container's socket to a program on the host, so the test can't run there.
 # Only by hand, from the Actions tab: the image takes minutes to build. Run it after changing
 # the executor, the sandbox image or the SDK's packaging.

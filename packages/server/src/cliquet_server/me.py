@@ -80,7 +80,6 @@ from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
-from cliquet_server.programs import MEMBERS_NOT_YET
 from cliquet_server.sandbox_time import runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
@@ -119,8 +118,8 @@ always hold, and views. You reach every app through these tools.
 2. {DESCRIBE} gives an app's instructions and the tools of one of the person's roles. Call it \
 before the app's tools, and again when a call says the app may have changed.
 3. Call each of the app's tools with the tool {DESCRIBE} names for it: {READ}, {WRITE}, or \
-{SHOW} for a view the person sees. When {DESCRIBE} gives an app's functions, run a job of \
-several calls as one short Python program over them with {RUN}.
+{SHOW} for a view the person sees. Run a job of several calls as one short Python program \
+over the app's functions, which {DESCRIBE} gives, with {RUN}.
 
 Every change is checked against the app's rules. A refused call changes nothing: read the \
 reasons, fix the cause, call again. {DESCRIBE} describes the arguments Cliquet adds: send \
@@ -266,9 +265,10 @@ class Me:
         example = _example_call(call, listed_tools)
         if example is not None:
             data["example_call"] = example
+        # Every app's server runs programs, in their caller's own sandbox.
         functions = opened.server.functions
-        if functions is not None:
-            data["functions"] = functions.text
+        assert functions is not None
+        data["functions"] = functions.text
         who = f", as {opened.role}" if opened.role is not None else ""
         instructions = from_the_author(opened.app, opened.live.instructions)
         text = (
@@ -286,14 +286,10 @@ class Me:
             f"{_for_example(example)}{_for_files(call, listed_tools)}"
             "`destructive` marks a tool that may remove what a call can't add back: ask the "
             "person before you call one. The tools whose names start "
-            f"with app_ are built-in, the same in every app:\n{compact(listed_tools)}"
+            f"with app_ are built-in, the same in every app:\n{compact(listed_tools)}\n\n"
+            f"For a job of several calls, run one short Python program with {RUN}, giving "
+            f"{compact(call)} and the program as `code`. {programs.ABOUT}\n\n{functions.text}"
         )
-        if functions is not None:
-            text += (
-                f"\n\nFor a job of several calls, run one short Python program with {RUN}, "
-                f"giving {compact(call)} and the program as `code`. {programs.ABOUT}\n\n"
-                f"{functions.text}"
-            )
         return answer(text, data)
 
     async def read_app_data(
@@ -502,9 +498,6 @@ class Me:
         the name of `agent`, the API token the person connected with. No `name`, it shows the
         role's first view."""
         opened = await self._opened(person, app, role, agent)
-        if how == RUN and opened.server.functions is None:
-            # The person has no sandbox of their own to run it in yet.
-            raise Refusal(MEMBERS_NOT_YET)
         name = name if name is not None else _first_view(opened)
         wanted = _use(_find(opened, name))
         if wanted != how:

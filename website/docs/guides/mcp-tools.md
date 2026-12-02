@@ -73,7 +73,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 
 At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. It gets the app's own actions, queries and screens for the token's role, as tools named after them, such as `book`, and the app's [built-in tools](#built-in-tools). There is no app to open first.
 
-It also gets `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. For now, only the app's owner gets it, except on a server you run on your own machine.
+It also gets `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
 
 ## Built-in tools
 

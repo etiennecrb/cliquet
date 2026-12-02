@@ -2,8 +2,9 @@
 # and destroys it, even when the test fails. One runs an app in a Sprite of its owner's own.
 # One has two owners share a Sprite, and checks from inside one owner's app that it can't read
 # or write the other's folders, see its processes, reach /.sprite, read the sandbox's token or
-# reach the network, then that removing one owner leaves the other's apps working. One checks
-# that a Sprite's URL keeps the Sprites token from the container.
+# reach the network, then that removing one owner leaves the other's apps working. One has a
+# person who owns no app run a program on an owner's Sprite, and checks that it runs as that
+# person's own user. One checks that a Sprite's URL keeps the Sprites token from the container.
 # Only by hand, from the Actions tab: each run costs runner minutes and Sprite time. Run it
 # after changing the executor or the SDK's packaging. It needs the repository secret
 # CLIQUET_SPRITES_TOKEN: a token for another Sprites organization than the deployed server's

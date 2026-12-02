@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 from cliquet_server.app import create_app
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import LocalExecutor, SandboxClient
-from cliquet_server.me import READ, SHOW, WRITE
+from cliquet_server.me import READ, RUN, SHOW, WRITE
 from cliquet_server.sandbox_time import SandboxTime, runs_app_code
 from cliquet_server.settings import Settings, SettingsError
 
@@ -606,13 +606,14 @@ def test_the_account_page_shows_a_plus_owner_their_own_budget(
 def test_every_call_into_a_sandbox_is_counted(
     capped: Starlette, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Whatever reaches the sandbox, on any surface, runs while its owner's is counted busy.
+    # Whatever reaches the sandbox, on any surface, runs while its owner's is counted busy, and
+    # a program while its caller's is.
     meter = meter_of(capped)
     uncounted: list[str] = []
     send = SandboxClient._send
 
     def counted(self: SandboxClient, method: str, path: str, *args: Any) -> Any:
-        owner = re.match(r"/apps/([^/]+)/", path)
+        owner = re.match(r"/(?:apps|people)/([^/]+)/", path)
         if not (owner.group(1) in meter._busy if owner else meter._busy):
             uncounted.append(f"{method} {path}")
         return send(self, method, path, *args)
@@ -642,6 +643,11 @@ def test_every_call_into_a_sandbox_is_counted(
 
     with running(capped) as address:
         assert not anyio.run(agent, address).is_error
+    # A member's program: its run is the member's time, and its calls the owner's.
+    owner_s, sam_s = meter.used("etienne"), meter.used("sam")
+    program = {"app": "etienne/shop", "code": "len(app.stock())"}
+    assert not call(capped, "sam", RUN, program).is_error
+    assert meter.used("sam") > sam_s and meter.used("etienne") > owner_s
     answers = tools(
         capped,
         ("check_app", {"app": "shop"}),

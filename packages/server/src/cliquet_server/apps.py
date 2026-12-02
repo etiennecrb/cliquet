@@ -75,9 +75,19 @@ class AppStarting(Exception):
     """The app is still starting, in the background: the request can be made again soon."""
 
 
-class SandboxStarting(AppStarting):
+class SandboxStarting(AppStarting, SafeError):
     """The owner's sandbox is still starting, in the background: the call can be made again
-    soon. Whatever answers that an app is starting answers this too."""
+    soon. Whatever answers that an app is starting answers this too, and its text is Cliquet's
+    own, which every caller reads."""
+
+    passes = True
+
+
+SETTING_UP = (
+    "your own sandbox, where your programs run, is still being set up, which takes a minute "
+    "the first time and after an update"
+)
+"""Why a program didn't run yet: its caller's sandbox is starting."""
 
 
 class StartFault(SandboxError, SafeError):
@@ -243,13 +253,25 @@ class Apps:
 
         A call meanwhile waits for the same start. A failed one is tried again at once.
         """
-        self._note_use(login)
-        start = self._sandbox_start(login)
-        if not _ended(start, self._builder_left()):
-            raise SandboxStarting(f"{login}'s sandbox is starting")
-        client = _outcome(start)
+        client = self._waited_sandbox(login, self._builder_left())
         with self.busy(login):
             yield client
+
+    def own_sandbox(self, login: str) -> SandboxClient:
+        """The person's own sandbox, for a request that runs their program there: set up the
+        first time, for anyone, an owner of apps or not, and `SandboxStarting` once it waited
+        `start_wait`, as an app's first request does, while its start goes on in the
+        background. Raises `SandboxError`."""
+        return self._waited_sandbox(login, self.start_wait, SETTING_UP)
+
+    def _waited_sandbox(self, login: str, wait: float, starting: str = "") -> SandboxClient:
+        """The person's sandbox, once its start ended within `wait` seconds, else
+        `SandboxStarting`, saying `starting`, kept as their use."""
+        self._note_use(login)
+        start = self._sandbox_start(login)
+        if not _ended(start, wait):
+            raise SandboxStarting(starting or f"{login}'s sandbox is starting")
+        return _outcome(start)
 
     @contextlib.contextmanager
     def _in_use(self, login: str) -> Generator[None]:
@@ -297,7 +319,7 @@ class Apps:
         It is forgotten first: the next call asks the executor again, which keeps a sandbox
         that is up and starts one that failed or stopped."""
         try:
-            # Only a builder's tool asks for it: a person's call, counted.
+            # Only a builder's tool or a person's program asks for it: their call, counted.
             with self.busy(login):
                 client = self._owner_sandbox(login)
         except BaseException as error:

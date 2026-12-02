@@ -17,6 +17,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from cliquet.execution import Answer, Call, Finished, Limits, Namespace, Program, Returned
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
 from cliquet_server.apps import Apps
@@ -41,6 +42,7 @@ from cliquet_server.executor import (
     sdk_archive,
     tar_of,
 )
+from cliquet_server.interpreter import SandboxInterpreter
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
@@ -722,6 +724,36 @@ def test_the_warm_up_sweeps_what_the_server_lost(
     apps.close()
 
 
+def test_a_person_who_owns_no_app_gets_a_container_the_sweep_keeps(
+    sockets: Path, database: Database, settings: Settings, fake_waits: FakeWaits
+) -> None:
+    # sam owns no app: their first program asks for a sandbox, which is a container of
+    # their own, made as an owner's is, with nothing of anyone else's in it.
+    database.create_app("etienne", "shop", NOW)
+    engine = FakeEngine()
+    apps = Apps(settings, database, executor_with(engine, sockets, database), clock=lambda: NOW)
+    apps.own_sandbox("sam")
+    info = database.sandbox("sam")
+    assert info is not None and info.name == "cliquet-sam"
+    assert engine.created["labels"]["cliquet.owner"] == "sam"
+    assert engine.created["host_config"]["Binds"] == [
+        "cliquet-sam-root:/sandbox",
+        "cliquet-sam-venv:/app/.venv",
+        f"{sockets / 'sam'}:/sock",
+    ]
+    assert engine.created["host_config"]["Memory"] == 2048 * 2**20
+    assert fake_waits.sockets == [sockets / "sam" / "sandbox.sock"]
+    # The sweep at boot keeps it, as an owner's: the warm-up keeps whoever has a sandbox.
+    assert database.sandbox_logins() == ["sam"]
+    engine.found = ["cliquet-sam", "cliquet-gone"]
+    before = len(engine.calls)
+    apps.executor.sweep(set(database.sandbox_logins()))
+    assert [call for call in engine.calls[before:] if call[0] == "remove"] == [
+        ("remove", "cliquet-gone")
+    ]
+    apps.close()
+
+
 @pytest.mark.parametrize("there", [False, True])
 def test_a_container_that_isn_t_serving_is_set_up_again(
     sockets: Path, database: Database, there: bool
@@ -1036,6 +1068,68 @@ def test_a_real_container_runs_an_app(
                 ["docker", "volume", "rm", "--force", f"{prefix}etienne-root"],
                 capture_output=True,
             )
+        finally:
+            executor.close()
+            shutil.rmtree(sockets, ignore_errors=True)
+
+
+@real_docker
+@pytest.mark.sandbox
+@pytest.mark.slow
+def test_a_real_member_s_program_runs_in_their_own_container(
+    database: Database, fake_waits: FakeWaits
+) -> None:
+    fake_waits.real = True
+    prefix = f"cliquet-test-{secrets.token_hex(4)}-"
+    sockets = Path(tempfile.mkdtemp(prefix="cliquet-sockets-"))
+    api = DockerApi()
+    executor = DockerExecutor(
+        api, database, sockets, sockets_host=sockets, prefix=prefix, sdk_root=SDK
+    )
+    seen: dict[str, str] = {}
+
+    def top(login: str) -> str:
+        """What runs in the container of `login`, each process's command."""
+        listed = subprocess.run(
+            ["docker", "top", f"{prefix}{login}", "-eo", "args"], capture_output=True, text=True
+        )
+        assert listed.returncode == 0, listed.stderr
+        return listed.stdout
+
+    try:
+        # etienne owns the shop, whose code runs in their container.
+        owner = executor.sandbox("etienne")
+        code = example_code()
+        version = version_id(code)
+        owner.put_version("etienne", "shop", version, code)
+        request = {
+            "op": "query",
+            "caller": {"id": "sam", "role": "staff"},
+            "now": NOW.isoformat(),
+            "name": "stock",
+            "arguments": {},
+            "files": encoded(example_data()),
+        }
+
+        def answer(call: Call) -> Answer:
+            # While sam's program waits for this call, look at what each container runs.
+            seen.update(etienne=top("etienne"), sam=top("sam"))
+            return Returned(owner.run("etienne", "shop", version, request)["result"])
+
+        # sam owns no app: their program runs in a container of their own, made for it.
+        program = Program("len(app.stock())", (Namespace("app", None),), Limits(30, 256 << 20, 5))
+        assert SandboxInterpreter(executor).run("sam", program, answer) == Finished(5)
+        assert "cliquet.interpreter" in seen["sam"]
+        assert "cliquet.interpreter" not in seen["etienne"]
+        assert "cliquet.worker" not in seen["sam"]
+        # sam's container holds no app: only the interpreter ran there.
+        apps = "find /sandbox/apps -mindepth 2 -maxdepth 2 -type d 2>/dev/null; true"
+        listed = api.exec(f"{prefix}sam", ["sh", "-c", apps])
+        assert listed.code == 0 and listed.stdout == "", listed
+    finally:
+        try:
+            for login in ("etienne", "sam"):
+                executor.destroy(login)
         finally:
             executor.close()
             shutil.rmtree(sockets, ignore_errors=True)

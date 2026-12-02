@@ -1,22 +1,17 @@
 """Where an agent's program runs: in its caller's own sandbox, as its time.
 
-An app's code runs in its owner's sandbox, and a program in its caller's. Until members get a
-sandbox of their own, a program runs only where both are the same: for the app's owner, and
-on the local executor, whose one sandbox serves everyone. Anyone else isn't offered programs.
+An app's code runs in its owner's sandbox, and a program in its caller's, whoever they are:
+a person who owns no app gets a sandbox the first time they run one, with no app in it, only
+the interpreter. The program's own run counts as its caller's sandbox time, and each action
+it calls as its owner's, as any call of the app's does.
 """
 
 from collections.abc import Callable
 
-from cliquet.execution import Answer, Call, Ended, Interpreter, Program
+from cliquet.execution import Answer, Call, Ended, Program
 from cliquet_server.apps import Apps
-from cliquet_server.executor import LocalExecutor
+from cliquet_server.executor import SandboxClient
 from cliquet_server.interpreter import SandboxInterpreter
-
-MEMBERS_NOT_YET = (
-    "Programs run in their caller's own sandbox, which members don't have on this server yet, "
-    "so this one didn't run. Call the app's tools one at a time instead."
-)
-"""Why a member's program doesn't run where members have no sandbox yet."""
 
 
 class CallerSandbox:
@@ -25,7 +20,12 @@ class CallerSandbox:
 
     def __init__(self, apps: Apps) -> None:
         self.apps = apps
-        self.interpreter = SandboxInterpreter(apps.executor)
+        self.interpreter = SandboxInterpreter(self)
+
+    def sandbox(self, owner: str) -> SandboxClient:
+        """The sandbox of `owner`, the person whose program runs: `SandboxStarting` while it
+        is set up, as an app's first call is told to come back."""
+        return self.apps.own_sandbox(owner)
 
     def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
         """Run `program` in the sandbox of `person`: raises `OverBudget` when its month's
@@ -35,12 +35,3 @@ class CallerSandbox:
             raise over
         with self.apps.busy(person):
             return self.interpreter.run(person, program, answer)
-
-
-def interpreter_for(apps: Apps, owner: str, caller: str) -> Interpreter | None:
-    """What runs the programs `caller` sends to `owner`'s app: in the caller's sandbox, when
-    it is the app's. None when it isn't: the caller has no sandbox of their own yet, so their
-    server has no `app_execute`."""
-    if caller == owner or isinstance(apps.executor, LocalExecutor):
-        return CallerSandbox(apps)
-    return None

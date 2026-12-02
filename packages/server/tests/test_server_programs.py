@@ -2,7 +2,9 @@
 `app_execute` on the app's own, run in the caller's own sandbox."""
 
 import contextlib
+import threading
 from collections.abc import Generator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -11,16 +13,24 @@ import mcp_types as types
 import pytest
 from starlette.applications import Starlette
 
-from cliquet.execution import Call, Finished, Limits, Namespace, Program, Returned
+from cliquet.execution import (
+    Call,
+    Finished,
+    Limits,
+    Namespace,
+    Program,
+    Returned,
+)
 from cliquet.limits import MB
-from cliquet.programs import ABOUT, LIMITS
+from cliquet.programs import LIMITS
 from cliquet.sandbox import MEMORY_LIMIT
 from cliquet.tools import EXECUTE
 from cliquet_server.app import create_app
-from cliquet_server.apps import Apps
+from cliquet_server.apps import SETTING_UP, Apps
+from cliquet_server.db import PersonInfo
 from cliquet_server.executor import LocalExecutor, SandboxClient
 from cliquet_server.me import DESCRIBE, READ, RUN, WRITE
-from cliquet_server.programs import MEMBERS_NOT_YET, CallerSandbox
+from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
 
@@ -61,6 +71,15 @@ def _office(server: Starlette) -> Starlette:
     apps = server.state.apps
     apps.import_folder(EXAMPLES / "meeting-rooms", "etienne", "rooms", email="etienne@example.com")
     return server
+
+
+def a_member(server: Starlette) -> PersonInfo:
+    """sam, who owns no app, a member of etienne/rooms."""
+    database = server.state.apps.database
+    sam = database.person_for(
+        "https://example.eu.auth0.com/", "auth0|sam", "sam@example.com", "sam", NOW
+    )
+    return member(database, sam, "etienne", "rooms", "member")
 
 
 @pytest.fixture
@@ -188,10 +207,7 @@ def test_a_retried_request_id_answers_its_commit_without_running_again(
 
 
 def test_a_program_calls_only_the_functions_of_its_role(office: Starlette) -> None:
-    sam = office.state.apps.database.person_for(
-        "https://example.eu.auth0.com/", "auth0|sam", "sam@example.com", "sam", NOW
-    )
-    member(office.state.apps.database, sam, "etienne", "rooms", "member")
+    a_member(office)
     described = call(office, "sam", DESCRIBE, {"app": "etienne/rooms"})
     assert isinstance(described.structured_content, dict)
     functions = described.structured_content["functions"]
@@ -200,7 +216,7 @@ def test_a_program_calls_only_the_functions_of_its_role(office: Starlette) -> No
     assert EXECUTE not in {one["name"] for one in described.structured_content["tools"]}
     assert f"run one short Python program with {RUN}" in text(described)
 
-    # On the local executor, a member's program runs in the one sandbox.
+    # A member's program runs, in their own sandbox.
     assert value(run(office, "len(app.rooms())", "sam")) == 3
     refused = run(office, 'app.add_room(id="elm", name="Elm", capacity=4)\n', "sam")
     assert refused.is_error
@@ -229,14 +245,99 @@ def test_an_answer_past_its_size_is_not_sent(office: Starlette) -> None:
     assert "so it wasn't sent" in texts(kept)[1]
 
 
-class Elsewhere:
-    """An executor with one sandbox for everyone that isn't the local one: as on Docker or
-    Sprites, members have no sandbox there yet."""
+class Apart:
+    """An executor that gives each person a local sandbox of their own, as Docker and Sprites
+    do, set up the first time they need one."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.local: dict[str, LocalExecutor] = {}
+        # Whose sandbox each client speaks to, by its id.
+        self.clients: dict[int, str] = {}
+        self._lock = threading.Lock()
+
+    def sandbox(self, owner: str) -> SandboxClient:
+        with self._lock:
+            local = self.local.get(owner)
+            if local is None:
+                local = self.local[owner] = LocalExecutor(self.root / owner)
+        client = local.sandbox(owner)
+        self.clients[id(client)] = owner
+        return client
+
+    def sweep(self, owners: set[str]) -> None:
+        """Nothing to sweep."""
+
+    def destroy(self, owner: str) -> None:
+        """Nothing to destroy."""
+
+    def close(self) -> None:
+        for local in self.local.values():
+            local.close()
+
+
+# A member's program: sam moves their own booking, then counts the rooms.
+SAM_S = 'app.move(booking="B-0003", room="oak")\nlen(app.rooms())\n'
+
+
+@pytest.mark.sandbox
+@pytest.mark.slow
+def test_a_member_s_program_runs_in_their_own_sandbox_never_the_owner_s(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apart = Apart(tmp_path / "sandboxes")
+    sent: list[tuple[SandboxClient, str]] = []
+    send = SandboxClient._send
+
+    def recorded(self: SandboxClient, method: str, path: str, *args: Any) -> Any:
+        sent.append((self, path))
+        return send(self, method, path, *args)
+
+    monkeypatch.setattr(SandboxClient, "_send", recorded)
+    try:
+        server = _office(create_app(settings, executor=apart, clock=lambda: NOW))
+        sam = a_member(server)
+        # sam owns no app: their first program sets up a sandbox of their own, and runs there.
+        moved = run(server, SAM_S, "sam")
+        assert value(moved) == 3
+        assert isinstance(moved.structured_content, dict) and moved.structured_content["commit"]
+        # The owner's program runs in the owner's sandbox, where the app's code runs.
+        assert value(run(server, "len(app.rooms())", read_only=True)) == 3
+        # At the app's address too, as a token's person.
+        token = app_token(server, "member", "rooms", sam)
+
+        async def at_the_app_s_address() -> types.CallToolResult:
+            with running(server) as address:
+                async with app_client(address, "/apps/etienne/rooms/mcp", token) as client:
+                    return await client.call_tool(EXECUTE, {"code": "len(app.rooms())"})
+
+        assert value(anyio.run(at_the_app_s_address)) == 3
+    finally:
+        apart.close()
+    paths: dict[str | None, list[str]] = {}
+    for client, path in sent:
+        paths.setdefault(apart.clients.get(id(client)), []).append(path)
+    assert set(paths) == {"etienne", "sam"}
+    # sam's sandbox ran sam's programs alone: no app's code, no version of anyone's.
+    sam_s = [path for path in paths["sam"] if path != "/health"]
+    assert sam_s and all(path.startswith("/people/sam/executions") for path in sam_s)
+    assert not (tmp_path / "sandboxes" / "sam" / "apps" / "etienne").exists()
+    # The owner's ran the app's code, and the owner's program, never sam's.
+    assert any(path.startswith("/apps/etienne/rooms/") for path in paths["etienne"])
+    assert any(path.startswith("/people/etienne/executions") for path in paths["etienne"])
+    assert not any(path.startswith("/people/sam/") for path in paths["etienne"])
+
+
+class Gated:
+    """The run's local executor, whose sandbox for sam is set up only once `ready` is set."""
 
     def __init__(self, local: LocalExecutor) -> None:
         self.local = local
+        self.ready = threading.Event()
 
     def sandbox(self, owner: str) -> SandboxClient:
+        if owner == "sam":
+            assert self.ready.wait(timeout=60), "the test never let sam's sandbox be set up"
         return self.local.sandbox(owner)
 
     def sweep(self, owners: set[str]) -> None:
@@ -249,38 +350,25 @@ class Elsewhere:
         """Nothing to close: the local executor is the test run's."""
 
 
-def test_a_member_is_offered_no_program_where_members_have_no_sandbox(
+def test_a_first_program_is_told_to_come_back_while_its_sandbox_is_set_up(
     settings: Settings, executor: LocalExecutor
 ) -> None:
-    server = _office(create_app(settings, executor=Elsewhere(executor), clock=lambda: NOW))
-    sam = server.state.apps.database.person_for(
-        "https://example.eu.auth0.com/", "auth0|sam", "sam@example.com", "sam", NOW
-    )
-    member(server.state.apps.database, sam, "etienne", "rooms", "member")
-
-    async def at_the_app_s_address(token: str) -> tuple[set[str], str]:
-        with running(server) as address:
-            async with app_client(address, "/apps/etienne/rooms/mcp", token) as client:
-                names = {tool.name for tool in (await client.list_tools()).tools}
-                return names, client.instructions or ""
-
-    # At the app's address, the member's tools and instructions say nothing of programs.
-    names, instructions = anyio.run(at_the_app_s_address, app_token(server, "member", "rooms", sam))
-    assert "move" in names and EXECUTE not in names
-    assert EXECUTE not in instructions and "program" not in instructions
-    # Nor does describe_app, on the person's endpoint.
-    described = call(server, "sam", DESCRIBE, {"app": "etienne/rooms"})
-    assert isinstance(described.structured_content, dict)
-    assert "functions" not in described.structured_content
-    assert "Python program" not in text(described) and ABOUT not in text(described)
-    # The person's execute is everyone's tool: it refuses, saying why.
-    refused = run(server, 'app.move(booking="B-0003", room="oak")\n', "sam")
-    assert refused.is_error
-    assert text(refused) == MEMBERS_NOT_YET
-    # The owner's runs in their own sandbox, which is the app's.
-    owner, _ = anyio.run(at_the_app_s_address, app_token(server, "admin", "rooms"))
-    assert EXECUTE in owner
-    assert value(run(server, "len(app.rooms())")) == 3
+    gated = Gated(executor)
+    server = _office(create_app(settings, executor=gated, clock=lambda: NOW))
+    a_member(server)
+    server.state.apps.start_wait = 0
+    try:
+        waiting = run(server, "len(app.rooms())", "sam")
+        assert waiting.is_error
+        assert text(waiting) == (
+            f"Not done: {SETTING_UP}. Nothing was changed. Try again in a minute."
+        )
+    finally:
+        gated.ready.set()
+    server.state.apps.start_wait = 60
+    assert value(run(server, "len(app.rooms())", "sam")) == 3
+    # The owner's sandbox was never waited for.
+    assert value(run(server, "len(app.rooms())", read_only=True)) == 3
 
 
 def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Starlette) -> None:
@@ -320,9 +408,9 @@ def test_a_program_counts_as_its_caller_s_sandbox_time(executor: LocalExecutor) 
     seen: list[str] = []
     over: dict[str, OverBudget] = {}
     apps = SimpleNamespace(
-        executor=executor,
         over_budget=over.get,
         busy=lambda login: _counted(seen, login),
+        own_sandbox=executor.sandbox,
     )
     interpreter = CallerSandbox(cast(Apps, apps))
     program = Program("app.rooms()\n1", (Namespace("app", None),), Limits(5, 64 << 20, 5))
