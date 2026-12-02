@@ -79,7 +79,7 @@ Book a room, try to break a rule, and use the **As** menu to see what members wi
 
 ## Publish
 
-When the app does what you want, your assistant sums up what it is about to publish: its tools, rules and roles, and for a first version, which files become its data. Say yes once it matches what you asked for.
+When the app does what you want, your assistant sums up what it is about to publish: its actions, queries, screens, rules and roles, and for a first version, which files become its data. Say yes once it matches what you asked for.
 
 Publishing prepares the app, runs its tests, and checks every rule against your data. If a check fails, nothing is published and your assistant says why. Each publish becomes a *version* of the app, with a one-line note.
 
