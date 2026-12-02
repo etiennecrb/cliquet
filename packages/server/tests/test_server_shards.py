@@ -749,9 +749,10 @@ def test_a_sprite_forgotten_while_no_server_ran_is_set_up_again_at_the_next_star
     api = FakeSprites()
     executor = sprites_executor(api, database, owners_per_sprite=2)
     executor.sweep(set())
-    # At the start, with no call to wait for: cyd's own is folded, and the marked one made.
-    wait_until(lambda: shard_of(database, "ann").forgotten_at is None, "it was never set up again")
-    assert api.made() == ["cliquet-shard-one"] and api.destroyed()[0] == "cliquet-cyd"
+    # At the start, with no call to wait for: cyd's own is folded, and the marked one made. Its
+    # mark is cleared just before it is made, so wait for the making itself.
+    wait_until(lambda: api.made() == ["cliquet-shard-one"], "it was never set up again")
+    assert shard_of(database, "ann").forgotten_at is None and api.destroyed()[0] == "cliquet-cyd"
     executor.close()
 
 
