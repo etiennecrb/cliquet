@@ -5,6 +5,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths_problem
 from cliquet.manifest import title_problem
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
@@ -76,3 +77,75 @@ def tool_rows(manifest: dict[str, Any], role: str | None = None) -> list[dict[st
 def rule_texts(manifest: dict[str, Any]) -> list[str]:
     """The descriptions of an app's invariants."""
     return [rule["description"] for rule in manifest["invariants"]]
+
+
+def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
+    """Why the kinds of claim a manifest declares, or what its actions claim, can't be, one
+    sentence each, or none. The SDK checked them, but the manifest comes from the sandbox, so
+    the server checks them again before it keeps a version. A manifest without them, such as
+    one from before claims, has none."""
+    kinds = manifest.get("claimables", [])
+    if not isinstance(kinds, list):
+        return ["the manifest's claimables aren't a list"]
+    roles = manifest.get("roles")
+    roles = roles if isinstance(roles, list) else []
+    problems, names = [], []
+    for kind in kinds:
+        problem = _kind_problem(kind, roles)
+        if problem is None:
+            names.append(kind["name"])
+        else:
+            problems.append(problem)
+    if len(set(names)) != len(names):
+        problems.append("the manifest declares a kind of claim twice")
+    actions = manifest.get("actions")
+    for action in actions if isinstance(actions, list) else []:
+        problem = _claims_problem(action, set(names))
+        if problem is not None:
+            problems.append(problem)
+    return problems
+
+
+def _kind_problem(kind: Any, roles: list[Any]) -> str | None:
+    """Why a kind of claim from a manifest can't be, or None. Its roles are null only in an app
+    without roles, and its lengths are filled in."""
+    if not isinstance(kind, dict):
+        return "the manifest's kinds of claim must be objects"
+    name = kind.get("name")
+    if kind_name_problem(name) is not None:
+        return "the manifest names a kind of claim with a name that isn't a plain word"
+    description = kind.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return f"the manifest's kind of claim {name!r} has no description"
+    kept = kind.get("roles")
+    if not (
+        (kept is None and not roles)
+        or (isinstance(kept, list) and all(isinstance(r, str) and r in roles for r in kept))
+    ):
+        return f"the manifest's kind of claim {name!r} names roles the app doesn't declare"
+    minutes, longest = kind.get("minutes"), kind.get("max_minutes")
+    problem = lengths_problem(minutes, longest)
+    if minutes is None or longest is None or problem is not None:
+        return f"the manifest's kind of claim {name!r}: {problem or 'its lengths are missing'}"
+    return None
+
+
+def _claims_problem(action: Any, kinds: set[str]) -> str | None:
+    """Why what an action from a manifest claims can't be, or None: each argument it names is
+    plain text, and each kind one the manifest declares."""
+    claims = action.get("claims") if isinstance(action, dict) else None
+    if claims is None:
+        return None
+    name = action.get("name")
+    if not isinstance(claims, dict):
+        return f"the manifest's action {name!r} claims something that isn't an object"
+    schema = action.get("input_schema")
+    schema = schema if isinstance(schema, dict) else {}
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    for argument, kind in claims.items():
+        if not is_text_schema(properties.get(argument), schema.get("$defs")):
+            return f"the manifest's action {name!r} claims {argument!r}, which isn't plain text"
+        if not isinstance(kind, str) or kind not in kinds:
+            return f"the manifest's action {name!r} claims {argument!r} as an undeclared kind"
+    return None
