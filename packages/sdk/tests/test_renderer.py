@@ -192,12 +192,14 @@ DOC = "frame.contentDocument"
 
 
 def set_theme(browser: Browser, theme: str) -> None:
-    """Tell the screen the host's theme is now `theme`, and wait for it to wear it."""
+    """Tell the screen the host's theme is now `theme`, and wait for it to wear it: until its
+    colours, which a button eases from one theme's to the other's, have stopped changing."""
     browser.evaluate(
         'send({jsonrpc: "2.0", method: "ui/notifications/host-context-changed", '
         f'params: {{theme: "{theme}"}}}})'
     )
     wait_for(browser, f"{DOC}.documentElement.dataset.theme === '{theme}'")
+    wait_for(browser, f"!{DOC}.getAnimations().some((a) => 'transitionProperty' in a)")
 
 
 def submit(browser: Browser, selector: str) -> None:
