@@ -66,7 +66,7 @@
     <p>This notice is for the Cliquet service at <a href="https://app.cliquet.dev">app.cliquet.dev</a>,
       a free beta that anyone may sign up for. The website, cliquet.dev, only counts its page views, with no cookies: see its
       <a href="/legal">legal notice</a>.</p>
-    <p>Last updated: 27 November 2026</p>
+    <p>Last updated: 2 December 2026</p>
 
     <h2>Who keeps your data</h2>
     <p>Étienne Corbillé keeps it, as the controller. He is a private person, acting in a personal
@@ -82,9 +82,16 @@
         logins of the people an app is shared with are kept with it.</li>
       <li>Your API tokens, as a hash only, with each one's name, when it was made, when it was
         last used and when it expires. This is to check them. Each token also has a random id, which the apps it
-        reaches see, so they can tell your agents apart. An app may keep it in its data, as its
+        reaches see, so they can tell your agents apart. When an agent claims something in an
+        app, the app sees its token's name too. An app may keep the id in its data, as its
         history keeps your login. A token made with another token also records which one made
         it, so it goes when that one is revoked.</li>
+      <li>The claims agents take on an app's items, kept beside the app's data: each one's keys,
+        the login and role of the person who took it, the id and name of their token, and when
+        it began and ended. This is so two agents don't work on the same item, and so the app
+        can show who is working on what. A claim is kept until one day after it ends, so an
+        agent coming back is told how it ended. It goes at the app's next claim, transaction
+        or version after that.</li>
       <li>The emails you invite to an app, so the person invited can accept.</li>
       <li>When you last used your apps, so your sandbox can start ahead of time.</li>
       <li>How long your apps' code ran each month, so that each account, and the whole
@@ -119,6 +126,8 @@
         changed.</li>
       <li>An app's data and history, until the app or your account is deleted.</li>
       <li>An app's errors, 30 days.</li>
+      <li>A claim, one day after it ends, until the app next takes a claim, ends a transaction
+        or changes version.</li>
       <li>How long your apps' code ran, for the current month and the one before. It stays
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
