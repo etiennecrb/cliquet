@@ -17,7 +17,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.utilities.types import Image
 from mcp_types import CallToolRequestParams, CallToolResult, TextContent
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from cliquet import views
 from cliquet.errors import described, report_unexpected, shortened
@@ -53,6 +53,10 @@ them starts; read_app_data, write_app_data and show_app use the live app's data.
 has data of their own, call ask_for_data_file; never retype it. Publish an app, delete one, or \
 discard a draft only once the person agreed: before a publish, show them what builder.check() \
 says it changes."""
+
+# One of build_app's edits, as its tool lists it: edit_file's arguments, path and new first.
+# Its call checks each one as edit_file does, in plain words.
+EDIT = STEPS["edit_file"].schema()
 
 # The view a tool shows: the first, as the app's page opens, when none is named.
 FirstView = Annotated[str | None, Field(description="A view: the first if left out.")]
@@ -437,7 +441,7 @@ def add_builder(
             dict[str, str] | None, Field(description="Each path's whole text, written first.")
         ] = None,
         edits: Annotated[
-            list[dict[str, Any]] | None,
+            list[Annotated[dict[str, Any], WithJsonSchema(EDIT)]] | None,
             Field(description="Then these, each as builder.edit_file takes its arguments."),
         ] = None,
         role: Annotated[str | None, Field(description="The role app's calls act as.")] = None,

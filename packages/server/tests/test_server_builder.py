@@ -289,6 +289,17 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
             "limit",
         }
         assert set(tools["ask_for_data_file"].input_schema["properties"]) == {"app", "path"}
+        # Each of build_app's edits lists edit_file's arguments, so a model sees what it needs.
+        edits = tools["build_app"].input_schema["properties"]["edits"]
+        edit = next(one for one in edits["anyOf"] if one.get("type") == "array")["items"]
+        edit_file = tools["edit_file"].input_schema
+        assert edit["required"] == ["path", "new"]
+        assert edit["properties"] == {
+            name: one for name, one in edit_file["properties"].items() if name != "app"
+        }
+        assert edit["properties"]["size"]["description"] == (
+            "The file's size in bytes, from read_file."
+        )
         assert tools["discard_draft"].annotations.destructive_hint is True
         assert tools["delete_app"].annotations.destructive_hint is True
         assert tools["publish_app"].annotations.read_only_hint is False
@@ -318,9 +329,10 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # The person's tools are everyone's, a user's who never builds too: about 7.2 KB, of which
 # ask_for_app_file is 0.65 KB and execute 1.6 KB.
 MAX_ME_TOOLS_SIZE = 7_400
-# The builder's tools that a model calls, besides the person's: about 18.4 KB, of which
-# build_app is 1.9 KB, until it replaces the tools of the steps it runs.
-MAX_BUILDER_TOOLS_SIZE = 18_500
+# The builder's tools that a model calls, besides the person's: about 19.1 KB, of which
+# build_app is 2.6 KB with the arguments of each edit, until it replaces the tools of the steps
+# it runs.
+MAX_BUILDER_TOOLS_SIZE = 19_200
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:

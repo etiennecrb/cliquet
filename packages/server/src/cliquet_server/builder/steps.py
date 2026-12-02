@@ -88,6 +88,15 @@ class Step:
         ]
         return f"{self.name}({', '.join(parts)})"
 
+    def schema(self) -> dict[str, Any]:
+        """What it takes as a JSON Schema: each argument's type, default and description,
+        without the titles pydantic adds, as a tool's input lists its own."""
+        schema = self.arguments.model_json_schema()
+        del schema["title"]
+        for one in schema["properties"].values():
+            one.pop("title", None)
+        return schema
+
     def given(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The arguments, checked against what it takes, or `WrongArguments` saying in plain
         words what is wrong with them and what it takes."""
