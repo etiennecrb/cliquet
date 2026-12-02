@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from cliquet.claim_rules import validated_values_cover
-from cliquet.context import Caller
+from cliquet.context import Caller, Claim
 from cliquet.errors import (
     AppError,
     AppFailed,
@@ -30,6 +30,7 @@ from cliquet.worker import (
     Checked,
     Refusal,
     WrongArguments,
+    claims_json,
     json_length,
 )
 from cliquet_server.executor import MAX_ERROR, SandboxClient, UnknownVersion, decoded, encoded
@@ -143,6 +144,7 @@ class SandboxEngine:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> Any:
         answer = self._ask(
             {
@@ -153,6 +155,8 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
+                # Only an app that declares kinds of claim has any to send.
+                **({"claims": claims_json(claims)} if claims else {}),
             }
         )
         return answer["result"]
@@ -165,6 +169,7 @@ class SandboxEngine:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> dict[str, Any]:
         """The sandbox's screen, as it answered: the runtime checks it, and reads nothing else
         of it than its arguments and its tree."""
@@ -177,6 +182,8 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
+                # Only an app that declares kinds of claim has any to send.
+                **({"claims": claims_json(claims)} if claims else {}),
             }
         )
         return answer["result"]

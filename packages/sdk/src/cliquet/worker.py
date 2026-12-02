@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
-from cliquet.context import ActionContext, Caller, InvariantContext, QueryContext
+from cliquet.context import ActionContext, Caller, Claim, InvariantContext, QueryContext
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described, shortened
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
 from cliquet.inputs import Input
@@ -158,8 +158,10 @@ class Engine(Protocol):
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> Any:
-        """Run a query read-only, and return its result as JSON data."""
+        """Run a query read-only, and return its result as JSON data. `claims` are the live
+        claims it sees as `ctx.claims`."""
         ...
 
     def view(
@@ -170,9 +172,10 @@ class Engine(Protocol):
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks."""
+        it again, and its tree, which the runtime checks. `claims` are as a query's."""
         ...
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
@@ -216,6 +219,15 @@ class Worker:
     def _local(self, now: datetime) -> datetime:
         """The clock's instant in the app's own zone, as ctx.now gives it."""
         return now.astimezone(self._zone)
+
+    def _context(
+        self, caller: Caller, now: datetime, claims: Mapping[str, Claim] | None
+    ) -> QueryContext:
+        """A query's or a view's `ctx`, its times in the app's own zone."""
+        shown = {
+            key: replace(one, until=self._local(one.until)) for key, one in (claims or {}).items()
+        }
+        return QueryContext(caller, self._local(now), shown)
 
     def close(self) -> None:
         """Remove the kept snapshot of the data."""
@@ -312,15 +324,16 @@ class Worker:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> Any:
         """Run a query read-only, and return its result as JSON data, as its output schema
-        describes it.
+        describes it. It sees `claims` as `ctx.claims`.
 
         Raises `AppError` when what it returns doesn't match its return annotation.
         """
         fn = self._functions[query]
         kwargs = self._validate(query, fn, QueryContext, arguments)
-        ctx = QueryContext(caller, self._local(now))
+        ctx = self._context(caller, now, claims)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot), _app_code():
             result = fn(ctx, **kwargs)
         return result_json(fn, result, f"query {query}", bounded=False)
@@ -333,16 +346,17 @@ class Worker:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks.
+        it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`.
 
         Raises `WrongArguments` for arguments the view doesn't take, and `AppError` for a
         screen that can't be laid out, such as a template that uses a value it isn't given.
         """
         fn = self._functions[view]
         kwargs = self._validate(view, fn, QueryContext, arguments)
-        ctx = QueryContext(caller, self._local(now))
+        ctx = self._context(caller, now, claims)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot):
             with _app_code():
                 screen = fn(ctx, **kwargs)
@@ -792,6 +806,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request["arguments"],
             _decode(request["files"]),
             request.get("state"),
+            _claims(request),
         )
         return {"result": result}
     if op == "view":
@@ -802,6 +817,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request["arguments"],
             _decode(request["files"]),
             request.get("state"),
+            _claims(request),
         )
         return {"result": screen}
     if op == "check":
@@ -819,6 +835,35 @@ def _caller(request: dict[str, Any]) -> Caller:
 
 def _now(request: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(request["now"])
+
+
+def _claims(request: dict[str, Any]) -> dict[str, Claim]:
+    """The live claims a query or a view sees, as the request carries them: none when it
+    carries none, as for an app that declares no kind of claim."""
+    return {
+        one["key"]: Claim(
+            one["key"],
+            one["by"],
+            one.get("token_name"),
+            datetime.fromisoformat(one["until"]),
+            bool(one["mine"]),
+        )
+        for one in request.get("claims") or []
+    }
+
+
+def claims_json(claims: Mapping[str, Claim] | None) -> list[dict[str, Any]]:
+    """The live claims as a request to the worker carries them, each time as ISO text."""
+    return [
+        {
+            "key": one.key,
+            "by": one.by,
+            "token_name": one.token_name,
+            "until": one.until.isoformat(),
+            "mine": one.mine,
+        }
+        for one in (claims or {}).values()
+    ]
 
 
 def _decode(files: dict[str, str]) -> dict[str, bytes]:

@@ -16,7 +16,7 @@ from cliquet import Caller
 from cliquet import claims as cl
 from cliquet.errors import AppFailed, Denied
 from cliquet.runtime import Committed, InvalidArguments, Refusal
-from cliquet.worker import Changes
+from cliquet.worker import Changes, Worker, handle
 
 COMMITMENTS = (
     HEADER
@@ -27,7 +27,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints
 
-from cliquet import ActionContext, App
+from cliquet import ActionContext, App, QueryContext, Screen
 
 office = App("office", files=["log.txt"], roles=["owner", "investigator", "intake", "reader"])
 REQUEST = office.claimable(
@@ -72,6 +72,23 @@ def remark(ctx: ActionContext, line: str, request: str = None) -> None:  # type:
 def note(ctx: ActionContext, line: str) -> None:
     \"\"\"Add a line.\"\"\"
     _write(line)
+
+
+@office.query(roles=["owner", "investigator", "intake", "reader"])
+def claimed(ctx: QueryContext) -> list[str]:
+    \"\"\"The keys claimed now: who holds each, until when, and if it is the caller's.\"\"\"
+    return [
+        f"{key} {one.by} {one.token_name} {one.until.isoformat()} {one.mine}"
+        for key, one in sorted(ctx.claims.items())
+    ]
+
+
+@office.view(roles=["owner"])
+def todo(ctx: QueryContext) -> Screen:
+    \"\"\"What is claimed, by which agent, until when.\"\"\"
+    claims = sorted(ctx.claims.items())
+    shown = [f"{key}: {one.token_name}, until {one.until:%H:%M}" for key, one in claims]
+    return Screen("<p>{{ shown }}</p>", shown="; ".join(shown))
 """
 )
 
@@ -388,3 +405,53 @@ def test_an_app_without_kinds_of_claim_takes_no_claim(tmp_path: Path) -> None:
         rt.call(OWNER, "append", {"line": "hello"}, claim="c-0123456789abcdef")
     assert not (rt.store.git_dir / "app" / "claims").exists()
     rt.close()
+
+
+def test_queries_and_views_see_the_live_claims(office: Office) -> None:
+    office.take(RUN, "request:r-12", token_name="investigation agent")
+    office.take(INTAKE, "request:r-19")
+    assert office.rt.query_json(RUN, "claimed", {}) == [
+        "request:r-12 robin investigation agent 2026-11-10T18:00:00+00:00 True",
+        "request:r-19 ines None 2026-11-10T18:00:00+00:00 False",
+    ]
+    # The same token, another person, or none: not theirs.
+    mine = [line.endswith("True") for line in office.rt.query_json(OTHER_TOKEN, "claimed", {})]
+    assert mine == [False, False]
+    assert office.rt.query_json(INTAKE, "claimed", {})[1].endswith("True")
+    screen = office.rt.view(OWNER, "todo")
+    assert "request:r-12: investigation agent, until 18:00; request:r-19: None, until 18:00" in str(
+        screen
+    )
+    # What changed since is the data's: both sides see the same claims.
+    changes = office.rt.changes_since(RUN, "claimed", {}, "2026-11-01T00:00:00+01:00")
+    assert changes["added"] == changes["removed"] == []
+    # Once they end, a query no longer sees them.
+    office.at(30)
+    assert office.rt.query_json(RUN, "claimed", {}) == []
+
+
+def test_the_worker_process_gives_claimed_values_and_takes_claims(tmp_path: Path) -> None:
+    folder = tmp_path / "office"
+    folder.mkdir()
+    (folder / "app.py").write_text(COMMITMENTS)
+    worker = Worker(folder / "app.py", "cliquet_claims_process")
+    caller = {"id": "robin", "role": "investigator"}
+    sent = {"caller": caller, "now": NOW.isoformat(), "files": {}}
+    arguments = {"request": " r-12", "findings": "x"}
+    answer = handle(
+        worker, folder, {"op": "call", "name": "record_findings", "arguments": arguments, **sent}
+    )
+    assert answer["claimed"] == {"request": "r-12"}
+    assert "claimed" not in handle(
+        worker, folder, {"op": "call", "name": "note", "arguments": {"line": "x"}, **sent}
+    )
+    until = "2026-11-10T19:00:00+01:00"
+    claims = [
+        {"key": "request:r-12", "by": "robin", "token_name": None, "until": until, "mine": True}
+    ]
+    asked = {"op": "query", "name": "claimed", "arguments": {}, "state": None, **sent}
+    assert handle(worker, folder, {**asked, "claims": claims}) == {
+        "result": ["request:r-12 robin None 2026-11-10T18:00:00+00:00 True"]
+    }
+    assert handle(worker, folder, asked) == {"result": []}
+    worker.close()

@@ -1,6 +1,7 @@
 """What app functions receive as `ctx`: who is calling, and the time."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -36,11 +37,29 @@ class ActionContext:
 
 
 @dataclass(frozen=True)
+class Claim:
+    """A live claim on a key, such as `request:r-12`, as a query or a view sees it: who took
+    it, `by` their login as `ctx.caller.id` gives it, with the token named `token_name`, or
+    None without one, until when, in the app's zone, and whether the caller took it, the same
+    person with the same token. `mine` is for display only: a claim's id holds it."""
+
+    key: str
+    by: str
+    token_name: str | None
+    until: datetime
+    mine: bool
+
+
+@dataclass(frozen=True)
 class QueryContext:
-    """Given to a query. It runs on the current state, read-only."""
+    """Given to a query, and to a view. It runs on the current state, read-only.
+
+    `claims` maps each live key of the app's claims to its `Claim`: empty in an app that
+    declares no kind of claim. The app decides, by role, what to show of them."""
 
     caller: Caller
     now: datetime
+    claims: Mapping[str, Claim] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_aware(self.now)

@@ -9,7 +9,7 @@ __version__ = "0.0.1"
 from pydantic import BaseModel, Field
 
 from cliquet.app import App, Claimable
-from cliquet.context import ActionContext, Caller, InvariantContext, QueryContext
+from cliquet.context import ActionContext, Caller, Claim, InvariantContext, QueryContext
 from cliquet.errors import Denied, Refused
 from cliquet.files import File
 from cliquet.screens import Screen
@@ -19,6 +19,7 @@ __all__ = [
     "App",
     "BaseModel",
     "Caller",
+    "Claim",
     "Claimable",
     "Denied",
     "Field",

@@ -10,7 +10,7 @@ from pydantic import AfterValidator, ConfigDict, Field, ValidationError, create_
 from pydantic_core import PydanticCustomError
 from test_runtime import LOG_APP, NOW, OWNER, TALLY, skip_as_root
 
-from cliquet.context import Caller
+from cliquet.context import Caller, Claim
 from cliquet.errors import AppError, AppFailed, Refused
 from cliquet.inputs import Input
 from cliquet.runtime import Committed, Runtime
@@ -246,6 +246,7 @@ class FakeEngine:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> Any:
         raise NotImplementedError
 
@@ -257,6 +258,7 @@ class FakeEngine:
         arguments: dict[str, Any],
         files: dict[str, bytes],
         state: str | None,
+        claims: Mapping[str, Claim] | None = None,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
