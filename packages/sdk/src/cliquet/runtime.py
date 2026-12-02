@@ -1320,7 +1320,7 @@ class Runtime:
         if entry is None:
             if self._whose(caller):
                 raise Denied("You can only undo your own changes.")
-            listed = "Call app_history for the commits you may undo."
+            listed = "Call app.app_history() for the commits you may undo."
             if visible is None:
                 raise StoreError(f"{commit} is not in this app's history. {listed}")
             raise StoreError(f"{commit} didn't change this app's data. {listed}")

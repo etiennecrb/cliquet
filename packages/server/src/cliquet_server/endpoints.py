@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Generator
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import anyio
@@ -25,6 +26,7 @@ from starlette.types import Message, Receive, Scope, Send
 from cliquet import tools
 from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
+from cliquet.execution import DENIED, Answer, Call, Ended, Interpreter, Program, Raised
 from cliquet.mcp_server import Admit, AppServer, KeepError
 from cliquet.tools import app_role
 from cliquet_server import tokens
@@ -47,7 +49,7 @@ from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.programs import CallerSandbox
-from cliquet_server.sandbox_time import OverBudget, runs_app_code
+from cliquet_server.sandbox_time import OverBudget, call_runs_app_code, runs_app_code
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
 # token an agent connected with.
@@ -366,6 +368,16 @@ class Registry:
             # The errors of the app's code are kept for its owner, whoever the caller is.
             keep = keeper(self._apps, login, name)
             admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)
+            told = partial(
+                tell_over,
+                self.limits,
+                keep,
+                caller,
+                tools.EXECUTE,
+                _who(caller, agent),
+                app_key(login, name),
+            )
+            programs = OwnerBudget(self._programs, self._apps, login, told)
             server = AppServer(
                 live.runtime,
                 caller,
@@ -377,7 +389,7 @@ class Registry:
                 icons=app_icons(live.info, self._base_url),
                 website_url=self._website_url,
                 files=self.inputs.for_app(login, name),
-                interpreter=self._programs,
+                interpreter=programs,
                 person=who,
             )
             self._servers[key] = server
@@ -508,6 +520,11 @@ def app_key(login: str, name: str) -> str:
     return f"app {login}/{name}"
 
 
+def _who(caller: Caller, agent: tokens.ApiToken | None) -> str:
+    """Who calls, as an app's owner reads it among its errors."""
+    return caller.id if agent is None else f"{caller.id} with the token {agent.name!r}"
+
+
 def _admit(
     apps: Apps,
     limits: Limits | None,
@@ -525,18 +542,22 @@ def _admit(
     that holds it is used, and the owner's is kept once an hour as an error of the app, so
     its owner sees why their agents stopped."""
     key = app_key(login, name)
-    who = caller.id if agent is None else f"{caller.id} with the token {agent.name!r}"
+    who = _who(caller, agent)
 
     @contextlib.asynccontextmanager
     async def admit(tool: str) -> AsyncGenerator[str | None]:
         over = apps.over_budget(login) if runs_app_code(tool) else None
         if over is not None:
-            if not over.server and limits is not None and limits.told.first(f"budget {key}"):
-                told = f"{who} was refused at the app's address: {over}"
-                await anyio.to_thread.run_sync(keep, caller, tool, new_error_id(), told)
+            told = (limits, keep, caller, tool, who, key, over)
+            await anyio.to_thread.run_sync(tell_over, *told)
             yield over.told(caller.id == login)
             return
         if tool == tools.EXECUTE:
+            # A program runs in its caller's own sandbox, on their own month's time.
+            own = apps.over_budget(caller.id)
+            if own is not None:
+                yield own.told(True)
+                return
             # The caller's own sandbox is waited for here, holding no thread: the program's
             # call then takes one only once it can run.
             try:
@@ -562,6 +583,45 @@ def _admit(
         yield refused
 
     return admit
+
+
+def tell_over(
+    limits: Limits | None,
+    keep: KeepError,
+    caller: Caller,
+    tool: str,
+    who: str,
+    key: str,
+    over: OverBudget,
+) -> None:
+    """Keep a refusal past the owner's sandbox time as an error of the app, once an hour, so
+    its owner sees why their agents stopped. The whole server's is no owner's to see."""
+    if not over.server and limits is not None and limits.told.first(f"budget {key}"):
+        keep(caller, tool, new_error_id(), f"{who} was refused at the app's address: {over}")
+
+
+class OwnerBudget:
+    """Runs an app's programs, and refuses each call one makes into the app's owner's sandbox
+    once the month's sandbox time that holds it is used, as the call's tool was refused. The
+    program goes on, so it may still read the history, and end a transaction."""
+
+    def __init__(
+        self, programs: Interpreter, apps: Apps, login: str, told: Callable[[OverBudget], None]
+    ) -> None:
+        self.programs, self.apps, self.login, self.told = programs, apps, login, told
+
+    def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
+        """Run `program` for `person`, answering each call with `answer` unless refused."""
+
+        def answered(call: Call) -> Answer:
+            if call_runs_app_code(call.function):
+                over = self.apps.over_budget(self.login)
+                if over is not None:
+                    self.told(over)
+                    return Raised(DENIED, over.told(person == self.login))
+            return answer(call)
+
+        return self.programs.run(person, program, answered)
 
 
 class AppEndpoint:

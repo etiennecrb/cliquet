@@ -84,12 +84,12 @@ def test_check_app_refuses_a_tool_s_full_name_too_long_for_some_clients(builder:
     assert "Shorten the function's name to at most 53 characters." in problem
 
 
-def test_create_app_refuses_a_name_too_long_for_the_built_in_tools(builder: Builder) -> None:
-    # With app_rollback_transaction, a name of 34 characters passes the 64 of a full name.
-    with pytest.raises(BuilderError, match="at most 33 lower case letters, digits, - or _"):
-        builder.create_app("etienne", "t" * 34)
-    builder.create_app("etienne", "t" * 33)
-    checked = builder.check_app("etienne", "t" * 33)
+def test_create_app_refuses_a_name_too_long_for_cliquet_s_tools(builder: Builder) -> None:
+    # With app_ask_for_file, a name of 42 characters passes the 64 of a full name.
+    with pytest.raises(BuilderError, match="at most 41 lower case letters, digits, - or _"):
+        builder.create_app("etienne", "t" * 42)
+    builder.create_app("etienne", "t" * 41)
+    checked = builder.check_app("etienne", "t" * 41)
     assert checked["ok"] is True, checked["problems"]
 
 

@@ -21,7 +21,7 @@ Each change records:
 
 The history is never rewritten. An undo, a publish and a restore each add an entry of their own.
 
-A [program](agents.md#programs)'s change is one entry, whose action is `app_execute`: `app_history` lists each action it called, and one undo reverses them all.
+A [program](agents.md#programs)'s change is one entry, whose action is `app_execute`: the **History** tab and `app_history` list each action it called, in order, and one undo reverses them all.
 
 The owner reads every change on the app's **History** tab, and opens one to see what it did to the data. If the owner builds apps, their assistant can show that too, such as "What did this morning's booking change?". Everyone else sees their own changes, through their assistant.
 
@@ -85,7 +85,7 @@ Restoring publishes the earlier version again, as a new publish, with every chec
 
 Say you ask your assistant to add two seats to Oak. It reads 8 and is about to set 10, just as Alex, who is also an admin, sets 12 on the app's screen. Your assistant's change breaks no rule, but it would silently replace Alex's.
 
-Cliquet refuses such a change. Your assistant says which version of the data it read, and if the data changed since, the change is refused without running. Your assistant then reads the data again and decides again. In the same way, a change sent twice, after a lost connection, is made only once.
+Cliquet keeps this from happening. When your assistant reads and changes the data in one program, and someone changes the data while it runs, the program runs again from the start on the new data. When it reads in one program and changes in a later one, such as after asking you, it says which version of the data it read: if the data changed since, the change is refused without running, and your assistant reads the data again and decides again. In the same way, a change sent twice, after a lost connection, is made only once.
 
 ## Review several changes together {#transactions}
 
@@ -93,4 +93,4 @@ Some changes only make sense together, such as a weekly meeting booked for the n
 
 The transaction is kept only if nobody changed the data since it began. Otherwise nothing is kept, and your assistant starts again. Everyone else keeps using the app meanwhile. A transaction is dropped after an hour without a change, and when a new version goes live.
 
-[MCP tools](guides/mcp-tools.md#built-in-tools) lists the tools behind the history, undo and transactions.
+[MCP tools](guides/mcp-tools.md#built-in-functions) lists the functions behind the history, undo and transactions.

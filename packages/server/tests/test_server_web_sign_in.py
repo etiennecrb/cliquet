@@ -126,8 +126,12 @@ def test_the_web_caller_is_the_person(server) -> None:
             json={
                 "method": "tools/call",
                 "params": {
-                    "name": "record_sale",
-                    "arguments": {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0500"},
+                    "name": "app_screen_call",
+                    "arguments": {
+                        "kind": "action",
+                        "name": "record_sale",
+                        "arguments": {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0500"},
+                    },
                 },
             },
         ).json()

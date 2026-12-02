@@ -754,8 +754,8 @@ def _argument_names(
     used = set(list(sig.parameters)[1:]) | set(properties)
     for name in sorted(filter(reserved, used)):
         message = (
-            f"`{name}` starts with {PREFIX}, which is kept for the arguments every Cliquet app's "
-            "tools take, such as app_request_id and app_transaction. Rename the argument."
+            f"`{name}` starts with {PREFIX}, which is kept for the arguments Cliquet adds to every "
+            "app's calls, such as app_request_id and app_transaction. Rename the argument."
         )
         problems.append(Problem(where, message))
     for name in sorted(used):
@@ -870,7 +870,8 @@ def _view(
 
 def _check_names(app: App, file: str, problems: list[Problem]) -> None:
     tools = [_name(s.fn) for s in [*app.actions, *app.queries, *app.views]]
-    # What is left of a full name for the tool's own, after the app's.
+    # What is left of a full name for a view's tool, after the app's: an action and a query
+    # are functions a program calls, not tools.
     room = MAX_FULL_NAME - len(full_name(app.name, ""))
     for spec in [*app.actions, *app.queries, *app.views]:
         name, where = _name(spec.fn), _where(spec.fn, file)
@@ -881,7 +882,7 @@ def _check_names(app: App, file: str, problems: list[Problem]) -> None:
         problem = _name_problem(name, "the function", keep)
         if problem is not None:
             problems.append(Problem(where, problem))
-        if len(name) > room:
+        if isinstance(spec, ViewSpec) and len(name) > room:
             full = full_name(app.name, name)
             # The app's name already leaves room for Cliquet's own tools: shorten the longer one.
             if len(app.name) > len(name):
@@ -902,8 +903,8 @@ def _check_names(app: App, file: str, problems: list[Problem]) -> None:
         problems.append(Problem(file, message))
     for name in sorted(filter(reserved, set(tools))):
         message = (
-            f"{name!r} starts with {PREFIX}, which is kept for the tools every Cliquet app has, "
-            "such as app_history. Rename the function."
+            f"{name!r} starts with {PREFIX}, which is kept for the functions and tools every "
+            "Cliquet app has, such as app_history. Rename the function."
         )
         problems.append(Problem(file, message))
     descriptions = [i.description for i in app.invariants]

@@ -45,6 +45,9 @@ async def answer_rpc(
             name, arguments = params.get("name"), params.get("arguments") or {}
             if not isinstance(name, str) or not isinstance(arguments, dict):
                 return _refused("a tools/call names its tool, and its arguments are an object")
+            unlisted = server.unlisted(name)
+            if unlisted is not None:
+                return JSONResponse(_dump(unlisted))
             # The host page draws the screen itself.
             answer = partial(server.call, name, dict(arguments), draws_screens=True)
         case "resources/read":

@@ -26,7 +26,6 @@ from cliquet_server.db import (
     PersonInfo,
 )
 from cliquet_server.executor import SandboxError, SandboxFault
-from cliquet_server.me import READ, WRITE
 from cliquet_server.repos import AppRepo
 
 from .server_helpers import (
@@ -34,9 +33,9 @@ from .server_helpers import (
     NOW,
     a_shop_member,
     act_as,
-    call,
     failing_build,
     one_unexpected,
+    program,
     publish_failing,
     signed_in,
     text,
@@ -60,9 +59,13 @@ def kept(server: Starlette, app: str = "shop") -> list[Any]:
     return server.state.apps.database.errors("etienne", app, NOW)
 
 
-def rpc(server: Starlette, person: PersonInfo | None, role: str, name: str) -> dict[str, Any]:
-    """A screen's call to etienne/shop as `role`: by `person`, or by etienne, its owner."""
-    body = {"method": "tools/call", "params": {"name": name, "arguments": {}}}
+def rpc(
+    server: Starlette, person: PersonInfo | None, role: str, kind: str, name: str
+) -> dict[str, Any]:
+    """A screen's call to etienne/shop as `role`, of one of its views or queries by its `kind`:
+    by `person`, or by etienne, its owner."""
+    called = {"kind": kind, "name": name, "arguments": {}}
+    body = {"method": "tools/call", "params": {"name": "app_screen_call", "arguments": called}}
     if person is None:
         with signed_in(server) as client:
             return client.post(f"/apps/etienne/shop/{role}/rpc", json=body).json()
@@ -76,21 +79,22 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
     publish_failing(server)
 
     # From the person's endpoint, and from a screen: the member reads where the details are.
-    asked = call(server, "sam", READ, {"app": "etienne/shop", "tool": "secret"})
+    asked = program(server, "sam", "app.secret()")
     told = re.fullmatch(SENTENCE, text(asked))
     assert asked.is_error and told is not None
-    screen = rpc(server, sam, "owner", "broken")
+    screen = rpc(server, sam, "owner", "view", "broken")
     drawn = re.fullmatch(SENTENCE, screen["content"][0]["text"])
     assert screen["isError"] and drawn is not None
     # The owner's own failed call is kept too: a routine of theirs may be the one that fails.
-    own = rpc(server, None, "staff", "secret")
+    own = rpc(server, None, "staff", "query", "secret")
     assert "KeyError: 'Sencha costs 4.20'" in own["content"][0]["text"]
 
     errors = kept(server)
     assert [(one.caller, one.role, one.tool) for one in errors] == [
         ("etienne", "staff", "secret"),
         ("sam", "owner", "broken"),
-        ("sam", "owner", "secret"),
+        # A program's call kept as the program's, which made it.
+        ("sam", "owner", "app_execute"),
     ]
     assert [one.id for one in errors[1:]] == [drawn.group(1), told.group(1)]
     # A list reads the start of each text. One error read by its id is whole: what the
@@ -129,7 +133,7 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         "during": "call",
         "caller": "sam",
         "role": "owner",
-        "tool": "secret",
+        "tool": "app_execute",
         "text": first.text,
     }
     described = builder.read_app_overview("etienne", "shop")["errors"]
@@ -142,7 +146,7 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         "during": "call",
         "caller": "sam",
         "role": "owner",
-        "tool": "secret",
+        "tool": "app_execute",
         "line": "The app failed: KeyError: 'Sencha costs 4.20'. Nothing was changed.",
     }
     assert "read_error(app, error)" in described["note"]
@@ -159,11 +163,9 @@ def test_only_an_error_of_the_published_app_s_code_is_kept(
     builder: Builder = server.state.builder
 
     # A refusal is the app's own answer.
-    sale = {"sku": "POT-GLS", "quantity": 99, "receipt": "R-0900"}
-    refused = call(
-        server, "sam", WRITE, {"app": "etienne/shop", "tool": "record_sale", "arguments": sale}
-    )
-    assert refused.is_error and text(refused).startswith("Refused by: Stock never")
+    sale = 'app.record_sale(sku="POT-GLS", quantity=99, receipt="R-0900")'
+    refused = program(server, "sam", sale)
+    assert refused.is_error and "Refused by: Stock never" in text(refused)
     # A call on the draft's preview: the owner's agent reads its error in full already.
     builder.start_preview("etienne", "shop")
     tried = builder.try_call("etienne", "shop", "secret", role="staff")
@@ -181,9 +183,9 @@ def test_only_an_error_of_the_published_app_s_code_is_kept(
     # Cliquet's own fixed words, which every caller reads, and a fault of the sandbox.
     with monkeypatch.context() as patched:
         patched.setattr(type(client), "run", unknown)
-        safe = rpc(server, sam, "owner", "secret")
+        safe = rpc(server, sam, "owner", "query", "secret")
         patched.setattr(type(client), "run", away)
-        fault = rpc(server, sam, "owner", "secret")
+        fault = rpc(server, sam, "owner", "query", "secret")
     assert "there is no query named secret" in safe["content"][0]["text"]
     assert "the sandbox can't be reached" in fault["content"][0]["text"]
 
@@ -195,11 +197,11 @@ def test_only_an_error_of_the_published_app_s_code_is_kept(
     apps.forget("etienne", "shop")
     with monkeypatch.context() as patched:
         patched.setattr(type(client), "put_version", away)
-        cant = call(server, "sam", READ, {"app": "etienne/shop", "tool": "secret"})
+        cant = program(server, "sam", "app.secret()")
         described = builder.read_app_overview("etienne", "shop")
         apps.forget("etienne", "shop")
         patched.setattr(apps, "_start", broken)
-        failed = call(server, "sam", READ, {"app": "etienne/shop", "tool": "secret"})
+        failed = program(server, "sam", "app.secret()")
     assert text(cant) == "etienne/shop can't be started: the sandbox can't be reached"
     assert described["problem"].endswith("the sandbox can't be reached")
     assert described["next"] == "Call read_app_overview again in a minute."
@@ -233,7 +235,7 @@ def test_a_failed_start_is_kept_for_the_owner(
     with TestClient(server) as client:
         act_as(server, client, sam)
         page = client.get("/apps/etienne/shop/owner")
-    asked = call(server, "sam", READ, {"app": "etienne/shop", "tool": "stock"})
+    asked = program(server, "sam", "app.stock()")
     assert page.status_code == 503 and "Sencha" not in page.text
     # Without Retry-After: a page that waited for the start stops asking, and shows this.
     assert "retry-after" not in page.headers
@@ -244,7 +246,7 @@ def test_a_failed_start_is_kept_for_the_owner(
     # Kept once, under the id they read, however often it is tried again: by the server's
     # warm-up, by requests once a minute, and at once by the builder.
     apps.failed_for = 0
-    call(server, "sam", READ, {"app": "etienne/shop", "tool": "stock"})
+    program(server, "sam", "app.stock()")
     described = builder.read_app_overview("etienne", "shop")
     (error,) = kept(server)
     assert error.id == shown.group(1) == told.group(1)
@@ -414,7 +416,7 @@ def test_a_list_s_line_says_what_failed() -> None:
 def test_an_app_s_errors_are_deleted_with_it(server: Starlette) -> None:
     apps: Apps = server.state.apps
     publish_failing(server)
-    assert rpc(server, None, "staff", "secret")["isError"]
+    assert rpc(server, None, "staff", "query", "secret")["isError"]
     assert len(kept(server)) == 1
 
     apps.delete("etienne", "shop")
@@ -427,7 +429,7 @@ def test_an_app_s_errors_are_deleted_with_it(server: Starlette) -> None:
 def test_the_errors_tab_needs_no_start(server: Starlette, monkeypatch: pytest.MonkeyPatch) -> None:
     apps: Apps = server.state.apps
     publish_failing(server)
-    assert rpc(server, None, "staff", "secret")["isError"]
+    assert rpc(server, None, "staff", "query", "secret")["isError"]
     (error,) = kept(server)
     apps.forget("etienne", "shop")
 

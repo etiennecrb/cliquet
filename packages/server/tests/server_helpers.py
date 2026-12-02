@@ -61,7 +61,7 @@ from cliquet_server.executor import (
     SdkArchive,
 )
 from cliquet_server.limiter import Limits
-from cliquet_server.me import SCREEN, SHOW, Me, answered, make_me
+from cliquet_server.me import RUN, SCREEN, SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 from cliquet_server.sprites import SpritesApi, SpritesExecutor
@@ -428,6 +428,21 @@ def call(
     person = state.apps.database.person_by_login(login)
     extra = {"draws_screens": draws} if name in (SHOW, SCREEN) else {}
     return anyio.run(lambda: answered(name, getattr(me, name)(person, **arguments, **extra)))
+
+
+def program(
+    server: Starlette, login: str, code: str, app: str = "etienne/shop", **more: Any
+) -> types.CallToolResult:
+    """Run a program over `app` on /me as `login`, as an agent does with execute: `more` holds
+    the role and Cliquet's arguments, such as `read_only`."""
+    return call(server, login, RUN, {"app": app, "code": code, **more})
+
+
+def program_value(answer: types.CallToolResult) -> Any:
+    """What a program answered, from its structured answer."""
+    assert not answer.is_error, text(answer)
+    assert isinstance(answer.structured_content, dict)
+    return answer.structured_content["result"]
 
 
 def me_server(
@@ -833,6 +848,12 @@ async def app_client(
         Client(_Entered(streams), mode=mode, extensions=extensions) as client,
     ):
         yield client
+
+
+async def at_app(client: Client, code: str, **more: Any) -> types.CallToolResult:
+    """Run a program at an app's own address, as an agent does with app_execute: `more` holds
+    Cliquet's arguments, such as `read_only`."""
+    return await client.call_tool("app_execute", {"code": code, **more})
 
 
 async def tool_names(client: Client) -> set[str]:

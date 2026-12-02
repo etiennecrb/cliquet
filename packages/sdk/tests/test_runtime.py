@@ -1762,7 +1762,9 @@ def test_the_history_tools_in_a_transaction(tmp_path: Path) -> None:
     # Only what the branch's history holds: a later commit of the live data isn't.
     live = rt.call(OWNER, "append", {"line": "live"})
     assert isinstance(live, Committed) and live.commit is not None
-    told = "is not in this app's history. Call app_history for the commits you may undo."
+    told = (
+        "is not in this app's history. Call app\\.app_history\\(\\) for the commits you may undo."
+    )
     with pytest.raises(StoreError, match=told):
         rt.revert(OWNER, live.commit, transaction=t)
     # The calls to make again name what the revert undid.

@@ -235,7 +235,7 @@ def test_the_app_mcp_needs_a_token(settings: Settings, executor: LocalExecutor) 
             token = app_token(server, "staff")
             async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
                 names = {tool.name for tool in (await client.list_tools()).tools}
-                assert "record_sale" in names
+                assert "till" in names
 
         anyio.run(main)
         no_token = httpx.post(f"{address}/apps/etienne/shop/mcp")

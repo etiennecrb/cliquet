@@ -16,7 +16,6 @@ from cliquet_server.builder.errors import BuilderError
 from cliquet_server.db import TokenLimit
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.limiter import Limit, Limited, Limiter, Limits, Once, why, why_runs
-from cliquet_server.me import READ
 from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (
@@ -26,8 +25,8 @@ from .server_helpers import (
     app_client,
     app_status,
     app_token,
-    call,
     me_server,
+    program,
     running,
     signed_in,
 )
@@ -178,7 +177,7 @@ def test_an_app_s_address_refuses_calls_over_its_limit(
 
     async def calls(path: str, token: str, count: int) -> list[types.CallToolResult]:
         async with app_client(address, path, token) as client:
-            return [await client.call_tool("stock", {}) for _ in range(count)]
+            return [await client.call_tool("till", {}) for _ in range(count)]
 
     with running(limited) as address, caplog.at_level(logging.WARNING):
         assert not any(a.is_error for a in anyio.run(calls, "/apps/etienne/shop/mcp", first, 2))
@@ -203,7 +202,7 @@ def test_an_app_s_address_refuses_calls_over_its_limit(
     errors = limited.state.apps.database.errors("etienne", "shop", NOW)
     assert len(errors) == 1
     assert "hit a limit at the app's address" in errors[0].text
-    assert errors[0].tool == "stock"
+    assert errors[0].tool == "till"
 
 
 def test_an_expired_token_at_an_app_s_address_is_an_error_of_the_app_once_an_hour(
@@ -271,7 +270,7 @@ def test_an_app_s_address_refuses_calls_at_once_over_its_limit(
 
     async def call() -> types.CallToolResult:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            return await client.call_tool("stock", {})
+            return await client.call_tool("till", {})
 
     async def read() -> str:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
@@ -424,12 +423,12 @@ def test_a_screen_s_calls_over_the_limit_get_a_429(limited: Starlette, clock: Cl
 
 def test_the_person_s_endpoint_counts_an_app_s_calls_for_the_app(limited: Starlette) -> None:
     # Calls through /me/mcp and at the app's address share the app's limit.
-    read = {"app": "etienne/shop", "tool": "stock", "role": "owner"}
-    answers = [call(limited, "etienne", READ, read) for _ in range(4)]
+    def read(app: str) -> types.CallToolResult:
+        return program(limited, "etienne", "len(app.stock())", app, role="owner", read_only=True)
+
+    answers = [read("etienne/shop") for _ in range(4)]
     assert [a.is_error for a in answers] == [False, False, False, True]
     assert text(answers[3]) == (
         "Too many calls to etienne/shop: at most 3 a minute. Try again in 60 seconds."
     )
-    assert not call(
-        limited, "etienne", READ, {"app": "etienne/cafe", "tool": "stock", "role": "owner"}
-    ).is_error
+    assert not read("etienne/cafe").is_error

@@ -20,6 +20,8 @@ from starlette.testclient import TestClient
 
 from cliquet import views
 from cliquet.context import Caller
+from cliquet.execution import Limits, Namespace, Program
+from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.limits import MAX_BODY, MAX_UPLOAD
 from cliquet_server import repos
 from cliquet_server.builder import BuilderError
@@ -438,12 +440,37 @@ def test_the_history_tab_shows_each_change_s_remark(server) -> None:
     assert remark in text
 
 
+def test_the_history_tab_shows_the_calls_of_a_program_s_change(server) -> None:
+    runtime = server.state.apps.live("etienne", "shop").runtime
+
+    def program(app: Any) -> None:
+        app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0951")
+        app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0952")
+
+    code = Program("the function", (Namespace("app", None),), Limits(10, 10**8, 100))
+    owner = Caller("etienne", "owner")
+    done = runtime.execute(owner, code, FunctionInterpreter(program), person="etienne")
+    with signed_in(server) as client:
+        text = client.get("/manage/etienne/shop/history").text
+        change = client.get(f"/manage/etienne/shop/history/{done.commit}").text
+
+    # One change, with the actions it called in order, and on its page their arguments.
+    calls = "<code>record_sale</code> · <code>record_sale</code>"
+    assert "<code>app_execute</code></a>" in text and calls in text
+    assert "The program called, in order:" in change
+    assert str(escape('"receipt": "R-0951"')) in change
+    assert change.index("R-0951") < change.index("R-0952")
+
+
 BANNER = "Preview of your draft, on a copy of the data. Nothing here is live."
 SALE = {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0900"}
 
 
 def call(name: str, arguments: dict) -> dict:
-    return {"method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    """A screen's call of one of the app's actions or queries, as its renderer sends it."""
+    called = {"kind": "action" if name == "record_sale" else "query", "name": name}
+    screens = {"name": "app_screen_call", "arguments": {**called, "arguments": arguments}}
+    return {"method": "tools/call", "params": screens}
 
 
 def test_the_preview_page(server) -> None:
@@ -535,7 +562,7 @@ def test_the_preview_rpc(server) -> None:
     assert "start_preview" in none.json()["error"]
     assert sale.status_code == 200, sale.text
     assert sale.json().get("isError") is not True
-    assert "record_sale" in {tool["name"] for tool in listed.json()["tools"]}
+    assert "app_screen_call" in {tool["name"] for tool in listed.json()["tools"]}
     assert foreign.status_code == 403
     assert text.status_code == 403
     assert no_role.status_code == 404
@@ -626,7 +653,7 @@ def test_the_preview_page_follows_the_draft(server) -> None:
         broken = client.post(rpc, json=call("movement_count", {}), headers=own).json()
 
     assert counted.get("isError") is not True, counted
-    assert "movement_count" in {tool["name"] for tool in listed["tools"]}
+    assert "app_screen_call" in {tool["name"] for tool in listed["tools"]}
     assert page.status_code == 200
     assert "The current data changed since this preview started." not in page.text
     assert "The current data changed since this preview started." in changed

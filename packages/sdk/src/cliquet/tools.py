@@ -1,13 +1,14 @@
-"""The tools a caller gets: the app's actions, queries and views, by its manifest, and the
-built-in ones, the same in every app.
+"""What a caller may use of an app: its actions, queries and views, by its manifest, and the
+built-in functions and tools, the same in every app.
 
-`BUILT_IN` is the one table of the built-in tools: for each, what it takes, who gets it,
-what answers it, and what the server's instructions say of it. The MCP server lists them from
-it, answers them, and checks a call's arguments against it. It imports nothing of MCP, so the
-worker checks a screen's calls without loading it.
+`BUILT_IN` is the one table of the built-ins: for each, what it takes, who gets it, what
+answers it, and what the server's instructions say of it. A program calls each as a function
+of the app, but `app_ask_for_file`, a tool, which opens a panel. The MCP server answers them,
+and checks a call's arguments against it. It imports nothing of MCP, so the worker checks a
+screen's calls without loading it.
 
-Every name Cliquet adds to an app's tools starts with `app_`, which no app may use: it names
-what the built-in tools act on, the app itself.
+Every name Cliquet adds to an app's functions and tools starts with `app_`, which no app may
+use: it names what the built-ins act on, the app itself.
 """
 
 import re
@@ -60,17 +61,9 @@ REVERT_REMARK_SCHEMA: dict[str, Any] = {
 UNCHANGED_SCHEMA: dict[str, Any] = {
     "type": "string",
     "description": (
-        f"Optional. The `{DATA_VERSION}` of a query's answer. Send it when this change depends "
-        "on what that query told you: if the data changed since, the call is refused without "
+        f"Optional. The `{DATA_VERSION}` of an earlier answer. Send it when this change depends "
+        "on what that answer told you: if the data changed since, it is refused without "
         "running, and you read again and decide again."
-    ),
-}
-DATA_VERSION_SCHEMA: dict[str, Any] = {
-    "type": "string",
-    "description": (
-        "Added by Cliquet, not part of the app's answer: the version of the data this answer "
-        f"read, the id of its commit. Pass it as `{UNCHANGED}` to an action that depends on "
-        "this answer."
     ),
 }
 COMMIT_SCHEMA: dict[str, Any] = {
@@ -82,15 +75,6 @@ FILES_SCHEMA: dict[str, Any] = {
     "items": {"type": "string"},
     "description": "The data files the change wrote.",
 }
-
-
-def change_schema(result: dict[str, Any]) -> dict[str, Any]:
-    """What a change answers as structured content, with `result` the schema of its result."""
-    return {
-        "type": "object",
-        "properties": {"commit": COMMIT_SCHEMA, "files": FILES_SCHEMA, "result": result},
-        "required": ["commit", "files", "result"],
-    }
 
 
 def result_is_wrapped(output_schema: dict[str, Any] | None) -> bool:
@@ -139,15 +123,16 @@ def _model_of(schema: object, root: dict[str, Any]) -> dict[str, Any] | None:
 TRANSACTION_SCHEMA: dict[str, Any] = {
     "type": "string",
     "description": (
-        "Optional. The id from app_begin_transaction: the call reads or changes that "
+        "Optional. The id app.app_begin_transaction() gave: the call reads or changes that "
         "transaction's data, which is kept only once you commit it."
     ),
 }
 # How to use a transaction: in the instructions, and app_begin_transaction's description and
 # answer.
 STEPS = (
-    f"pass its id as `{TRANSACTION}` to each call, read the result with the app's queries or "
-    "show it with a view, then app_commit_transaction or app_rollback_transaction"
+    f"run programs with its id as `{TRANSACTION}`, read the result with the app's queries or "
+    "show it with a view, then call app.app_commit_transaction(...) or "
+    "app.app_rollback_transaction(...)"
 )
 # What Cliquet does itself has a name no app's action can have: an invariant's `ctx.action`,
 # and what the history reads a change as.
@@ -457,9 +442,9 @@ HISTORY_LIMIT = 20
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 200, "default": HISTORY_LIMIT}
 _COMMIT = {
     "type": "string",
-    "description": "A commit id from app_history, in full or its first 7+ characters.",
+    "description": "A commit id from app.app_history(), in full or its first 7+ characters.",
 }
-_ID = {"type": "string", "description": "The id app_begin_transaction gave."}
+_ID = {"type": "string", "description": "The id app.app_begin_transaction() gave."}
 
 
 def _changes_since(access: Access) -> dict[str, Any]:
@@ -515,13 +500,15 @@ def _ask_for_file(access: Access) -> dict[str, Any]:
 
 
 def _begin_instructions(access: Access) -> str:
-    text = f"To check changes before they are kept, call `app_begin_transaction`, then {STEPS}."
+    text = (
+        f"To check changes before they are kept, call `app.app_begin_transaction()`, then {STEPS}."
+    )
     if _queries(access):
         text += (
-            f" In a transaction, `app_changes_since` from the `{DATA_VERSION}` "
-            "`app_begin_transaction` answers shows what your calls change in a query."
+            f" In a transaction, `app.app_changes_since(...)` from the `{DATA_VERSION}` "
+            "`app.app_begin_transaction()` answers shows what your calls change in a query."
         )
-    text += " `app_transaction_calls` lists the calls a transaction holds."
+    text += " `app.app_transaction_calls(...)` lists the calls a transaction holds."
     return text + " A transaction is dropped an hour after its last change."
 
 
@@ -540,7 +527,9 @@ BUILT_IN: dict[str, BuiltIn] = {
             "before, and never misses one made after.",
             lambda access: {"limit": _LIMIT, "since": _SINCE},
             in_transaction=True,
-            instructions=lambda access: "Every change is recorded: see yours with `app_history`.",
+            instructions=lambda access: (
+                "Every change is recorded: see yours with `app.app_history()`."
+            ),
         ),
         BuiltIn(
             "app_changes_since",
@@ -558,7 +547,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             gets=_queries,
             in_transaction=True,
             instructions=lambda access: (
-                "To see what changed in a query's answer since a time, call `app_changes_since`."
+                "To see what changed in a query's answer since a time, call "
+                "`app.app_changes_since(...)`."
             ),
         ),
         BuiltIn(
@@ -576,7 +566,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             gets=_writes,
             writes=True,
             in_transaction=True,
-            instructions=lambda access: "Undo one of your changes with `app_revert`.",
+            instructions=lambda access: "Undo one of your changes with `app.app_revert(...)`.",
         ),
         BuiltIn(
             ASK_FOR_FILE,
@@ -590,8 +580,9 @@ BUILT_IN: dict[str, BuiltIn] = {
             ("action",),
             gets=_takes_files,
             instructions=lambda access: (
-                "When an action takes a file, call `app_ask_for_file`, and pass the reference it "
-                "gives once the person uploaded the file: never the file's contents."
+                "When an action takes a file, call the tool `app_ask_for_file`, and pass the "
+                "reference it gives to the action once the person uploaded the file: never the "
+                "file's contents."
             ),
         ),
         BuiltIn(
@@ -653,8 +644,10 @@ def full_name(app: str, tool: str) -> str:
     return f"mcp__{app}__{tool}"
 
 
-# The longest name an app may have: the longest built-in tool's full name still fits.
-MAX_APP_NAME = MAX_FULL_NAME - len(full_name("", max(BUILT_IN, key=len)))
+# The tools Cliquet itself gives every app's address, beside its views.
+CLIQUET_TOOLS = (EXECUTE, ASK_FOR_FILE, SCREEN_CALL)
+# The longest name an app may have: the longest of Cliquet's own tools' full name still fits.
+MAX_APP_NAME = MAX_FULL_NAME - len(full_name("", max(CLIQUET_TOOLS, key=len)))
 
 # Some MCP clients accept a key in a tool's schema, such as an argument's name or a field's,
 # only up to this many characters.

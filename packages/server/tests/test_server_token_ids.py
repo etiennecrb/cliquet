@@ -8,7 +8,7 @@ import anyio
 from starlette.applications import Starlette
 
 from cliquet_server.db import TokenLimit
-from cliquet_server.me import READ, WRITE
+from cliquet_server.me import RUN
 
 from .server_helpers import NOW, a_shop_member, app_client, signed_in
 
@@ -37,24 +37,26 @@ def _publish(server: Starlette) -> None:
     apps.publish("etienne", "shop", code, note="Token ids")
 
 
-def _result(answer: Any) -> Any:
+# A program that answers what the query and the action see.
+BOTH = "[app.token_id(), app.claim()]"
+
+
+def _result(answer: Any) -> tuple[Any, Any]:
     assert not answer.is_error, answer.content
-    return answer.structured_content["result"]
+    read, written = answer.structured_content["result"]
+    return read, written
 
 
 async def _at_the_app(address: str, token: str) -> tuple[Any, Any]:
     """What the query and the action answer at the app's own address, with a limited token."""
     async with app_client(address, APP, token) as client:
-        return _result(await client.call_tool("token_id")), _result(await client.call_tool("claim"))
+        return _result(await client.call_tool("app_execute", {"code": BOTH}))
 
 
 async def _on_me(address: str, token: str, role: str = "staff") -> tuple[Any, Any]:
     """What the query and the action answer through the person's endpoint."""
-    shop = {**SHOP, "role": role}
     async with app_client(address, "/me/mcp", token) as client:
-        read = await client.call_tool(READ, {**shop, "tool": "token_id"})
-        written = await client.call_tool(WRITE, {**shop, "tool": "claim"})
-        return _result(read), _result(written)
+        return _result(await client.call_tool(RUN, {**SHOP, "role": role, "code": BOTH}))
 
 
 def test_app_code_sees_the_token_behind_a_call(server: Starlette, address: str) -> None:
@@ -72,7 +74,8 @@ def test_app_code_sees_the_token_behind_a_call(server: Starlette, address: str) 
     # A sign-in, here the development login, has no token: the app sees None.
     assert anyio.run(_on_me, address, "dev", "owner") == (None, None)
     # Nor has the web.
-    asked = {"method": "tools/call", "params": {"name": "token_id", "arguments": {}}}
+    called = {"kind": "query", "name": "token_id"}
+    asked = {"method": "tools/call", "params": {"name": "app_screen_call", "arguments": called}}
     with signed_in(server) as client:
         answer = client.post("/apps/etienne/shop/owner/rpc", json=asked).json()
     assert answer["structuredContent"]["result"] is None
@@ -104,17 +107,16 @@ def test_two_tokens_of_one_person_share_a_transaction(server: Starlette, address
             app_client(address, "/me/mcp", first) as one,
             app_client(address, "/me/mcp", second) as other,
         ):
-            begun = await one.call_tool(WRITE, {**SHOP, "tool": "app_begin_transaction"})
+            begun = await one.call_tool(RUN, {**SHOP, "code": "app.app_begin_transaction()"})
             assert not begun.is_error, begun.content
-            t = {"app_transaction": begun.structured_content["transaction"]}
-            sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0900", **t}
-            sold = await other.call_tool(WRITE, {**SHOP, "tool": "record_sale", "arguments": sale})
+            t = begun.structured_content["result"]["transaction"]
+            sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0900")'
+            sold = await other.call_tool(RUN, {**SHOP, "code": sale, "app_transaction": t})
             assert not sold.is_error, sold.content
             # The transaction is the person's: one token commits what another began.
-            committed = await other.call_tool(
-                WRITE, {**SHOP, "tool": "app_commit_transaction", "arguments": t}
-            )
+            commit = f'app.app_commit_transaction(app_transaction="{t}")'
+            committed = await other.call_tool(RUN, {**SHOP, "code": commit})
             assert not committed.is_error, committed.content
-            assert len(committed.structured_content["commits"]) == 1
+            assert len(committed.structured_content["result"]["commits"]) == 1
 
     anyio.run(scenario)

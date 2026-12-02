@@ -12,7 +12,7 @@ from cliquet.context import ActionContext, InvariantContext, QueryContext
 from cliquet.errors import AppError, Problem
 from cliquet.files import declared_problem
 from cliquet.icons import icon_problem
-from cliquet.tools import BUILT_IN, MAX_APP_NAME, MAX_FULL_NAME, full_name
+from cliquet.tools import CLIQUET_TOOLS, MAX_APP_NAME, MAX_FULL_NAME, full_name
 from cliquet.vocabulary import LANGUAGES
 
 if TYPE_CHECKING:
@@ -238,11 +238,11 @@ def _check_app(name: str, files: list[str], roles: list[str] | None) -> list[Pro
     if not _NAME.match(name):
         problems.append(Problem(where, "the name must be lower case letters, digits, - or _"))
     elif len(name) > MAX_APP_NAME:
-        full = full_name(name, max(BUILT_IN, key=len))
+        full = full_name(name, max(CLIQUET_TOOLS, key=len))
         message = (
             f"the name is {len(name)} characters long, and an app's name is at most "
             f"{MAX_APP_NAME}. Some MCP clients accept a tool's full name only up to "
-            f"{MAX_FULL_NAME} characters, and {full}, a tool every Cliquet app has, is "
+            f"{MAX_FULL_NAME} characters, and {full}, of a tool Cliquet gives an app, is "
             f"{len(full)}. Shorten the app's name."
         )
         problems.append(Problem(where, message))

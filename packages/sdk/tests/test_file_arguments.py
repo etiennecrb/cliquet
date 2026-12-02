@@ -18,6 +18,7 @@ from test_runtime import NOW, git, make_app
 from cliquet import Caller, Refused
 from cliquet.errors import AppError, AppFailed
 from cliquet.files import FILE_FORMAT, INPUTS, input_name
+from cliquet.functions import app_functions
 from cliquet.inputs import Asked, Claim, Input
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.manifest import FILE_TOLD, build_manifest
@@ -383,7 +384,8 @@ def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
     server = AppServer(runtime, OWNER, files=store)
     tools = {tool.name: tool for tool in server.tools}
     assert ASK_FOR_FILE in tools
-    assert tools["import_rows"].input_schema["properties"]["statement"]["format"] == FILE_FORMAT
+    function = app_functions(runtime.manifest, OWNER.role).functions["import_rows"]
+    assert function.arguments["properties"]["statement"]["format"] == FILE_FORMAT
 
     asked = mcp_call(server, ASK_FOR_FILE, {"action": "import_rows"})
     reference = asked.structured_content["reference"]
