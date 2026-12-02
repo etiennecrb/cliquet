@@ -31,7 +31,7 @@ from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import Settings
 
-from .server_helpers import APPS, NOW, running
+from .server_helpers import APPS, NOW, free_port, running
 
 
 @pytest.fixture(autouse=True)
@@ -456,13 +456,6 @@ BRIDGE = (
     'uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" '
     "cliquet-server mcp"
 )
-
-
-def free_port() -> int:
-    """A port nothing listens on, on this machine."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 @pytest.mark.usefixtures("first_try")
