@@ -1,0 +1,88 @@
+"""The rules of claims that the SDK and the server share: a kind's name, a claim's lengths and
+its limits. The SDK checks an app's kinds with them, and the server checks them again, since the
+manifest comes from the sandbox."""
+
+import re
+from typing import Any, TypeIs
+
+DEFAULT_MINUTES = 30
+"""A claim's length, in minutes, when its kind gives none."""
+
+DEFAULT_MAX_MINUTES = 120
+"""The longest a claim may last, in minutes, when its kind gives no longest."""
+
+MIN_MINUTES = 1
+MAX_MINUTES = 24 * 60
+"""The bounds of a kind's lengths, in minutes: from a minute to a day."""
+
+MAX_KEYS = 50
+"""The keys one claim may hold."""
+
+MAX_LIVE = 1000
+"""The claims an app may hold live at once."""
+
+KIND_NAME = re.compile(r"[a-z][a-z0-9_]*")
+"""A kind's name: a plain word, since a key is `<kind>:<value>`, such as `request:r-12`."""
+
+
+def kind_name_problem(name: object) -> str | None:
+    """Why `name` can't name a kind of claim, or None when it can."""
+    if isinstance(name, str) and KIND_NAME.fullmatch(name):
+        return None
+    return (
+        f"the kind's name {name!r} isn't a plain word. Name it with lower-case letters, digits "
+        "and _, starting with a letter, such as 'request': a key is the name, a colon and a "
+        "value, such as 'request:r-12'."
+    )
+
+
+def _length(value: object) -> TypeIs[int | None]:
+    """Whether a kind's length, as its author gave it, is None or whole minutes in bounds."""
+    if value is None:
+        return True
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    return whole and MIN_MINUTES <= value <= MAX_MINUTES
+
+
+def lengths_problem(minutes: object, max_minutes: object) -> str | None:
+    """Why a kind's lengths, as its author gave them, can't be, or None when they can. Either
+    may be None, for its default."""
+    if not _length(minutes):
+        return _out_of_bounds("minutes", minutes)
+    if not _length(max_minutes):
+        return _out_of_bounds("max_minutes", max_minutes)
+    resolved, longest = lengths(minutes, max_minutes)
+    if resolved > longest:
+        return (
+            f"minutes={resolved} is longer than max_minutes={longest}, the longest a claim may "
+            "last. Shorten minutes, or lengthen max_minutes."
+        )
+    return None
+
+
+def _out_of_bounds(word: str, value: object) -> str:
+    return (
+        f"{word}={value!r} isn't a whole number of minutes from {MIN_MINUTES} to {MAX_MINUTES}, "
+        f"a day. Give one within those, or leave {word} out."
+    )
+
+
+def lengths(minutes: int | None, max_minutes: int | None) -> tuple[int, int]:
+    """A kind's length and its longest, with the defaults for those it doesn't give: 30 and 120
+    minutes, or, when it gives one, a default that fits it."""
+    if minutes is None:
+        minutes = DEFAULT_MINUTES if max_minutes is None else min(DEFAULT_MINUTES, max_minutes)
+    if max_minutes is None:
+        max_minutes = max(DEFAULT_MAX_MINUTES, minutes)
+    return minutes, max_minutes
+
+
+def is_text_schema(schema: Any, defs: Any) -> bool:
+    """Whether an argument's JSON schema is plain text, so its value can be a key's as it is
+    sent: a string, maybe with a pattern, or an enum of strings, itself or by `$ref`. Not
+    `None`, nor a string with a format, such as a date or a file, whose text has several
+    forms for one value."""
+    if isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
+        name = schema["$ref"].removeprefix("#/$defs/")
+        schema = defs.get(name) if isinstance(defs, dict) else None
+    return isinstance(schema, dict) and schema.get("type") == "string" and "format" not in schema

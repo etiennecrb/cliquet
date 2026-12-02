@@ -2,7 +2,7 @@
 
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Concatenate, Protocol, overload
@@ -51,10 +51,28 @@ class ViewDecorator(Protocol):
 
 
 @dataclass(frozen=True)
+class Claimable:
+    """A kind of key an agent may claim, such as a request by its id, as `App.claimable`
+    declares it. An action names it in `claims`, for each argument whose value is one of its keys.
+
+    `minutes` and `max_minutes` are as the app gave them, None for their defaults: the
+    manifest fills those in.
+    """
+
+    name: str
+    description: str
+    roles: tuple[str, ...] | None
+    minutes: int | None
+    max_minutes: int | None
+
+
+@dataclass(frozen=True)
 class ActionSpec:
     fn: Callable[..., Any]
     roles: tuple[str, ...] | None
     destructive: bool
+    # The arguments whose values are keys, by the name the app gave each, and their kinds.
+    claims: Mapping[str, Claimable] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +147,7 @@ class App:
         self.files = tuple(files)
         self.roles = tuple(roles or ())
         self.actions: list[ActionSpec] = []
+        self.claimables: list[Claimable] = []
         self.invariants: list[InvariantSpec] = []
         self.queries: list[QuerySpec] = []
         self.views: list[ViewSpec] = []
@@ -142,7 +161,12 @@ class App:
     ) -> Callable[Concatenate[ActionContext, P], R]: ...
     @overload
     def action(
-        self, /, *, roles: list[str] | None = None, destructive: bool = False
+        self,
+        /,
+        *,
+        roles: list[str] | None = None,
+        destructive: bool = False,
+        claims: Mapping[str, Claimable] | None = None,
     ) -> ActionDecorator: ...
     def action(
         self,
@@ -151,18 +175,48 @@ class App:
         *,
         roles: list[str] | None = None,
         destructive: bool = False,
+        claims: Mapping[str, Claimable] | None = None,
     ) -> Any:
         """Register a change to the data, which the given roles may make.
 
         It returns None, or a result that says what it did, annotated like a query's.
         `destructive` says it removes what one call can't add back, so a client asks first.
+        `claims` maps arguments, by name, to the kinds `claimable` declared, such as
+        `{"request": REQUEST}`: each argument's value is a key of its kind, such as
+        `request:r-12`, and a call on a key another run claimed is refused.
         """
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
-            self.actions.append(ActionSpec(f, None if roles is None else tuple(roles), destructive))
+            spec = ActionSpec(f, None if roles is None else tuple(roles), destructive, claims)
+            self.actions.append(spec)
             return f
 
         return register(fn) if fn is not None else register
+
+    def claimable(
+        self,
+        name: str,
+        description: str,
+        *,
+        roles: list[str] | None = None,
+        minutes: int | None = None,
+        max_minutes: int | None = None,
+    ) -> Claimable:
+        """Declare a kind of key that the given roles may claim, before they work on it, so
+        that no other run works on it meanwhile. A key is the kind's name, a colon and a value,
+        such as `request:r-12`.
+
+        `name` is a plain word, such as "request", and `description` says what its values are,
+        for agents, such as "A customer request, by its id as `requests` lists it". `roles`
+        are as an action's. A claim lasts `minutes` unless its taker says otherwise, and at
+        most `max_minutes`: 30 and 120 when not given, from 1 minute to a day. Pass what it
+        returns to an action's `claims`.
+        """
+        kind = Claimable(
+            name, description, None if roles is None else tuple(roles), minutes, max_minutes
+        )
+        self.claimables.append(kind)
+        return kind
 
     def invariant(self, description: str) -> Callable[[Invariant], Invariant]:
         """Register something that must always hold, shown to people by `description`."""
