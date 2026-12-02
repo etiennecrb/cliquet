@@ -81,6 +81,7 @@ from cliquet.tools import (
     CHANGE,
     CHANGES_SINCE,
     CLAIM_ID,
+    CLAIMS,
     CLIQUET,
     COMMIT_TRANSACTION,
     DATA_VERSION,
@@ -104,7 +105,6 @@ from cliquet.tools import (
     listed,
     reserved,
 )
-from cliquet.tools import CLAIM as CLAIM_ARGUMENT
 from cliquet.tools import REMARK as REMARK_ARGUMENT
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.views import in_transaction
@@ -256,12 +256,20 @@ PROGRAM_ARGUMENTS = (
     "pass them with it, and call {name} without them."
 )
 # What a built-in takes, by the name a program gave it with before built-ins were on `cliquet`.
-_RENAMED = {TRANSACTION_ARGUMENT: TRANSACTION_ID, CLAIM_ARGUMENT: CLAIM_ID}
+_OLD_CLAIM = "app_claim"
+_RENAMED = {TRANSACTION_ARGUMENT: TRANSACTION_ID, _OLD_CLAIM: CLAIM_ID}
+# What a call given a claim of its own is told: claims are given to the whole program.
+CLAIMS_TO_THE_PROGRAM = (
+    f"{{name}} doesn't take {_OLD_CLAIM}: give the ids of the claims you took in earlier programs "
+    f"to the whole program, as the program's {CLAIMS}, and call {{name}} without it."
+)
 
 
 def _program_arguments(name: str, given: list[str], built_in: bool) -> str:
     """Why a program's call of `name` can't take Cliquet's arguments `given`: a built-in that
-    takes one of them by its own name says so."""
+    takes one of them by its own name says so, and so does an action given a claim."""
+    if not built_in and _OLD_CLAIM in given:
+        return CLAIMS_TO_THE_PROGRAM.format(name=name)
     if built_in:
         takes = BUILT_IN[name].required
         renamed = [(old, new) for old, new in _RENAMED.items() if old in given and new in takes]
@@ -386,19 +394,24 @@ class _ProgramUploads:
 
 
 class _ProgramClaims:
-    """The claims a program took, which outlive it, held while it runs, again and again: each
-    of its calls passes them, and a run again that takes the same keys gets the same claim
-    back. `agent`, the name of its caller's token, and `request_id`, its own, are kept with
-    each claim it takes."""
+    """The claims a program was `given`, taken in earlier programs, and those it took, which
+    outlive it, held while it runs, again and again: each of its calls passes them all, and a
+    run again that takes the same keys gets the same claim back. `agent`, the name of its
+    caller's token, and `request_id`, its own, are kept with each claim it takes."""
 
-    def __init__(self, agent: str | None = None, request_id: str | None = None) -> None:
-        self.agent, self.request_id = agent, request_id
+    def __init__(
+        self,
+        agent: str | None = None,
+        request_id: str | None = None,
+        given: frozenset[str] = frozenset(),
+    ) -> None:
+        self.agent, self.request_id, self.given = agent, request_id, given
         self._taken: dict[frozenset[str], str] = {}
 
     @property
-    def ids(self) -> frozenset[str]:
-        """The ids of the claims it took."""
-        return frozenset(self._taken.values())
+    def passed(self) -> frozenset[str]:
+        """The ids of the claims its calls pass: those it was given, and those it took."""
+        return self.given | frozenset(self._taken.values())
 
     def known(self, keys: object) -> str | None:
         """The id of the claim it took on these `keys`, if it took one."""
@@ -467,7 +480,8 @@ class _ProgramRun:
 class _Claiming:
     """What a call of an action that claims arguments works on, and under which claims: the
     kinds of its claimed arguments, by their names in its schema, its arguments as sent, the
-    claims it passes, and `explicit`, the one given as `app_claim`, which must hold.
+    claims it passes, and of those, the ones `given` from earlier programs, each of which must
+    be the caller's own and live.
 
     Its check fills `relied`: each claim the call relied on, with the keys it holds for it,
     and `unheld`: the keys nobody held.
@@ -476,7 +490,7 @@ class _Claiming:
     kinds: dict[str, str]
     arguments: dict[str, Any]
     passed: frozenset[str]
-    explicit: str | None = None
+    given: frozenset[str] = frozenset()
     relied: dict[str, list[str]] = field(default_factory=dict)
     unheld: list[str] = field(default_factory=list)
 
@@ -582,7 +596,7 @@ class Runtime:
         if_unchanged_since: str | None = None,
         agent: str | None = None,
         inputs: Mapping[str, Upload] | None = None,
-        claim: str | None = None,
+        claims: list[str] | None = None,
     ) -> Outcome:
         """Run an action as `caller`, then commit the change or refuse it.
 
@@ -601,14 +615,15 @@ class Runtime:
         again. A commit uses it up; a call that keeps nothing, or fails, gives it back.
 
         An action that claims arguments is refused, without running, on a key that a claim
-        other than `claim`, the id of one the caller took, holds; and so is a `claim` that
-        ended, or holds none of its keys (see `_check_claims`).
+        not among `claims`, the ids of those the caller took, holds; and so is one of `claims`
+        that isn't the caller's own, or ended (see `_check_claims`).
         """
         spec = self._actions.get(action)
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
         self._authorize(caller, spec["roles"], f"the action {action!r}")
-        claiming = self._claiming(action, arguments, claim)
+        given = claim_ids(claims)
+        claiming = self._claiming(action, arguments, given, given)
         uploads = _Uploads(inputs or {})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
@@ -988,26 +1003,15 @@ class Runtime:
         self,
         action: str,
         arguments: dict[str, Any],
-        claim: object,
-        passed: frozenset[str] = frozenset(),
+        passed: frozenset[str],
+        given: frozenset[str],
     ) -> _Claiming | None:
-        """What a call of `action` claims, passing the claims `passed` and `claim`, the one
-        given as `app_claim`: None for an action that claims nothing, which takes no claim.
-        Raises `InvalidArguments` for a claim given to such an action, or that isn't text."""
+        """What a call of `action` claims, passing the claims `passed`, of which `given` came
+        from earlier programs: None for an action that claims nothing."""
         kinds = self._actions[action].get("claims")
         if not kinds:
-            if claim is not None:
-                raise InvalidArguments(
-                    f"{action} claims nothing, so it takes no {CLAIM_ARGUMENT}: call it without "
-                    "one."
-                )
             return None
-        if claim is not None and not isinstance(claim, str):
-            raise InvalidArguments(
-                f"{CLAIM_ARGUMENT} must be the id {CLIQUET}.{TAKE_CLAIM} gave a claim, such as c-…"
-            )
-        given = frozenset() if claim is None else frozenset({claim})
-        return _Claiming(kinds, arguments, passed | given, claim)
+        return _Claiming(kinds, arguments, passed, given)
 
     def _check_claims(
         self,
@@ -1018,35 +1022,30 @@ class Runtime:
         now: datetime,
     ) -> Refusal | None:
         """Refuse a call on `keys` that a `live` claim the call doesn't pass holds, naming the
-        holder only to the app's owner, and one whose explicit claim isn't the caller's own
-        and live, or holds none of `keys`. A key nobody holds runs. Otherwise fill
-        `claiming.relied` with the claims that hold its keys, and refuse nothing."""
+        holder only to the app's owner, and one given a claim that isn't the caller's own and
+        live. A key nobody holds runs. Otherwise fill `claiming.relied` with the claims that
+        hold its keys, and refuse nothing."""
         held = {key: record for record in live for key in record.keys}
         owner = self.is_owner(caller)
         lines = []
-        explicit, passed = claiming.explicit, claiming.passed
-        if explicit is not None:
-            mine = next((r for r in live if r.id == explicit), None)
+        passed = claiming.passed
+        for given in sorted(claiming.given):
+            mine = next((r for r in live if r.id == given), None)
             if mine is None or not mine.taken_by(caller.id, caller.token_id):
                 # Not one it may pass: what it holds refuses the call as anyone's.
-                passed = passed - {explicit}
-                ended = None if mine is not None else self.claims.settled(explicit, now)
+                passed = passed - {given}
+                ended = None if mine is not None else self.claims.settled(given, now)
                 if ended is None or not ended.taken_by(caller.id, caller.token_id):
-                    lines.append(f"You have no claim {cl.shown(explicit)}")
+                    lines.append(f"You have no claim {cl.shown(given)}")
                 else:
                     lines.append(cl.ended_phrase(ended, now))
-            elif keys and not set(keys) & set(mine.keys):
-                lines.append(
-                    f"Claim {explicit} holds {listed(mine.keys)}, not {listed(keys)}: pass the "
-                    "claim that holds what the call works on"
-                )
         taken = [key for key in keys if key in held and held[key].id not in passed]
         lines += [cl.held_text(key, held[key], now, owner).removesuffix(".") for key in taken]
         if lines:
             then = (
                 "work on something else, or call again once it is free"
                 if taken
-                else "take a new claim, then call again with its id"
+                else "take a new claim, then call again with its id in claims"
             )
             return Refusal(message=f"{', and '.join(lines)}. Nothing was changed: {then}.")
         claiming.relied, claiming.unheld = {}, []
@@ -1180,6 +1179,7 @@ class Runtime:
         agent: str | None = None,
         transaction: str | None = None,
         files: Inputs | None = None,
+        claims: list[str] | None = None,
     ) -> Executed | NotKept | Outcome:
         """Run an agent's program over the app's functions as `caller`, in the sandbox of
         `person`, and keep what it changes as one commit, or nothing.
@@ -1215,7 +1215,9 @@ class Runtime:
         and used up only when the change of the call that took it is kept; else given back.
 
         The claims it takes outlive it, with its `request_id` and `agent`. Each of its calls
-        passes them, and a run again that takes the same keys gets the same claim back. A run
+        passes them, and `claims`, the ids of claims the caller took in earlier programs, each
+        of which must be the caller's own and live when a call relies on the claims it passes.
+        A run again that takes the same keys gets the same claim back. A run
         kept as one change keeps nothing, and is refused, unless every claim its calls relied
         on still holds their keys when it ends, and no claim it didn't take holds a key they
         changed that nobody held.
@@ -1224,7 +1226,7 @@ class Runtime:
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
         uploads = _ProgramUploads(files, caller.id)
-        claims = _ProgramClaims(agent, request_id)
+        taken = _ProgramClaims(agent, request_id, claim_ids(claims))
         try:
             if transaction is not None:
                 if request_id is not None:
@@ -1239,7 +1241,7 @@ class Runtime:
                     trailers,
                     version,
                     uploads,
-                    claims,
+                    taken,
                 )
             return self._execute_alone(
                 caller,
@@ -1251,7 +1253,7 @@ class Runtime:
                 trailers,
                 version,
                 uploads,
-                claims,
+                taken,
             )
         finally:
             uploads.settle()
@@ -1369,8 +1371,8 @@ class Runtime:
         own, as a builder's program on a preview: its run is never one change, and never runs
         again. A refusal, a call the role may not make and wrong arguments are the `Raised`
         the program gets; anything else, such as the app's code failing, raises. It takes no
-        file: a preview has none. Each call is a run of its own, so a call passes no claim
-        an earlier one took: only the one given as `app_claim`."""
+        file: a preview has none. Each call is a run of its own, so a call passes no claim:
+        not even one an earlier call took."""
         run = _ProgramRun(None, "HEAD", _ProgramUploads(None, caller.id), direct=True)
         return self._answer(caller, run, call)
 
@@ -1384,9 +1386,7 @@ class Runtime:
         built_in = call.namespace == CLIQUET and name in BUILT_IN
         if not own and not built_in:
             return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
-        # An action takes a claim as its own.
-        mine = {CLAIM_ARGUMENT} if name in self._actions and own else set()
-        theirs = [key for key in arguments if reserved(key) and key not in mine]
+        theirs = [key for key in arguments if reserved(key)]
         if theirs:
             return Raised(WRONG_ARGUMENTS, _program_arguments(name, theirs, built_in))
         try:
@@ -1442,11 +1442,10 @@ class Runtime:
     ) -> Answer:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
         reference `app_ask_for_file` gave, whose file the run's uploads take. It passes the
-        claims the program took, and the one given as `app_claim`."""
+        claims the program was given and those it took."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
-        explicit = arguments.pop(CLAIM_ARGUMENT, None)
-        claiming = self._claiming(name, arguments, explicit, run.claims.ids)
+        claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: _FileKey | None = None
@@ -1620,6 +1619,9 @@ class Runtime:
                 record = self.renew_claim(caller, given, minutes)
             else:
                 record = self.release(caller, given, run.relied if run.one_change else ())
+                # One the program was given and released is passed no more: its later calls
+                # are told of a key it held as of any other free key.
+                run.claims.given -= {record.id}
         except cl.ClaimEnded as error:
             return Raised(REFUSED, str(error))
         if isinstance(record, Refusal):
@@ -1661,7 +1663,7 @@ class Runtime:
                     caller,
                     run.relied,
                     run.unheld,
-                    lambda claim: claim.id in run.claims.ids,
+                    lambda claim: claim.id in run.claims.passed,
                     now=now,
                 )
             if lost is not None:
@@ -2033,7 +2035,7 @@ class Runtime:
                 live = None
                 if claiming is not None:
                     keys = claiming.keys(claiming.arguments)
-                    live = self.claims.live(now) if keys or claiming.explicit else None
+                    live = self.claims.live(now) if keys or claiming.given else None
                     refused = self._check_claims(caller, claiming, keys, live or [], now)
                     if refused is not None:
                         return refused
@@ -2119,7 +2121,7 @@ class Runtime:
                 raise AppFailed(f"the engine gave no values for the arguments {label} claims")
             assert result.claimed is not None
             keys = claiming.keys(result.claimed)
-            if live is None and (keys or claiming.explicit):
+            if live is None and (keys or claiming.given):
                 live = self.claims.live(now)
             refused = self._check_claims(caller, claiming, keys, live or [], now)
             if refused is not None:
@@ -2308,6 +2310,18 @@ def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str
     if agent:
         trailers[AGENT] = agent
     return trailers
+
+
+def claim_ids(claims: object) -> frozenset[str]:
+    """The ids of the claims given to a program or a call: none for None. Raises
+    `InvalidArguments` for anything but a list of ids."""
+    if claims is None:
+        return frozenset()
+    if not isinstance(claims, list) or not all(isinstance(one, str) and one for one in claims):
+        raise InvalidArguments(
+            f'{CLAIMS} must be a list of the ids {CLIQUET}.{TAKE_CLAIM} gave, such as ["c-…"].'
+        )
+    return frozenset(claims)
 
 
 def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:

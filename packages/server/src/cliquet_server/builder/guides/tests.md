@@ -99,9 +99,9 @@ Import the app's functions from `app`, and the harness from `cliquet.testing`. `
 
 When the app declares kinds of claim, show that a second run is refused. `given(app, files, now=NOW, owner="sam")` makes the person whose login is `sam` the app's owner: only they are told who holds a key, and the others "another run". Without `owner`, every caller is the owner. `world.connect(role, id="robin", token_id="tok_a", token_name="investigation agent")` is one run of a routine: connect twice with the same token for two runs.
 
-- **Take.** `connection.take_claim(["request:r-12"], minutes=30)` claims every key, or none, and returns a `Claimed`: the same caller, whose calls of actions that claim arguments pass the claim as `app_claim`, so a call on a key it doesn't hold is refused. It has `.id`, `.keys` and `.until`, then `renew(minutes)` and `release()`. A held key raises `Refused`, saying until when.
+- **Take.** `connection.take_claim(["request:r-12"], minutes=30)` claims every key, or none, and returns a `Claimed`: the same caller, whose calls count on the claim, as a program sent with its id in `claims`. A call on a key held by another claim is refused. It has `.id`, `.keys` and `.until`, then `renew(minutes)` and `release()`. A held key raises `Refused`, saying until when.
 - **Another run.** Call with a connection that didn't take the claim: `.expect_refused(message=...)` shows it is claimed by another run until when.
-- **Time.** `world.advance(minutes=30)` moves the clock, so a claim expires. Then another run takes the key, and the first run's call, with its `Claimed` or with `connection.with_claim(old_id)`, is refused.
+- **Time.** `world.advance(minutes=30)` moves the clock, so a claim expires. Then another run takes the key, and the first run's call, with its `Claimed` or with `connection.with_claim(old_id)`, is refused. `connection.with_claim(*ids)` is the same caller, whose calls count on those claims, as a later program sent with `claims=[...]`.
 - **The owner.** `owner.release_claim("request:r-12")` ends whoever's claim holds that key, for a run that is stuck.
 - **Transactions.** `transaction.take_claim(keys)` takes a claim that ends with the transaction.
 - **Queries and views** see the live claims as `ctx.claims`, through `query` and `view` as usual.

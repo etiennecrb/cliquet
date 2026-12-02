@@ -65,6 +65,7 @@ from cliquet.store import Entry, GitFailed, StoreError
 from cliquet.tools import (
     CHANGES_SINCE,
     CLAIM_ID,
+    CLAIMS,
     CLIQUET,
     DATA_VERSION,
     EXECUTE,
@@ -223,7 +224,7 @@ class AppServer:
                     name=EXECUTE,
                     title="Run a program",
                     description=programs.description(self.functions.text),
-                    input_schema=programs.input_schema(self._access.writes),
+                    input_schema=self._execute_schema(),
                     # It may call any action the role may, a destructive one too.
                     annotations=_DESTROY,
                 )
@@ -652,8 +653,9 @@ class AppServer:
         unchanged = arguments.pop(UNCHANGED, None)
         # Only a role that may change data has transactions: for any other, it isn't taken.
         transaction = arguments.pop(TRANSACTION, None) if self._transactions else None
+        takes = list(self._execute_schema()["properties"])
+        claims = arguments.pop(CLAIMS, None) if CLAIMS in takes else None
         if arguments:
-            takes = list(programs.input_schema(self._access.writes)["properties"])
             raise WrongArguments(tools.unknown_text(EXECUTE, sorted(arguments), takes))
         if not isinstance(code, str) or not code.strip():
             raise WrongArguments(f"{EXECUTE} takes the program as `code`, its Python text.")
@@ -675,6 +677,7 @@ class AppServer:
                 agent=self.agent,
                 transaction=transaction,
                 files=self.files,
+                claims=claims,
             )
         except Lost:
             return _error(
@@ -696,6 +699,10 @@ class AppServer:
         return types.CallToolResult(
             content=_text(compact(said.data)) + texts, structured_content=said.data
         )
+
+    def _execute_schema(self) -> dict[str, Any]:
+        """What this caller's `app_execute` takes: `claims` only in a role that may take one."""
+        return programs.input_schema(self._access.writes, claims=bool(self._access.kinds))
 
     def _uploads(self, action: str, arguments: dict[str, Any]) -> dict[str, Upload]:
         """What a call of `action` takes for its file argument: the reference it was given,

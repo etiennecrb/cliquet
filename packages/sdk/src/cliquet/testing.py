@@ -131,8 +131,8 @@ class Connection:
     _transaction: str | None = None
     # The version of the data its calls run on only, from `if_unchanged_since`.
     _unchanged: str | None = None
-    # The claim its calls of actions that claim arguments pass, as `app_claim`.
-    _claim: str | None = None
+    # The claims its calls pass, as an agent gives a program its `claims`.
+    _claims: tuple[str, ...] = ()
 
     def __init__(self, world: World, caller: Caller) -> None:
         self.world = world
@@ -148,8 +148,8 @@ class Connection:
         """Run an action through the runtime. Raises `Denied` if the role may not.
 
         A file argument takes the file's bytes, or a `Path` to a file the test wrote: the
-        action gets it as it gets a file the person uploads. A call of an action that claims
-        arguments passes the connection's claim, from `take_claim` or `with_claim`."""
+        action gets it as it gets a file the person uploads. A call passes the connection's
+        claims, from `take_claim` or `with_claim`."""
         if self.world.app.find_action(action) is None:
             raise TypeError(f"{action!r} is not an action of {self.world.app.name}")
         arguments = _arguments(action, args, kwargs)
@@ -163,7 +163,7 @@ class Connection:
             transaction=self._transaction,
             if_unchanged_since=self._unchanged,
             inputs=inputs,
-            claim=self._claim if spec.get("claims") else None,
+            claims=list(self._claims),
         )
         return self.world._record(outcome, _rebuilder(action, spec["output_schema"] is not None))
 
@@ -250,13 +250,13 @@ class Connection:
             raise Refused(taken.message or str(taken))
         return self._passing(Claimed(self.world, self.caller, taken))
 
-    def with_claim(self, claim: str) -> Connection:
-        """This caller, whose calls of actions that claim arguments pass the claim of this
-        id, as an agent passes `app_claim`: one taken earlier, maybe since ended, so a test
-        can show a run that comes back late refused."""
+    def with_claim(self, *claims: str) -> Connection:
+        """This caller, whose calls pass the claims of these ids, as an agent gives a program
+        the claims it took in earlier ones: each may be taken earlier, maybe since ended, so a
+        test can show a run that comes back late refused."""
         self._claimable()
         claimed = self._passing(Connection(self.world, self.caller))
-        claimed._claim = claim
+        claimed._claims = claims
         return claimed
 
     def release_claim(self, key: str) -> None:
@@ -282,18 +282,17 @@ class Connection:
 
 
 class Claimed(Connection):
-    """A caller holding a claim, from `take_claim`: its calls of actions that claim
-    arguments pass the claim, as an agent passes `app_claim`. So a call on a key the claim
-    doesn't hold is refused, though nobody holds that key."""
+    """A caller holding a claim, from `take_claim`: its calls pass the claim, as a program
+    passes the claims it takes, and those given to it."""
 
     def __init__(self, world: World, caller: Caller, record: cl.Record) -> None:
         super().__init__(world, caller)
-        self._claim = record.id
+        self._claims = (record.id,)
         self._record = record
 
     @property
     def id(self) -> str:
-        """The claim's id, such as `c-…`, as an agent passes it as `app_claim`."""
+        """The claim's id, such as `c-…`, as an agent gives it to a later program."""
         return self._record.id
 
     @property

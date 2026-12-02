@@ -562,6 +562,9 @@ def test_a_write_that_depends_on_a_read(server: Starlette) -> None:
     assert refused.is_error and "The data changed since you read it" in text(refused)
     again = call(server, "sam", RUN, read_stock)
     assert not sell("R-0902", again.structured_content["app_data_version"]).is_error
+    # Claims given to a program reach the app's own: this one declares no kind of claim.
+    claimed = call(server, "sam", RUN, {**shop, "code": "1", "claims": ["c-0123456789abcdef"]})
+    assert claimed.is_error and "app_execute doesn't take claims." in text(claimed)
 
 
 def test_a_small_model_s_mistakes_get_an_answer_it_can_act_on(server: Starlette) -> None:
@@ -611,7 +614,7 @@ def test_wrong_arguments_to_the_endpoint_s_tools_get_plain_words(shop, apps: App
             assert missing.startswith("code is required: the program: Python that calls ")
             assert missing.endswith(
                 "execute takes app, code, role, read_only, app_request_id, app_remark, "
-                "app_if_unchanged_since and app_transaction."
+                "app_if_unchanged_since, app_transaction and claims."
             )
             # One it doesn't take names what it takes, once.
             assert await wrong(SHOW, {**shop, "view": "till", "query": "stock"}) == (

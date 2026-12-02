@@ -28,8 +28,6 @@ REQUEST_ID = "app_request_id"
 TRANSACTION = "app_transaction"
 REMARK = "app_remark"
 UNCHANGED = "app_if_unchanged_since"
-# The claim a program's call of an action that claims arguments works under, by its id.
-CLAIM = "app_claim"
 # What the server adds to every query's answer: the version of the data the query read, the
 # id of its commit, which an action takes back as `app_if_unchanged_since`.
 DATA_VERSION = "app_data_version"
@@ -150,6 +148,17 @@ RELEASE_CLAIM = "release_claim"
 # take, its id: their own arguments, unlike those Cliquet adds to a whole call.
 TRANSACTION_ID = "transaction"
 CLAIM_ID = "claim"
+# The claims a program is given, taken in earlier programs: every call it makes passes them.
+CLAIMS = "claims"
+CLAIMS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": (
+        f"Optional. The ids of claims you took in earlier programs, as {CLIQUET}.{TAKE_CLAIM}() "
+        "gave them: each of the program's calls works under them, and under those it takes "
+        "itself. Each must be your own, and live."
+    ),
+}
 # How to use a transaction: in the instructions, and begin_transaction's description and
 # answer.
 STEPS = (
@@ -739,8 +748,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             in_transaction=True,
             instructions=lambda access: (
                 "Before you work on something another run may work on too, claim it with "
-                f"`{CLIQUET}.{TAKE_CLAIM}(...)`, and pass the claim's id as `{CLAIM}` in a later "
-                "program."
+                f"`{CLIQUET}.{TAKE_CLAIM}(...)`, and give its id in a later program's `{CLAIMS}`."
             ),
         ),
         BuiltIn(

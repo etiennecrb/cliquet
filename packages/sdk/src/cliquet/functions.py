@@ -37,7 +37,7 @@ from cliquet.tools import (
     BEGIN_TRANSACTION,
     BUILT_IN,
     CHANGES_SINCE,
-    CLAIM,
+    CLAIMS,
     CLIQUET,
     COMMIT_SCHEMA,
     COMMIT_TRANSACTION,
@@ -183,19 +183,11 @@ _CLAIM: dict[str, Any] = {
     "title": "AppClaim",
     "type": "object",
     "properties": {
-        "claim": {**_STRING, "description": "Its id, to pass as app_claim"},
+        "claim": {**_STRING, "description": f"Its id, to give a later program in {CLAIMS}"},
         "keys": {"type": "array", "items": _STRING},
         "until": {**_STRING, "description": "When it ends, or ended once released"},
     },
     "required": ["claim", "keys", "until"],
-}
-# What an action that claims arguments takes beside them, in a program: one claim's id.
-CLAIM_SCHEMA: dict[str, Any] = {
-    "type": "string",
-    "description": (
-        "Optional. The id of the claim, taken in an earlier program, that holds the keys this "
-        "call works on. Within one program, calls pass the claims it took by themselves."
-    ),
 }
 _COMMITTED: dict[str, Any] = {
     "title": "AppCommitted",
@@ -331,16 +323,11 @@ class _Source:
 
     @classmethod
     def of(cls, spec: dict[str, Any], kind: FunctionKind) -> _Source:
-        """An action's or a query's, from its manifest. An action that claims arguments takes
-        `app_claim` too."""
-        arguments = spec["input_schema"]
-        if spec.get("claims") and isinstance(arguments, dict):
-            properties = {**arguments.get("properties", {}), CLAIM: CLAIM_SCHEMA}
-            arguments = {**arguments, "properties": properties}
+        """An action's or a query's, from its manifest: it takes only its own arguments."""
         return cls(
             spec["name"],
             kind,
-            arguments,
+            spec["input_schema"],
             spec.get("output_schema"),
             spec.get("description") or "",
             bool(spec.get("destructive")),
@@ -504,9 +491,9 @@ _CLAIMS = (
     f"`{CLIQUET}.{TAKE_CLAIM}(keys=[...])`, each key <kind>:<value>, of these kinds: {{kinds}}. A "
     "call on a key another run claimed is refused, and one on a key nobody claimed runs; but "
     "the program keeps nothing if another run claims that key before it ends. Within one "
-    "program, calls pass the claims it took by themselves; in a later program, give a call "
-    f"the claim's id as `{CLAIM}=`. Release a claim in a later program, once the change made "
-    "under it is kept."
+    "program, calls pass the claims it took by themselves; give a later program the claim's id "
+    f"in its `{CLAIMS}`, and each of its calls passes it. Release a claim in a later program, "
+    "once the change made under it is kept."
 )
 _OWNER_RELEASES = (
     " As the app's owner, you may release anyone's claim with "
