@@ -174,8 +174,8 @@ def test_a_lost_program_says_what_stays(rt: Runtime) -> None:
 
     lost = AppServer(rt, OWNER, interpreter=LosesAfter(begins)).call(EXECUTE, {"code": "x"})
     assert lost.is_error and text(lost) == (
-        "The program stopped with Lost: The sandbox lost the program while it ran, as when it "
-        "restarts.\napp_begin_transaction took effect as it ran, and stays. Nothing else was "
+        "The sandbox lost the program while it ran, as when it restarts.\n"
+        "app_begin_transaction took effect as it ran, and stays. Nothing else was "
         "kept: see what took effect before you send it again."
     )
     (transaction,) = [record.id for record in rt.transactions.records.every()]

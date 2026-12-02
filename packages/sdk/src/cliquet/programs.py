@@ -180,7 +180,10 @@ def not_kept(outcome: NotKept) -> str:
     if failed.call is not None:
         # Raised by the call's answer: by the name the program has for it, if it has one.
         kind = next((alias for alias, one in ALIASES.items() if one == kind), kind)
-    parts = [f"The program stopped with {kind}: {failed.message.rstrip()}"]
+    # A lost program wasn't at fault: its message says what happened, as a person reads it.
+    lost = failed.kind == LOST
+    stopped = "" if lost else f"The program stopped with {kind}: "
+    parts = [f"{stopped}{failed.message.rstrip()}"]
     if failed.line is not None:
         source = f": {failed.source.strip()}" if failed.source else ""
         parts.append(f"At line {failed.line}{source}")
@@ -188,8 +191,7 @@ def not_kept(outcome: NotKept) -> str:
         call = failed.call
         parts.append(f"Raised by {call.namespace}.{call.function}, called at line {call.line}")
     made = len(outcome.calls)
-    # A lost program wasn't at fault: it is sent again as it is, once what stays is known.
-    lost = failed.kind == LOST
+    # It is sent again as it is, once what stays is known.
     again = "send it again" if lost else "fix the program, then send it again"
     if outcome.transaction is not None and outcome.stayed:
         stay = "stays" if made == 1 else "stay"
