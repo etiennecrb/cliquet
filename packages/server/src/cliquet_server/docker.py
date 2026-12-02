@@ -449,7 +449,8 @@ class DockerExecutor:
             socket.parent.mkdir(parents=True, exist_ok=True)
             socket.parent.chmod(0o777)
             # Not `write_bytes`: a path app code can write must not be followed when it is a link.
-            write_atomically(socket.parent / "sdk.tar.gz", self._sdk.archive())
+            # Readable by all: the container's user, not the server's, unpacks it.
+            write_atomically(socket.parent / "sdk.tar.gz", self._sdk.archive(), mode=0o644)
             # A socket left by the container before: the new sandbox can't bind it.
             socket.unlink(missing_ok=True)
             if info is not None and info.name != name:

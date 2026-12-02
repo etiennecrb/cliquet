@@ -509,7 +509,10 @@ def test_the_sdk_is_put_in_the_folder_the_sandbox_shares(database: Database, soc
     executor = executor_with(engine, sockets, database)
     executor.sandbox("etienne")
     # The container reads it there, since a read-only root takes no upload.
-    assert (sockets / "etienne" / "sdk.tar.gz").read_bytes() == sdk_archive(SDK)
+    archive = sockets / "etienne" / "sdk.tar.gz"
+    assert archive.read_bytes() == sdk_archive(SDK)
+    # The container's user, which may not be the server's, unpacks it.
+    assert archive.stat().st_mode & 0o777 == 0o644
     assert ("exec", ["sh", "-c", SETUP]) in engine.calls
     # A new SDK leaves nothing of an earlier one behind.
     assert "rm -rf /sandbox/sdk" in SETUP
