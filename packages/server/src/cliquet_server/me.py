@@ -45,7 +45,14 @@ from cliquet.tools import (
     listed,
 )
 from cliquet_server.access_tools import add_access_tools
-from cliquet_server.apps import Apps, AppStarting, Live, UnknownApp
+from cliquet_server.apps import (
+    SETTING_UP_TOLD,
+    Apps,
+    AppStarting,
+    Live,
+    SandboxStarting,
+    UnknownApp,
+)
 from cliquet_server.arguments import (
     App,
     Arguments,
@@ -507,6 +514,12 @@ class Me:
         over = self.apps.over_budget(info.login) if runs_app_code(name) else None
         if over is not None:
             raise Refusal(over.told(person.login == info.login))
+        if how == RUN:
+            # The person's own sandbox is waited for here, holding no thread.
+            try:
+                await self.apps.own_sandbox_ready(person.login)
+            except SandboxStarting:
+                raise Refusal(SETTING_UP_TOLD) from None
         # Counted for the app too, as on its address, so its sharers share its limit.
         with self._admitted(app_key(info.login, info.name), opened.app, person.login):
             result = await anyio.to_thread.run_sync(

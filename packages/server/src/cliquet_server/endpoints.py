@@ -40,7 +40,7 @@ from cliquet_server.app_auth import (
 )
 from cliquet_server.app_errors import keeper, where_kept
 from cliquet_server.app_icon import app_icons
-from cliquet_server.apps import Apps, Live, UnknownApp
+from cliquet_server.apps import SETTING_UP_TOLD, Apps, Live, SandboxStarting, UnknownApp
 from cliquet_server.callers import bearer, challenge
 from cliquet_server.db import PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
@@ -365,9 +365,7 @@ class Registry:
             caller = Caller(who, caller_role(live.runtime.manifest, role), token_id)
             # The errors of the app's code are kept for its owner, whoever the caller is.
             keep = keeper(self._apps, login, name)
-            admit = None
-            if self.limits is not None or self._apps.meter is not None:
-                admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)
+            admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)
             server = AppServer(
                 live.runtime,
                 caller,
@@ -538,6 +536,14 @@ def _admit(
                 await anyio.to_thread.run_sync(keep, caller, tool, new_error_id(), told)
             yield over.told(caller.id == login)
             return
+        if tool == tools.EXECUTE:
+            # The caller's own sandbox is waited for here, holding no thread: the program's
+            # call then takes one only once it can run.
+            try:
+                await apps.own_sandbox_ready(caller.id)
+            except SandboxStarting:
+                yield SETTING_UP_TOLD
+                return
         if limits is None:
             yield None
             return

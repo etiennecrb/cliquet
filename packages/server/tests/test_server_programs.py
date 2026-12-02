@@ -371,6 +371,42 @@ def test_a_first_program_is_told_to_come_back_while_its_sandbox_is_set_up(
     assert value(run(server, "len(app.rooms())", read_only=True)) == 3
 
 
+class Asked(Gated):
+    """A gated executor that says when sam's sandbox was first asked for."""
+
+    def __init__(self, local: LocalExecutor) -> None:
+        super().__init__(local)
+        self.asked = threading.Event()
+
+    def sandbox(self, owner: str) -> SandboxClient:
+        if owner == "sam":
+            self.asked.set()
+        return super().sandbox(owner)
+
+
+def test_a_first_program_waits_for_its_sandbox_holding_no_thread(
+    settings: Settings, executor: LocalExecutor
+) -> None:
+    gated = Asked(executor)
+    server = _office(create_app(settings, executor=gated, clock=lambda: NOW))
+    a_member(server)
+    apps = server.state.apps
+    apps.start_wait = 60
+    answers: list[types.CallToolResult] = []
+    sent = threading.Thread(target=lambda: answers.append(run(server, "len(app.rooms())", "sam")))
+    sent.start()
+    try:
+        assert gated.asked.wait(timeout=30), "sam's sandbox was never asked for"
+        # While sam's sandbox is set up, sam's call waits on the event loop: no worker thread
+        # of the app calls' is held, so other apps' calls never queue behind it.
+        assert apps.calls.borrowed_tokens == 0
+    finally:
+        gated.ready.set()
+        sent.join(timeout=60)
+    (answer,) = answers
+    assert value(answer) == 3
+
+
 def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Starlette) -> None:
     token = app_token(office, "admin", "rooms")
 
