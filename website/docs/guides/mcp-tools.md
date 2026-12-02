@@ -111,7 +111,7 @@ A role that can change data gets every built-in function. A role that only reads
 app.app_history(limit, since)
 ```
 
-Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. A program's change lists each action it called.
+Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only an `app_revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
 
 | Argument | Description |
 | --- | --- |
