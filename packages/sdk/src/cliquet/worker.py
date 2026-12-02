@@ -19,7 +19,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import chdir, contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Protocol, TextIO
@@ -77,7 +77,9 @@ class Committed:
     `result` is what the action returned, as JSON data: None for `-> None`. It isn't
     stored, so a call `replayed` by its request id has no result. A committed transaction
     lists in `commits` every commit it kept, oldest first, one per call, and `commit` is
-    the last; for anything else `commits` is empty.
+    the last; for anything else `commits` is empty. `relied` holds the claims the call relied
+    on, each with the keys the call named that it holds, and `unheld` the keys it named that
+    nobody held.
     """
 
     commit: str | None
@@ -85,6 +87,8 @@ class Committed:
     result: Any = None
     replayed: bool = False
     commits: list[str] = field(default_factory=list)
+    relied: dict[str, list[str]] = field(default_factory=dict)
+    unheld: list[str] = field(default_factory=list)
 
 
 type Outcome = Committed | Refusal
@@ -95,11 +99,14 @@ class Changes:
     """The files a change touched: each file's new content, or None if it was removed.
 
     `result` is what the action returned, as JSON data: None for `-> None`, and for any
-    change that isn't an action's.
+    change that isn't an action's. `claimed` holds, for an action that claims arguments, the
+    value each of them has once validated, by its name in the schema, when it is text: the
+    value its key is made of, which may differ from the one the call sent. None for any other.
     """
 
     files: dict[str, bytes | None]
     result: Any = None
+    claimed: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +195,10 @@ class Worker:
         actions = self.manifest["actions"]
         self._no_result = {m["name"] for m in actions if m["output_schema"] is None}
         self._file_arguments = {m["name"]: m.get("file_argument") for m in actions}
+        # The arguments each action claims, by their names in its schema, with their kinds.
+        self._claims: dict[str, dict[str, str]] = {
+            m["name"]: m.get("claims") or {} for m in actions
+        }
         self._descriptions = {m["name"]: m["description"] for m in self.manifest["invariants"]}
         # The names of the app's actions, queries and views, by their list in the manifest.
         self.names = {
@@ -230,12 +241,14 @@ class Worker:
         read-only, while the action runs, and the argument is its path: it is gone before the
         invariants run. Raises `WrongArguments` for a file the call should bring and didn't,
         or one for an argument that isn't a file, and `AppError` when what it returns doesn't
-        match its return annotation, or its JSON is longer than `MAX_RESULT`.
+        match its return annotation, or its JSON is longer than `MAX_RESULT`. Its changes give
+        the validated values of the arguments it claims (`Changes.claimed`).
         """
         fn = self._functions[action]
         given = self._given(action, arguments, inputs or {})
         paths = {argument: f"{INPUTS}/{one.name}" for argument, one in given.items()}
-        kwargs = self._validate(action, fn, ActionContext, {**arguments, **paths})
+        parsed = self._parsed(action, fn, ActionContext, {**arguments, **paths})
+        kwargs = {name: getattr(parsed, name) for name in type(parsed).model_fields}
         ctx = ActionContext(caller, self._local(now))
 
         def run() -> Any:
@@ -245,7 +258,11 @@ class Worker:
                 return None  # `-> None`: whatever it returns is ignored, as before results
             return result_json(fn, value, f"action {action}", bounded=True)
 
-        return self._execute(caller, action, files, run)
+        changes = self._execute(caller, action, files, run)
+        kinds = self._claims[action]
+        if isinstance(changes, Refusal) or not kinds:
+            return changes
+        return replace(changes, claimed=_claimed(parsed, kinds))
 
     def _given(
         self, action: str, arguments: dict[str, Any], inputs: Mapping[str, Input]
@@ -428,16 +445,22 @@ class Worker:
     def _validate(
         self, name: str, fn: Callable[..., Any], context: type, arguments: dict[str, Any]
     ) -> dict[str, Any]:
+        parsed = self._parsed(name, fn, context, arguments)
+        return {field: getattr(parsed, field) for field in type(parsed).model_fields}
+
+    def _parsed(
+        self, name: str, fn: Callable[..., Any], context: type, arguments: dict[str, Any]
+    ) -> BaseModel:
+        """A function's arguments, validated. Raises `WrongArguments` saying what is wrong."""
         model = self._model(name, fn, context)
         try:
             # A key a record doesn't have is refused, at any depth, rather than dropped: an
             # agent's misspelt key would otherwise lose what it held, with no word said.
-            parsed = model.model_validate(arguments, extra="forbid")
+            return model.model_validate(arguments, extra="forbid")
         except ValidationError as e:
             takes = {_public(key, f): f.description for key, f in model.model_fields.items()}
             problems = wrong_arguments(name, e.errors(include_url=False), takes, arguments)
             raise WrongArguments(problems) from e
-        return {field: getattr(parsed, field) for field in type(parsed).model_fields}
 
     @contextmanager
     def _snapshot(self, files: dict[str, bytes], state: str | None) -> Generator[Path]:
@@ -456,6 +479,19 @@ class Worker:
                 self._kept = (state, directory)
             root = Path(self._kept[1].name)
         yield root
+
+
+def _claimed(parsed: BaseModel, kinds: Mapping[str, str]) -> dict[str, str]:
+    """The validated value of each argument in `kinds`, by its public name, as JSON, so an
+    enum gives its value. One that isn't text makes no key, and isn't given."""
+    values = {}
+    for name, info in type(parsed).model_fields.items():
+        public = _public(name, info)
+        if public in kinds:
+            value = parsed.model_dump(mode="json", include={name})[name]
+            if isinstance(value, str):
+                values[public] = value
+    return values
 
 
 def _public(name: str, field: FieldInfo) -> str:
@@ -807,7 +843,10 @@ def _encode(changes: dict[str, bytes | None]) -> dict[str, str | None]:
 def _change(result: Changes | Refusal) -> dict[str, Any]:
     if isinstance(result, Refusal):
         return {"refusal": _refusal(result)}
-    return {"changes": _encode(result.files), "result": result.result}
+    answer = {"changes": _encode(result.files), "result": result.result}
+    if result.claimed is not None:
+        answer["claimed"] = result.claimed
+    return answer
 
 
 def _refusal(refusal: Refusal) -> dict[str, Any]:

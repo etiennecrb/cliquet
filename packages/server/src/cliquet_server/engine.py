@@ -4,9 +4,11 @@ import base64
 import contextlib
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from cliquet.claim_rules import validated_values_cover
 from cliquet.context import Caller
 from cliquet.errors import (
     AppError,
@@ -74,7 +76,8 @@ class SandboxEngine:
         inputs: Mapping[str, Input] | None = None,
     ) -> Changes | Refusal:
         """Run an action in the sandbox: its file, in `inputs`, travels with the call, as the
-        data does."""
+        data does. The validated values of the arguments it claims come back with its
+        changes."""
         answer = self._ask(
             {
                 "op": "call",
@@ -92,7 +95,15 @@ class SandboxEngine:
                 },
             }
         )
-        return _change(answer, self.manifest["files"], allow_result=True)
+        changes = _change(answer, self.manifest["files"], allow_result=True)
+        if isinstance(changes, Refusal):
+            return changes
+        kinds = next(
+            (m.get("claims") for m in self.manifest["actions"] if m["name"] == action), None
+        )
+        if not kinds:
+            return changes
+        return replace(changes, claimed=_claimed(answer, kinds, arguments))
 
     def migrate(self, caller: Caller, files: dict[str, bytes]) -> Changes | Refusal:
         """Run the version's `migrate.py` on a working copy of `files`, then every invariant."""
@@ -269,6 +280,17 @@ def _change(
         else:
             changes[name] = decoded(content, MAX_DATA, name, AppFailed)
     return Changes(changes, result)
+
+
+def _claimed(answer: dict[str, Any], kinds: dict[str, str], sent: dict[str, Any]) -> dict[str, str]:
+    """The validated values of the arguments an action claims, as the sandbox answered them:
+    text, for each of those arguments the call `sent` a value for, and no other. Anything else
+    is the sandbox's fault, so the call keeps nothing rather than miss a claim."""
+    claimed = answer.get("claimed")
+    if not validated_values_cover(claimed, kinds, sent):
+        raise AppFailed("the sandbox answered no values for the arguments the action claims")
+    assert isinstance(claimed, dict)
+    return claimed
 
 
 def too_large(name: str, encoded: int) -> str:

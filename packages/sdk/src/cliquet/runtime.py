@@ -92,6 +92,7 @@ from cliquet.tools import (
     listed,
     reserved,
 )
+from cliquet.tools import CLAIM as CLAIM_ARGUMENT
 from cliquet.tools import REMARK as REMARK_ARGUMENT
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.views import in_transaction
@@ -226,6 +227,12 @@ class _DataMoved(Exception):
 KEPT_CHANGING = (
     f"The data kept changing while the program ran, so it ran {_ATTEMPTS} times and nothing "
     "was kept. Run it again, or later."
+)
+# Why a claim calls of an open transaction relied on isn't released.
+RELIED_IN_TRANSACTION = (
+    "Calls of your open transaction {transaction} relied on claim {claim}, so it wasn't "
+    "released: its commit would keep nothing without it. Commit or roll back {transaction} "
+    "first, then release it."
 )
 # What an action call answers in a read-only program.
 READ_ONLY = (
@@ -373,6 +380,33 @@ class _ProgramRun:
         return self.ref is not None and self.ref.startswith(_PROGRAMS)
 
 
+@dataclass
+class _Claiming:
+    """What a call of an action that claims arguments works on, and under which claims: the
+    kinds of its claimed arguments, by their names in its schema, its arguments as sent, the
+    claims it passes, and `explicit`, the one given as `app_claim`, which must hold.
+
+    Its check fills `relied`: each claim the call relied on, with the keys it holds for it,
+    and `unheld`: the keys nobody held.
+    """
+
+    kinds: dict[str, str]
+    arguments: dict[str, Any]
+    passed: frozenset[str]
+    explicit: str | None = None
+    relied: dict[str, list[str]] = field(default_factory=dict)
+    unheld: list[str] = field(default_factory=list)
+
+    def keys(self, values: Mapping[str, Any]) -> list[str]:
+        """The keys the claimed arguments' `values` make, each `<kind>:<value>`: none for one
+        missing, or that isn't text, which the action's own check refuses."""
+        return [
+            f"{kind}:{values[name]}"
+            for name, kind in self.kinds.items()
+            if isinstance(values.get(name), str)
+        ]
+
+
 class Runtime:
     """Serve one app: its folder holds `app.py` and a `data/` folder inside a git repository."""
 
@@ -465,6 +499,7 @@ class Runtime:
         if_unchanged_since: str | None = None,
         agent: str | None = None,
         inputs: Mapping[str, Upload] | None = None,
+        claim: str | None = None,
     ) -> Outcome:
         """Run an action as `caller`, then commit the change or refuse it.
 
@@ -481,11 +516,16 @@ class Runtime:
         `inputs` holds the upload of the call's file argument, by the argument's name: it is
         taken once the call is known to run, after those checks, and kept if the write runs
         again. A commit uses it up; a call that keeps nothing, or fails, gives it back.
+
+        An action that claims arguments is refused, without running, on a key that a claim
+        other than `claim`, the id of one the caller took, holds; and so is a `claim` that
+        ended, or holds none of its keys (see `_check_claims`).
         """
         spec = self._actions.get(action)
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
         self._authorize(caller, spec["roles"], f"the action {action!r}")
+        claiming = self._claiming(action, arguments, claim)
         uploads = _Uploads(inputs or {})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
@@ -506,6 +546,7 @@ class Runtime:
                 remark=remark,
                 unchanged_since=if_unchanged_since,
                 agent=agent,
+                claiming=claiming,
             )
         finally:
             uploads.settle(outcome)
@@ -613,7 +654,8 @@ class Runtime:
             return self.transactions.begin(caller.id, now)
 
     def commit_transaction(self, caller: Caller, transaction: str) -> Outcome:
-        """Keep a transaction's commits, if nobody changed the data since it began.
+        """Keep a transaction's commits, if nobody changed the data since it began, and every
+        claim its calls relied on still holds their keys.
 
         Otherwise it ends, nothing is kept, and the refusal lists its calls. A committed
         one lists every commit it kept. A transaction already ended answers as when it
@@ -621,7 +663,18 @@ class Runtime:
         """
         self._authorize(caller, self._writer_roles(), "transactions")
         with self._locked() as now:
-            outcome = self.transactions.commit(caller.id, transaction, now)
+
+            def lost(record: tx.Record) -> str | None:
+                # A claim taken in the transaction is its own, and ends with it.
+                def own(claim: cl.Record) -> bool:
+                    return claim.transaction == record.id
+
+                relied, unheld = record.relied(), record.unheld()
+                if not relied and not unheld:
+                    return None
+                return self._claims_lost(caller, relied, unheld, own, now=now)
+
+            outcome = self.transactions.commit(caller.id, transaction, now, lost)
             # Its claims end with it.
             self.claims.sweep(now)
             return outcome
@@ -753,7 +806,9 @@ class Runtime:
         The taker's release ends it `released`, the owner's of someone else's
         `released_by_owner`. A claim that ended already answers as it ended, and changes
         nothing. Raises `NoSuchClaim` for an id the caller can't release, `Denied` for a key
-        from anyone but the owner, and `InvalidArguments` for a key no live claim holds.
+        from anyone but the owner or for a live claim that calls of the caller's open
+        transaction relied on, whose commit would then keep nothing, and `InvalidArguments`
+        for a key no live claim holds.
         """
         self._authorize(caller, None, "claims")
         if (claim is None) == (key is None):
@@ -770,8 +825,21 @@ class Runtime:
                 record = self.claims.find(claim, now)
             else:
                 record = self.claims.mine(caller.id, caller.token_id, claim, now)
+            if record.ended is None:
+                self._check_unrelied(caller, record, now)
             mine = record.taken_by(caller.id, caller.token_id)
             return self.claims.release(record, cl.RELEASED if mine else cl.RELEASED_BY_OWNER, now)
+
+    def _check_unrelied(self, caller: Caller, claim: cl.Record, now: datetime) -> None:
+        """Raise `Denied` if calls of the caller's open transaction relied on `claim`: its
+        commit would keep nothing once the claim ended."""
+        for record in self.transactions.records.every():
+            if (
+                record.caller == caller.id
+                and claim.id in record.relied()
+                and self.transactions.ended_at(record.id, now) is None
+            ):
+                raise Denied(RELIED_IN_TRANSACTION.format(claim=claim.id, transaction=record.id))
 
     def live_claims(self, caller: Caller, now: datetime | None = None) -> dict[str, cl.ClaimView]:
         """Each live key at `now`, by default the clock's, with who holds it, until when,
@@ -802,6 +870,118 @@ class Runtime:
         """The claims, live or ended, that the caller's program of this request id took,
         oldest first: what a replayed answer gives back. It takes no lock."""
         return self.claims.of_request(caller.id, request_id, self._now())
+
+    def _claiming(
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        claim: object,
+        passed: frozenset[str] = frozenset(),
+    ) -> _Claiming | None:
+        """What a call of `action` claims, passing the claims `passed` and `claim`, the one
+        given as `app_claim`: None for an action that claims nothing, which takes no claim.
+        Raises `InvalidArguments` for a claim given to such an action, or that isn't text."""
+        kinds = self._actions[action].get("claims")
+        if not kinds:
+            if claim is not None:
+                raise InvalidArguments(
+                    f"{action} claims nothing, so it takes no {CLAIM_ARGUMENT}: call it without "
+                    "one."
+                )
+            return None
+        if claim is not None and not isinstance(claim, str):
+            raise InvalidArguments(
+                f"{CLAIM_ARGUMENT} must be the id app_take_claim gave a claim, such as c-…"
+            )
+        given = frozenset() if claim is None else frozenset({claim})
+        return _Claiming(kinds, arguments, passed | given, claim)
+
+    def _check_claims(
+        self,
+        caller: Caller,
+        claiming: _Claiming,
+        keys: list[str],
+        live: list[cl.Record],
+        now: datetime,
+    ) -> Refusal | None:
+        """Refuse a call on `keys` that a `live` claim the call doesn't pass holds, naming the
+        holder only to the app's owner, and one whose explicit claim isn't the caller's own
+        and live, or holds none of `keys`. A key nobody holds runs. Otherwise fill
+        `claiming.relied` with the claims that hold its keys, and refuse nothing."""
+        held = {key: record for record in live for key in record.keys}
+        owner = self.is_owner(caller)
+        lines = []
+        explicit, passed = claiming.explicit, claiming.passed
+        if explicit is not None:
+            mine = next((r for r in live if r.id == explicit), None)
+            if mine is None or not mine.taken_by(caller.id, caller.token_id):
+                # Not one it may pass: what it holds refuses the call as anyone's.
+                passed = passed - {explicit}
+                ended = None if mine is not None else self.claims.settled(explicit, now)
+                if ended is None or not ended.taken_by(caller.id, caller.token_id):
+                    lines.append(f"You have no claim {cl.shown(explicit)}")
+                else:
+                    lines.append(cl.ended_phrase(ended, now))
+            elif keys and not set(keys) & set(mine.keys):
+                lines.append(
+                    f"Claim {explicit} holds {listed(mine.keys)}, not {listed(keys)}: pass the "
+                    "claim that holds what the call works on"
+                )
+        taken = [key for key in keys if key in held and held[key].id not in passed]
+        lines += [cl.held_text(key, held[key], now, owner).removesuffix(".") for key in taken]
+        if lines:
+            then = (
+                "work on something else, or call again once it is free"
+                if taken
+                else "take a new claim, then call again with its id"
+            )
+            return Refusal(message=f"{', and '.join(lines)}. Nothing was changed: {then}.")
+        claiming.relied, claiming.unheld = {}, []
+        for key in keys:
+            if key in held:
+                claiming.relied.setdefault(held[key].id, []).append(key)
+            else:
+                claiming.unheld.append(key)
+        return None
+
+    def _claims_lost(
+        self,
+        caller: Caller,
+        relied: dict[str, list[str]],
+        unheld: list[str],
+        allowed: Callable[[cl.Record], bool],
+        *,
+        now: datetime,
+    ) -> str | None:
+        """Why calls that changed data no longer may keep it: a claim they relied on no longer
+        holds the keys they relied on it for, said with how it ended, or a key of `unheld`,
+        which nobody held when they changed it, is held now by a claim not `allowed`. Who
+        holds a key is named only to the app's owner. None while neither is so. It takes no
+        lock: give it the time of the write lock held."""
+        live = {record.id: record for record in self.claims.live(now)}
+        held = {key: record for record in live.values() for key in record.keys}
+        owner = self.is_owner(caller)
+        taken = [
+            key
+            for key in unheld
+            if key in held and held[key].id not in relied and not allowed(held[key])
+        ]
+        if taken:
+            lines = [cl.held_text(key, held[key], now, owner).removesuffix(".") for key in taken]
+            return f"{', and '.join(lines)}, though nobody held it when the call on it was made."
+        for claim, keys in relied.items():
+            record = live.get(claim)
+            if record is not None and set(keys) <= set(record.keys):
+                continue
+            ended = self.claims.settled(claim, now)
+            lines = [f"Claim {claim} ended" if ended is None else cl.ended_phrase(ended, now)]
+            lines += [
+                cl.held_text(key, held[key], now, owner).removesuffix(".")
+                for key in keys
+                if key in held
+            ]
+            return f"{', and '.join(lines)}."
+        return None
 
     def _claim_keys(self, caller: Caller, keys: object) -> list[str]:
         """The keys a caller asks to claim, once each, in their order. Raises
@@ -1123,11 +1303,13 @@ class Runtime:
                 return Raised(WRONG_ARGUMENTS, A_REFERENCE.format(argument=argument))
             key = (name, argument, reference)
 
+        claiming = self._claiming(name, arguments, None)
+
         def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
             return self.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
-        outcome = self._program_write(caller, run, name, write, {}, arguments)
+        outcome = self._program_write(caller, run, name, write, {}, arguments, claiming)
         if isinstance(outcome, Raised):
             return outcome
         if key is not None and outcome.commit is not None:
@@ -1225,6 +1407,7 @@ class Runtime:
         write: _Run,
         trailers: dict[str, str],
         arguments: dict[str, Any],
+        claiming: _Claiming | None = None,
     ) -> Committed | Raised:
         """Run a write on a program's branch, holding the write lock only meanwhile, or in its
         transaction, as a call in it is made, and remember it as one of its calls if it changed
@@ -1236,11 +1419,15 @@ class Runtime:
             return Raised(DENIED, ACTED_FIRST.format(name=label))
         if run.transaction is not None:
             lines = {**trailers, **run.trailers}
-            outcome = self._write(caller, label, write, lines, None, run.transaction, arguments)
+            outcome = self._write(
+                caller, label, write, lines, None, run.transaction, arguments, claiming=claiming
+            )
         else:
             with self._locked() as now:
                 self._check_base(run)
-                outcome = self._attempts(caller, label, now, write, trailers, None, run.ref, None)
+                outcome = self._attempts(
+                    caller, label, now, write, trailers, None, run.ref, None, claiming
+                )
         if isinstance(outcome, Refusal):
             return Raised(REFUSED, outcome.message or str(outcome))
         if outcome.commit is not None:
@@ -1579,18 +1766,21 @@ class Runtime:
         remark: str | None = None,
         unchanged_since: str | None = None,
         agent: str | None = None,
+        claiming: _Claiming | None = None,
     ) -> Outcome:
         trailers = {**(trailers or {}), **_trailers(request_id, remark, agent)}
         version = _version(unchanged_since)
         with self._locked() as now:
             if transaction is None:
                 return self._attempts(
-                    caller, label, now, run, trailers, request_id, "HEAD", version
+                    caller, label, now, run, trailers, request_id, "HEAD", version, claiming
                 )
             record = self.transactions.open(caller.id, transaction, now)
             trailers[TRANSACTION] = record.id
             ref = tx.ref(record.id)
-            outcome = self._attempts(caller, label, now, run, trailers, request_id, ref, version)
+            outcome = self._attempts(
+                caller, label, now, run, trailers, request_id, ref, version, claiming
+            )
             self.transactions.called(record, outcome, label, arguments or {})
             return outcome
 
@@ -1604,12 +1794,17 @@ class Runtime:
         request_id: str | None,
         ref: str,
         version: str | None,
+        claiming: _Claiming | None = None,
     ) -> Outcome:
         """Run a write on `ref`, again if someone committed meanwhile. Expects the locks.
 
         Each attempt reads `ref` once: the request id is looked for in its history, the
         change runs on its data, and with a `version`, only if that is its version. So a
         write that runs again is checked again, against the commit it would then build on.
+
+        With `claiming`, each attempt reads the live claims once, then refuses, before the
+        change runs, a call on a key held by a claim it doesn't pass: by the keys its
+        arguments make as sent, then, once it ran, as the action validated them.
         """
         for attempt in range(1, _ATTEMPTS + 1):
             try:
@@ -1617,7 +1812,14 @@ class Runtime:
                 answered = self._answered(caller, label, request_id, version, base)
                 if answered is not None:
                     return answered
-                return self._attempt(caller, label, now, run, trailers, ref, base)
+                live = None
+                if claiming is not None:
+                    keys = claiming.keys(claiming.arguments)
+                    live = self.claims.live(now) if keys or claiming.explicit else None
+                    refused = self._check_claims(caller, claiming, keys, live or [], now)
+                    if refused is not None:
+                        return refused
+                return self._attempt(caller, label, now, run, trailers, ref, base, claiming, live)
             except Moved:
                 # Someone committed outside Cliquet meanwhile. Actions have no other
                 # effect than their commit, so running it again on the new state is safe.
@@ -1670,9 +1872,15 @@ class Runtime:
         trailers: dict[str, str],
         ref: str,
         base: str | None,
+        claiming: _Claiming | None = None,
+        live: list[cl.Record] | None = None,
     ) -> Outcome:
         """Run a write on the data of `base`, the commit `ref` points at, and commit it on
-        `ref`. Raises `Moved` if `ref` moved meanwhile."""
+        `ref`. Raises `Moved` if `ref` moved meanwhile.
+
+        With `claiming`, the keys the action's validated arguments make are checked against
+        the `live` claims, read once for the attempt, before anything is kept: a commit made
+        under claims carries their ids."""
         if ref == "HEAD":
             # It finishes a write cut off after its commit, which leaves HEAD where it is.
             self.store.check_clean()
@@ -1684,6 +1892,22 @@ class Runtime:
             return Refusal(message=e.message)
         if isinstance(result, Refusal):
             return result
+        relied: dict[str, list[str]] = {}
+        unheld: list[str] = []
+        if claiming is not None:
+            if not claim_rules.validated_values_cover(
+                result.claimed, claiming.kinds, claiming.arguments
+            ):
+                raise AppFailed(f"the engine gave no values for the arguments {label} claims")
+            assert result.claimed is not None
+            keys = claiming.keys(result.claimed)
+            if live is None and (keys or claiming.explicit):
+                live = self.claims.live(now)
+            refused = self._check_claims(caller, claiming, keys, live or [], now)
+            if refused is not None:
+                return refused
+            relied, unheld = claiming.relied, claiming.unheld
+            trailers = with_claims(trailers, list(relied))
         if not result.files:
             return Committed(None, [], result.result)
         refused = _too_much_data(files, result.files)
@@ -1693,7 +1917,7 @@ class Runtime:
         stored = UNDO if REVERTS in trailers else label
         message = _message(stored, caller, {CODE: self._app_blob, **trailers})
         commit = self.store.commit(base, result.files, message, caller.id, now, ref=ref)
-        return Committed(commit, list(result.files), result.result)
+        return Committed(commit, list(result.files), result.result, relied=relied, unheld=unheld)
 
     # Helpers
 

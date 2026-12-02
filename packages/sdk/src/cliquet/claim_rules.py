@@ -77,6 +77,17 @@ def lengths(minutes: int | None, max_minutes: int | None) -> tuple[int, int]:
     return minutes, max_minutes
 
 
+def validated_values_cover(claimed: object, kinds: dict[str, str], sent: dict[str, Any]) -> bool:
+    """Whether `claimed`, the values an engine gives of the arguments an action claims once
+    validated, can be trusted: text, of those arguments only, and one for each the call `sent`
+    a value for. One sent as None, or left out, may have none, and makes no key."""
+    if not isinstance(claimed, dict):
+        return False
+    given = {name for name in kinds if sent.get(name) is not None}
+    text = all(isinstance(value, str) for value in claimed.values())
+    return text and given <= set(claimed) <= set(kinds)
+
+
 def is_text_schema(schema: Any, defs: Any) -> bool:
     """Whether an argument's JSON schema is plain text, so its value can be a key's as it is
     sent: a string, maybe with a pattern, or an enum of strings, itself or by `$ref`. Not

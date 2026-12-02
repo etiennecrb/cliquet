@@ -10,6 +10,7 @@ read writes nothing.
 import json
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -45,6 +46,12 @@ ROLLED_BACK = "rolled_back"
 MOVED = "moved"
 EXPIRED = "expired"
 NEW_VERSION = "new_version"
+CLAIM_LOST = "claim_lost"
+
+# Why a transaction's calls lost the keys they changed, given its record: a claim they relied
+# on no longer holds its keys, or a key nobody held then is held now by a claim of another's.
+# None while neither happened.
+type ClaimsLost = Callable[["Record"], str | None]
 
 
 class NoSuchTransaction(InvalidArguments):
@@ -86,22 +93,48 @@ class Record:
     # The git blob id of the app.py it began with.
     app: str
     began: str
-    # Each call that committed on the branch: its action, its commit, and its arguments while
-    # they fit in what an answer shows.
+    # Each call that committed on the branch: its action, its commit, its arguments while they
+    # fit in what an answer shows, the claims it relied on, with their keys, and the keys it
+    # changed that nobody held, if any.
     calls: list[dict[str, Any]] = field(default_factory=list)
     ended: str | None = None
     ended_at: str | None = None
     # The last commit a committed transaction kept: HEAD's history holds the others.
     commit: str | None = None
 
-    def add_call(self, action: str, commit: str, arguments: dict[str, Any]) -> None:
-        """Remember a call that committed on the branch. Its arguments are kept while they
-        fit in what an answer shows: once one call's don't, no later call keeps its own."""
+    def add_call(
+        self,
+        action: str,
+        commit: str,
+        arguments: dict[str, Any],
+        claims: dict[str, list[str]] | None = None,
+        unheld: list[str] | None = None,
+    ) -> None:
+        """Remember a call that committed on the branch, the `claims` it relied on, and the
+        `unheld` keys it changed that nobody held. Its arguments are kept while they fit in
+        what an answer shows: once one call's don't, no later call keeps its own."""
         text = arguments_text(arguments)
         call: dict[str, Any] = {"action": action, "commit": commit}
         if fits([one.get("arguments") for one in self.calls], text):
             call["arguments"] = text
+        if claims:
+            call["claims"] = claims
+        if unheld:
+            call["unheld"] = unheld
         self.calls.append(call)
+
+    def relied(self) -> dict[str, list[str]]:
+        """The claims its calls relied on, each with the keys they relied on it for."""
+        found: dict[str, list[str]] = {}
+        for call in self.calls:
+            for claim, keys in call.get("claims", {}).items():
+                found.setdefault(claim, [])
+                found[claim] += [key for key in keys if key not in found[claim]]
+        return found
+
+    def unheld(self) -> list[str]:
+        """The keys its calls changed that nobody held then, each once."""
+        return list(dict.fromkeys(key for call in self.calls for key in call.get("unheld", [])))
 
     def end(self, how: str, now: datetime) -> None:
         """Mark the transaction ended, `how` and when, in memory: the caller saves it."""
@@ -175,6 +208,11 @@ MOVED_TEXT = (
     "changes, begin a new transaction and make the calls again. If the person should see the "
     "result first, check it before you commit, or ask them."
 )
+CLAIM_LOST_TEXT = (
+    "Another run holds a key this transaction's calls changed, since a claim they relied on "
+    "ended or another run claimed a key they changed, so nothing was kept. To keep these "
+    "changes, claim the keys, begin a new transaction and make the calls again."
+)
 
 
 # How a transaction that wasn't committed ended, as any later call with its id answers. A
@@ -184,7 +222,12 @@ ENDED_TEXTS = {
     MOVED: "Transaction {id} was not committed: the data changed since it began.",
     EXPIRED: "Transaction {id} was dropped after an hour without a change.",
     NEW_VERSION: "Transaction {id} ended when a new version of the app was published.",
+    CLAIM_LOST: (
+        "Transaction {id} was not committed: another run held a key its calls changed first."
+    ),
 }
+# The ends whose later answers list the transaction's calls, to make again.
+_LISTED = (MOVED, CLAIM_LOST)
 
 
 def committed_text(
@@ -275,8 +318,11 @@ class Transactions:
         self.store.branch(ref(record.id), base)
         return record
 
-    def commit(self, caller: str, transaction: object, now: datetime) -> Outcome:
-        """Keep a transaction's commits, if nobody changed the data since it began.
+    def commit(
+        self, caller: str, transaction: object, now: datetime, lost: ClaimsLost | None = None
+    ) -> Outcome:
+        """Keep a transaction's commits, if nobody changed the data since it began, and no
+        other run holds a key its calls changed, as `lost` says.
 
         Otherwise it ends, nothing is kept, and the refusal lists its calls. One that ended
         already answers as when it ended, `replayed`.
@@ -285,8 +331,12 @@ class Transactions:
         replayed = record.ended is not None
         if not replayed:
             tip = _own(record, self._tip(record.id))
+            told = None if lost is None or tip is None else lost(record)
             if tip is None:
                 self._end(record, NOTHING, now)
+            elif told is not None:
+                self._end(record, CLAIM_LOST, now)
+                return Refusal(message=f"{told}\n{CLAIM_LOST_TEXT}\n\n{calls_text(record)}")
             else:
                 self.store.check_clean()
                 # Kept as one commit of the live history, dated now: a check made since its
@@ -365,7 +415,7 @@ class Transactions:
             entry = self.store.entry(outcome.commit)
             if entry is None or entry.transaction != record.id:
                 return
-        record.add_call(action, outcome.commit, arguments)
+        record.add_call(action, outcome.commit, arguments, outcome.relied, outcome.unheld)
         self.records.save(record)
 
     def drop_calls(
@@ -516,8 +566,9 @@ class Transactions:
         if record.ended in (COMMITTED, NOTHING):
             commits, files = self._kept(record)
             return Committed(record.commit, files, replayed=replayed, commits=commits)
-        if record.ended == MOVED:
-            return Refusal(message=f"{MOVED_TEXT}\n\n{calls_text(record)}")
+        if record.ended in _LISTED:
+            told = MOVED_TEXT if record.ended == MOVED else CLAIM_LOST_TEXT
+            return Refusal(message=f"{told}\n\n{calls_text(record)}")
         raise TransactionEnded(self._ended_text(record))
 
     def _ended_text(self, record: Record) -> str:
@@ -527,4 +578,4 @@ class Transactions:
         if record.ended in (COMMITTED, NOTHING):
             return committed_text(record.id, *self._kept(record), record.commit)
         text = ENDED_TEXTS[record.ended].format(id=record.id)
-        return f"{text}\n\n{calls_text(record)}" if record.ended == MOVED else text
+        return f"{text}\n\n{calls_text(record)}" if record.ended in _LISTED else text
