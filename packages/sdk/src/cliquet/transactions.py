@@ -368,6 +368,29 @@ class Transactions:
         record.add_call(action, outcome.commit, arguments)
         self.records.save(record)
 
+    def drop_calls(
+        self, caller: str, transaction: str, tip: str, commits: list[str], now: datetime
+    ) -> bool:
+        """Take a program's calls, which made `commits`, out of the caller's open transaction:
+        its branch goes back to `tip`, where it was before them. Answers whether it did: not
+        when the transaction ended, nor when another call came between or after them.
+
+        The branch moves first, then the record: a stop between them lists calls that the
+        transaction no longer holds, never holds calls it doesn't list.
+        """
+        try:
+            record = self.open(caller, transaction, now)
+        except InvalidArguments:
+            return False
+        count = len(commits)
+        if not count or [call["commit"] for call in record.calls[-count:]] != commits:
+            return False
+        if not self.store.move(ref(record.id), tip, commits[-1]):
+            return False
+        del record.calls[-count:]
+        self.records.save(record)
+        return True
+
     def any_open(self) -> bool:
         """Whether a transaction is open, by its record. It takes no lock."""
         return any(r.ended is None for r in self.records.every())

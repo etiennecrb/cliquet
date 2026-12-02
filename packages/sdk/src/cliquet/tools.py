@@ -161,6 +161,9 @@ EXECUTE = "app_execute"
 COMMIT_TRANSACTION = "app_commit_transaction"
 # The tool that drops a transaction.
 ROLLBACK_TRANSACTION = "app_rollback_transaction"
+# The tools that begin a transaction, and list its calls.
+BEGIN_TRANSACTION = "app_begin_transaction"
+TRANSACTION_CALLS = "app_transaction_calls"
 # The tool that makes a reference to a file the person uploads, for an action's file argument.
 ASK_FOR_FILE = "app_ask_for_file"
 # A publish: the action it reads as in the history, by its `App-Version` trailer, whatever
@@ -587,7 +590,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             ),
         ),
         BuiltIn(
-            "app_begin_transaction",
+            BEGIN_TRANSACTION,
             "_begin",
             "Begin a transaction: a group of calls to this app whose changes are kept only "
             "once you commit it, all together, or not at all. Use one to check changes before "
@@ -600,7 +603,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             instructions=_begin_instructions,
         ),
         BuiltIn(
-            "app_transaction_calls",
+            TRANSACTION_CALLS,
             "_transaction_calls",
             "List the calls of your open transaction, oldest first: each one's action, its "
             "arguments, and the files it changed, with how many lines it added and removed. "

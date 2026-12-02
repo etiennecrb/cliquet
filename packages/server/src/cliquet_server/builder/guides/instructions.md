@@ -99,7 +99,7 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - `app_request_id`, for a call sent again after a lost connection;
 - what `app_remark` is, and its limits;
 - how to pass a query's `app_data_version` as `app_if_unchanged_since`, and what a refusal for changed data means;
-- how to use a transaction: `app_begin_transaction`, the `app_transaction` argument, `app_transaction_calls`, `app_commit_transaction` and `app_rollback_transaction`.
-- how a program runs: `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, and that a program is kept as one change, or not at all.
+- how to use a transaction: `app_begin_transaction`, the `app_transaction` argument, `app_transaction_calls`, `app_commit_transaction` and `app_rollback_transaction`;
+- how a program runs: `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, and how it runs in a transaction.
 
 Don't describe each tool's arguments either: the agent has their descriptions, from `app.py`.

@@ -36,7 +36,7 @@ FOLDERS = {
 }
 # How long the text of each app's functions may be for its largest role, in characters: a
 # tool's description and describe_app give it whole.
-BUDGETS = {"meeting-rooms": 9_000, "environments": 13_000, "ledger": 20_000, "stock": 7_000}
+BUDGETS = {"meeting-rooms": 11_000, "environments": 15_000, "ledger": 22_500, "stock": 9_000}
 _MANIFESTS: dict[str, dict[str, Any]] = {}
 
 
@@ -221,6 +221,16 @@ def test_the_table_is_the_roles_functions(app: str, role: str) -> None:
             kept = {k: v for k, v in schema["properties"].items() if k != "app_transaction"}
             kept = {k: v for k, v in kept.items() if k not in ("app_request_id", "app_remark")}
             expected[name] = ("builtin", {**schema, "properties": kept})
+    # A transaction's own functions take it as theirs.
+    if usable.writes:
+        expected["app_begin_transaction"] = ("builtin", {"type": "object", "properties": {}})
+        takes = {
+            "type": "object",
+            "properties": {"app_transaction": {"type": "string"}},
+            "required": ["app_transaction"],
+        }
+        for name in ("app_transaction_calls", "app_commit_transaction", "app_rollback_transaction"):
+            expected[name] = ("builtin", takes)
     assert {name: (f.kind, f.arguments) for name, f in table.items()} == expected
     assert all(name == f.name for name, f in table.items())
 
@@ -371,5 +381,13 @@ def test_an_app_without_roles_and_queries_gets_no_changes_since(write_app: Write
         '''
     )
     functions = app_functions(build_manifest(path, module_name(path)), None)
-    assert list(functions.functions) == ["note", "app_history", "app_revert"]
+    assert list(functions.functions) == [
+        "note",
+        "app_history",
+        "app_revert",
+        "app_begin_transaction",
+        "app_transaction_calls",
+        "app_commit_transaction",
+        "app_rollback_transaction",
+    ]
     assert "app.note(text: str) -> None  # action" in functions.text

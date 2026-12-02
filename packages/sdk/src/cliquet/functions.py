@@ -31,13 +31,18 @@ from cliquet.schema_types import (
 )
 from cliquet.store import Entry
 from cliquet.tools import (
+    BEGIN_TRANSACTION,
     BUILT_IN,
     COMMIT_SCHEMA,
+    COMMIT_TRANSACTION,
+    DATA_VERSION,
     FILES_SCHEMA,
     REMARK,
     REQUEST_ID,
     REVERT,
+    ROLLBACK_TRANSACTION,
     TRANSACTION,
+    TRANSACTION_CALLS,
     Access,
     access,
 )
@@ -105,14 +110,80 @@ _UNDONE: dict[str, Any] = {
     "properties": {"commit": COMMIT_SCHEMA, "files": FILES_SCHEMA},
     "required": ["commit", "files"],
 }
-# The built-in tools a program calls as functions, in their order, each with the JSON schema
-# of what it answers.
-_BUILT_INS: Final[dict[str, dict[str, Any]]] = {
-    "app_history": {"type": "array", "items": _entry()},
-    "app_changes_since": _CHANGES,
-    REVERT: _UNDONE,
+_STRING = {"type": "string"}
+_BEGUN: dict[str, Any] = {
+    "title": "AppTransaction",
+    "type": "object",
+    "properties": {
+        "transaction": _STRING,
+        DATA_VERSION: {**_STRING, "description": "The version it began from"},
+    },
+    "required": ["transaction", DATA_VERSION],
 }
-
+_CALLS: dict[str, Any] = {
+    "title": "AppTransactionCalls",
+    "type": "object",
+    "properties": {
+        "transaction": _STRING,
+        "began": _STRING,
+        "calls": {
+            "type": "array",
+            "items": {
+                "title": "AppTransactionCall",
+                "type": "object",
+                "properties": {
+                    "action": _STRING,
+                    "commit": _STRING,
+                    "arguments": {
+                        "anyOf": [{"type": "object"}, {"type": "null"}],
+                        "description": "None once they were too long to keep",
+                    },
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Each with its file, and lines added and removed",
+                    },
+                },
+                "required": ["action", "commit", "arguments", "files"],
+            },
+        },
+    },
+    "required": ["transaction", "began", "calls"],
+}
+_COMMITTED: dict[str, Any] = {
+    "title": "AppCommitted",
+    "type": "object",
+    "properties": {
+        "commits": {"type": "array", "items": _STRING, "description": "Oldest first"},
+        "files": {"type": "array", "items": _STRING},
+        DATA_VERSION: {**_STRING, "description": "The version it left, when it kept any"},
+    },
+    "required": ["commits", "files"],
+}
+# The built-in tools a program calls as functions, in their order, each with the JSON schema
+# of what it answers, and what a program is told of it, when the tool's own words don't fit.
+_BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
+    "app_history": ({"type": "array", "items": _entry()}, None),
+    "app_changes_since": (_CHANGES, None),
+    REVERT: (_UNDONE, None),
+    BEGIN_TRANSACTION: (
+        _BEGUN,
+        "Begin a transaction, whose changes are kept only once it is committed: run the program "
+        "that makes them with app_transaction set to its id, for the person to review.",
+    ),
+    TRANSACTION_CALLS: (
+        _CALLS,
+        "The calls of your open transaction, oldest first, with the files each changed.",
+    ),
+    COMMIT_TRANSACTION: (
+        _COMMITTED,
+        "Commit a transaction: keep its calls' changes, one commit each. Raises Refused, "
+        "keeping nothing, if someone else changed the data since it began.",
+    ),
+    ROLLBACK_TRANSACTION: (None, "Roll back a transaction: nothing its calls changed is kept."),
+}
+# The transaction functions that act at once, outside a program's change.
+_AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
 
 _NO_DEFAULT = object()
 
@@ -175,7 +246,8 @@ def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
     namespace = Namespace(NAME, _stubs(types.records, methods))
     # The text gives the app's own types first.
     records = types.records[ours:] + types.records[:ours]
-    return AppFunctions(namespace, functions, _text(records, methods))
+    text = _text(records, methods, transactions=usable.writes)
+    return AppFunctions(namespace, functions, text)
 
 
 @dataclass(frozen=True)
@@ -204,11 +276,18 @@ class _Source:
 
     @classmethod
     def built_in(cls, name: str, usable: Access) -> _Source:
-        """A built-in tool's, without the arguments Cliquet adds for a whole call."""
-        schema = BUILT_IN[name].schema(usable)
-        properties = {k: v for k, v in schema["properties"].items() if k not in _PROGRAM_ARGUMENTS}
+        """A built-in tool's, without the arguments Cliquet adds for a whole call: a
+        transaction's tools take the transaction as their own."""
+        tool = BUILT_IN[name]
+        schema = tool.schema(usable)
+        added = _PROGRAM_ARGUMENTS - set(tool.required)
+        properties = {k: v for k, v in schema["properties"].items() if k not in added}
+        if TRANSACTION in properties:
+            # Its description says only where the id comes from, as the function's does.
+            properties[TRANSACTION] = {"type": "string"}
         arguments = {**schema, "properties": properties}
-        return cls(name, "builtin", arguments, _BUILT_INS[name], BUILT_IN[name].does, False)
+        output, told = _BUILT_INS[name]
+        return cls(name, "builtin", arguments, output, told or tool.does, False)
 
     def answer(self, types: Types) -> PyType:
         """The type of what it answers: None when it answers nothing."""
@@ -324,8 +403,20 @@ _SPREAD = (
 )
 
 
-def _text(records: list[Record], methods: list[_Method]) -> str:
-    """The functions as an agent reads them: the guide, the types, then one block each."""
+_TRANSACTIONS = (
+    f" {', '.join(_AT_ONCE[:-1])} and {_AT_ONCE[-1]} act at once, outside the program's "
+    "change: call them in a program that changes no data, run without app_transaction."
+)
+
+
+def _text(
+    records: list[Record],
+    methods: list[_Method],
+    *,
+    transactions: bool = False,
+) -> str:
+    """The functions as an agent reads them: the guide, the types, then one block each. With
+    `transactions`, the guide says which of a transaction's functions act at once."""
     example = next((m for m in methods if m.kind != "builtin" and not m.spread), None)
     call = "app_history(limit=5)"
     if example is not None:
@@ -335,6 +426,8 @@ def _text(records: list[Record], methods: list[_Method]) -> str:
     spread = next((m for m in methods if m.spread), None)
     if spread is not None:
         guide += _SPREAD.format(name=spread.name, argument=spread.spread)
+    if transactions:
+        guide += _TRANSACTIONS
     parts = [guide]
     if records:
         parts.append(

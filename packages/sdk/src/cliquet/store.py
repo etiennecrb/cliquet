@@ -547,6 +547,11 @@ class GitStore:
         """Make `ref` point at `base`, as the start of a transaction's branch."""
         self._git("update-ref", ref, base, "")
 
+    def move(self, ref: str, target: str, expected: str) -> bool:
+        """Point `ref` at `target` if it still points at `expected`, as a transaction's branch
+        goes back to before a program's calls. Answers whether it did."""
+        return self._run("update-ref", ref, target, expected).returncode == 0
+
     def counts(self, commits: Sequence[str]) -> dict[str, list[Changed]]:
         """What each commit, named by its full id, changed in the data folder: each file, with
         how many lines it added and removed, None for a file git reads as binary. Never the

@@ -12,7 +12,7 @@ from cliquet.execution import ALIASES, Limits
 from cliquet.functions import NAME
 from cliquet.interpreter import NOTHING_RAN
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
-from cliquet.runtime import Committed, Executed, NotKept
+from cliquet.runtime import LOST, Committed, Executed, NotKept
 from cliquet.tools import (
     DATA_VERSION,
     REMARK,
@@ -20,8 +20,12 @@ from cliquet.tools import (
     REQUEST_ID,
     REQUEST_ID_SCHEMA,
     REVERT,
+    TRANSACTION,
+    TRANSACTION_CALLS,
+    TRANSACTION_SCHEMA,
     UNCHANGED,
     UNCHANGED_SCHEMA,
+    listed,
 )
 from cliquet.worker import json_length
 
@@ -48,6 +52,15 @@ READ_ONLY_SCHEMA: Final[dict[str, Any]] = {
     "description": (
         "Only read: the program runs on the current data, takes no lock, keeps nothing, and "
         "calling an action raises Denied."
+    ),
+}
+
+TRANSACTION_SCHEMA_FOR_PROGRAMS: Final[dict[str, Any]] = {
+    **TRANSACTION_SCHEMA,
+    "description": (
+        "Optional. The id from app_begin_transaction: each of the program's calls is made in "
+        "that transaction, for a person to review, and kept only once it is committed. The "
+        "program then reads the transaction's data, and isn't run again."
     ),
 }
 
@@ -79,13 +92,14 @@ def description(functions: str) -> str:
 
 def input_schema(writes: bool) -> dict[str, Any]:
     """What `app_execute` takes: the program, `read_only`, and Cliquet's arguments for a
-    change, for a role that `writes`."""
+    change, with the transaction to make it in, for a role that `writes`."""
     properties: dict[str, Any] = {CODE: CODE_SCHEMA, READ_ONLY: READ_ONLY_SCHEMA}
     if writes:
         properties |= {
             REQUEST_ID: REQUEST_ID_SCHEMA,
             REMARK: REMARK_SCHEMA,
             UNCHANGED: UNCHANGED_SCHEMA,
+            TRANSACTION: TRANSACTION_SCHEMA_FOR_PROGRAMS,
         }
     return {"type": "object", "properties": properties, "required": [CODE]}
 
@@ -113,12 +127,18 @@ def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered
         replayed = {"result": None, DATA_VERSION: outcome.commit, "commit": outcome.commit}
         return Answered({**replayed, "replayed": True}, text)
     data = {"result": outcome.value, DATA_VERSION: outcome.version, "commit": outcome.commit}
-    if outcome.commit is not None:
-        calls = len(outcome.calls)
+    calls = len(outcome.calls)
+    if outcome.transaction is not None:
+        text = _in_transaction(outcome, read_only)
+    elif outcome.commit is not None:
         text = (
             f"Kept as one change, commit {outcome.commit}, changing {_files(outcome.files)}, "
-            f"by {calls} action call{'s' if calls != 1 else ''}. {REVERT} with that commit "
-            "undoes it all."
+            f"by {_calls(calls)}. {REVERT} with that commit undoes it all."
+        )
+    elif outcome.acted:
+        text = (
+            f"{_acted(outcome.acted)} took effect as the program ran. It changed no data of its "
+            f"own, and left the data at {DATA_VERSION} {outcome.version}."
         )
     elif read_only:
         text = f"Read the data at {DATA_VERSION} {outcome.version}, read_only: nothing was kept."
@@ -132,7 +152,7 @@ def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered
         f"The program's answer is more than the {size_text(MAX_QUERY_ANSWER)} of JSON it may "
         "be, so it wasn't sent: return less, such as counts or the first few items."
     )
-    if outcome.commit is None:
+    if outcome.commit is None and outcome.transaction is None and not outcome.acted:
         return Answered(None, f"{too_large} Nothing was kept.")
     return Answered({**data, "result": None}, f"{text} {too_large}")
 
@@ -153,12 +173,57 @@ def not_kept(outcome: NotKept) -> str:
     if failed.call is not None:
         call = failed.call
         parts.append(f"Raised by {call.namespace}.{call.function}, called at line {call.line}")
-    kept = "Nothing was kept"
-    if outcome.calls:
-        made = len(outcome.calls)
-        kept += f", not even the {made} action call{'s' if made != 1 else ''} it made before"
-    parts.append(f"{kept}: fix the program, then send it again")
+    made = len(outcome.calls)
+    # A lost program wasn't at fault: it is sent again as it is, once what stays is known.
+    lost = failed.kind == LOST
+    again = "send it again" if lost else "fix the program, then send it again"
+    if outcome.transaction is not None and outcome.stayed:
+        stay = "stays" if made == 1 else "stay"
+        then = "before you send it again" if lost else "then fix the program"
+        parts.append(
+            f"The {_calls(made)} it made {stay} in transaction {outcome.transaction}, where "
+            f"another call came meanwhile: see them with {TRANSACTION_CALLS} {then}"
+        )
+    elif outcome.transaction is not None:
+        without = f", without the {_calls(made)} it made" if made else ""
+        parts.append(
+            f"Nothing was kept: transaction {outcome.transaction} is as it was before the "
+            f"program{without}. {again.capitalize()}"
+        )
+    elif outcome.acted:
+        parts.append(
+            f"{_acted(outcome.acted)} took effect as it ran, and stays. Nothing else was kept: "
+            f"{'see what took effect before you send it again' if lost else again}"
+        )
+    else:
+        kept = "Nothing was kept"
+        if made:
+            kept += f", not even the {_calls(made)} it made before"
+        parts.append(f"{kept}: {again}")
     return "\n".join(part if part.endswith((".", ":")) else f"{part}." for part in parts)
+
+
+def _in_transaction(outcome: Executed, read_only: bool) -> str:
+    """What a program that ran in a transaction did there."""
+    where = f"transaction {outcome.transaction}"
+    if read_only:
+        return f"Read the data of {where} at {DATA_VERSION} {outcome.version}, read_only."
+    if not outcome.calls:
+        return f"The program changed nothing in {where}."
+    return (
+        f"Made {_calls(len(outcome.calls))} in {where}, changing {_files(outcome.files)}: "
+        f"they are kept only once the transaction is committed, and {TRANSACTION_CALLS} lists "
+        f"them. It left the transaction's data at {DATA_VERSION} {outcome.version}."
+    )
+
+
+def _acted(acted: tuple[str, ...]) -> str:
+    """The transaction functions a program called that took effect at once, each once."""
+    return listed(list(dict.fromkeys(acted)))
+
+
+def _calls(count: int) -> str:
+    return f"{count} action call{'s' if count != 1 else ''}"
 
 
 def _files(files: list[str]) -> str:

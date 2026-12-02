@@ -200,7 +200,7 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
             "unknown": lambda: app.nothing(),
             "theirs": lambda: app.append(line="x", app_remark="why"),
             "transaction": lambda: app.lines(app_transaction="t-0123456789abcdef"),
-            "begin": lambda: app.app_begin_transaction(),
+            "no transaction": lambda: app.app_transaction_calls(),
             "file": lambda: app.app_ask_for_file(action="append"),
         }.items():
             try:
@@ -215,8 +215,8 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     assert "append doesn't take lin" in said["wrong"]
     assert said["unknown"] == "There is no function app.nothing: see describe_app."
     assert said["theirs"].startswith("app_remark can't be given to append")
-    assert said["transaction"].startswith("A program can't use transactions yet")
-    assert said["begin"].startswith("A program can't use transactions yet")
+    assert said["transaction"].startswith("app_transaction can't be given to lines")
+    assert said["no transaction"].startswith("app_transaction is required")
     assert said["file"].startswith("A program can't pass files yet")
 
     def reads(app: Any, Denied: type[Exception]) -> Any:
@@ -621,4 +621,272 @@ def test_a_direct_call_is_kept_at_once_as_a_write_of_its_own(rt: Runtime) -> Non
     assert isinstance(undone, Returned) and undone.value["commit"] == rt.store.head() != noted
     assert not (rt.store.data_dir / "extra" / "notes.txt").exists()
     assert data(rt, "log.txt") == "start\none\n" and branches(rt) == []
+    rt.close()
+
+
+# ---------------------------------------------------------------- In a transaction
+
+
+def lines_in(rt: Runtime, transaction: str) -> list[str]:
+    """The log's lines as the transaction sees them."""
+    return rt.query_json(OWNER, "lines", {}, transaction)
+
+
+def called(rt: Runtime, transaction: str) -> list[tuple[str, Any]]:
+    """The calls a transaction holds: each one's action and arguments."""
+    listed = rt.transaction_calls(OWNER, transaction)["calls"]
+    return [(call["action"], call["arguments"]) for call in listed]
+
+
+def test_a_program_in_a_transaction_makes_each_call_in_it(rt: Runtime) -> None:
+    head = rt.store.head()
+    transaction = rt.begin(OWNER)
+
+    def program(app: Any) -> Any:
+        app.append(line="one")
+        app.append(line="two")
+        return app.lines(), len(app.app_history())
+
+    done = execute(rt, program, transaction=transaction, remark="March", agent="Nightly")
+    assert isinstance(done, Executed) and done.transaction == transaction
+    # Its calls are the transaction's, and the program read them there.
+    assert done.value == [["start", "one", "two"], 3]
+    assert done.commit is None and done.files == ["log.txt"] and done.runs == 1
+    assert done.calls == [
+        {"action": "append", "arguments": {"line": "one"}},
+        {"action": "append", "arguments": {"line": "two"}},
+    ]
+    assert done.version == rt.version(OWNER, transaction)
+    assert rt.store.head() == head and data(rt) == "start\n" and branches(rt) == []
+    assert called(rt, transaction) == [("append", {"line": "one"}), ("append", {"line": "two"})]
+    (last, *_) = rt.history(OWNER, transaction=transaction)
+    assert (last.action, last.remark, last.agent) == ("append", "March", "Nightly")
+    assert last.transaction == transaction
+    # The person reviewed it: it is kept as any transaction is.
+    kept = rt.commit_transaction(OWNER, transaction)
+    assert isinstance(kept, Committed) and len(kept.commits) == 2
+    assert data(rt) == "start\none\ntwo\n"
+
+    again = rt.begin(OWNER)
+    assert isinstance(execute(rt, program, transaction=again), Executed)
+    rt.rollback(OWNER, again)
+    assert data(rt) == "start\none\ntwo\n"
+    rt.close()
+
+
+def test_a_read_only_program_reads_a_transaction(rt: Runtime) -> None:
+    transaction = rt.begin(OWNER)
+    rt.call(OWNER, "append", {"line": "one"}, transaction=transaction)
+
+    def program(app: Any, Denied: type[Exception]) -> Any:
+        try:
+            app.append(line="two")
+        except Denied:
+            listed = app.app_transaction_calls(app_transaction=transaction)
+            return app.lines(), [call["action"] for call in listed["calls"]]
+
+    done = execute(rt, program, transaction=transaction, read_only=True)
+    assert isinstance(done, Executed) and done.value == [["start", "one"], ["append"]]
+    assert done.calls == [] and done.version == rt.version(OWNER, transaction)
+    rt.close()
+
+
+def test_a_program_that_stops_leaves_its_transaction_as_it_was(rt: Runtime) -> None:
+    transaction = rt.begin(OWNER)
+    rt.call(OWNER, "append", {"line": "before"}, transaction=transaction)
+    version = rt.version(OWNER, transaction)
+
+    def program(app: Any) -> None:
+        app.append(line="one")
+        app.append(line="")
+
+    stopped = execute(rt, program, transaction=transaction)
+    assert isinstance(stopped, NotKept) and stopped.failed.kind == REFUSED
+    assert stopped.transaction == transaction and not stopped.stayed
+    assert stopped.calls == [{"action": "append", "arguments": {"line": "one"}}]
+    assert called(rt, transaction) == [("append", {"line": "before"})]
+    assert lines_in(rt, transaction) == ["start", "before"]
+    assert rt.version(OWNER, transaction) == version
+    # So the same program, fixed, is sent again.
+    assert isinstance(execute(rt, notes_two, transaction=transaction), Executed)
+    assert called(rt, transaction)[1:] == [("note", {"text": "one"}), ("note", {"text": "two"})]
+
+    # The app failing stops it too, and leaves the transaction as it was.
+    def fails(app: Any) -> None:
+        app.append(line="mine")
+        app.append(line="boom")
+
+    with pytest.raises(AppFailed, match="it went boom"):
+        execute(rt, fails, transaction=transaction)
+    assert len(called(rt, transaction)) == 3
+    rt.close()
+
+
+def notes_two(app: Any) -> None:
+    app.note(text="one")
+    app.note(text="two")
+
+
+def test_a_call_made_meanwhile_in_the_transaction_keeps_the_program_s_calls(
+    rt: Runtime,
+) -> None:
+    transaction = rt.begin(OWNER)
+
+    def program(app: Any) -> None:
+        app.append(line="mine")
+        rt.call(OWNER, "append", {"line": "theirs"}, transaction=transaction)
+        app.append(line="")
+
+    stopped = execute(rt, program, transaction=transaction)
+    assert isinstance(stopped, NotKept) and stopped.stayed
+    assert [arguments for _, arguments in called(rt, transaction)] == [
+        {"line": "mine"},
+        {"line": "theirs"},
+    ]
+    rt.close()
+
+
+def test_a_program_in_a_transaction_has_no_request_id_and_runs_on_its_version(
+    rt: Runtime,
+) -> None:
+    transaction = rt.begin(OWNER)
+    version = rt.version(OWNER, transaction)
+    with pytest.raises(InvalidArguments, match="app_request_id can't be given"):
+        execute(rt, notes_two, transaction=transaction, request_id="r-1")
+    rt.call(OWNER, "append", {"line": "one"}, transaction=transaction)
+    interpreter = FunctionInterpreter(notes_two)
+    refused = rt.execute(
+        OWNER,
+        PROGRAM,
+        interpreter,
+        person="sam",
+        transaction=transaction,
+        if_unchanged_since=version,
+    )
+    assert refused == Refusal(message=CHANGED) and interpreter.runs == 0
+    with pytest.raises(InvalidArguments, match="There is no transaction"):
+        execute(rt, notes_two, transaction="t-0123456789abcdef")
+    rt.close()
+
+
+def test_a_program_lost_in_a_transaction_isn_t_run_again(rt: Runtime) -> None:
+    transaction = rt.begin(OWNER)
+    interpreter = LosesIt(notes_two, times=1)
+    lost = rt.execute(OWNER, PROGRAM, interpreter, person="sam", transaction=transaction)
+    assert isinstance(lost, NotKept) and lost.failed == runtime.LOST_RUN
+    assert lost.transaction == transaction and not lost.stayed and len(lost.calls) == 2
+    assert interpreter.runs == 1 and called(rt, transaction) == []
+
+    # Another call came between its calls: they stay, and the answer says so.
+    def program(app: Any) -> None:
+        app.append(line="mine")
+        rt.call(OWNER, "append", {"line": "theirs"}, transaction=transaction)
+        app.append(line="mine again")
+
+    interpreter = LosesIt(program, times=1)
+    lost = rt.execute(OWNER, PROGRAM, interpreter, person="sam", transaction=transaction)
+    assert isinstance(lost, NotKept) and lost.failed == runtime.LOST_RUN and lost.stayed
+    assert len(called(rt, transaction)) == 3
+    rt.close()
+
+
+def test_a_program_begins_lists_and_commits_a_transaction(rt: Runtime) -> None:
+    def begins(app: Any) -> Any:
+        return app.app_begin_transaction()
+
+    begun = execute(rt, begins)
+    assert isinstance(begun, Executed) and begun.acted == ("app_begin_transaction",)
+    transaction, base = begun.value["transaction"], begun.value["app_data_version"]
+    assert base == rt.store.head() and begun.commit is None and branches(rt) == []
+    assert isinstance(execute(rt, notes_two, transaction=transaction), Executed)
+
+    def commits(app: Any) -> Any:
+        listed = app.app_transaction_calls(app_transaction=transaction)
+        kept = app.app_commit_transaction(app_transaction=transaction)
+        # From what acts at once on, it reads the data as it is.
+        return len(listed["calls"]), kept, len(app.app_history())
+
+    done = execute(rt, commits)
+    assert isinstance(done, Executed) and done.acted == ("app_commit_transaction",)
+    count, kept, changes = done.value
+    head = rt.store.head()
+    assert count == 2 and kept["files"] == ["extra/notes.txt"] and len(kept["commits"]) == 2
+    assert kept["app_data_version"] == head == done.version and done.commit is None
+    assert changes == 3 and data(rt, "extra/notes.txt") == "two"
+
+    def rolls_back(app: Any) -> Any:
+        begun = app.app_begin_transaction()
+        app.app_rollback_transaction(app_transaction=begun["transaction"])
+        return begun["transaction"]
+
+    done = execute(rt, rolls_back)
+    assert isinstance(done, Executed)
+    assert done.acted == ("app_begin_transaction", "app_rollback_transaction")
+    with pytest.raises(InvalidArguments, match="was rolled back"):
+        rt.transaction_calls(OWNER, done.value)
+    rt.close()
+
+
+def test_a_program_can_t_mix_its_own_change_with_what_acts_at_once(rt: Runtime) -> None:
+    def changes_first(app: Any, Denied: type[Exception]) -> Any:
+        app.append(line="one")
+        try:
+            app.app_begin_transaction()
+        except Denied as denied:
+            return str(denied)
+
+    done = execute(rt, changes_first)
+    assert isinstance(done, Executed) and done.commit is not None and not done.acted
+    assert done.value.startswith("This program changed data, which is kept only when it ends")
+    assert rt.transactions.any_open() is False
+
+    def acts_first(app: Any, Denied: type[Exception]) -> Any:
+        begun = app.app_begin_transaction()
+        try:
+            app.append(line="two")
+        except Denied as denied:
+            return str(denied), begun["transaction"]
+
+    done = execute(rt, acts_first)
+    assert isinstance(done, Executed) and done.commit is None
+    told, transaction = done.value
+    assert told.startswith("This program began, committed or rolled back a transaction")
+    assert data(rt) == "start\none\n"
+
+    def commits_its_own(app: Any, Denied: type[Exception]) -> Any:
+        try:
+            app.app_commit_transaction(app_transaction=transaction)
+        except Denied as denied:
+            return str(denied)
+
+    done = execute(rt, commits_its_own, transaction=transaction)
+    assert isinstance(done, Executed)
+    assert done.value.startswith(f"This program runs in transaction {transaction}")
+    done = execute(rt, commits_its_own, read_only=True)
+    assert isinstance(done, Executed) and done.value.startswith("This program runs read_only")
+    assert rt.transaction_calls(OWNER, transaction)["calls"] == []
+
+    # A begin refused, as when one is open already, takes no effect: the program goes on.
+    def begins_again(app: Any) -> Any:
+        try:
+            app.app_begin_transaction()
+        except TypeError as error:
+            app.append(line="three")
+            return str(error)
+
+    done = execute(rt, begins_again)
+    assert isinstance(done, Executed) and done.commit is not None and not done.acted
+    assert done.value.startswith("You have a transaction open in this app")
+    rt.close()
+
+
+def test_a_program_that_acted_isn_t_run_again(rt: Runtime) -> None:
+    def begins(app: Any) -> Any:
+        return app.app_begin_transaction()
+
+    interpreter = LosesIt(begins, times=1)
+    lost = rt.execute(OWNER, PROGRAM, interpreter, person="sam")
+    assert isinstance(lost, NotKept) and lost.failed == runtime.LOST_RUN
+    assert lost.acted == ("app_begin_transaction",) and lost.calls == []
+    assert interpreter.runs == 1 and branches(rt) == [] and rt.transactions.any_open()
     rt.close()
