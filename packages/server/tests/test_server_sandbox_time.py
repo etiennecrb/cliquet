@@ -25,6 +25,7 @@ from .server_helpers import (
     APPS,
     NOW,
     a_shop_member,
+    act_as,
     app_client,
     app_token,
     call,
@@ -41,9 +42,9 @@ BASE = "http://127.0.0.1:8800"
 # When November 2026's budgets reset.
 RESET = datetime(2026, 12, 1, tzinfo=UTC)
 OWNER_WORDS = (
-    "Your apps have used this month's sandbox time, 10 minutes, so no call runs in them until "
-    "it resets on 1 December 2026 at 00:00 UTC. The Account tab of your settings shows it: "
-    f"{BASE}/account"
+    "Your apps and programs have used this month's sandbox time, 10 minutes, so none of them "
+    "runs until it resets on 1 December 2026 at 00:00 UTC. The Account tab of your settings "
+    f"shows it: {BASE}/account"
 )
 OTHERS_WORDS = (
     "The apps of etienne have used this month's sandbox time, so no call runs in them until it "
@@ -468,11 +469,11 @@ def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(
             follow_redirects=False,
         )
         preview = client.get("/build/shop/preview", follow_redirects=False)
-    assert "Not restored: Your apps have used this month" in restored.text
+    assert "Not restored: Your apps and programs have used this month" in restored.text
     assert apps.repo("etienne", "shop").publishes()[0].note == "Again"
     assert preview.status_code == 429
     assert preview.headers["Retry-After"] == str(wait(clock))
-    assert "Your apps have used this month" in preview.text
+    assert "Your apps and programs have used this month" in preview.text
 
 
 def test_past_an_owner_s_budget_their_apps_don_t_start(
@@ -583,6 +584,21 @@ def test_the_account_page_shows_the_month_s_sandbox_time(capped: Starlette, cloc
     assert "<strong>2 of 10 minutes</strong>" in page
     assert "It resets on 1 December 2026 at 00:00 UTC." in page
     assert "Plus" not in page
+
+
+def test_the_account_page_shows_a_member_the_time_of_their_programs(
+    capped: Starlette, clock: Clock
+) -> None:
+    sam = a_shop_member(capped, "staff")
+    assert Right.BUILD not in sam.rights
+    with TestClient(capped) as client:
+        act_as(capped, client, sam)
+        # A person who owns no app and may not build has a budget too, for their programs.
+        assert "<strong>0 of 10 minutes</strong>" in client.get("/account").text
+        spend(meter_of(capped), clock, "sam", 150)
+        page = client.get("/account").text
+    assert "Your apps and programs used <strong>2 of 10 minutes</strong>" in page
+    assert "the time your own programs ran" in page
 
 
 def test_the_account_page_shows_a_plus_owner_their_own_budget(

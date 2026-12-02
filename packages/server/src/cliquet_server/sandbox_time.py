@@ -249,9 +249,9 @@ class SandboxTime:
                     when,
                 )
             owner = (
-                f"Your apps have used this month's sandbox time, {budget} minutes, so "
-                f"no call runs in them until it resets on {when}. The Account tab of your "
-                f"settings shows it: {self._account}"
+                f"Your apps and programs have used this month's sandbox time, {budget} "
+                f"minutes, so none of them runs until it resets on {when}. The Account tab of "
+                f"your settings shows it: {self._account}"
             )
             others = (
                 f"The apps of {login} have used this month's sandbox time, so no call runs in "

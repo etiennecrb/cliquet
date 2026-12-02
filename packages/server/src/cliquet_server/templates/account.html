@@ -48,8 +48,8 @@
 <section class="card card-border" id="account-sandbox-time" aria-labelledby="account-sandbox-time-title">
   <div class="card-body">
     <h2 class="card-title" id="account-sandbox-time-title">Sandbox time</h2>
-    <p>Your apps used <strong>{{ sandbox_time.used }} of {{ sandbox_time.budget }} minutes</strong> of sandbox time this month{% if sandbox_time.plus %}, your Plus budget{% endif %}: the time your apps' code ran, for you, the people you share them with and your builds.</p>
-    <p class="text-base-content/70">{% if sandbox_time.used >= sandbox_time.budget %}Your apps' calls are refused until it resets{% else %}It resets{% endif %} on {{ sandbox_time.resets }}.</p>
+    <p>Your apps and programs used <strong>{{ sandbox_time.used }} of {{ sandbox_time.budget }} minutes</strong> of sandbox time this month{% if sandbox_time.plus %}, your Plus budget{% endif %}: the time your apps' code ran, for you, the people you share them with and your builds, and the time your own programs ran.</p>
+    <p class="text-base-content/70">{% if sandbox_time.used >= sandbox_time.budget %}Your apps' calls and your programs are refused until it resets{% else %}It resets{% endif %} on {{ sandbox_time.resets }}.</p>
   </div>
 </section>
 {% endif %}
