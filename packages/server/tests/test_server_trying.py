@@ -6,11 +6,12 @@ import pytest
 from fastmcp import Client as BuilderClient
 
 from cliquet import Caller, screenshot
-from cliquet.execution import DENIED, REFUSED, WRONG_ARGUMENTS
+from cliquet.execution import DENIED, REFUSED, WRONG_ARGUMENTS, Call
 from cliquet.tools import NoSuchRole
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.previews import PreviewEnded, Previews
 from cliquet_server.builder.publishing import PREVIEW_ENDED
+from cliquet_server.builder.trying import _not_a_function
 from cliquet_server.executor import SandboxError, Scripted
 
 from .server_helpers import (
@@ -455,7 +456,7 @@ def test_try_view_says_which_clicks_were_kept_when_the_preview_ends(
         # The preview ends between the first replayed write and the second.
         if made:
             builder.stop_preview("etienne", "shop")
-        made.append(arguments["receipt"])
+        made.append(arguments["arguments"]["receipt"])
         return call(role, name, arguments, **options)
 
     monkeypatch.setattr(session, "call", stopping)
@@ -688,3 +689,18 @@ def test_a_closed_preview_says_it_ended(shop, builder: Builder) -> None:
         session.data()
     with pytest.raises(PreviewEnded):
         session.call("staff", "stock", {})
+
+
+def test_a_draft_s_own_function_named_like_a_tool_is_called_on_the_preview() -> None:
+    manifest = {
+        "actions": [{"name": "ask_for_file", "file_argument": None}],
+        "queries": [],
+        "views": [],
+    }
+    # The draft's own action of that name is called; the tool, on cliquet, takes no file here.
+    assert _not_a_function(manifest, Call("app", "ask_for_file", {"text": "x"}, 1)) is None
+    told = _not_a_function(manifest, Call("cliquet", "ask_for_file", {"action": "x"}, 1))
+    assert told is not None and told.startswith("The preview takes no file")
+    plain = {"actions": [], "queries": [], "views": []}
+    told = _not_a_function(plain, Call("app", "ask_for_file", {"action": "x"}, 1))
+    assert told is not None and told.startswith("The preview takes no file")

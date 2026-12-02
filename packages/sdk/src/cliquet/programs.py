@@ -1,4 +1,4 @@
-"""The tool that runs an agent's program over an app's functions, `app_execute`: what it
+"""The tool that runs an agent's program over an app's functions, `execute`: what it
 takes, what it says of itself, a program's limits, and what it answers.
 
 An app's endpoint lists it, and the person's endpoint relays its own `execute` to it, so both
@@ -94,12 +94,12 @@ ABOUT: Final = (
 
 
 def description(functions: str) -> str:
-    """What `app_execute` says of itself, with the app's `functions` for the caller's role."""
+    """What `execute` says of itself, with the app's `functions` for the caller's role."""
     return f"Run a short Python program over this app's functions. {ABOUT}\n\n{functions}"
 
 
 def input_schema(writes: bool, claims: bool = False) -> dict[str, Any]:
-    """What `app_execute` takes: the program, `read_only`, and Cliquet's arguments for a
+    """What `execute` takes: the program, `read_only`, and Cliquet's arguments for a
     change, with the transaction to make it in, for a role that `writes`, and the claims
     taken earlier, for one that `claims`."""
     properties: dict[str, Any] = {CODE: CODE_SCHEMA, READ_ONLY: READ_ONLY_SCHEMA}

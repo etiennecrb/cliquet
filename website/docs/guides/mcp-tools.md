@@ -80,14 +80,16 @@ A program sent with `build_app` calls these as `builder.check()`, the draft's ow
 
 At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. There is no app to open first. It gets:
 
-- `app_execute(code, read_only, request_id, remark, if_unchanged_since, transaction, claims)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
+- `execute(code, read_only, request_id, remark, if_unchanged_since, transaction, claims)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
 - the app's screens for the token's role, as tools named after them, such as `week`.
-- `app_ask_for_file`, when one of the role's actions takes a file.
+- `ask_for_file`, when one of the role's actions takes a file.
 
-### `app_ask_for_file`
+An app's screens never take these names: a screen may not be named `execute`, `ask_for_file` or `screen_call`.
+
+### `ask_for_file`
 
 ```text
-app_ask_for_file(action, argument)
+ask_for_file(action, argument)
 ```
 
 Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
@@ -222,7 +224,7 @@ Taking, renewing and releasing a claim act at once, outside the program's own ch
 
 ## Added arguments
 
-Cliquet adds these optional arguments to `execute` and `app_execute`. They don't change what the app does: Cliquet handles them before and after the program.
+Cliquet adds these optional arguments to `execute`, at your MCP server URL and at an app's own. They don't change what the app does: Cliquet handles them before and after the program.
 
 | Argument | Description |
 | --- | --- |

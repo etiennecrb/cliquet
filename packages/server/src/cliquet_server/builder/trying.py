@@ -416,7 +416,9 @@ class Trying:
             answer = {"call": number, "tool": tool}
             try:
                 with self._on(session):
-                    result = session.call(role, tool, dict(call["arguments"]))
+                    # By its kind, as a screen makes it: an action may share a tool's name.
+                    made = {"kind": "action", "name": tool, "arguments": dict(call["arguments"])}
+                    result = session.call(role, SCREEN_CALL, made)
             except BuilderError as error:
                 text = f"It wasn't made: {error}"
                 kept.append({**answer, "made": False, "ok": False, "text": text})
@@ -506,8 +508,11 @@ def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
     shown = f"{call.namespace}.{name}"
     actions = {spec["name"]: spec for spec in manifest["actions"]}
     functions = [*actions, *(spec["name"] for spec in manifest["queries"])]
-    argument = actions.get(name, {}).get("file_argument") if call.namespace == APP else None
-    if name == ASK_FOR_FILE or (argument is not None and arguments.get(argument) is not None):
+    own = call.namespace == APP and name in functions
+    argument = actions.get(name, {}).get("file_argument") if own else None
+    # The tool, but for the draft's own function of its name.
+    asks = name.removeprefix(PREFIX) == ASK_FOR_FILE and not own
+    if asks or (argument is not None and arguments.get(argument) is not None):
         return (
             f"The preview takes no file, so {shown} wasn't called. Try it in the app's "
             "tests, where `call` takes a file's bytes or a Path, with builder.test()."

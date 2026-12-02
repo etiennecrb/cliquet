@@ -126,7 +126,7 @@ def renderer_html() -> str:
         **vocabulary.for_renderer(),
         "icon_parts": icons.for_renderer(),
         "format": FORMAT,
-        "app_screen_call": SCREEN_CALL,
+        "screen_call": SCREEN_CALL,
     }
     chart = vocabulary.renderer_file(f"chart-{vocabulary.CHART_JS}.umd.min.js")
     return trusted_page(
@@ -150,7 +150,7 @@ def relay_calls(
     """A copy of a screen whose calls go to another server's tools, which relay them to the
     app, as a screen shown by another server than the app's needs. Its body isn't touched.
 
-    Every call goes to that server's `app_screen_call` with `fixed` too, such as the app and the
+    Every call goes to that server's `screen_call` with `fixed` too, such as the app and the
     role, but a kind of call (`action` or `view`) that `routes` sends to a tool of its own,
     with the argument that names the app's action or view there. That tool takes `fixed` too,
     and the call's own arguments under `arguments`.

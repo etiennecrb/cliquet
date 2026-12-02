@@ -1885,17 +1885,17 @@ def test_the_preview_serves_the_view_and_its_tools(tmp_path: Path) -> None:
     (page,) = rpc("resources/read", {"uri": views.renderer_uri()}).json()["contents"]
     assert page["mimeType"] == views.MIME_TYPE
 
-    def app_screen_call(kind: str, name: str, arguments: dict[str, Any]) -> Any:
+    def screen_call(kind: str, name: str, arguments: dict[str, Any]) -> Any:
         called = {"kind": kind, "name": name, "arguments": arguments}
-        return rpc("tools/call", {"name": "app_screen_call", "arguments": called}).json()
+        return rpc("tools/call", {"name": "screen_call", "arguments": called}).json()
 
-    added = app_screen_call("action", "add", {"task": "Water plants"})
+    added = screen_call("action", "add", {"task": "Water plants"})
     assert "isError" not in added or added["isError"] is False
-    found = app_screen_call("query", "tasks", {"containing": "Water"})
+    found = screen_call("query", "tasks", {"containing": "Water"})
     assert found["structuredContent"]["result"] == ["Water plants"]
-    refused = app_screen_call("action", "add", {"task": ""})
+    refused = screen_call("action", "add", {"task": ""})
     assert refused["isError"] and "A task needs a name" in refused["content"][0]["text"]
-    # A screen calls the app through app_screen_call only: the app's functions are no tools.
+    # A screen calls the app through screen_call only: the app's functions are no tools.
     direct = rpc("tools/call", {"name": "add", "arguments": {"task": "Water plants"}}).json()
     assert direct["isError"] and "one of the app's functions" in direct["content"][0]["text"]
 
@@ -1979,7 +1979,7 @@ def test_preview_works_on_a_copy_of_the_data(tmp_path: Path) -> None:
 
         def rpc(name: str, arguments: dict[str, Any]) -> Any:
             called = {"kind": "query" if name == "tasks" else "action", "name": name}
-            screens = {"name": "app_screen_call", "arguments": {**called, "arguments": arguments}}
+            screens = {"name": "screen_call", "arguments": {**called, "arguments": arguments}}
             body = {"method": "tools/call", "params": screens}
             request = urllib.request.Request(
                 f"http://127.0.0.1:{port}/rpc",

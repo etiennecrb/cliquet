@@ -190,7 +190,7 @@ def path_problem(path: str) -> str | None:
 
 FILE_FORMAT = "app_file"
 """The JSON schema's `format` of a file argument: a string, the reference to the file that
-`app_ask_for_file` gives."""
+`ask_for_file` gives."""
 FILE_SCHEMA: dict[str, Any] = {"type": "string", "format": FILE_FORMAT}
 
 File = Annotated[Path, WithJsonSchema(FILE_SCHEMA)]

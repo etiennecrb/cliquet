@@ -321,7 +321,7 @@ def test_an_assistant_builds_an_app(server, address) -> None:
             token = app_token(server, "-", app="reading")
             async with app_client(address, "/apps/etienne/reading/mcp", token) as app:
                 names = {tool.name for tool in (await app.list_tools()).tools}
-                assert {"app_execute", "shelf"} <= names
+                assert {"execute", "shelf"} <= names
                 answer = await at_app(app, "app.books()", read_only=True)
             assert answer.structured_content is not None, answer.content
             rows = answer.structured_content["result"]

@@ -185,7 +185,7 @@ A program can also make its changes in a [transaction](history.md#transactions),
 
 When an action takes a file, your assistant asks you for it with `ask_for_app_file`, and passes the reference it gives to the action in the program. The reference is used up only when the program's change is kept.
 
-A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `app_execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
+A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
 
 Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's. Once the owner's time is used, each such call is refused, but the program can still read the history and end a transaction. Once yours is used, your programs get 5 more minutes for just that.
 

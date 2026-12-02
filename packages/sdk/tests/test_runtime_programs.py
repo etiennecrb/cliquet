@@ -208,7 +208,8 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
             "theirs": lambda: app.append(line="x", app_remark="why"),
             "transaction": lambda: app.lines(app_transaction="t-0123456789abcdef"),
             "no transaction": lambda: cliquet.transaction_calls(),
-            "file": lambda: app.app_ask_for_file(action="append"),
+            "file": lambda: app.ask_for_file(action="append"),
+            "old file": lambda: app.app_ask_for_file(action="append"),
             "old name": lambda: app.app_history(),
             "built-in on app": lambda: app.revert(commit="x"),
             "own on cliquet": lambda: cliquet.lines(),
@@ -232,7 +233,8 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     )
     assert said["transaction"].startswith("app_transaction can't be given to lines")
     assert said["no transaction"].startswith("transaction is required")
-    assert said["file"].startswith("app_ask_for_file isn't a function of a program")
+    assert said["file"].startswith("ask_for_file isn't a function of a program")
+    assert said["old file"] == said["file"]
     # A built-in called as it was before `cliquet` says where it went.
     assert said["old name"] == (
         "There is no function app.app_history: Cliquet's built-ins are called on cliquet, "
@@ -1047,8 +1049,7 @@ def test_a_file_argument_is_a_reference(rows: Runtime) -> None:
     done = execute(rows, program, files=Uploads({"r-9": upload}))
     assert isinstance(done, Executed)
     assert done.value == [
-        "statement must be the reference app_ask_for_file gave, a string: never the file's "
-        "contents.",
+        "statement must be the reference ask_for_file gave, a string: never the file's contents.",
         "There is no file r-9 for you.",
     ]
     nowhere = execute(rows, program)

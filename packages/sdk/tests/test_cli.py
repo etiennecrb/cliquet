@@ -168,13 +168,13 @@ def test_new_from_the_template(tmp_path: Path) -> None:
 
 
 def test_a_new_app_s_name_is_one_an_app_may_have(tmp_path: Path) -> None:
-    # A long folder name is cut to the 41 characters that leave room for Cliquet's tools.
+    # A long folder name is cut to the 45 characters that leave room for Cliquet's tools.
     app = new_app(tmp_path / "my household budget and shopping tracker and more", lock=False)
-    assert 'App("my-household-budget-and-shopping-tracker"' in (app / "app.py").read_text()
+    assert 'App("my-household-budget-and-shopping-tracker-and"' in (app / "app.py").read_text()
     result = cliquet("manifest", str(app))
     assert result.returncode == 0, result.stdout + result.stderr
-    with pytest.raises(ScaffoldError, match="use at most 41 lower case letters and digits"):
-        new_app(tmp_path / "long", name="n" * 42, lock=False)
+    with pytest.raises(ScaffoldError, match="use at most 45 lower case letters and digits"):
+        new_app(tmp_path / "long", name="n" * 46, lock=False)
 
 
 def test_a_name_that_shadows_a_builtin_still_works(tmp_path: Path) -> None:
@@ -229,6 +229,38 @@ def test_check_reports_data_that_breaks_a_rule(tmp_path: Path) -> None:
     result = cliquet("check", str(app))
     assert result.returncode == 1
     assert "Refused by: Stock never goes below zero" in result.stderr
+
+
+RESERVED_VIEWS = '''
+
+@shop.view(roles=["owner"])
+def execute(ctx: QueryContext) -> Screen:
+    """A view named like the tool that runs programs."""
+    return Screen("<p>Run</p>")
+
+
+@shop.view(roles=["owner"])
+def receipts(ctx: QueryContext, transaction: str | None = None) -> Screen:
+    """A view whose argument is named like the one Cliquet adds to every view's tool."""
+    return Screen("<p>Receipts</p>")
+'''
+
+
+def test_check_refuses_a_view_named_like_cliquet_s_tools_or_their_argument(
+    tmp_path: Path,
+) -> None:
+    app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
+    with (app / "app.py").open("a") as source:
+        source.write(RESERVED_VIEWS)
+    git(app, "commit", "-qam", "two views Cliquet can't offer")
+    result = cliquet("check", str(app))
+    assert result.returncode == 1
+    assert "The view execute can't be offered: execute, ask_for_file and screen_call are" in (
+        result.stderr
+    )
+    assert "The view receipts can't be offered: it takes an argument named transaction" in (
+        result.stderr
+    )
 
 
 def test_check_refuses_an_unknown_timezone(tmp_path: Path) -> None:

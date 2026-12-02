@@ -1,6 +1,6 @@
 """The references to the files people upload for an action's file argument.
 
-An agent asks for one with `app_ask_for_file`, and gets it at once. The person uploads the file
+An agent asks for one with `ask_for_file`, and gets it at once. The person uploads the file
 to it, in the upload panel, in parts, or on its upload page, and the agent passes the reference
 to the action. A reference is only an id, bound to one app, person, action and argument: for
 anyone else it is missing. Its file works once: the call that commits uses it up, and a call

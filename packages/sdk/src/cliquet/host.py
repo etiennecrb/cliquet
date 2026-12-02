@@ -286,7 +286,7 @@ async function answer(message) {
     window.cliquetBusy += 1;
     try {
       const result = await rpc("tools/call", params);
-      // A screen calls the app through app_screen_call: kept as the call of the app it makes.
+      // A screen calls the app through screen_call: kept as the call of the app it makes.
       const given = params.arguments || {};
       const screen = params.name === "/*SCREEN_CALL*/";
       const name = screen ? given.name : params.name;

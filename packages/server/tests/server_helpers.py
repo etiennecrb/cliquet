@@ -880,9 +880,9 @@ async def app_client(
 
 
 async def at_app(client: Client, code: str, **more: Any) -> types.CallToolResult:
-    """Run a program at an app's own address, as an agent does with app_execute: `more` holds
+    """Run a program at an app's own address, as an agent does with execute: `more` holds
     Cliquet's arguments, such as `read_only`."""
-    return await client.call_tool("app_execute", {"code": code, **more})
+    return await client.call_tool("execute", {"code": code, **more})
 
 
 async def tool_names(client: Client) -> set[str]:

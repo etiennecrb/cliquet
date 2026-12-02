@@ -16,7 +16,7 @@
   const { request, notify } = window.CliquetBridge;
   const FORMAT = VOCABULARY.format;
   // The tool of the server that showed the screen that calls the app.
-  const SCREEN_CALL = VOCABULARY.app_screen_call;
+  const SCREEN_CALL = VOCABULARY.screen_call;
 
   // What a screen may be made of. The server checked the tree already: this is the second lock.
   const ELEMENTS = new Map(
@@ -196,7 +196,7 @@
       const call = { ...fixed, ...added, [route.key]: name, arguments: { ...args } };
       return request("tools/call", { name: route.tool, arguments: call });
     }
-    // Every other call goes through the server's app_screen_call, which never reaches a model.
+    // Every other call goes through the server's screen_call, which never reaches a model.
     const call = { ...fixed, ...added, kind: tool.kind, name, arguments: { ...args } };
     return request("tools/call", { name: SCREEN_CALL, arguments: call });
   }

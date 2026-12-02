@@ -264,6 +264,7 @@ def _check(app_dir: Path, argv: list[str]) -> int:
     _in_app_env(app_dir, argv)
     from cliquet.limits import data_problem
     from cliquet.runtime import Runtime
+    from cliquet.tools import view_problems
 
     sys.path.insert(0, str(app_dir.resolve()))
     runtime = Runtime(_app_py(app_dir))
@@ -287,6 +288,12 @@ def _check(app_dir: Path, argv: list[str]) -> int:
         refusal = runtime.check()
         if refusal is not None:
             print(f"cliquet: the current data breaks the app's rules:\n{refusal}", file=sys.stderr)
+            return 1
+        reserved = view_problems(runtime.manifest)
+        if reserved:
+            print("cliquet: the app's views take names Cliquet keeps:", file=sys.stderr)
+            for problem in reserved:
+                print(f"  {problem}", file=sys.stderr)
             return 1
         problems = runtime.check_views()
         if problems:

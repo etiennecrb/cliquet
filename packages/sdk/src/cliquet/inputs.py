@@ -1,6 +1,6 @@
 """A file an action takes, which the person uploads: how a call gets it.
 
-The agent passes a reference, not the file: `app_ask_for_file` makes one, and the person
+The agent passes a reference, not the file: `ask_for_file` makes one, and the person
 uploads the file to it. The runtime takes the reference's `Upload` once it knows the call will
 run, and hands the file to the engine with the call, as it hands the data. A call that commits
 uses the reference up; one that is refused, fails or changes nothing gives it back. A server

@@ -470,7 +470,7 @@ SALE = {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0900"}
 def call(name: str, arguments: dict) -> dict:
     """A screen's call of one of the app's actions or queries, as its renderer sends it."""
     called = {"kind": "action" if name == "record_sale" else "query", "name": name}
-    screens = {"name": "app_screen_call", "arguments": {**called, "arguments": arguments}}
+    screens = {"name": "screen_call", "arguments": {**called, "arguments": arguments}}
     return {"method": "tools/call", "params": screens}
 
 
@@ -563,7 +563,7 @@ def test_the_preview_rpc(server) -> None:
     assert "ask your assistant for a new one" in none.json()["error"]
     assert sale.status_code == 200, sale.text
     assert sale.json().get("isError") is not True
-    assert "app_screen_call" in {tool["name"] for tool in listed.json()["tools"]}
+    assert "screen_call" in {tool["name"] for tool in listed.json()["tools"]}
     assert foreign.status_code == 403
     assert text.status_code == 403
     assert no_role.status_code == 404
@@ -653,7 +653,7 @@ def test_the_preview_page_follows_the_draft(server) -> None:
         broken = client.post(rpc, json=call("movement_count", {}), headers=own).json()
 
     assert counted.get("isError") is not True, counted
-    assert "app_screen_call" in {tool["name"] for tool in listed["tools"]}
+    assert "screen_call" in {tool["name"] for tool in listed["tools"]}
     assert page.status_code == 200
     assert "The current data changed since this preview started." not in page.text
     assert "The current data changed since this preview started." in changed

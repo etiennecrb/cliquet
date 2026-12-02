@@ -67,7 +67,7 @@ def rpc(
     """A screen's call to etienne/shop as `role`, of one of its views or queries by its `kind`:
     by `person`, or by etienne, its owner."""
     called = {"kind": kind, "name": name, "arguments": {}}
-    body = {"method": "tools/call", "params": {"name": "app_screen_call", "arguments": called}}
+    body = {"method": "tools/call", "params": {"name": "screen_call", "arguments": called}}
     if person is None:
         with signed_in(server) as client:
             return client.post(f"/apps/etienne/shop/{role}/rpc", json=body).json()
@@ -96,7 +96,7 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         ("etienne", "staff", "secret"),
         ("sam", "owner", "broken"),
         # A program's call kept as the program's, which made it.
-        ("sam", "owner", "app_execute"),
+        ("sam", "owner", "execute"),
     ]
     assert [one.id for one in errors[1:]] == [drawn.group(1), told.group(1)]
     # A list reads the start of each text. One error read by its id is whole: what the
@@ -135,7 +135,7 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         "during": "call",
         "caller": "sam",
         "role": "owner",
-        "tool": "app_execute",
+        "tool": "execute",
         "text": first.text,
     }
     described = builder.read_app_overview("etienne", "shop")["errors"]
@@ -148,7 +148,7 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         "during": "call",
         "caller": "sam",
         "role": "owner",
-        "tool": "app_execute",
+        "tool": "execute",
         "line": "The app failed: KeyError: 'Sencha costs 4.20'. Nothing was changed.",
     }
     assert "builder.read_error(error)" in described["note"]

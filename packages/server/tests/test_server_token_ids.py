@@ -50,7 +50,7 @@ def _result(answer: Any) -> tuple[Any, Any]:
 async def _at_the_app(address: str, token: str) -> tuple[Any, Any]:
     """What the query and the action answer at the app's own address, with a limited token."""
     async with app_client(address, APP, token) as client:
-        return _result(await client.call_tool("app_execute", {"code": BOTH}))
+        return _result(await client.call_tool("execute", {"code": BOTH}))
 
 
 async def _on_me(address: str, token: str, role: str = "staff") -> tuple[Any, Any]:
@@ -75,7 +75,7 @@ def test_app_code_sees_the_token_behind_a_call(server: Starlette, address: str) 
     assert anyio.run(_on_me, address, "dev", "owner") == (None, None)
     # Nor has the web.
     called = {"kind": "query", "name": "token_id"}
-    asked = {"method": "tools/call", "params": {"name": "app_screen_call", "arguments": called}}
+    asked = {"method": "tools/call", "params": {"name": "screen_call", "arguments": called}}
     with signed_in(server) as client:
         answer = client.post("/apps/etienne/shop/owner/rpc", json=asked).json()
     assert answer["structuredContent"]["result"] is None

@@ -4,11 +4,13 @@ from pathlib import Path
 
 import pytest
 
+from cliquet.mcp_server import AppServer
+from cliquet_server import apps as apps_module
 from cliquet_server.apps import PublishRefused, UnknownApp
 from cliquet_server.db import AppExists, Right, may
 from cliquet_server.executor import BuildProblems
 
-from .server_helpers import APPS, NOW, STAFF, example_code, fail_first_end
+from .server_helpers import APPS, NOW, OWNER, STAFF, example_code, fail_first_end
 
 
 def git(folder: Path, *args: str) -> str:
@@ -132,6 +134,61 @@ def test_publishing_a_new_version(shop, apps) -> None:
     assert repo.head() != head
     assert repo.data(live.runtime.manifest["files"]) == data
     assert apps.current("etienne", "shop") is live
+
+
+# Two views an endpoint can't offer: one named like Cliquet's own tool there, and one whose
+# argument is named like the one Cliquet adds to every view's tool.
+RESERVED_VIEWS = b'''
+
+@shop.view(roles=["owner"])
+def execute(ctx: QueryContext) -> Screen:
+    """A view named like the tool that runs programs."""
+    return Screen("<p>Run</p>")
+
+
+@shop.view(roles=["owner"])
+def receipts(ctx: QueryContext, transaction: str | None = None) -> Screen:
+    """A view whose argument is named like Cliquet's."""
+    return Screen("<p>Receipts</p>")
+'''
+EXECUTE_VIEW = "The view execute can't be offered: execute, ask_for_file and screen_call are"
+
+
+def test_a_view_named_like_cliquet_s_own_is_refused_at_publish(shop, apps) -> None:
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += RESERVED_VIEWS
+    with pytest.raises(PublishRefused) as error:
+        apps.publish("etienne", "shop", code, note="Two more views")
+    assert EXECUTE_VIEW in str(error.value)
+    assert "The view receipts can't be offered: it takes an argument named transaction" in str(
+        error.value
+    )
+    assert apps.live("etienne", "shop").version == shop.version
+
+
+def test_a_version_kept_before_starts_without_those_views_and_says_why_once(
+    shop, apps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += RESERVED_VIEWS
+    # Published as a server did before those names were Cliquet's.
+    with monkeypatch.context() as before:
+        before.setattr(apps_module, "view_problems", lambda manifest: [])
+        apps.publish("etienne", "shop", code, note="Two more views")
+    for _ in range(2):
+        apps.forget("etienne", "shop")
+        live = apps.live("etienne", "shop")
+        assert {"execute", "receipts"} <= {view["name"] for view in live.runtime.manifest["views"]}
+        server = AppServer(live.runtime, OWNER)
+        views = [tool.name for tool in server.views]
+        assert "till" in views and not {"execute", "receipts"} & set(views)
+        # Its screens still lay it out, as its page's tabs do.
+        laid_out = {"kind": "view", "name": "execute", "arguments": {}}
+        shown = server.call("screen_call", laid_out, draws_screens=True)
+        assert not shown.is_error and shown.structured_content["view"] == "execute"
+    (kept,) = apps.database.errors("etienne", "shop", NOW)
+    assert kept.start and kept.text.startswith("The app started, but without some of its views:")
+    assert EXECUTE_VIEW in kept.text
 
 
 def test_a_new_version_whose_transactions_don_t_end_is_not_served(

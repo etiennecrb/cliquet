@@ -527,7 +527,7 @@ def _given_file(
         raise TypeError(
             f"{python} is a file: pass its bytes, or a Path to a file the test wrote, not "
             f"{type(value).__name__} {shortened(repr(value), 60)}. An agent passes a reference "
-            "from app_ask_for_file; a test gives the file itself."
+            "from ask_for_file; a test gives the file itself."
         )
     arguments[argument] = _GIVEN
     return {argument: Given.of(value)}

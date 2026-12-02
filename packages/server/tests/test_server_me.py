@@ -153,7 +153,7 @@ def test_a_user_sees_the_person_s_tools_and_a_builder_the_builder_s_too(
     show = next(tool for tool in user if tool.name == SHOW)
     assert (show.meta or {})["ui"]["resourceUri"] == renderer_uri()
     assert "required" not in show.input_schema or "view" not in show.input_schema["required"]
-    # Only the screens show_app shows call app_screen_call.
+    # Only the screens show_app shows call screen_call.
     screens = next(tool for tool in user if tool.name == SCREEN)
     assert (screens.meta or {})["ui"] == {"visibility": ["app"]}
     # The file panel asks for a file, and only the panel sends it.
@@ -413,7 +413,7 @@ def test_a_destructive_action_says_so_on_both_endpoints(server: Starlette, addre
     async def described() -> str:
         async with app_client(address, "/apps/etienne/shop/mcp", app_token(server)) as client:
             listed = {tool.name: tool for tool in (await client.list_tools()).tools}
-            return listed["app_execute"].description or ""
+            return listed["execute"].description or ""
 
     own = anyio.run(described)
     destroys = "# action, destructive: ask the person before you call it"
@@ -564,7 +564,7 @@ def test_a_write_that_depends_on_a_read(server: Starlette) -> None:
     assert not sell("R-0902", again.structured_content["data_version"]).is_error
     # Claims given to a program reach the app's own: this one declares no kind of claim.
     claimed = call(server, "sam", RUN, {**shop, "code": "1", "claims": ["c-0123456789abcdef"]})
-    assert claimed.is_error and "app_execute doesn't take claims." in text(claimed)
+    assert claimed.is_error and "execute doesn't take claims." in text(claimed)
 
 
 def test_a_small_model_s_mistakes_get_an_answer_it_can_act_on(server: Starlette) -> None:
@@ -670,7 +670,7 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     assert not shown.is_error, text(shown)
     assert text(shown).startswith("The person now sees the screen 'till'")
     # The app's own tools aren't on this endpoint: each of the screen's calls goes through this
-    # endpoint's app_screen_call, naming the app and the role, and the body is left as the app
+    # endpoint's screen_call, naming the app and the role, and the body is left as the app
     # laid it out.
     till = shown.structured_content
     assert till["relay"] == {"routes": {}, "fixed": shop}
@@ -679,7 +679,7 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     sale = {"kind": "action", "name": "record_sale", "arguments": {**SALE, "receipt": "R-0805"}}
     sold = call(server, "sam", SCREEN, {**shop, **sale, "request_id": "r-0805"})
     assert not sold.is_error and text(sold).startswith("Done. Committed ")
-    # A view comes back with its calls going through app_screen_call again.
+    # A view comes back with its calls going through screen_call again.
     again = {**shop, "kind": "view", "name": "till", "arguments": {}}
     laid_out = call(server, "sam", SCREEN, again, draws=True)
     assert laid_out.structured_content["relay"] == {"routes": {}, "fixed": shop}
@@ -704,7 +704,7 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     )
     # The model is never meant to use it, even by show_app.
     wrong = call(server, "sam", SHOW, {"app": "etienne/shop", "view": SCREEN})
-    assert text(wrong) == "app_screen_call is for the app's screens only: it wasn't called."
+    assert text(wrong) == "screen_call is for the app's screens only: it wasn't called."
     # A client that draws nothing gets the line of text it gets today.
     plain = call(server, "sam", SHOW, {"app": "etienne/shop", "view": "till"})
     assert plain.structured_content is None

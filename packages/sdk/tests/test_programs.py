@@ -1,4 +1,4 @@
-"""An app's endpoint runs a program over the app's functions with `app_execute`: what it takes,
+"""An app's endpoint runs a program over the app's functions with `execute`: what it takes,
 what it says of itself, and what it answers. The programs are Python functions, run by
 `FunctionInterpreter`; the server's tests run real ones in a sandbox."""
 
@@ -44,7 +44,7 @@ def notes(app: Any) -> Any:
     return len(app.lines())
 
 
-def test_app_execute_is_listed_with_the_role_s_functions_only_with_an_interpreter(
+def test_execute_is_listed_with_the_role_s_functions_only_with_an_interpreter(
     rt: Runtime,
 ) -> None:
     assert EXECUTE not in {tool.name for tool in AppServer(rt, OWNER).tools}
@@ -68,7 +68,7 @@ def test_app_execute_is_listed_with_the_role_s_functions_only_with_an_interprete
         served(rt, notes).server.instructions or ""
     )
     # With the views, it is all an agent sees: the app's functions are no tools of their own.
-    assert {tool.name for tool in served(rt, notes).tools} <= {EXECUTE, "app_screen_call"} | {
+    assert {tool.name for tool in served(rt, notes).tools} <= {EXECUTE, "screen_call"} | {
         view["name"] for view in rt.manifest["views"]
     }
 
@@ -80,7 +80,7 @@ def test_a_program_answers_its_value_version_and_commit(rt: Runtime) -> None:
     assert answer.structured_content == {"result": 1, "data_version": head, "commit": head}
     assert text(answer) == f'{{"result":1,"data_version":"{head}","commit":"{head}"}}'
     (entry, *_) = rt.history(OWNER, 1)
-    assert (entry.action, entry.remark) == (EXECUTE, "two notes")
+    assert (entry.action, entry.remark) == ("app_execute", "two notes")
 
 
 @pytest.mark.parametrize(
@@ -269,7 +269,7 @@ def test_a_program_in_a_transaction_says_its_calls_wait_there(rt: Runtime) -> No
     )
     # A role that only reads has no transaction to name.
     reader = served(rt, notes, READER).call(EXECUTE, {"code": "x", "transaction": "t-1"})
-    assert reader.is_error and "app_execute doesn't take transaction" in text(reader)
+    assert reader.is_error and "execute doesn't take transaction" in text(reader)
 
 
 def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -> None:

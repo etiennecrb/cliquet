@@ -73,7 +73,7 @@ SALE = {
 # A screen's call of the stock, as the app's page relays it.
 SCREEN_CALL = {
     "method": "tools/call",
-    "params": {"name": "app_screen_call", "arguments": {"kind": "query", "name": "stock"}},
+    "params": {"name": "screen_call", "arguments": {"kind": "query", "name": "stock"}},
 }
 
 
@@ -340,9 +340,9 @@ def test_this_month_and_the_one_before_are_kept(owners: Database, clock: Clock) 
 
 
 def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
-    never = ("app_ask_for_file", "ui://cliquet/screens", "app_execute")
+    never = ("ask_for_file", "ui://cliquet/screens", "execute")
     assert not any(runs_app_code(name) for name in never)
-    assert all(runs_app_code(name) for name in ("till", "app_screen_call"))
+    assert all(runs_app_code(name) for name in ("till", "screen_call"))
 
     # A program's own calls are checked, but for the history and its transactions.
     def call(namespace: str, function: str) -> Call:
@@ -449,8 +449,8 @@ def test_past_an_owner_s_budget_a_screen_gets_a_429_and_an_agent_a_tool_error(
 
     async def calls(address: str) -> tuple[types.CallToolResult, types.CallToolResult, int]:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            first = await client.call_tool("app_execute", {"code": "len(app.stock())"})
-            second = await client.call_tool("app_execute", {"code": "len(app.stock())"})
+            first = await client.call_tool("execute", {"code": "len(app.stock())"})
+            second = await client.call_tool("execute", {"code": "len(app.stock())"})
             page = await client.read_resource(views.renderer_uri())
             return first, second, len(page.contents)
 
@@ -471,7 +471,7 @@ def test_past_an_owner_s_budget_a_screen_gets_a_429_and_an_agent_a_tool_error(
         kept.text
         == f"sam with the token 'shop as staff 0' was refused at the app's address: {OWNER_WORDS}"
     )
-    assert kept.tool == "app_execute"
+    assert kept.tool == "execute"
 
 
 def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
@@ -544,7 +544,7 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
     async def history(address: str) -> types.CallToolResult:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
             code = 'cliquet.history(limit=1)[0]["action"]'
-            return await client.call_tool("app_execute", {"code": code})
+            return await client.call_tool("execute", {"code": code})
 
     # The same holds at the app's address.
     with running(capped) as address:
@@ -755,7 +755,7 @@ def test_every_call_into_a_sandbox_is_counted(
 
     async def agent(address: str) -> types.CallToolResult:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            return await client.call_tool("app_execute", {"code": "len(app.stock())"})
+            return await client.call_tool("execute", {"code": "len(app.stock())"})
 
     with running(capped) as address:
         assert not anyio.run(agent, address).is_error

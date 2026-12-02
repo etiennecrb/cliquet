@@ -3,7 +3,7 @@ built-in functions and tools, the same in every app.
 
 `BUILT_IN` is the one table of the built-ins: for each, what it takes, who gets it, what
 answers it, and what the server's instructions say of it. A program calls each as a function
-of `cliquet`, apart from the app's own on `app`, but `app_ask_for_file`, a tool, which opens a
+of `cliquet`, apart from the app's own on `app`, but `ask_for_file`, a tool, which opens a
 panel. The MCP server answers them, and checks a call's arguments against it. It imports
 nothing of MCP, so the worker checks a screen's calls without loading it.
 
@@ -176,18 +176,17 @@ STEPS = (
 # The action an undo's change reads as, by its trailer.
 REVERT_ACTION = "app_revert"
 # The tool that runs a program over the app's functions.
-EXECUTE = "app_execute"
+EXECUTE = "execute"
 # The action a program's kept change reads as, with the action calls it made.
 EXECUTE_ACTION = "app_execute"
 # The action of the commit that keeps a transaction, which the history never lists: it is
 # Cliquet's, so a write cut off after it is finished (`repair`).
 COMMIT_ACTION = "app_commit_transaction"
 # The tool that makes a reference to a file the person uploads, for an action's file argument.
-ASK_FOR_FILE = "app_ask_for_file"
+ASK_FOR_FILE = "ask_for_file"
 # The hidden tool a screen calls the app with, on the app's address and the person's alike:
-# one of the app's actions, queries or views, by its kind and name. No function of an app may
-# take its name.
-SCREEN_CALL = "app_screen_call"
+# one of the app's actions, queries or views, by its kind and name. No view may take its name.
+SCREEN_CALL = "screen_call"
 SCREEN_KINDS = ("action", "query", "view")
 # A publish: the action it reads as in the history, by its `App-Version` trailer, whatever
 # its label, and the action its migration's change is checked as, since the publish keeps it.
@@ -540,7 +539,7 @@ def file_actions(access: Access) -> dict[str, str]:
 
 
 def _takes_files(access: Access) -> bool:
-    """Whether the caller gets `app_ask_for_file`: one of their actions takes a file."""
+    """Whether the caller gets `ask_for_file`: one of their actions takes a file."""
     return bool(file_actions(access))
 
 
@@ -693,7 +692,7 @@ BUILT_IN: dict[str, BuiltIn] = {
             ("action",),
             gets=_takes_files,
             instructions=lambda access: (
-                "When an action takes a file, call the tool `app_ask_for_file`, and pass the "
+                "When an action takes a file, call the tool `ask_for_file`, and pass the "
                 "reference it gives to the action once the person uploaded the file: never the "
                 "file's contents."
             ),
@@ -792,6 +791,37 @@ def full_name(app: str, tool: str) -> str:
 CLIQUET_TOOLS = (EXECUTE, ASK_FOR_FILE, SCREEN_CALL)
 # The longest name an app may have: the longest of Cliquet's own tools' full name still fits.
 MAX_APP_NAME = MAX_FULL_NAME - len(full_name("", max(CLIQUET_TOOLS, key=len)))
+
+
+def view_problem(view: dict[str, Any]) -> str | None:
+    """Why a view of a manifest can't be a tool of the app's endpoint, or None when it can:
+    it takes the name of one of Cliquet's own tools there, or an argument named
+    `transaction`, which Cliquet adds to every view's tool. `cliquet check`, the builder's
+    check of a draft and a publish refuse either, but a manifest may hold one: a version
+    kept before still builds, and its endpoint leaves the view out."""
+    name = view.get("name")
+    if name in CLIQUET_TOOLS:
+        return (
+            f"The view {name} can't be offered: {listed(list(CLIQUET_TOOLS))} are the names of "
+            "Cliquet's own tools on every app's endpoint, beside one per view. Rename the view."
+        )
+    schema = view.get("input_schema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if isinstance(properties, dict) and TRANSACTION in properties:
+        return (
+            f"The view {name} can't be offered: it takes an argument named {TRANSACTION}, "
+            "which Cliquet adds to every view's tool, for the transaction it is shown in. Rename "
+            "the argument."
+        )
+    return None
+
+
+def view_problems(manifest: dict[str, Any]) -> list[str]:
+    """Why some of a manifest's views can't be tools of the app's endpoint, one sentence
+    each, or none (`view_problem`)."""
+    found = (view_problem(view) for view in manifest.get("views", []))
+    return [problem for problem in found if problem is not None]
+
 
 # Some MCP clients accept a key in a tool's schema, such as an argument's name or a field's,
 # only up to this many characters.

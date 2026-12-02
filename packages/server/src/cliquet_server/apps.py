@@ -19,14 +19,14 @@ import anyio
 from sqlalchemy.exc import SQLAlchemyError
 
 from cliquet.context import Caller
-from cliquet.errors import AppFailed, SafeError, from_app, report
+from cliquet.errors import AppFailed, SafeError, from_app, new_error_id, report
 from cliquet.files import LOCK, MIGRATION, declares
 from cliquet.limits import data_problem
 from cliquet.runtime import Runtime
 from cliquet.sandbox import bundle_of, version_id
 from cliquet.scaffold import set_sdk_source
 from cliquet.store import Moved
-from cliquet.tools import MAX_APP_NAME
+from cliquet.tools import MAX_APP_NAME, view_problems
 from cliquet.worker import Refusal
 from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo, Right
 from cliquet_server.engine import SandboxEngine
@@ -588,6 +588,21 @@ class Apps:
             # Its caller is told an id the log has, as before.
             _log.exception("unexpected: %s/%s: the failed start wasn't kept", login, name)
 
+    def _keep_view_problems(self, login: str, name: str, manifest: dict[str, Any]) -> None:
+        """Keep for the app's owner, once, why a view of a version kept before its name, or an
+        argument's, was Cliquet's isn't offered: the app starts all the same, without it."""
+        reserved = view_problems(manifest)
+        if not reserved:
+            return
+        text = "The app started, but without some of its views:\n" + "\n".join(
+            f"- {problem}" for problem in reserved
+        )
+        try:
+            self.database.keep_start_error(login, name, self.now(), text, new_error_id)
+        except SQLAlchemyError:
+            # It starts all the same: the next start keeps it.
+            _log.exception("unexpected: %s/%s: its views' problems weren't kept", login, name)
+
     def _keep_failure(self, start: Future[Live], login: str, name: str) -> None:
         """Keep `start`, which failed, for `failed_for` seconds: unless the apps were closed,
         which forgets every start, or another start began since."""
@@ -664,6 +679,7 @@ class Apps:
             # An app published before the registry kept its look gets it here, at its start.
             self.database.set_look(login, name, *look)
             info = replace(info, accent=look[0], icon=look[1], title=look[2])
+        self._keep_view_problems(login, name, built.manifest)
         runtime = Runtime(
             repo.folder,
             engine=SandboxEngine(
@@ -783,6 +799,9 @@ class Apps:
         with self.busy(login):
             client = self._owner_sandbox(login)
             built = client.put_version(login, name, version, version_code)
+        reserved = view_problems(built.manifest)
+        if reserved:
+            raise PublishRefused(reserved)
         engine = SandboxEngine(
             client,
             login,
