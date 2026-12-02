@@ -58,8 +58,20 @@ CALLS = "App-Calls"
 # every trailer is read under both names.
 _FORMERLY = {CODE: "Sundry-App"}
 
-# What every git Cliquet runs is given: no signing prompt, and no hook.
-GIT_FLAGS = ["-c", "commit.gpgsign=false", "-c", f"core.hooksPath={os.devnull}"]
+# What every git Cliquet runs is given: no signing prompt, no hook, and no maintenance or
+# `gc --auto` in the background after a commit, which would write in `.git` while Cliquet reads
+# it: the store packs a repository itself. Git before 2.29 runs `gc --auto` without asking
+# `maintenance.auto`, hence `gc.auto`, which a `git gc` the store runs ignores.
+GIT_FLAGS = [
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "gc.auto=0",
+]
 _GIT = ["git", *GIT_FLAGS]
 # Data commits are small: flush them to disk, so a power cut can't lose the newest one.
 _DURABLE = ["-c", "core.fsync=committed"]

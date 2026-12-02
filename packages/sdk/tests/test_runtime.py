@@ -31,7 +31,7 @@ from cliquet.runtime import (
     Runtime,
     data_version,
 )
-from cliquet.store import GitStore, Moved, StoreError, scratch_repository
+from cliquet.store import GIT_FLAGS, GitStore, Moved, StoreError, scratch_repository
 from cliquet.testing import given
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
 from cliquet.worker import Worker, handle
@@ -174,11 +174,11 @@ GIT_ENV = {
 
 
 def git(root: Path, *args: str, when: datetime | None = None) -> str:
-    """Run git in `root`; with `when`, a commit it makes is dated then."""
+    """Run git in `root` as Cliquet does; with `when`, a commit it makes is dated then."""
     stamp = {} if when is None else {"DATE": when.isoformat()}
     dates = {f"GIT_{who}_{k}": v for k, v in stamp.items() for who in ("AUTHOR", "COMMITTER")}
     result = subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", *args],
+        ["git", *GIT_FLAGS, *args],
         cwd=root,
         capture_output=True,
         text=True,
