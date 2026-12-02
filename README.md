@@ -1,6 +1,6 @@
 # Cliquet
 
-Cliquet lets your AI assistant build and deploy an app for your process and its data, and runs it securely. Your team works in the app from a phone or a browser, your agents through its tools, and a change that breaks a rule is refused, whoever makes it.
+Cliquet lets your AI assistant build and deploy an app for your process and its data, and runs it securely. Your team works in the app from a phone or a browser, your agents through short programs over its functions, and a change that breaks a rule is refused, whoever makes it.
 
 **[cliquet.dev](https://cliquet.dev)** · **[Docs](https://cliquet.dev/docs/)** · **[Try the hosted beta](https://app.cliquet.dev/signup)**
 
@@ -11,10 +11,10 @@ Cliquet lets your AI assistant build and deploy an app for your process and its 
 
 ## How it works
 
-- **Your assistant builds the app.** Connect Claude, ChatGPT, Codex, Cursor or any MCP client to Cliquet, and say what you track and the rules it must follow. Cliquet's builder gives the assistant the tools to write the app, test it, look at its screens and publish it, with no shell.
+- **Your assistant builds the app.** Connect Claude, ChatGPT, Codex, Cursor or any MCP client to Cliquet, and say what you track and the rules it must follow. Cliquet's builder gives the assistant one function for each step, to write the app, test it, look at its screens and publish it, all from a short program and with no shell.
 - **An app is one short Python file:** its data, the actions that change it, the queries that read it, the screens people use, and its invariants, the rules every change must keep.
 - **Every change is checked, then kept in git.** An action runs on a copy of the data, every invariant runs on the result, and the change is committed or refused with the reasons. History, undo and export come from git.
-- **People and agents share the app.** People use its screens in a browser, on a phone or inside their assistant, and agents call its tools over MCP. Each has a role, and the same rules hold for both.
+- **People and agents share the app.** People use its screens in a browser, on a phone or inside their assistant, and agents call its functions over MCP, in a short program. Each has a role, and the same rules hold for both.
 - **App code never runs in the server.** On the hosted service, it runs in a sandbox with no network, a small virtual machine apart from the server. Each owner's code runs there as its own user, walled off from the others', and the server checks everything a sandbox sends back.
 
 ## What an app looks like
