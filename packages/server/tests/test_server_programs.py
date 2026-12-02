@@ -410,22 +410,39 @@ def test_a_first_program_waits_for_its_sandbox_holding_no_thread(
 def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Starlette) -> None:
     token = app_token(office, "admin", "rooms")
 
-    async def scenario() -> tuple[types.Tool, types.CallToolResult, types.CallToolResult]:
+    async def scenario() -> tuple[types.Tool, types.CallToolResult]:
         with running(office) as address:
             async with app_client(address, "/apps/etienne/rooms/mcp", token) as client:
                 listed = {tool.name: tool for tool in (await client.list_tools()).tools}
                 done = await client.call_tool(EXECUTE, {"code": WEEK})
-                wrong = await client.call_tool(EXECUTE, {"code": "1", "app_transaction": "t-1"})
-                return listed[EXECUTE], done, wrong
+                return listed[EXECUTE], done
 
-    tool, done, wrong = anyio.run(scenario)
+    tool, done = anyio.run(scenario)
     assert tool.annotations is not None and tool.annotations.destructive_hint
     assert tool.description is not None
     assert "app.move(booking: str" in tool.description
     assert "app.app_history()" in tool.description
     assert tool.input_schema["required"] == ["code"]
     assert value(done) == {"moved": MOVED, "stuck": STUCK}
-    assert wrong.is_error and "can't run in a transaction yet" in text(wrong)
+    assert "app_transaction" in tool.input_schema["properties"]
+
+
+def test_programs_begin_fill_and_commit_a_transaction(office: Starlette) -> None:
+    before = rooms_now(office)
+    begun = value(run(office, "app.app_begin_transaction()"))
+    transaction = begun["transaction"]
+    done = run(office, WEEK, app_transaction=transaction, app_remark="free pine and the lounge")
+    assert value(done) == {"moved": MOVED, "stuck": STUCK}
+    assert isinstance(done.structured_content, dict) and done.structured_content["commit"] is None
+    assert f"Made 4 action calls in transaction {transaction}" in texts(done)[1]
+    # Nothing is kept until the transaction is: the person reviews its calls first.
+    assert rooms_now(office) == before
+    listed = f'app.app_transaction_calls(app_transaction="{transaction}")["calls"]'
+    actions = value(run(office, f'[call["action"] for call in {listed}]', read_only=True))
+    assert actions == ["move"] * 4
+    kept = value(run(office, f'app.app_commit_transaction(app_transaction="{transaction}")'))
+    assert len(kept["commits"]) == 4 and kept["files"] == ["bookings.csv"]
+    assert {one for one, room in rooms_now(office).items() if room == "oak"} >= set(MOVED)
 
 
 def test_execute_is_one_of_the_person_s_tools(office: Starlette) -> None:

@@ -348,6 +348,7 @@ class Me:
         app_remark: str | None = None,
         app_if_unchanged_since: str | None = None,
         agent: ApiToken | None = None,
+        app_transaction: str | None = None,
     ) -> types.CallToolResult:
         """Run a program over the app's functions, by the app's own `app_execute`."""
         given: dict[str, Any] = {programs.CODE: code, programs.READ_ONLY: read_only}
@@ -355,6 +356,7 @@ class Me:
             REQUEST_ID: app_request_id,
             REMARK: app_remark,
             UNCHANGED: app_if_unchanged_since,
+            TRANSACTION: app_transaction,
         }
         given |= {name: value for name, value in added.items() if value is not None}
         return await self._relay(person, RUN, app, EXECUTE, role, given, agent=agent)
@@ -721,6 +723,7 @@ def make_me(
         app_request_id: _ADDED = None,
         app_remark: _ADDED = None,
         app_if_unchanged_since: _ADDED = None,
+        app_transaction: _ADDED = None,
     ) -> types.CallToolResult:
         called = core.execute(
             person(),
@@ -732,6 +735,7 @@ def make_me(
             app_remark,
             app_if_unchanged_since,
             api_token(),
+            app_transaction,
         )
         return await answered(RUN, called)
 

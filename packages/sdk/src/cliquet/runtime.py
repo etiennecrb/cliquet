@@ -30,7 +30,9 @@ from cliquet.execution import (
     WRONG_ARGUMENTS,
     Answer,
     Call,
+    Ended,
     Failed,
+    Finished,
     Interpreter,
     Lost,
     Program,
@@ -70,14 +72,18 @@ from cliquet.store import (
 )
 from cliquet.tools import (
     ASK_FOR_FILE,
+    BEGIN_TRANSACTION,
     BUILT_IN,
     CHANGE,
+    COMMIT_TRANSACTION,
     DATA_VERSION,
     EXECUTE,
     HISTORY_LIMIT,
     MAX_REMARK,
     REQUEST_ID,
     REVERT,
+    ROLLBACK_TRANSACTION,
+    TRANSACTION_CALLS,
     UNCHANGED,
     access,
     listed,
@@ -171,6 +177,13 @@ class Executed:
     """The version of the data it left, or read when it kept nothing: `app_data_version`."""
     runs: int
     """How many times it ran: more when the data moved meanwhile, or the sandbox lost it."""
+    transaction: str | None = None
+    """The open transaction it ran in, whose branch holds each of its calls' commits: then
+    `commit` is None, `files` and `calls` are what it changed there, and `version` the
+    transaction's."""
+    acted: tuple[str, ...] = ()
+    """The transaction functions it called that took effect at once, such as
+    `app_commit_transaction`, in order: a program that calls one changes no data of its own."""
 
 
 @dataclass(frozen=True)
@@ -183,6 +196,21 @@ class NotKept:
     calls: list[dict[str, Any]]
     """The action calls it made that changed its copy of the data, none of them kept, as
     `Executed.calls` lists them."""
+    transaction: str | None = None
+    """The open transaction it ran in, which is as it was before the program, unless
+    `stayed`."""
+    stayed: bool = False
+    """Its calls stay in its transaction, where another call came between or after them."""
+    acted: tuple[str, ...] = ()
+    """The transaction functions it called that took effect at once, and stay done."""
+
+
+# A run the sandbox lost after what can't be done again: it is never run again, and answers as
+# a program that stopped, saying what stays.
+LOST = "Lost"
+LOST_RUN = Failed(
+    LOST, "The sandbox lost the program while it ran, as when it restarts.", None, None
+)
 
 
 class _DataMoved(Exception):
@@ -199,26 +227,49 @@ READ_ONLY = (
     "This program runs read_only, so it can't change data, and {name} wasn't called. Run it "
     "without read_only to change data."
 )
-# What a program is told of what comes in a later version: file arguments, transactions, and
-# Cliquet's arguments on one call.
+PROGRAM_ARGUMENTS = (
+    "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
+    "pass them with it, and call {name} without them."
+)
+# What a program is told of what comes in a later version: file arguments.
 NO_FILES_YET = (
     "{name} takes a file as {argument}, which a program can't pass yet, so it wasn't called. "
     "Call {name} on its own with the reference app_ask_for_file gives."
-)
-NO_TRANSACTIONS_YET = (
-    "A program can't use transactions yet, so {name} wasn't called. Make the calls on their "
-    "own, outside a program, to make them in a transaction."
 )
 NO_FILES_AT_ALL_YET = (
     "A program can't pass files yet, so {name} wasn't called. Call it, then the action that "
     "takes the file, on their own."
 )
-PROGRAM_ARGUMENTS = (
-    "{names} can't be given to {name}: Cliquet's arguments apply to the whole program, so "
-    "pass them with it, and call {name} without them."
-)
 # The built-in tools a program reaches as functions of the app.
 PROGRAM_BUILT_INS = ("app_history", "app_changes_since", REVERT)
+# A transaction's tools, which a program reaches as functions of the app too.
+PROGRAM_TRANSACTIONS = (
+    BEGIN_TRANSACTION,
+    TRANSACTION_CALLS,
+    COMMIT_TRANSACTION,
+    ROLLBACK_TRANSACTION,
+)
+# Why a program can't mix a change of its own, kept when it ends, with what acts at once.
+CHANGED_FIRST = (
+    "This program changed data, which is kept only when it ends, so {name} wasn't called: it "
+    "takes effect at once. Call {name} in a program of its own."
+)
+ACTED_FIRST = (
+    "This program began, committed or rolled back a transaction, which took effect at once, so "
+    "it can't change data too, and {name} wasn't called. Make the change in a program of its "
+    "own, with app_transaction to make it in the transaction."
+)
+IN_ITS_TRANSACTION = (
+    "This program runs in transaction {transaction}, so it can't begin, commit or roll back "
+    "one, and {name} wasn't called. Call {name} in a program of its own, without "
+    "app_transaction."
+)
+# Why a program in a transaction has no request id: it isn't one change to find by its id.
+NO_REQUEST_IN_TRANSACTION = (
+    f"{REQUEST_ID} can't be given with {TRANSACTION_ARGUMENT}: a program in a transaction "
+    "makes each call in it, and isn't one change found by its id. Leave it out; to see what a "
+    f"program did in the transaction, call {TRANSACTION_CALLS}."
+)
 # Where a program's run keeps its calls' commits: one branch per run, named by when it began.
 _PROGRAMS = "refs/app/programs/"
 _PROGRAM_REF = re.compile(re.escape(_PROGRAMS) + r"p-([0-9]{1,12})-[0-9a-f]{16}")
@@ -232,14 +283,37 @@ _LIVE_LOCK = threading.Lock()
 
 @dataclass
 class _ProgramRun:
-    """One run of a program: the commit it began from, its branch (None for a read-only run,
-    which writes nothing), and the action calls that changed its data. A `direct` run writes
-    on HEAD, each change kept at once, and reads the data as it is at each call."""
+    """One run of a program: the commit it began from, `ref`, where its action calls commit
+    (None for a read-only run, which writes nothing), and the action calls that changed its
+    data, with their commits.
+
+    A run on its own branch is kept as one change when it ends. One in a `transaction` makes
+    each call on the transaction's branch. A `direct` run reads the data as it is at each
+    call: one on HEAD keeps each change at once, as a builder's program on a preview does.
+    """
 
     base: str | None
-    branch: str | None
+    ref: str | None
     calls: list[dict[str, Any]] = field(default_factory=list)
+    commits: list[str] = field(default_factory=list)
     direct: bool = False
+    transaction: str | None = None
+    trailers: dict[str, str] = field(default_factory=dict)
+    """What each call's commit keeps of the program's remark and agent, in a transaction."""
+    acted: list[str] = field(default_factory=list)
+    """The transaction functions it called that took effect at once: from the first, it reads
+    the data as it is, makes no change and never runs again."""
+
+    def act(self, name: str) -> None:
+        """Remember a transaction function that took effect at once: from now on, the run
+        reads the data as it is."""
+        self.acted.append(name)
+        self.direct = True
+
+    @property
+    def one_change(self) -> bool:
+        """Whether the run is kept as one change when it ends, from its own branch."""
+        return self.ref is not None and self.ref.startswith(_PROGRAMS)
 
 
 class Runtime:
@@ -567,6 +641,7 @@ class Runtime:
         remark: str | None = None,
         if_unchanged_since: str | None = None,
         agent: str | None = None,
+        transaction: str | None = None,
     ) -> Executed | NotKept | Outcome:
         """Run an agent's program over the app's functions as `caller`, in the sandbox of
         `person`, and keep what it changes as one commit, or nothing.
@@ -582,17 +657,47 @@ class Runtime:
         history entry lists its calls, so one undo reverses it all. An uncaught exception or
         a limit keeps nothing: the answer is `NotKept`. If someone commits meanwhile, it runs
         again from the start on the new data, up to `_ATTEMPTS` runs, then is refused; so it
-        does when the sandbox lost it (`Lost`). With `if_unchanged_since`, it runs only on
-        that version, and is refused with `CHANGED` on any other, as a write is.
+        does when the sandbox lost it (`Lost`), then raises it. One lost after it acted at once,
+        or lost in a transaction, isn't run again: it is `NotKept`, with `LOST_RUN`. With
+        `if_unchanged_since`, it runs only on that version, and is refused with `CHANGED` on any
+        other, as a write is.
 
         `read_only` runs it on the current version, with no branch and no lock, and an action
         call raises `Denied`. A `request_id` already kept answers its commit again,
         `replayed`, without running: the program's value isn't stored. `remark` and `agent`
         are kept on the commit, as for a write.
+
+        With a `transaction`, the caller's open one, each call is made in it, as a tool call
+        with `app_transaction` is, for a person to review: see `_execute_in`. A program that
+        begins, commits or rolls back a transaction acts at once, outside its own change: from
+        then on it reads the data as it is, changes none, and never runs again.
         """
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
+        if transaction is not None:
+            if request_id is not None:
+                raise InvalidArguments(NO_REQUEST_IN_TRANSACTION)
+            return self._execute_in(
+                caller, program, interpreter, person, transaction, read_only, trailers, version
+            )
+        return self._execute_alone(
+            caller, program, interpreter, person, read_only, request_id, trailers, version
+        )
+
+    def _execute_alone(
+        self,
+        caller: Caller,
+        program: Program,
+        interpreter: Interpreter,
+        person: str,
+        read_only: bool,
+        request_id: str | None,
+        trailers: dict[str, str],
+        version: str | None,
+    ) -> Executed | NotKept | Outcome:
+        """Run a program on a branch of its own, and keep its change as one commit: see
+        `execute`."""
         if not read_only:
             self._sweep_programs()
         lost: Lost | None = None
@@ -602,24 +707,76 @@ class Runtime:
             answered = self._answered(caller, EXECUTE, known, version, base)
             if answered is not None:
                 return answered
-            run = _ProgramRun(base, None if read_only else self._program_branch(base))
+            branch = None if read_only else self._program_branch(base)
+            run = _ProgramRun(base, branch)
             try:
                 ended = interpreter.run(person, program, partial(self._answer, caller, run))
+                acted = tuple(run.acted)
                 if isinstance(ended, Failed):
-                    return NotKept(ended, run.calls)
+                    return NotKept(ended, run.calls, acted=acted)
                 if read_only:
                     return Executed(ended.value, None, [], [], data_version(base), runs)
                 return self._keep(caller, run, ended.value, trailers, runs)
             except Lost as error:
+                if run.acted:
+                    # What it did at once can't be done again, nor be undone.
+                    return NotKept(LOST_RUN, run.calls, acted=tuple(run.acted))
                 lost = error
             except _DataMoved, Moved:
                 lost = None
             finally:
-                if run.branch is not None:
-                    self._end_program_branch(run.branch)
+                if branch is not None:
+                    self._end_program_branch(branch)
         if lost is not None:
             raise lost
         return Refusal(message=CHANGED if version is not None else KEPT_CHANGING)
+
+    def _execute_in(
+        self,
+        caller: Caller,
+        program: Program,
+        interpreter: Interpreter,
+        person: str,
+        transaction: str,
+        read_only: bool,
+        trailers: dict[str, str],
+        version: str | None,
+    ) -> Executed | NotKept | Outcome:
+        """Run a program in the caller's open transaction: each action call commits on the
+        transaction's branch, as a tool call in it does, with the program's remark and agent,
+        and the program is neither kept as one commit nor run again.
+
+        It reads the transaction's data, and with `version`, runs only on that version of it.
+        When it stops before its end, its calls are taken out of the transaction, which is as
+        it was before it, unless another call came between or after them: then they stay.
+        """
+        self._authorize(caller, self._writer_roles(), "transactions")
+        start = self.transactions.read_tip(caller.id, transaction, self._now())
+        if version is not None and version != data_version(start):
+            return Refusal(message=CHANGED)
+        branch = None if read_only else tx.ref(transaction)
+        run = _ProgramRun(start, branch, direct=True, transaction=transaction, trailers=trailers)
+        ended: Ended | None = None
+        stayed = False
+        try:
+            ended = interpreter.run(person, program, partial(self._answer, caller, run))
+        except Lost:
+            # Never run again: it answers as one that stopped, with what its transaction holds.
+            ended = LOST_RUN
+        finally:
+            if not isinstance(ended, Finished) and run.commits:
+                with self._locked() as now:
+                    dropped = self.transactions.drop_calls(
+                        caller.id, transaction, start, run.commits, now
+                    )
+                stayed = not dropped
+        if isinstance(ended, Failed):
+            return NotKept(ended, run.calls, transaction, stayed)
+        assert ended is not None
+        tip = run.commits[-1] if run.commits else start
+        files = self.store.changed(start, tip) if run.commits else []
+        calls = _kept_calls(run.calls)
+        return Executed(ended.value, None, files, calls, data_version(tip), 1, transaction)
 
     def answer(self, caller: Caller, call: Call) -> Answer:
         """Answer one call of a program whose every change is kept at once, as a write of its
@@ -632,13 +789,13 @@ class Runtime:
         """Answer one call of a program's run. Raises `_DataMoved` when someone committed
         since the run began, and anything a call can't answer, such as the app failing."""
         name, arguments = call.function, dict(call.arguments)
-        if run.branch is not None:
+        if run.ref is not None:
             self._check_base(run)
         if call.namespace != "app":
             return Raised(WRONG_ARGUMENTS, f"There is no {call.namespace}: call app's functions.")
-        theirs = [key for key in arguments if reserved(key)]
-        if TRANSACTION_ARGUMENT in theirs:
-            return Raised(WRONG_ARGUMENTS, NO_TRANSACTIONS_YET.format(name=name))
+        # A transaction's functions take the transaction as theirs.
+        own = {TRANSACTION_ARGUMENT} if name in PROGRAM_TRANSACTIONS else set()
+        theirs = [key for key in arguments if reserved(key) and key not in own]
         if theirs:
             names = listed(theirs)
             return Raised(WRONG_ARGUMENTS, PROGRAM_ARGUMENTS.format(names=names, name=name))
@@ -647,9 +804,12 @@ class Runtime:
                 return self._program_action(caller, run, name, arguments)
             if name in self._queries:
                 self._check_query(caller, name)
-                return Returned(self._query_at(caller, name, arguments, self._program_state(run)))
+                state = self._program_state(caller, run)
+                return Returned(self._query_at(caller, name, arguments, state))
             if name in PROGRAM_BUILT_INS:
                 return self._program_built_in(caller, run, name, arguments)
+            if name in PROGRAM_TRANSACTIONS:
+                return self._program_transaction(caller, run, name, arguments)
         except Refused as error:
             return Raised(REFUSED, error.message)
         except Denied as error:
@@ -662,8 +822,6 @@ class Runtime:
             return Raised(WRONG_ARGUMENTS, error.caller_text())
         if name == ASK_FOR_FILE:
             return Raised(WRONG_ARGUMENTS, NO_FILES_AT_ALL_YET.format(name=name))
-        if name in BUILT_IN:
-            return Raised(WRONG_ARGUMENTS, NO_TRANSACTIONS_YET.format(name=name))
         return Raised(WRONG_ARGUMENTS, f"There is no function app.{name}: see describe_app.")
 
     def _program_action(
@@ -693,7 +851,7 @@ class Runtime:
             return Raised(WRONG_ARGUMENTS, problem)
         given = {key: value for key, value in arguments.items() if value is not None}
         self._authorize(caller, None, "the history")
-        state = self._program_state(run)
+        state = self._program_state(caller, run)
         if name == "app_history":
             limit = given.get("limit", HISTORY_LIMIT)
             entries = self._history(caller, state, limit, given.get("since"))
@@ -718,6 +876,49 @@ class Runtime:
             return outcome
         return Returned({"commit": outcome.commit, "files": outcome.files})
 
+    def _program_transaction(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """Answer a program's call of a transaction's tool, as the tool answers. Listing a
+        transaction's calls only reads. Beginning, committing and rolling one back act at once,
+        outside the program's own change, so a run kept as one change may do it only before
+        it changes data, and then changes none (`_ProgramRun.acted`)."""
+        problem = BUILT_IN[name].problem(access(self.manifest, caller.role), arguments)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem)
+        if name == TRANSACTION_CALLS:
+            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ARGUMENT]))
+        if run.ref is None:
+            return Raised(DENIED, READ_ONLY.format(name=name))
+        if run.transaction is not None:
+            told = IN_ITS_TRANSACTION.format(transaction=run.transaction, name=name)
+            return Raised(DENIED, told)
+        if run.one_change and run.calls:
+            return Raised(DENIED, CHANGED_FIRST.format(name=name))
+        try:
+            if name == BEGIN_TRANSACTION:
+                record = self.begin_record(caller)
+                run.act(name)
+                return Returned({"transaction": record.id, DATA_VERSION: record.base})
+            transaction = arguments[TRANSACTION_ARGUMENT]
+            if name == ROLLBACK_TRANSACTION:
+                self.rollback(caller, transaction)
+                run.act(name)
+                return Returned(None)
+            # A commit refused because the data moved ends the transaction all the same.
+            run.act(name)
+            outcome = self.commit_transaction(caller, transaction)
+        except StoreError as error:
+            if isinstance(error, GitFailed):
+                raise
+            return Raised(WRONG_ARGUMENTS, str(error))
+        if isinstance(outcome, Refusal):
+            return Raised(REFUSED, outcome.message or str(outcome))
+        committed: dict[str, Any] = {"commits": outcome.commits, "files": outcome.files}
+        if outcome.commit is not None:
+            committed[DATA_VERSION] = outcome.commit
+        return Returned(committed)
+
     def _program_write(
         self,
         caller: Caller,
@@ -727,18 +928,26 @@ class Runtime:
         trailers: dict[str, str],
         arguments: dict[str, Any],
     ) -> Committed | Raised:
-        """Run a write on a program's branch, holding the write lock only meanwhile, and
-        remember it as one of its calls if it changed the data. A refusal, or any write in a
-        read-only run, is the exception the program gets."""
-        if run.branch is None:
+        """Run a write on a program's branch, holding the write lock only meanwhile, or in its
+        transaction, as a call in it is made, and remember it as one of its calls if it changed
+        the data. A refusal, or any write in a read-only run, is the exception the program
+        gets."""
+        if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=label))
-        with self._locked() as now:
-            self._check_base(run)
-            outcome = self._attempts(caller, label, now, write, trailers, None, run.branch, None)
+        if run.one_change and run.acted:
+            return Raised(DENIED, ACTED_FIRST.format(name=label))
+        if run.transaction is not None:
+            lines = {**trailers, **run.trailers}
+            outcome = self._write(caller, label, write, lines, None, run.transaction, arguments)
+        else:
+            with self._locked() as now:
+                self._check_base(run)
+                outcome = self._attempts(caller, label, now, write, trailers, None, run.ref, None)
         if isinstance(outcome, Refusal):
             return Raised(REFUSED, outcome.message or str(outcome))
         if outcome.commit is not None:
             run.calls.append({"action": label, "arguments": arguments})
+            run.commits.append(outcome.commit)
         return outcome
 
     def _keep(
@@ -750,12 +959,15 @@ class Runtime:
         runs: int,
     ) -> Executed:
         """Keep a finished run's change as one commit on the commit it began from. Raises
-        `_DataMoved` if someone committed since."""
+        `_DataMoved` if someone committed since. A run that acted at once changed nothing of
+        its own: it leaves the data as it is now."""
+        acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
-        tip = self._program_state(run)
+        tip = None if run.ref is None else self.store.head(run.ref)
         files = [] if tip is None else self.store.changed(run.base, tip)
         if tip is None or not files:
-            return Executed(value, None, [], [], data_version(run.base), runs)
+            now = self.store.head() if acted else run.base
+            return Executed(value, None, [], [], data_version(now), runs, acted=acted)
         calls = _kept_calls(run.calls)
         with self._locked() as now:
             self._check_base(run)
@@ -775,18 +987,24 @@ class Runtime:
     def _kept_version(self, run: _ProgramRun, commit: str | None) -> str | None:
         """A commit a program's run read, as a version that outlives it: `commit` itself when
         the data it began from holds it, else the version it began from, from which nothing
-        the run changed is missed. A direct run's commits are kept as they are made."""
+        the run changed is missed. A direct run's commits are kept as they are made, and a
+        transaction's as long as it is."""
         if run.direct or commit is None or commit == run.base:
             return commit
         if run.base is not None and self.store.is_ancestor(commit, run.base):
             return commit
         return run.base
 
-    def _program_state(self, run: _ProgramRun) -> str | None:
-        """The commit a program's run reads: its branch's last, or the one it began from."""
-        if run.branch is None:
+    def _program_state(self, caller: Caller, run: _ProgramRun) -> str | None:
+        """The commit a program's run reads: its transaction's last, the data as it is for a
+        direct run, its branch's last, or the one it began from."""
+        if run.transaction is not None:
+            return self._state(caller, run.transaction)
+        if run.direct:
+            return self.store.head()
+        if run.ref is None:
             return run.base
-        return self.store.head(run.branch) or run.base
+        return self.store.head(run.ref) or run.base
 
     def _program_branch(self, base: str | None) -> str:
         """Make a branch for a program's run from `base`, and mark it live in this process.

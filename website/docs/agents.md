@@ -181,6 +181,8 @@ for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
 - **Run again when the data moved.** If someone changes the data while it runs, it runs again from the start, on the new data.
 - **Walled off.** It runs in your own sandbox, with no files, network or clock. It reaches the data only through the app's functions your role may use.
 
+A program can also make its changes in a [transaction](history.md#transactions), for you to review before they are kept. It begins one with `app.app_begin_transaction()`. Your assistant then sends the program with that transaction's id as `app_transaction`: each of its calls goes into the transaction, and a program stopped by an error takes its calls back out. Another program lists them with `app.app_transaction_calls(...)`, then commits or rolls back the transaction. Beginning, committing and rolling back act at once, so a program that does one changes no data itself.
+
 A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `app_execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
 
 Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's.

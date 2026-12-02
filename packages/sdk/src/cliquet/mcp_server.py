@@ -540,11 +540,8 @@ class AppServer:
         request_id = arguments.pop(REQUEST_ID, None)
         remark = arguments.pop(REMARK, None)
         unchanged = arguments.pop(UNCHANGED, None)
-        if TRANSACTION in arguments:
-            raise WrongArguments(
-                f"A program can't run in a transaction yet, so it didn't run. Make the calls on "
-                f"their own, each with `{TRANSACTION}`, to make them in one."
-            )
+        # Only a role that may change data has transactions: for any other, it isn't taken.
+        transaction = arguments.pop(TRANSACTION, None) if self._transactions else None
         if arguments:
             takes = list(programs.input_schema(self._access.writes)["properties"])
             raise WrongArguments(tools.unknown_text(EXECUTE, sorted(arguments), takes))
@@ -552,6 +549,10 @@ class AppServer:
             raise WrongArguments(f"{EXECUTE} takes the program as `code`, its Python text.")
         if not isinstance(read_only, bool | None):
             raise WrongArguments("read_only must be true or false.")
+        if transaction is not None and not isinstance(transaction, str):
+            raise WrongArguments(
+                f"{TRANSACTION} must be the id app_begin_transaction gave, such as t-…"
+            )
         program = Program(code, (self.functions.namespace,), programs.LIMITS)
         try:
             outcome = self.runtime.execute(
@@ -564,6 +565,7 @@ class AppServer:
                 remark=remark,
                 if_unchanged_since=unchanged,
                 agent=self.agent,
+                transaction=transaction,
             )
         except Lost:
             return _error(
