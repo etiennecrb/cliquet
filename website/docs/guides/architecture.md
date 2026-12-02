@@ -35,7 +35,7 @@ An app is one short Python file, `app.py`, with its data files, its instructions
 | **Queries** | Questions the app answers, without changing anything | Which rooms are free, and why the others aren't |
 | **Screens** | Pages that show the data, with buttons for the actions. In the code, they are called *views* | The week, the day, the search for a free room |
 
-Cliquet provides everything around them: storage and history, undo, transactions, sign-in, roles and sharing, an MCP server URL and a web page for each app, and the sandbox. These are the parts that go wrong when an agent writes a whole app from scratch. In Cliquet, they are written once and tested, and your assistant writes only what is particular to your app.
+Cliquet provides everything around them: storage and history, undo, transactions, claims, sign-in, roles and sharing, an MCP server URL and a web page for each app, and the sandbox. These are the parts that go wrong when an agent writes a whole app from scratch. In Cliquet, they are written once and tested, and your assistant writes only what is particular to your app.
 
 The **Tools and rules** tab of an app's page in the console lists its actions, queries, screens and rules, for each role.
 
@@ -79,6 +79,8 @@ So the data can't break a rule, even when an agent makes a mistake.
 An app's data is plain files, such as CSV or JSON, in the app's own folder. The app's code can read and write only that folder. You can [download](account.md#download-an-app) the files at any time and open them in a spreadsheet.
 
 Each app has its own git repository, and each kept change is a commit in it, with who made it, with which role, and why. That is what the history shows, and what undo reverses.
+
+[Claims](../agents.md#claims), which say which agent works on what, live beside the data, not in it. They aren't commits, and the app's rules never see them, since the rules hold whoever writes. A change made under a claim names it in its commit.
 
 Once an app is published, its data changes only through its actions, or through a *migration*: a short script that comes with a new version and updates the data to its new shape.
 

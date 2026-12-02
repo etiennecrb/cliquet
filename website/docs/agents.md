@@ -189,6 +189,26 @@ A program has a minute of its own time, 512 MB of memory and 1,000 calls, and an
 
 Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's. Once the owner's time is used, each such call is refused, but the program can still read the history and end a transaction. Once yours is used, your programs get 5 more minutes for just that.
 
+## Claims
+
+An app can let agents *claim* what they work on, so two agents never work on the same thing at once. Claims are opt-in: only an app that declares a kind of claim has them, and its author chooses which roles may claim what.
+
+Say the meeting rooms let admins claim bookings, by keys such as `booking:B-0007`. A routine that frees Pine for its repainting claims the bookings it will move, then moves them:
+
+```python
+taken = app.app_take_claim(keys=["booking:B-0007", "booking:B-0012"])
+app.move(booking="B-0007", room="oak")
+taken
+```
+
+- **Every key, or none.** A claim holds its keys until a time, such as 15 minutes from now, as the app sets. If another claim holds one of them, nothing is claimed, and the program is told until when.
+- **Others are refused.** While the claim lasts, a call that changes a claimed booking is refused, whether it comes from another agent, another run of the same routine, or a screen. A call on a booking nobody claimed runs as usual: claiming is the agent's job, and the app's instructions say when. But if another run claims that booking before the program ends, or before the transaction is committed, nothing is kept.
+- **The id holds the claim.** Within one program, calls pass the claims it took by themselves. A later program passes the claim's id, such as `c-7f3a…`, as `app_claim`: `app.move(booking="B-0012", room="oak", app_claim="c-7f3a…")`. Two runs of a routine share a token, never a claim. So a run that comes back after its claim ended is refused, even when the same token claimed the booking again since.
+- **Renew, then release.** `app.app_renew_claim(...)` makes a claim last longer, and `app.app_release_claim(...)` ends it, in a later program than the change made under it, and once a transaction that relied on it is committed or rolled back. A claim nobody releases ends at its time.
+- **The owner unblocks.** When a claim is refused, only the app's owner is told who holds it: anyone else reads "another run". The owner can release anyone's claim, such as a crashed routine's: ask your assistant, for example "Release the claim on booking B-0007 in the meeting rooms."
+
+A claim isn't a change to the data: Cliquet keeps it beside the data, and the app's rules and an undo ignore it. A change made under a claim names it in the [history](history.md#the-history). A claim taken in a [transaction](history.md#transactions) ends with it, and a publish leaves the others alone. The app's queries and screens can show who claimed what, as their author chooses. An app holds at most 1,000 live claims, and a claim at most 50 keys.
+
 ## API tokens
 
 An *API token* is a secret key that lets an agent act as you without signing in. You make one only once your email is verified, as [Verify your email](index.md#verify-your-email) says. Use one for:
@@ -240,7 +260,7 @@ A limited token suits a routine: it reaches only the apps it needs, with the sma
 
 A limited token can only be made for a published app, with a role you hold in it. In your own apps, you hold every role.
 
-Each token also has an id, such as `tok_5e0c9a41b27d83f6`, shown under its name in **Your tokens**. The apps it reaches see this id, never the token or its name. So an app can tell your agents apart, such as which one claimed a task. A token you revoke and make again gets a new id.
+Each token also has an id, such as `tok_5e0c9a41b27d83f6`, shown under its name in **Your tokens**. The apps it reaches see this id. So an app can tell your agents apart, such as which one recorded a booking. A token you revoke and make again gets a new id.
 
 !!! warning "Keep tokens secret"
     Anyone who has a token can act as you wherever it works. Keep tokens out of conversations and shared files, and store them in the routine's secrets.
