@@ -49,7 +49,13 @@ from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.programs import CallerSandbox
-from cliquet_server.sandbox_time import OverBudget, call_runs_app_code, runs_app_code
+from cliquet_server.sandbox_time import (
+    GRACE_TOLD,
+    PROGRAM_GRACE,
+    OverBudget,
+    call_runs_app_code,
+    runs_app_code,
+)
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
 # token an agent connected with.
@@ -234,7 +240,7 @@ class Registry:
 
     def __init__(self, apps: Apps, limits: Limits | None = None) -> None:
         self._apps = apps
-        self._programs = CallerSandbox(apps)
+        self._programs = CallerSandbox(apps, PROGRAM_GRACE)
         # The references to the files people upload for an action, for every app's servers.
         settings = apps.settings
         self.inputs = References(settings.data_dir / "inputs", settings.base_url)
@@ -553,8 +559,9 @@ def _admit(
             yield over.told(caller.id == login)
             return
         if tool == tools.EXECUTE:
-            # A program runs in its caller's own sandbox, on their own month's time.
-            own = apps.over_budget(caller.id)
+            # A program runs in its caller's own sandbox, on their own month's time, and a
+            # little past it, to end a transaction: `OwnerBudget` refuses its other calls.
+            own = apps.over_budget(caller.id, PROGRAM_GRACE)
             if own is not None:
                 yield own.told(True)
                 return
@@ -602,8 +609,9 @@ def tell_over(
 
 class OwnerBudget:
     """Runs an app's programs, and refuses each call one makes into the app's owner's sandbox
-    once the month's sandbox time that holds it is used, as the call's tool was refused. The
-    program goes on, so it may still read the history, and end a transaction."""
+    once the month's sandbox time that holds it is used, as the call's tool was refused. A
+    program admitted on the grace past its sender's own time has every such call refused.
+    The program goes on, so it may still read the history, and end a transaction."""
 
     def __init__(
         self, programs: Interpreter, apps: Apps, login: str, told: Callable[[OverBudget], None]
@@ -612,9 +620,13 @@ class OwnerBudget:
 
     def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
         """Run `program` for `person`, answering each call with `answer` unless refused."""
+        # Decided once, as it is admitted: a program that began with time left keeps going.
+        graced = self.apps.over_budget(person) is not None
 
         def answered(call: Call) -> Answer:
             if call_runs_app_code(call.function):
+                if graced:
+                    return Raised(DENIED, GRACE_TOLD)
                 over = self.apps.over_budget(self.login)
                 if over is not None:
                     self.told(over)

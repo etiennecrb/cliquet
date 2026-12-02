@@ -14,11 +14,14 @@ import pytest
 from starlette.applications import Starlette
 
 from cliquet.execution import (
+    DENIED,
+    Answer,
     Call,
     Finished,
     Limits,
     Namespace,
     Program,
+    Raised,
     Returned,
 )
 from cliquet.limits import MB
@@ -28,10 +31,11 @@ from cliquet.tools import EXECUTE
 from cliquet_server.app import create_app
 from cliquet_server.apps import SETTING_UP, Apps
 from cliquet_server.db import PersonInfo
+from cliquet_server.endpoints import OwnerBudget
 from cliquet_server.executor import LocalExecutor, SandboxClient
 from cliquet_server.me import DESCRIBE, RUN, SHOW
 from cliquet_server.programs import CallerSandbox
-from cliquet_server.sandbox_time import OverBudget
+from cliquet_server.sandbox_time import GRACE_TOLD, OverBudget
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
@@ -472,7 +476,7 @@ def test_a_program_counts_as_its_caller_s_sandbox_time(executor: LocalExecutor) 
     seen: list[str] = []
     over: dict[str, OverBudget] = {}
     apps = SimpleNamespace(
-        over_budget=over.get,
+        over_budget=lambda login, grace=0.0: over.get(login),
         busy=lambda login: _counted(seen, login),
         own_sandbox=executor.sandbox,
     )
@@ -488,6 +492,33 @@ def test_a_program_counts_as_its_caller_s_sandbox_time(executor: LocalExecutor) 
     over["sam"] = OverBudget("used", "used by sam", 60, server=False)
     with pytest.raises(OverBudget):
         interpreter.run("sam", program, answer)
+
+
+def test_only_a_program_admitted_past_its_sender_s_time_has_its_actions_refused() -> None:
+    over: dict[str, OverBudget] = {}
+    apps = SimpleNamespace(over_budget=lambda login, grace=0.0: over.get(login))
+    sale = Call("app", "record_sale", {}, 1)
+
+    class Interpreter:
+        """Calls one action, then sam's time runs out, then calls another."""
+
+        def run(self, person: str, program: Program, answer: Any) -> Finished:
+            first = answer(sale)
+            over["sam"] = OverBudget("used", "used by sam", 60, server=False)
+            return Finished([first, answer(sale)])
+
+    budget = OwnerBudget(Interpreter(), cast(Apps, apps), "etienne", lambda over: None)
+    program = Program("", (Namespace("app", None),), Limits(5, 64 << 20, 5))
+
+    def answer(made: Call) -> Answer:
+        return Returned(made.function)
+
+    # Begun with time left, it keeps calling actions once sam's time runs out.
+    kept = Returned("record_sale")
+    assert budget.run("sam", program, answer) == Finished([kept, kept])
+    # Admitted on the grace past it, each of its actions is refused.
+    refused = Raised(DENIED, GRACE_TOLD)
+    assert budget.run("sam", program, answer) == Finished([refused, refused])
 
 
 def test_a_program_meets_its_memory_limit_before_the_system_s(office: Starlette) -> None:

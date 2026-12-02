@@ -16,10 +16,11 @@ from cliquet_server.interpreter import SandboxInterpreter
 
 class CallerSandbox:
     """Runs each program in its person's own sandbox, counted as time that sandbox is busy,
-    and refused once the month's sandbox time that holds it is used."""
+    and refused once the month's sandbox time that holds it is used, and `grace` seconds past
+    the person's own."""
 
-    def __init__(self, apps: Apps) -> None:
-        self.apps = apps
+    def __init__(self, apps: Apps, grace: float = 0.0) -> None:
+        self.apps, self.grace = apps, grace
         self.interpreter = SandboxInterpreter(self)
 
     def sandbox(self, owner: str) -> SandboxClient:
@@ -30,7 +31,7 @@ class CallerSandbox:
     def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
         """Run `program` in the sandbox of `person`: raises `OverBudget` when its month's
         time is used."""
-        over = self.apps.over_budget(person)
+        over = self.apps.over_budget(person, self.grace)
         if over is not None:
             raise over
         with self.apps.busy(person):
