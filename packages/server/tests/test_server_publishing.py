@@ -2,9 +2,11 @@ import contextlib
 import copy
 import io
 import threading
+from datetime import datetime, timedelta
 
 import pytest
 
+from cliquet import claims as cl
 from cliquet.context import Caller
 from cliquet.runtime import Committed, InvalidArguments
 from cliquet_server.apps import left_behind
@@ -619,6 +621,34 @@ def test_a_publish_that_keeps_app_py_ends_open_transactions(builder: Builder) ->
     again = builder.apps.live("etienne", "tasks").runtime
     assert isinstance(again.commit_transaction(caller, kept), Committed)
     assert again.query_json(caller, "items", {}) != []
+
+
+def test_a_publish_leaves_claims_alone(builder: Builder) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.publish_app("etienne", "tasks", "First version")
+    old = builder.apps.live("etienne", "tasks").runtime
+    now = datetime.now().astimezone()
+    # Taken in the claims' store: this app declares no kind for the runtime to check.
+    taken = old.claims.take(
+        ["item:milk"],
+        now + timedelta(minutes=30),
+        now,
+        caller="etienne",
+        token_id=None,
+        token_name=None,
+        role=None,
+        request_id=None,
+        transaction=None,
+        owner=True,
+    )
+    assert isinstance(taken, cl.Record)
+    source = builder.read_file("etienne", "tasks", "app.py")["text"]
+    builder.write_file("etienne", "tasks", "app.py", source + "\n# another version\n")
+    assert builder.publish_app("etienne", "tasks", "Second version")["published"] is True
+
+    live = builder.apps.live("etienne", "tasks").runtime
+    assert live is not old
+    assert live.holder("item:milk", datetime.now().astimezone()) == taken
 
 
 def test_a_remark_is_one_line(builder: Builder) -> None:
