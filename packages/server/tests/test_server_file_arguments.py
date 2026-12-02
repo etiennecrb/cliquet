@@ -26,7 +26,17 @@ from cliquet_server.builder.panel import file_panel_html
 from cliquet_server.builder.trying import _no_file
 from cliquet_server.endpoints import Registry
 from cliquet_server.inputs import LIFETIME, OPEN_REFERENCES, TOO_BIG, Pending, References
-from cliquet_server.me import ASK_FILE, DESCRIBE, READ, UPLOAD_FILE, WRITE, Me, answered, make_me
+from cliquet_server.me import (
+    ASK_FILE,
+    DESCRIBE,
+    READ,
+    RUN,
+    UPLOAD_FILE,
+    WRITE,
+    Me,
+    answered,
+    make_me,
+)
 from cliquet_server.parts import PART, PartRefused, Received
 from cliquet_server.web.uploads import MAX_FILE_UPLOAD
 
@@ -309,6 +319,26 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
         assert MARKER not in everything(answer)
     repo = rows.state.apps.repo("etienne", "rows")
     assert MARKER.encode() in repo.data(["rows.csv"], repo.head())["rows.csv"]
+
+
+def test_a_program_passes_the_reference_and_uses_it_up_once_kept(rows: Starlette) -> None:
+    linked = me(rows, "etienne", ASK_FILE, app="etienne/rows", action="import_rows")
+    reference = linked.structured_content["reference"]
+    data = base64.b64encode(CSV).decode()
+    me(rows, "etienne", UPLOAD_FILE, reference=reference, name="mars.csv", size=len(CSV),
+       offset=0, data=data)  # fmt: skip
+    imports = f'app.import_rows(statement="{reference}")["rows"]'
+
+    # A program that stops gives the file back, for the next one.
+    stopped = me(rows, "etienne", RUN, app="etienne/rows", code=f"{imports}\n1 / 0")
+    assert stopped.is_error and "ZeroDivisionError" in everything(stopped)
+    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
+    assert not done.is_error, everything(done)
+    assert done.structured_content["result"] == 2
+    again = me(rows, "etienne", RUN, app="etienne/rows", code=imports)
+    assert again.is_error and "There is no file" in everything(again)
+    for answer in (stopped, done, again):
+        assert MARKER not in everything(answer)
 
 
 def test_describe_app_names_the_tool_that_asks_for_a_file(rows: Starlette) -> None:

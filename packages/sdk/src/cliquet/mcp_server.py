@@ -40,6 +40,8 @@ from cliquet.functions import app_functions
 from cliquet.inputs import Claim, Inputs
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
 from cliquet.runtime import (
+    A_REFERENCE,
+    NO_FILES,
     Committed,
     InvalidArguments,
     OldData,
@@ -566,6 +568,7 @@ class AppServer:
                 if_unchanged_since=unchanged,
                 agent=self.agent,
                 transaction=transaction,
+                files=self.files,
             )
         except Lost:
             return _error(
@@ -589,10 +592,7 @@ class AppServer:
         if argument is None or reference is None:
             return {}
         if not isinstance(reference, str) or not reference:
-            raise WrongArguments(
-                f"{argument} must be the reference {tools.ASK_FOR_FILE} gave, a string: never "
-                "the file's contents."
-            )
+            raise WrongArguments(A_REFERENCE.format(argument=argument))
         if self.files is None:
             raise Refused(NO_FILES)
         return {argument: self.files.claim(self.caller.id, action, argument, reference)}
@@ -713,12 +713,6 @@ class AppServer:
         )
 
 
-# What a server that keeps no reference answers a call that names a file: `cliquet serve` and
-# the builder's preview, where a test gives an action its file.
-NO_FILES = (
-    "This server takes no files, so an action's file argument can't be given here. On a "
-    "preview, try the action in the app's tests, which give it a file."
-)
 # What a reference's answer says of it: what the person sees, and how long it lasts.
 REFERENCE_WORKS = (
     f"The file is at most {size_text(MAX_FILE_ARGUMENT)}. The reference works once, for you "

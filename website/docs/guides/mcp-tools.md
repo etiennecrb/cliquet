@@ -160,7 +160,7 @@ Drops the transaction: nothing in it is kept. Called again, it says the transact
 app_ask_for_file(action, argument)
 ```
 
-Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a refused call leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
+Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent passes the reference as the action's file argument once the file is in, in a call or in a [program](../agents.md#programs). A reference works once, for you alone: a refused call, or a program that keeps nothing, leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
 
 | Argument | Description |
 | --- | --- |

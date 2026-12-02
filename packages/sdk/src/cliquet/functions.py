@@ -31,6 +31,7 @@ from cliquet.schema_types import (
 )
 from cliquet.store import Entry
 from cliquet.tools import (
+    ASK_FOR_FILE,
     BEGIN_TRANSACTION,
     BUILT_IN,
     COMMIT_SCHEMA,
@@ -45,6 +46,7 @@ from cliquet.tools import (
     TRANSACTION_CALLS,
     Access,
     access,
+    file_actions,
 )
 
 NAME: Final = "app"
@@ -246,7 +248,7 @@ def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
     namespace = Namespace(NAME, _stubs(types.records, methods))
     # The text gives the app's own types first.
     records = types.records[ours:] + types.records[:ours]
-    text = _text(records, methods, transactions=usable.writes)
+    text = _text(records, methods, files=bool(file_actions(usable)), transactions=usable.writes)
     return AppFunctions(namespace, functions, text)
 
 
@@ -407,16 +409,22 @@ _TRANSACTIONS = (
     f" {', '.join(_AT_ONCE[:-1])} and {_AT_ONCE[-1]} act at once, outside the program's "
     "change: call them in a program that changes no data, run without app_transaction."
 )
+_FILES = (
+    f" A file argument takes the reference {ASK_FOR_FILE} gave, once the person uploaded the "
+    "file: a program can't ask for it. It is used up only once the program's change is kept."
+)
 
 
 def _text(
     records: list[Record],
     methods: list[_Method],
     *,
+    files: bool = False,
     transactions: bool = False,
 ) -> str:
     """The functions as an agent reads them: the guide, the types, then one block each. With
-    `transactions`, the guide says which of a transaction's functions act at once."""
+    `files`, the guide says what a file argument takes, and with `transactions`, which of a
+    transaction's functions act at once."""
     example = next((m for m in methods if m.kind != "builtin" and not m.spread), None)
     call = "app_history(limit=5)"
     if example is not None:
@@ -428,6 +436,8 @@ def _text(
         guide += _SPREAD.format(name=spread.name, argument=spread.spread)
     if transactions:
         guide += _TRANSACTIONS
+    if files:
+        guide += _FILES
     parts = [guide]
     if records:
         parts.append(

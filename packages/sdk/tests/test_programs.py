@@ -8,6 +8,7 @@ from typing import Any
 
 import mcp_types as types
 import pytest
+from test_file_arguments import CSV, FILES_APP, MARKER, Store
 from test_runtime import LOG_APP, OWNER, READER, make_app
 
 from cliquet.execution import Ended, Lost, Program
@@ -16,7 +17,7 @@ from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.mcp_server import AppServer
 from cliquet.programs import ABOUT, LIMITS
 from cliquet.runtime import EVERYONE, Runtime
-from cliquet.tools import EXECUTE
+from cliquet.tools import ASK_FOR_FILE, EXECUTE
 
 
 @pytest.fixture
@@ -260,3 +261,23 @@ def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -
         "app_commit_transaction took effect as the program ran. It changed no data of its own, "
         f"and left the data at app_data_version {head}."
     )
+
+
+def test_a_program_passes_the_reference_app_ask_for_file_gave(tmp_path: Path) -> None:
+    rows = make_app(tmp_path / "rows", FILES_APP.read_text(), {"rows.csv": "start,1\n"})
+    store = Store()
+
+    def program(app: Any) -> Any:
+        return app.import_rows(statement="r-1")["rows"]
+
+    server = AppServer(rows, OWNER, files=store, interpreter=FunctionInterpreter(program))
+    asked = server.call(ASK_FOR_FILE, {"action": "import_rows"}).structured_content
+    assert asked is not None and asked["reference"] == "r-1"
+    store.upload("r-1", CSV.encode())
+    answer = server.call(EXECUTE, {"code": "the function"})
+    assert not answer.is_error, text(answer)
+    assert answer.structured_content is not None and answer.structured_content["result"] == 2
+    assert MARKER not in text(answer) and store.used == {"r-1"}
+    again = server.call(EXECUTE, {"code": "the function"})
+    assert again.is_error and "There is no file r-1 for you." in text(again)
+    rows.close()
