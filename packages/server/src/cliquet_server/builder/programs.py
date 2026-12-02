@@ -55,7 +55,8 @@ LIMITS: Final = Limits(seconds=30.0, memory=256 << 20, calls=2_000)
 
 # What a step answers in a program, when not what its tool's run gives.
 _RETURNS = {"screenshot": "list[str]", "click": "dict[str, Any]"}
-# The most JSON of a call's result that click answers a program: a view's screen is its picture.
+# The most JSON of a call's result that click answers a program, and the most characters of
+# the answer of a call it made again on the preview: a view's screen is its picture.
 MAX_CLICKED_RESULT: Final = 2_000
 
 
@@ -286,7 +287,8 @@ class BuildRun:
         note = cut_note(view, role, width, theme, tried.height, shown)
         self.built.pictures.append((_line(name, note), tried.png))
         calls = [clicked_call(call) for call in tried.calls]
-        return {"picture": name, "calls": calls, "error": tried.error, "kept": tried.kept}
+        kept = [kept_call(call) for call in tried.kept]
+        return {"picture": name, "calls": calls, "error": tried.error, "kept": kept}
 
     def _named(self, what: str) -> str:
         """A new picture's name, numbered in the program's order."""
@@ -306,6 +308,19 @@ def clicked_call(call: dict[str, Any]) -> dict[str, Any]:
         **shown,
         "cut": f"Its result is more than {MAX_CLICKED_RESULT:,} bytes of JSON, so it isn't "
         f"shown: read what you need with one of {APP}'s queries.",
+    }
+
+
+def kept_call(kept: dict[str, Any]) -> dict[str, Any]:
+    """A click's call made again on the preview, its answer cut past `MAX_CLICKED_RESULT`."""
+    text = kept["text"]
+    if len(text) <= MAX_CLICKED_RESULT:
+        return kept
+    return {
+        **kept,
+        "text": shortened(text, MAX_CLICKED_RESULT),
+        "cut": f"Its answer is more than {MAX_CLICKED_RESULT:,} characters, so only its start "
+        f"is shown: read what you need with one of {APP}'s queries.",
     }
 
 

@@ -22,6 +22,7 @@ from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,
     clicked_call,
+    kept_call,
     stubs,
 )
 from cliquet_server.builder.server import BUILD_APP
@@ -404,6 +405,16 @@ def test_a_click_s_call_keeps_a_small_result_and_says_a_large_one_was_cut() -> N
     assert "result" not in cut and cut["cut"].startswith("Its result is more than 2,000 bytes")
     refused = {**small, "error": "Refused: out of stock", "result": None}
     assert clicked_call(refused) == {"tool": "stock", "arguments": {}, "error": refused["error"]}
+
+
+def test_a_click_s_call_made_again_keeps_a_short_answer_and_cuts_a_long_one() -> None:
+    short = {"call": 3, "tool": "record_receipt", "made": True, "ok": True, "text": "R-0951"}
+    assert kept_call(short) == short
+    long = {**short, "text": "x" * 10_000}
+    cut = kept_call(long)
+    assert len(cut["text"]) == MAX_CLICKED_RESULT and cut["text"].endswith("...")
+    assert cut["cut"].startswith("Its answer is more than 2,000 characters")
+    assert cut == {**long, "text": cut["text"], "cut": cut["cut"]}
 
 
 def test_each_step_in_the_sandbox_counts_as_a_run(shop, apps: Apps, settings: Settings) -> None:
