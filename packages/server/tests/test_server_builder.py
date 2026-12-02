@@ -479,7 +479,7 @@ def test_me_serves_the_builder_next_to_the_apps(server, address: str) -> None:
         token = app_token(server, "staff")
         async with app_client(address, "/apps/etienne/shop/mcp", token) as app:
             names = {tool.name for tool in (await app.list_tools()).tools}
-            assert {"app_execute", "till"} <= names
+            assert {"execute", "till"} <= names
 
     anyio.run(main)
 

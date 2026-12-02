@@ -6,6 +6,7 @@ from typing import Any
 
 from cliquet.files import LOCK, MIGRATION
 from cliquet.sandbox import version_id
+from cliquet.tools import view_problems
 from cliquet_server.apps import Apps, Migrated, PublishRefused, migrate
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
@@ -82,7 +83,8 @@ class Workshop:
         version: str = "",
         revision: int = -1,
     ) -> Build:
-        """Build the draft's code in the owner's sandbox. Raises `BuildProblems`.
+        """Build the draft's code in the owner's sandbox. Raises `BuildProblems`, for a view
+        too that takes a name or an argument Cliquet keeps for its own (`view_problems`).
 
         `code`, its `version` and the code `revision` read before it are the draft's, when the
         caller has read them already.
@@ -101,6 +103,9 @@ class Workshop:
             files[MIGRATION] = migration
         with self.apps.sandbox(login) as client:
             built = client.put_version(login, app, version, files)
+        reserved = view_problems(built.manifest)
+        if reserved:
+            raise BuildProblems(reserved)
         if built.lock != lock:
             # Under the draft's lock, which a publish holds while the app goes live.
             self.drafts.write(login, app, LOCK, built.lock)

@@ -1,6 +1,6 @@
 """What runs an agent's code against an app's functions, and what that code is given.
 
-An agent sends a short Python program to `app_execute`, or to the builder's `build_app`. An
+An agent sends a short Python program to `execute`, or to the builder's `build_app`. An
 `Interpreter` runs it in the caller's own sandbox, and pauses at each call of a function it was
 given, such as `app.move(...)`. The server answers that call as it answers a tool call, and the
 program goes on with the answer. Three parts meet here: the runtime, which keeps what the calls

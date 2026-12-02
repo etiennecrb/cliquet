@@ -1672,7 +1672,7 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
             problems.append(
                 f'data-call="{tool}": its argument {upload} is a file the person uploads, '
                 "and a form can't send one. Leave the action to agents, who ask for the file "
-                "with app_ask_for_file."
+                "with ask_for_file."
             )
             required = required - {upload}
         # A form may also give the person's remark on the change, as `app_remark`.

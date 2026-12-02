@@ -1209,7 +1209,7 @@ class Runtime:
         begins, commits or rolls back a transaction acts at once, outside its own change: from
         then on it reads the data as it is, changes none, and never runs again.
 
-        A file argument is the reference `app_ask_for_file` gave, which `files` takes for the
+        A file argument is the reference `ask_for_file` gave, which `files` takes for the
         caller the first time a call takes it. It is held while the program runs, again too,
         and used up only when the change of the call that took it is kept; else given back.
 
@@ -1416,7 +1416,7 @@ class Runtime:
     def _no_function(self, namespace: str, name: str) -> str:
         """What a program's call of a function it doesn't have is told: where it is, when it
         is on the other namespace or had an older name, or to look at the app's functions."""
-        if name == ASK_FOR_FILE:
+        if name.removeprefix(PREFIX) == ASK_FOR_FILE:
             return ASK_IN_A_PROGRAM
         if namespace not in (APP, CLIQUET):
             return (
@@ -1440,7 +1440,7 @@ class Runtime:
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
-        reference `app_ask_for_file` gave, whose file the run's uploads take. It passes the
+        reference `ask_for_file` gave, whose file the run's uploads take. It passes the
         claims the program was given and those it took."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")

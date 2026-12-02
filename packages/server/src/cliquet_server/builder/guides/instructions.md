@@ -95,7 +95,7 @@ Say how long the work takes when it is longer than the kind's `minutes`, so the 
 
 ## Name the app's functions as a program calls them
 
-An agent runs one short Python program over the app's functions, with `execute`, or `app_execute` at the app's own address, such as a loop that moves a week of bookings. Each action and query is a function of `app`, named after it, such as `app.move(booking="B-0007", room="pine")`. Cliquet's own functions, such as `cliquet.history()`, are on `cliquet`. Cliquet writes each function's text from the action's or query's name, docstring, arguments with their descriptions, and return type, so those are what a program's author reads. In `instructions.md`:
+An agent runs one short Python program over the app's functions, with `execute`, at the person's address or the app's own, such as a loop that moves a week of bookings. Each action and query is a function of `app`, named after it, such as `app.move(booking="B-0007", room="pine")`. Cliquet's own functions, such as `cliquet.history()`, are on `cliquet`. Cliquet writes each function's text from the action's or query's name, docstring, arguments with their descriptions, and return type, so those are what a program's author reads. In `instructions.md`:
 
 - **Name the function in each step as a program calls it,** such as "call `app.book(...)`", with the arguments that matter.
 - **Say to make a job of several calls one program,** and how: "To free a room for a week, loop over `app.bookings(room=..., days=7)` and `app.move(...)` each one, catching `Refused` to tell the person which can't move." A program's actions are kept as one change, and only its answer comes back.
@@ -113,6 +113,6 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - how to pass a query's `data_version` as `if_unchanged_since`, and what a refusal for changed data means;
 - how to use a transaction: `cliquet.begin_transaction()`, the `transaction` argument, `cliquet.transaction_calls(...)`, `cliquet.commit_transaction(...)` and `cliquet.rollback_transaction(...)`;
 - how to claim: `cliquet.take_claim(...)`, `cliquet.renew_claim(...)` and `cliquet.release_claim(...)`, the `claims` argument of `execute`, the kinds the agent's role may claim, and what a refusal for a claimed key means;
-- how a program runs: `execute` and `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
+- how a program runs: `execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
 
 Don't describe each function's arguments either: the agent has their descriptions, from `app.py`.

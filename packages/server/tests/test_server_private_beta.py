@@ -117,7 +117,7 @@ def test_an_owner_shares_and_a_member_uses_a_role(tmp_path: Path, executor: Loca
                 assert "till" in names
                 assert "takings" not in names
                 sale = 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0700")'
-                done = await client.call_tool("app_execute", {"code": sale})
+                done = await client.call_tool("execute", {"code": sale})
                 assert not done.is_error
 
         anyio.run(member_agent)

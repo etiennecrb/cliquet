@@ -634,15 +634,15 @@ def test_a_view_s_full_name_fits_every_mcp_client(write_app: WriteApp) -> None:
 
 
 def test_an_app_s_name_leaves_room_for_cliquet_s_tools(write_app: WriteApp) -> None:
-    # The longest of Cliquet's tools, app_ask_for_file, must fit too: 41 characters at most.
-    fits, long = "d" * 41, "d" * 42
+    # The longest of Cliquet's tools, ask_for_file, must fit too: 45 characters at most.
+    fits, long = "d" * 45, "d" * 46
     assert manifest(write_app(VALID.replace('App("demo"', f'App("{fits}"')))["name"] == fits
     with pytest.raises(AppError) as error:
         manifest(write_app(VALID.replace('App("demo"', f'App("{long}"')))
     assert (
-        "the name is 42 characters long, and an app's name is at most 41. Some MCP clients "
+        "the name is 46 characters long, and an app's name is at most 45. Some MCP clients "
         f"accept a tool's full name only up to 64 characters, and mcp__{long}__"
-        "app_ask_for_file, of a tool Cliquet gives an app, is 65. Shorten the app's name."
+        "ask_for_file, of a tool Cliquet gives an app, is 65. Shorten the app's name."
     ) in str(error.value)
 
 

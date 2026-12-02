@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.browser, pytest.mark.slow, needs_browser]
 # A host for the renderer: it hands the frame `window.screens[view]` for each view laid out,
 # answers each other call with `window.answers[tool]`, or "done", and keeps every call and
 # notification: in `window.sent` as the frame sent it, and in `window.calls` as the call of the
-# app it makes, through `app_screen_call` or a relay's tool. Its capabilities add
+# app it makes, through `screen_call` or a relay's tool. Its capabilities add
 # `window.capabilities`. While `window.holding`, the nth call waits for `window.release(n)`.
 HOST = """\
 <!doctype html>
@@ -65,7 +65,7 @@ async function answer({method, params}) {
     const n = window.calls.length;
     const given = params.arguments || {};
     window.sent.push({tool: params.name, arguments: given});
-    const name = params.name === "app_screen_call" ? given.name : given.tool;
+    const name = params.name === "screen_call" ? given.name : given.tool;
     const args = given.arguments || {};
     window.calls.push({tool: name, arguments: args});
     if (window.holding) await new Promise((go) => held.set(n, go));
@@ -255,10 +255,10 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
     board = screen("board", [form], transaction="t-0123", relay={"routes": {}, "fixed": fixed})
     show(browser, host, {"board": board}, "board")
     sent = wait_for(browser, "window.sent.length >= 1 && window.sent")
-    # When the frame opens, the view is laid out again, through app_screen_call, in the
+    # When the frame opens, the view is laid out again, through screen_call, in the
     # transaction, which goes beside the call's own arguments.
     assert sent[0] == {
-        "tool": "app_screen_call",
+        "tool": "screen_call",
         "arguments": {
             "app": "sam/board",
             "role": "staff",
@@ -301,7 +301,7 @@ def test_a_screen_of_the_app_s_own_server_calls_its_screen_call(
     wait_for(browser, "window.sent.length >= 1")
     submit(browser, "form")
     sent = wait_for(browser, "window.sent.length >= 3 && window.sent")
-    assert [call["tool"] for call in sent] == ["app_screen_call"] * 3
+    assert [call["tool"] for call in sent] == ["screen_call"] * 3
     add = sent[1]["arguments"]
     # Nothing fixed: the server that showed it is the app's own.
     assert set(add) == {"kind", "name", "arguments", "request_id"}

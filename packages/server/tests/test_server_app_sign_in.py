@@ -266,7 +266,7 @@ def test_the_caller_is_the_person(signed_server, signed_address: str) -> None:
     async def call() -> None:
         async with app_client(signed_address, SHOP, token) as client:
             sale = 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0600")'
-            done = await client.call_tool("app_execute", {"code": sale})
+            done = await client.call_tool("execute", {"code": sale})
             assert not done.is_error
 
     anyio.run(call)

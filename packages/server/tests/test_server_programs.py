@@ -1,5 +1,5 @@
 """An agent drives an app with one program, through `execute` on the person's endpoint and
-`app_execute` on the app's own, run in the caller's own sandbox."""
+`execute` on the app's own, run in the caller's own sandbox."""
 
 import contextlib
 import threading
@@ -27,7 +27,7 @@ from cliquet.execution import (
 from cliquet.limits import MB
 from cliquet.programs import LIMITS
 from cliquet.sandbox import MEMORY_LIMIT
-from cliquet.tools import EXECUTE
+from cliquet.tools import EXECUTE, EXECUTE_ACTION
 from cliquet_server.app import create_app
 from cliquet_server.apps import SETTING_UP, Apps
 from cliquet_server.db import PersonInfo
@@ -131,7 +131,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     (latest, *_) = value(run(office, "cliquet.history()", read_only=True))
     assert (latest["commit"], latest["action"], latest["remark"]) == (
         commit,
-        EXECUTE,
+        EXECUTE_ACTION,
         "asked to free pine and the lounge",
     )
     assert latest["calls"] == [
@@ -422,7 +422,7 @@ def test_a_first_program_waits_for_its_sandbox_holding_no_thread(
     assert value(answer) == 3
 
 
-def test_app_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Starlette) -> None:
+def test_execute_at_the_app_s_address_runs_for_the_token_s_role(office: Starlette) -> None:
     token = app_token(office, "admin", "rooms")
 
     async def scenario() -> tuple[types.Tool, types.CallToolResult]:

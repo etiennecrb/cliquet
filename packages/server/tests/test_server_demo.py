@@ -25,7 +25,7 @@ def test_the_demo(server, address: str) -> None:
             staff_token = app_token(server, "staff")
             async with app_client(address, "/apps/etienne/shop/mcp", staff_token) as staff:
                 tools = {tool.name for tool in (await staff.list_tools()).tools}
-                assert {"app_execute", "till"} <= tools
+                assert {"execute", "till"} <= tools
                 sale = await at_app(
                     staff, 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0900")'
                 )
@@ -52,7 +52,7 @@ def test_the_demo(server, address: str) -> None:
                 assert "structuredContent" in screen.json()
 
                 again = await web.get("/manage/etienne/shop/history")
-                assert "app_execute" in again.text
+                assert "execute" in again.text
 
                 undo = f'cliquet.revert(commit="{latest["commit"]}")'
                 reverted = await at_app(owner, undo)

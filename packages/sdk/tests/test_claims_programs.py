@@ -373,14 +373,14 @@ def test_a_retried_program_gives_back_the_claims_it_took(office: Office) -> None
 
     server = AppServer(office.rt, RUN, interpreter=FunctionInterpreter(program))
     sent = {"code": "the program", "request_id": "run-7", "remark": "findings"}
-    first = server.call("app_execute", dict(sent))
+    first = server.call("execute", dict(sent))
     assert not first.is_error and first.structured_content is not None
     assert "claims" not in first.structured_content
     (claim,) = office.rt.claims_of_request(RUN, "run-7")
     # The claim ends; the program sent again is answered, not run nor refused.
     office.at(31)
     office.take(OTHER_TOKEN, "request:r-12")
-    again = server.call("app_execute", dict(sent))
+    again = server.call("execute", dict(sent))
     assert again.structured_content is not None and again.structured_content["replayed"]
     assert again.structured_content["claims"] == [
         {
@@ -443,28 +443,28 @@ def test_a_real_program_claims_against_the_stubs(office: Office) -> None:
         'app.record_findings(request="r-12", findings="found")\n'
         'taken["claim"]'
     )
-    first = server.call("app_execute", {"code": code})
+    first = server.call("execute", {"code": code})
     assert not first.is_error, first.content
     claim = (first.structured_content or {})["result"]
     later = 'app.close(ticket="r-12")'
-    second = server.call("app_execute", {"code": later, "claims": [claim]})
+    second = server.call("execute", {"code": later, "claims": [claim]})
     assert not second.is_error, second.content
     assert log(office) == "r-12: found\nclosed r-12\n"
     release = f'cliquet.release_claim(claim="{claim}")["claim"]'
-    released = server.call("app_execute", {"code": release})
+    released = server.call("execute", {"code": release})
     assert (released.structured_content or {})["result"] == claim
     # A call that doesn't fit the stubs is refused before any call.
-    wrong = server.call("app_execute", {"code": 'cliquet.take_claim(keys="request:r-1")'})
+    wrong = server.call("execute", {"code": 'cliquet.take_claim(keys="request:r-1")'})
     assert wrong.is_error and office.rt.live_claims(RUN) == {}
     # The claims given to a program are a list of ids.
-    one = server.call("app_execute", {"code": "1", "claims": claim})
+    one = server.call("execute", {"code": "1", "claims": claim})
     assert one.is_error and "claims must be a list of the ids" in str(one.content)
     # A role that may claim nothing takes no claims.
     reader = AppServer(office.rt, READER, interpreter=MontyInterpreter())
-    (program,) = [tool for tool in reader.tools if tool.name == "app_execute"]
+    (program,) = [tool for tool in reader.tools if tool.name == "execute"]
     assert "claims" not in program.input_schema["properties"]
-    refused = reader.call("app_execute", {"code": "1", "claims": [claim]})
-    assert refused.is_error and "app_execute doesn't take claims." in str(refused.content)
+    refused = reader.call("execute", {"code": "1", "claims": [claim]})
+    assert refused.is_error and "execute doesn't take claims." in str(refused.content)
 
 
 def test_a_program_works_under_every_claim_it_is_given(office: Office) -> None:
@@ -524,8 +524,8 @@ def test_an_app_without_kinds_of_claim_has_no_claim_function(tmp_path: Path) -> 
     server = AppServer(
         rt, OWNER, interpreter=FunctionInterpreter(lambda app: app.append(line="hello"))
     )
-    server.call("app_execute", dict(sent))
-    again = server.call("app_execute", dict(sent))
+    server.call("execute", dict(sent))
+    again = server.call("execute", dict(sent))
     assert again.structured_content is not None and again.structured_content["replayed"]
     assert "claims" not in again.structured_content
     rt.close()

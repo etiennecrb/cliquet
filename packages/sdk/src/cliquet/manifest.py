@@ -782,7 +782,7 @@ def _claims(
 
 # What a file argument's description ends with, for the agent: the reference to pass.
 FILE_TOLD = (
-    "A file the person uploads: call app_ask_for_file for a reference to it, and pass that "
+    "A file the person uploads: call ask_for_file for a reference to it, and pass that "
     "here, so you never copy the file's contents."
 )
 

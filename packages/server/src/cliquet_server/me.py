@@ -106,10 +106,10 @@ LIST, DESCRIBE, SHOW, ACCEPT, DECLINE, RUN = (
     "decline_share",
     "execute",
 )
-# The tool a screen calls its app with: the app's own `app_screen_call`, relayed, which the model
+# The tool a screen calls its app with: the app's own `screen_call`, relayed, which the model
 # never sees.
 SCREEN = SCREEN_CALL
-# The tool that asks the person for a file an action takes, by the app's `app_ask_for_file`,
+# The tool that asks the person for a file an action takes, by the app's `ask_for_file`,
 # and the one its panel sends the file to, which the model never sees.
 ASK_FILE, UPLOAD_FILE = "ask_for_app_file", "upload_app_file"
 
@@ -164,7 +164,7 @@ class Opened:
     @cached_property
     def tools(self) -> dict[str, types.Tool]:
         """The role's tools, by name, as the app's own endpoint lists them: its views,
-        `app_execute`, `app_screen_call` and maybe `app_ask_for_file`."""
+        `execute`, `screen_call` and maybe `ask_for_file`."""
         return {tool.name: tool for tool in self.server.tools}
 
     @property
@@ -278,7 +278,7 @@ class Me:
         opens: its buttons call `SCREEN`, naming the app and the role."""
         return await self._relay(person, SHOW, app, view, role, arguments, draws_screens, agent)
 
-    async def app_screen_call(
+    async def screen_call(
         self,
         person: PersonInfo,
         app: str,
@@ -291,7 +291,7 @@ class Me:
         transaction: str | None = None,
         request_id: str | None = None,
     ) -> types.CallToolResult:
-        """Make one call of a screen shown here, by the app's own `app_screen_call`: to one of its
+        """Make one call of a screen shown here, by the app's own `screen_call`: to one of its
         actions, queries or views, by its `kind`, with Cliquet's arguments beside its own, the
         `transaction` it was shown in and an action's `request_id`."""
         given = {"kind": kind, "name": name, "arguments": arguments or {}}
@@ -315,7 +315,7 @@ class Me:
         transaction: str | None = None,
         claims: list[str] | None = None,
     ) -> types.CallToolResult:
-        """Run a program over the app's functions, by the app's own `app_execute`."""
+        """Run a program over the app's functions, by the app's own `execute`."""
         given: dict[str, Any] = {programs.CODE: code, programs.READ_ONLY: read_only}
         added = {
             REQUEST_ID: request_id,
@@ -337,7 +337,7 @@ class Me:
         agent: ApiToken | None = None,
     ) -> types.CallToolResult:
         """A reference to the file the person will upload for an action, by the app's own
-        `app_ask_for_file`, with the panel where they upload it, or the link to its page."""
+        `ask_for_file`, with the panel where they upload it, or the link to its page."""
         given = {"action": action}
         result = await self._relay(
             person, ASK_FILE, app, tools.ASK_FOR_FILE, role, given, agent=agent
@@ -705,7 +705,7 @@ def make_me(
         annotations=WRITES,
         meta={"ui": {"visibility": ["app"]}},
     )
-    async def app_screen_call(
+    async def screen_call(
         app: str,
         kind: Literal["action", "query", "view"],
         name: str,
@@ -719,7 +719,7 @@ def make_me(
         # queries and views, as the role the screen was shown as, and Cliquet's arguments go
         # beside the call's own: the transaction it was shown in, and an action's request id.
         draws, token = draws_screens(), api_token()
-        called = core.app_screen_call(
+        called = core.screen_call(
             person(), app, kind, name, role, arguments, draws, token, transaction, request_id
         )
         return await answered(SCREEN, called)
@@ -870,7 +870,7 @@ def _find(opened: Opened, name: str) -> types.Tool:
     )
 
 
-def _use(tool: types.Tool) -> Literal["show_app", "ask_for_app_file", "execute", "app_screen_call"]:
+def _use(tool: types.Tool) -> Literal["show_app", "ask_for_app_file", "execute", "screen_call"]:
     """Which of the person's tools calls this one of the app's: a view's is `SHOW`."""
     if tool.name == tools.ASK_FOR_FILE:
         return ASK_FILE

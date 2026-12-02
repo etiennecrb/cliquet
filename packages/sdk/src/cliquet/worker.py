@@ -287,7 +287,7 @@ class Worker:
         if argument is not None and arguments.get(argument) is not None and not inputs:
             raise WrongArguments(
                 f"{argument} is a file the person uploads, and the call brought none: pass "
-                "the reference app_ask_for_file gives."
+                "the reference ask_for_file gives."
             )
         return {name: Input(input_name(one.name), one.content) for name, one in inputs.items()}
 

@@ -75,10 +75,10 @@ def test_an_app_endpoint_for_each_version(
         async with app_client(address, SHOP, token, mode=mode, extensions=[DRAWS]) as client:
             assert client.protocol_version == version
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert names == {"app_execute", "till", "shelves", "delivery", "app_screen_call"}
+            assert names == {"execute", "till", "shelves", "delivery", "screen_call"}
 
             async def run(code: str, **more: Any) -> types.CallToolResult:
-                answer = await client.call_tool("app_execute", {"code": code, **more})
+                answer = await client.call_tool("execute", {"code": code, **more})
                 assert not answer.is_error, text(answer)
                 return answer
 

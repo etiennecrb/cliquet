@@ -1,4 +1,4 @@
-"""A screen in a real browser, calling its app through `app_screen_call`: on the person's endpoint
+"""A screen in a real browser, calling its app through `screen_call`: on the person's endpoint
 and on the app's own address, a form, a button, a link and a refusal, and in a transaction."""
 
 import contextlib
@@ -119,9 +119,9 @@ def sell(browser: screenshot.Browser, sku: str, units: int, receipt: str) -> Non
 
 
 def screen_calls(browser: screenshot.Browser) -> list[dict[str, Any]]:
-    """The calls the screen made, each to `app_screen_call`, as the host passed them on."""
+    """The calls the screen made, each to `screen_call`, as the host passed them on."""
     calls = browser.evaluate("window.calls.map((one) => one.tool)")
-    assert set(calls) == {"app_screen_call"}
+    assert set(calls) == {"screen_call"}
     return browser.evaluate("window.calls")
 
 

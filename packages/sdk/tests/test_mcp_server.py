@@ -35,12 +35,13 @@ from test_runtime import (
 
 from cliquet import Caller
 from cliquet.errors import AppFailed
+from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
 from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.mcp_server import AppServer, _outcome, from_the_author, read_instructions
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app
-from cliquet.tools import BUILT_IN, SCREEN_CALL, listed
+from cliquet.tools import BUILT_IN, SCREEN_CALL, listed, view_problems
 
 OWNER = Caller("sam", "owner")
 STAFF = Caller("till", "staff")
@@ -107,17 +108,96 @@ def test_tools_follow_the_caller_s_role(shop: Runtime) -> None:
         async with Client(AppServer(shop, caller).server) as client:
             return {t.name for t in (await client.list_tools()).tools}
 
-    # One tool per view, and the screens' app_screen_call: the app's actions and queries, and the
+    # One tool per view, and the screens' screen_call: the app's actions and queries, and the
     # built-ins, are functions a program calls, never tools.
-    assert run(lambda: names(STAFF)) == {"till", "shelves", "delivery", "app_screen_call"}
+    assert run(lambda: names(STAFF)) == {"till", "shelves", "delivery", "screen_call"}
     assert run(lambda: names(OWNER)) == {
         "till",
         "shelves",
         "delivery",
         "takings",
         "catalogue",
-        "app_screen_call",
+        "screen_call",
     }
+
+
+KEPT_VIEWS = (
+    '# /// script\n# dependencies = ["cliquet-sdk"]\n# ///\n'
+    + """\
+\"\"\"Notes, with views named as a version kept before their names were Cliquet's.\"\"\"
+
+from cliquet import ActionContext, App, QueryContext, Screen
+
+notes = App("notes", files=["notes.txt"])
+
+
+@notes.action
+def add(ctx: ActionContext, text: str) -> None:
+    \"\"\"Add a note.\"\"\"
+    with open("notes.txt", "a") as f:
+        f.write(text + "\\n")
+
+
+@notes.action
+def ask_for_file(ctx: ActionContext, text: str) -> None:
+    \"\"\"An action named like a tool of Cliquet's: only views may not be.\"\"\"
+    with open("notes.txt", "a") as f:
+        f.write(f"asked {text}\\n")
+
+
+@notes.view
+def screen_call(ctx: QueryContext) -> Screen:
+    \"\"\"Named like the tool screens call.\"\"\"
+    return Screen("<p>Notes</p>")
+
+
+@notes.view
+def board(ctx: QueryContext, transaction: str | None = None) -> Screen:
+    \"\"\"Takes an argument named like the one Cliquet adds to every view's tool.\"\"\"
+    return Screen("<p>Board {{ transaction }}</p>", transaction=transaction or "none")
+
+
+@notes.view
+def page(ctx: QueryContext) -> Screen:
+    \"\"\"The notes.\"\"\"
+    return Screen('<form data-call="add"><input name="text"><button>Add</button></form>')
+"""
+)
+
+
+def test_a_view_named_as_cliquet_s_tools_or_their_argument_is_not_offered(
+    tmp_path: Path,
+) -> None:
+    # A version kept before those names were Cliquet's still runs, without those views.
+    runtime = make_app(tmp_path / "notes", KEPT_VIEWS, {"notes.txt": ""}, owner=OWNER.id)
+    server = AppServer(runtime, OWNER)
+    views = [tool for tool in server.tools if tool.meta and "resourceUri" in tool.meta["ui"]]
+    assert [tool.name for tool in views] == ["page"]
+    assert [tool.name for tool in server.tools if tool.name == "screen_call"] == ["screen_call"]
+    assert view_problems(runtime.manifest) == [
+        "The view screen_call can't be offered: execute, ask_for_file and screen_call are the "
+        "names of Cliquet's own tools on every app's endpoint, beside one per view. Rename the "
+        "view.",
+        "The view board can't be offered: it takes an argument named transaction, which "
+        "Cliquet adds to every view's tool, for the transaction it is shown in. Rename the "
+        "argument.",
+    ]
+    # Its other views and its actions work as before.
+    added = server.call("screen_call", screen_call("action", "add", text="tea"))
+    assert not added.is_error, text(added)
+    # A screen still lays the view out with its own argument: Cliquet's goes beside it.
+    board = {"kind": "view", "name": "board", "arguments": {"transaction": "TX-9"}}
+    shown = server.call("screen_call", board, draws_screens=True)
+    assert not shown.is_error, text(shown)
+    assert "TX-9" in str(shown.structured_content["body"])
+    assert shown.structured_content["transaction"] is None
+    # An action named like a tool of Cliquet's is reached by its kind, from a screen and a
+    # program alike.
+    asked = {"kind": "action", "name": "ask_for_file", "arguments": {"text": "a"}}
+    assert not server.call("screen_call", asked).is_error
+    assert runtime.answer(OWNER, Call("app", "ask_for_file", {"text": "b"}, 1)) == Returned(None)
+    assert (runtime.store.data_dir / "notes.txt").read_text() == "tea\nasked a\nasked b\n"
+    runtime.close()
 
 
 def test_tool_definitions(shop: Runtime) -> None:
@@ -131,7 +211,7 @@ def test_tool_definitions(shop: Runtime) -> None:
     assert set(till.input_schema["properties"]) == {"lines", "sku", "quantity", "transaction"}
     assert till.annotations is not None and till.annotations.read_only_hint is True
     assert till.output_schema is None
-    screens = tools_by_name["app_screen_call"]
+    screens = tools_by_name["screen_call"]
     assert screens.annotations is not None and screens.annotations.read_only_hint is False
     assert set(screens.input_schema["properties"]) == {
         "kind",
@@ -163,7 +243,7 @@ def test_every_name_a_client_gets_is_one_every_client_accepts(shop: Runtime) -> 
     for tool in tools:
         names |= {*keys(tool.input_schema), *keys(tool.output_schema)}
     # The fields of the models a view takes, and Cliquet's own names, are there.
-    assert {"till", "lines", "sku", "quantity", "transaction", "app_screen_call"} <= names
+    assert {"till", "lines", "sku", "quantity", "transaction", "screen_call"} <= names
     assert [n for n in sorted(names) if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", n)] == []
 
 
@@ -286,11 +366,11 @@ def test_a_client_calls_the_app_s_functions_only_in_a_program(shop: Runtime) -> 
     sale, history, hidden = run(scenario)
     assert sale.is_error and text(sale) == (
         "record_sale is one of the app's functions, not a tool: call it as "
-        "`app.record_sale(...)` in a program, with app_execute."
+        "`app.record_sale(...)` in a program, with execute."
     )
     assert text(history) == (
         "history is one of Cliquet's built-in functions, not a tool: call it as "
-        "`cliquet.history(...)` in a program, with app_execute."
+        "`cliquet.history(...)` in a program, with execute."
     )
     # One the role may not use is no more there than one the app hasn't.
     assert text(hidden) == (
@@ -592,9 +672,9 @@ def test_serve_over_stdio(served_app: Path) -> None:
     async def scenario() -> None:
         async with Client(params) as client:
             names = {t.name for t in (await client.list_tools()).tools}
-            assert {"app_execute", "till"} <= names and "takings" not in names
+            assert {"execute", "till"} <= names and "takings" not in names
             sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0200")'
-            assert not (await client.call_tool("app_execute", {"code": sale})).is_error
+            assert not (await client.call_tool("execute", {"code": sale})).is_error
 
     run(scenario)
     assert git(served_app, "log", "-1", "--format=%an %s").strip() == "till app_execute"
@@ -616,7 +696,7 @@ app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0210")
 
     async def scenario() -> types.CallToolResult:
         async with Client(params) as client:
-            return await client.call_tool("app_execute", {"code": program})
+            return await client.call_tool("execute", {"code": program})
 
     done = run(scenario)
     assert not done.is_error, text(done)
@@ -632,12 +712,12 @@ def test_serve_treats_its_caller_as_the_owner(served_app: Path) -> None:
     async def sell() -> None:
         async with Client(serving("till")) as client:
             sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0201")'
-            assert not (await client.call_tool("app_execute", {"code": sale})).is_error
+            assert not (await client.call_tool("execute", {"code": sale})).is_error
 
     async def history() -> list[dict[str, Any]]:
         async with Client(serving("kim")) as client:
             listed = {"code": "cliquet.history()", "read_only": True}
-            return (await client.call_tool("app_execute", listed)).structured_content["result"]
+            return (await client.call_tool("execute", listed)).structured_content["result"]
 
     run(sell)
     # Another caller id sees the change, and its commit: `cliquet serve` has one person
@@ -665,7 +745,7 @@ def test_stray_prints_in_app_code_dont_break_stdio(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with Client(params) as client:
             program = 'app.add_item(name="Milk")\napp.items()'
-            result = await client.call_tool("app_execute", {"code": program})
+            result = await client.call_tool("execute", {"code": program})
             assert result.structured_content["result"] == [{"name": "Milk", "note": ""}]
 
     run(scenario)
@@ -699,7 +779,7 @@ def test_serve_over_http(served_app: Path) -> None:
                 names = {t.name for t in (await client.list_tools()).tools}
                 assert "takings" in names
                 program = {"code": "len(app.stock())", "read_only": True}
-                result = await client.call_tool("app_execute", program)
+                result = await client.call_tool("execute", program)
                 assert not result.is_error and result.structured_content["result"] == 5
 
         run(scenario)
@@ -986,8 +1066,8 @@ def test_a_view_in_a_transaction_keeps_its_calls_in_it(shop: Runtime) -> None:
     assert {"record_receipt", "add_product", "set_price"} <= kept
 
 
-def app_screen_call(kind: str, name: str, **arguments: Any) -> dict[str, Any]:
-    """What a screen sends `app_screen_call` for one of the app's actions, queries or views:
+def screen_call(kind: str, name: str, **arguments: Any) -> dict[str, Any]:
+    """What a screen sends `screen_call` for one of the app's actions, queries or views:
     Cliquet's arguments beside the call's own."""
     own = {key: value for key, value in arguments.items() if key not in ADDED}
     added = {key: value for key, value in arguments.items() if key in ADDED}
@@ -1003,14 +1083,14 @@ def stock_quantity(answer: types.CallToolResult, sku: str = "TEA-SEN") -> int:
 
 def test_a_screen_calls_the_app_through_its_hidden_tool(shop: Runtime) -> None:
     server = AppServer(shop, STAFF)
-    (tool,) = [tool for tool in server.tools if tool.name == "app_screen_call"]
+    (tool,) = [tool for tool in server.tools if tool.name == "screen_call"]
     assert tool.meta == {"ui": {"visibility": ["app"]}}
     assert tool.input_schema["required"] == ["kind", "name"]
 
-    shown = server.call("app_screen_call", app_screen_call("view", "till"), draws_screens=True)
+    shown = server.call("screen_call", screen_call("view", "till"), draws_screens=True)
     assert not shown.is_error and shown.structured_content["view"] == "till"
-    before = stock_quantity(server.call("app_screen_call", app_screen_call("query", "stock")))
-    sale = app_screen_call(
+    before = stock_quantity(server.call("screen_call", screen_call("query", "stock")))
+    sale = screen_call(
         "action",
         "record_sale",
         sku="TEA-SEN",
@@ -1019,21 +1099,19 @@ def test_a_screen_calls_the_app_through_its_hidden_tool(shop: Runtime) -> None:
         request_id="r-1",
         app_remark="Sold at the till",
     )
-    sold = server.call("app_screen_call", sale)
+    sold = server.call("screen_call", sale)
     assert not sold.is_error and sold.structured_content["commit"]
     # A form's field `app_remark` is the change's remark, never the action's argument.
     (latest,) = server.call_built_in("history", {"limit": 1}).structured_content["changes"]
     assert latest["remark"] == "Sold at the till"
     # Its request id holds, as an action's does.
-    again = server.call("app_screen_call", sale)
+    again = server.call("screen_call", sale)
     assert text(again).startswith("This request_id was already committed as ")
-    after = server.call("app_screen_call", app_screen_call("query", "stock"))
+    after = server.call("screen_call", screen_call("query", "stock"))
     assert stock_quantity(after) == before - 1
     # Its refusal is the app's, which the screen shows under its button.
-    over = app_screen_call(
-        "action", "record_sale", sku="TEA-SEN", quantity=10_000, receipt="R-0901"
-    )
-    assert text(server.call("app_screen_call", over)).startswith("Refused by: ")
+    over = screen_call("action", "record_sale", sku="TEA-SEN", quantity=10_000, receipt="R-0901")
+    assert text(server.call("screen_call", over)).startswith("Refused by: ")
 
 
 SHAPES = (
@@ -1097,14 +1175,14 @@ def test_a_query_answers_a_screen_in_the_shape_its_schema_says(tmp_path: Path) -
 def test_a_screen_call_names_what_the_role_may_use_by_its_kind(shop: Runtime) -> None:
     server = AppServer(shop, STAFF)
     for kind, name in (("view", "record_sale"), ("action", "set_price"), ("query", "nope")):
-        wrong = server.call("app_screen_call", app_screen_call(kind, name))
+        wrong = server.call("screen_call", screen_call(kind, name))
         assert wrong.is_error and text(wrong) == (
             f"The app has no {kind} {name!r} for the role staff: it may have changed. Open it "
             "again."
         )
-    shapeless = server.call("app_screen_call", {"kind": "tool", "name": "till"})
+    shapeless = server.call("screen_call", {"kind": "tool", "name": "till"})
     assert text(shapeless) == (
-        "app_screen_call takes the kind of call, one of action, query and view, the name of the "
+        "screen_call takes the kind of call, one of action, query and view, the name of the "
         "app's action, query or view, and its arguments as an object."
     )
 
@@ -1112,15 +1190,15 @@ def test_a_screen_call_names_what_the_role_may_use_by_its_kind(shop: Runtime) ->
 def test_a_screen_call_stays_in_its_transaction(shop: Runtime) -> None:
     server = AppServer(shop, OWNER)
     t = server.call_built_in("begin_transaction", {}).structured_content["transaction"]
-    sale = app_screen_call(
+    sale = screen_call(
         "action", "record_sale", sku="TEA-SEN", quantity=1, receipt="R-0900", transaction=t
     )
-    sold = server.call("app_screen_call", sale)
+    sold = server.call("screen_call", sale)
     assert not sold.is_error and text(sold).startswith(f"In transaction {t}: Done.")
     calls = server.call_built_in("transaction_calls", {"transaction": t}).structured_content
     assert [call["action"] for call in calls["calls"]] == ["record_sale"]
     shown = server.call(
-        "app_screen_call", app_screen_call("view", "till", transaction=t), draws_screens=True
+        "screen_call", screen_call("view", "till", transaction=t), draws_screens=True
     )
     assert shown.structured_content["transaction"] == t
 

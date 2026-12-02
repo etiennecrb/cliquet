@@ -96,7 +96,7 @@ def test_tools_follow_the_role_in_the_token(server: Starlette, address: str) -> 
     staff = run(lambda: names("staff"))
     owner = run(lambda: names("owner"))
     # The views of the role, beside the program's tool.
-    assert {"till", "app_execute"} <= staff
+    assert {"till", "execute"} <= staff
     assert "takings" not in staff
     assert "takings" in owner
 
@@ -243,7 +243,7 @@ def test_an_app_without_roles_is_served_to_its_token(
         async with app_client(address, "/apps/etienne/list/mcp", token) as client:
             return {tool.name for tool in (await client.list_tools()).tools}
 
-    assert "app_execute" in run(names)
+    assert "execute" in run(names)
     # A role the app doesn't have can't be given to a token, even by the owner: the tokens
     # page offers only the app's roles. Made by hand, it is refused.
     wrong = httpx.post(
