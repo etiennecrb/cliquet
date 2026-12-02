@@ -83,6 +83,16 @@ A program that reads, then writes what it decided from it, runs again on the new
 
 Leave it out for a write that is right whatever the others did, such as recording a sale that happened. An invariant still catches a broken rule either way. For several writes the person checks before they are kept, use a transaction: it is kept only if nobody changed the data since it began.
 
+## When to tell agents to claim
+
+In an app that declares a kind of claim (see `docs("app", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it:
+
+- **Work that takes several programs,** such as a routine that frees a room: "Before you move a booking out of Pine, claim it with `app.app_take_claim(keys=["booking:B-0007"])`, and pass the claim's id as `app_claim` to `app.move(...)` in each later program. Release it in a later program, once the move is kept."
+- **Work several runs may pick up,** such as the bookings left to move: "Take only the bookings `to_move` lists as unclaimed, and claim them before you start." The app's query reads `ctx.claims` for that.
+- **Work no action names,** an advisory lock, such as a weekly report: "Claim `report:2026-W48` before you write the week's report, and send nothing if the claim is refused."
+
+Say how long the work takes when it is longer than the kind's `minutes`, so the agent asks for more or renews its claim. Leave claims out of work done in one program, such as moving one booking a person asked for: it runs again on the new data if someone changes the data meanwhile. Its call on a claimed key is refused, and says until when.
+
 ## Name the app's functions as a program calls them
 
 An agent runs one short Python program over the app's functions, with `execute`, or `app_execute` at the app's own address, such as a loop that moves a week of bookings. Each action and query is a function of `app`, named after it, such as `app.move(booking="B-0007", room="pine")`. Cliquet writes each function's text from the action's or query's name, docstring, arguments with their descriptions, and return type, so those are what a program's author reads. In `instructions.md`:
@@ -102,6 +112,7 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - what `app_remark` is, and its limits;
 - how to pass a query's `app_data_version` as `app_if_unchanged_since`, and what a refusal for changed data means;
 - how to use a transaction: `app.app_begin_transaction()`, the `app_transaction` argument, `app.app_transaction_calls(...)`, `app.app_commit_transaction(...)` and `app.app_rollback_transaction(...)`;
+- how to claim: `app.app_take_claim(...)`, `app.app_renew_claim(...)` and `app.app_release_claim(...)`, the `app_claim` argument, the kinds the agent's role may claim, and what a refusal for a claimed key means;
 - how a program runs: `execute` and `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
 
 Don't describe each function's arguments either: the agent has their descriptions, from `app.py`.

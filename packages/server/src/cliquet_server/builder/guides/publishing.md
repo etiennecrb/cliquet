@@ -13,6 +13,8 @@ Show both to the person, in your own words: which actions, queries and views wer
 
 After a publish, the preview ends: the next call of the draft's functions, `builder.click` or `builder.screenshot` starts another. The person's open preview page says the app was published. An agent with a session at the app's own address loses it: its next request doesn't run, and is told the app was published again. It connects again to get the new version's functions and views. An assistant at the person's own endpoint opens the app again instead.
 
+A publish leaves the app's claims alone (see `docs("app", "Claims")`), except those taken in a transaction: a publish drops open transactions, and their claims end with them. New lengths apply from the next claim or renewal. A kind the new version drops can't be claimed or renewed any more, and its claims end on time. When a run is stuck holding a claim, such as a routine that crashed, the owner's assistant releases it by its key in a program: `app.app_release_claim(app_claim="booking:B-0007")`. Otherwise it ends at its `until`.
+
 ## Who can use the app
 
 An app is private. Only its owner, and the people they share it with, can open it. Each of them signs in, and the owner gives each person a role. The owner holds every role.

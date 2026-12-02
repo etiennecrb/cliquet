@@ -80,7 +80,8 @@ office = App(
   - A role's name is lower case letters, digits, `-` or `_`, and not `mcp`, which Cliquet takes for the app's MCP address.
   - Give agents that only look things up a role with no action, such as the environments' `reader`: a coding agent that reads the register can't change it by mistake.
 - **Who is calling.** `ctx.caller.role` is the caller's role, in actions, queries and views. `ctx.caller.id` names the signed-in person, by their Cliquet login, whether they use the app's web page or an assistant. In a preview, it is `"preview"`.
-- **Which agent is calling: record `ctx.caller.id` with `ctx.caller.token_id`, compare both, and let Cliquet's own changes through by `ctx.action`.** One person may give several agents their own API token. `ctx.caller.token_id` names the token behind a call, by an opaque id such as `"tok_5e0c9a41b27d83f6"`: the same in every app, and new when the person makes the token again. So an action can record which agent claimed a task, and an invariant can refuse another agent's change to it: a change by another person is refused, and so is one by another token of the same person, when the claim was made with a token. `token_id` is `None` on the web, with a sign-in, in a preview, and for what Cliquet does itself. So let Cliquet's own changes through by `ctx.action` (`app_revert`, `app_publish`, `app_check`), never because `token_id` is `None`: anyone on the web has `None`. An agent isn't told its own id: if it needs it, add a query that returns `ctx.caller.token_id`.
+- **Which agent is calling.** One person may give several agents their own API token. `ctx.caller.token_id` names the token behind a call, by an opaque id such as `"tok_5e0c9a41b27d83f6"`: the same in every app, and new when the person makes the token again. Record it with `ctx.caller.id` when the data should say which agent did something, such as who recorded an entry, and an invariant can compare both. `token_id` is `None` on the web, with a sign-in, in a preview, and for what Cliquet does itself. So an invariant lets Cliquet's own changes through by `ctx.action` (`app_revert`, `app_publish`, `app_check`), never because `token_id` is `None`: anyone on the web has `None`. An agent isn't told its own id: if it needs it, add a query that returns `ctx.caller.token_id`.
+- **Who is working on what: a claim, not a column.** To keep two agents from working on the same record at once, don't write who works on it into the data: two runs of one routine share a token, and a run that crashed leaves its mark behind. Declare a kind of claim instead: see `docs("app", "Claims")`.
 
 ### Reading and writing CSV files
 
@@ -210,6 +211,36 @@ def availability(
 - **A write that may be refused has a query that says what would pass,** and why each other choice wouldn't, such as `availability` before `book`. Write each rule once, as a function that the invariant, the action and the query all call: their words then agree.
 - **A query over data that grows takes an argument that narrows it,** such as a period, a search or a limit, with a default that keeps the answer short. An answer goes into the caller's context: one larger than 1 MB as JSON isn't sent, and the caller is told to ask again with narrower arguments. So is what `app_changes_since` answers. A query that a view calls has no such limit: only the view's screen leaves the app.
 
+### Claims
+
+A *claim* says "I'm working on this". An agent takes one on keys, such as `booking:B-0007`, until a time, and meanwhile any other run's call on those keys is refused. Claims are opt-in: an app that declares no kind of claim has none, and its agents get no claim function.
+
+Declare a kind when agents that run on their own, or several runs of one routine, may work on the same record at once, and the second one's work would clash with the first's or do it again. Such as a routine that frees a room by moving its bookings, while a member's assistant moves one of them. Leave claims out when each change stands on its own: the rules, and `app_if_unchanged_since`, already guard those.
+
+The meeting-rooms example declares no kind. This is how it would:
+
+```python
+BOOKING = office.claimable(
+    "booking",
+    "A booking, by its number as `bookings` lists it, such as B-0007",
+    roles=["admin"],
+    minutes=15,
+    max_minutes=60,
+)
+
+
+@office.action(roles=["member", "admin"], claims={"booking": BOOKING})
+def cancel(ctx: ActionContext, booking: BookingId) -> None:
+    """Cancel a booking that hasn't started. Members cancel their own; an admin cancels any."""
+```
+
+- **`office.claimable(name, description, roles=..., minutes=..., max_minutes=...)`** declares a kind, and returns it: a `Claimable`, imported from `cliquet` if you type it. `name` is a plain word: lower-case letters, digits and `_`, starting with a letter. A key is the name, a colon and a value, such as `booking:B-0007`. `description` says what the values are and which query lists them: agents read it before they claim. `roles` are the roles that may claim the kind, written as an action's. A claim lasts `minutes` unless the agent asks for another length, and at most `max_minutes`: 30 and 120 by default, each from 1 minute to 24 hours.
+- **An action names the kinds it works on in `claims`,** which maps each argument whose value is a key to its kind: `claims={"booking": BOOKING}`. Cliquet builds the key from the argument's value, `booking:B-0007`. Such an argument is plain text: a `str`, maybe with a pattern, or a `Literal` or an enum of strings. Not `None`, a number, a date or a file. An action may name several arguments, of one kind or of several. Name the kind on every action that changes what its keys name, such as `move` and `cancel` for a booking.
+- **A call on a key held by a claim it doesn't pass is refused,** before the app's code runs, and changes nothing. A call passes the claims its program took, or the id of an earlier one as `app_claim`. A call on a key nobody claimed runs, but its program, or its transaction, keeps nothing if another run claims the key before the change is kept. An argument left out, as `booking: str = None` allows, makes no key. So claiming is the agent's job: an agent claims before it works, and the app's `instructions.md` says which work to claim (see `docs("instructions")`). Cliquet tells each agent how to take, renew and release a claim, and which kinds its role may claim.
+- **A kind no action names is an advisory lock.** Agents claim it to agree on who does a piece of work, such as the month's report sent by email, and a second claim on the same key is refused. No call of the app is.
+- **`ctx.claims`** gives queries and views the live claims: see `docs("views", "Rules")`. A query can then leave out what is claimed, such as the bookings left to move. Actions and invariants never see claims.
+- **Claims aren't data.** They live beside the app's files, never in them, so the app's code never writes one. Taking one doesn't change `app_data_version`. A change made under a claim names it in the history. A publish leaves claims alone: a kind the new version drops can't be claimed or renewed any more, and its claims end on time. An app holds at most 1,000 live claims, and a claim at most 50 keys.
+
 ## Where each rule goes
 
 | The rule is about | Put it in | Example |
@@ -217,6 +248,7 @@ def availability(
 | One argument's form | `Field`, so agents see it before calling | more than zero, a month as `YYYY-MM`, not blank: `Field(pattern=r"\S")` |
 | The data or the time | The action, with `raise Refused(...)` | the room exists; a booking can't start in the past |
 | What the data must always look like | An invariant | bookings of a room never overlap; what a statement confirmed never changes |
+| Who works on a record now | A kind of claim, named in the actions' `claims` | a routine moving B-0007 holds `booking:B-0007` until it is done |
 
 A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
 
@@ -237,7 +269,7 @@ Arguments:
 - If a description says "as listed by `rooms`", the app needs that query: agents look values up before calling.
 - Times from another system, such as when an email was sent, arrive as `datetime` arguments with a time zone. Store them as ISO 8601 in UTC.
 - If an argument's natural name hides something, such as `date`, which hides the `date` type, give it a public name: `date_: Annotated[date, Field(alias="date")]`. Agents send `date`. Tests and Python code use the Python name: `call(add, date_=...)`.
-- Names that start with `app_`, in any case, are the functions and tools every Cliquet app has, such as `app_history`, and the arguments Cliquet adds, `app_request_id`, `app_remark`, `app_if_unchanged_since` and `app_transaction`. No function or argument may use them: the app's check refuses it. Any other name is the app's, `history` and `transaction` included.
+- Names that start with `app_`, in any case, are the functions and tools every Cliquet app has, such as `app_history`, and the arguments Cliquet adds, `app_request_id`, `app_remark`, `app_if_unchanged_since`, `app_transaction` and `app_claim`. No function or argument may use them: the app's check refuses it. Any other name is the app's, `history` and `transaction` included.
 
 ### Names
 
@@ -254,6 +286,7 @@ Cliquet shows the data only through the app's code: the queries and views each r
 
 - an action's result goes to the caller;
 - a refusal's message, from an action or an invariant, goes to any role that may call the action;
+- a claim shown from `ctx.claims` goes to whoever reads the query or the view that shows it: `by` is a person's login, and `token_name` their token's name. Cliquet's own refusal of a claimed key names who holds it only to the app's owner: anyone else reads "another run";
 - `instructions.md` goes to every role.
 
 So each says only what those readers' roles may read through their queries. An invariant may name a place as `<file>:<line>: <message>`, such as `ledger.beancount:412: the entry doesn't balance`, and quote the entry it is about when every role that may write may also read it.
