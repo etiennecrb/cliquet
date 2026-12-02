@@ -422,7 +422,7 @@ def test_the_history_tools_see_the_program_s_branch(rt: Runtime) -> None:
             appended["action"],
             sorted(undone),
             undone["files"],
-            undone["commit"] is not None,
+            undone["commit"],
             since["added"],
             since["removed"],
             [since["then"], since["now"]],
@@ -430,18 +430,43 @@ def test_the_history_tools_see_the_program_s_branch(rt: Runtime) -> None:
 
     done = execute(rt, program)
     assert isinstance(done, Executed)
-    # The versions it answers outlive the run: its own commits are never kept.
+    # What it answers outlives the run: its own commits are never kept, so the undo has none.
     assert done.value == [
         "append",
         ["commit", "files"],
         ["extra/notes.txt"],
-        True,
+        None,
         ["one"],
         [],
         [start, start],
     ]
     assert data(rt) == "start\none\n" and done.files == ["log.txt"]
     assert [call["action"] for call in done.calls] == ["append", "note", "app_revert"]
+    rt.close()
+
+
+def test_every_commit_a_program_kept_as_one_change_answers_is_in_the_history(
+    rt: Runtime,
+) -> None:
+    # A commit the run made is squashed away when it ends: an agent that reported one would
+    # name a change nobody can find.
+    rt.call(OWNER, "note", {"text": "kept"})
+    noted = rt.store.head()
+    start = data_version(noted)
+
+    def program(app: Any) -> Any:
+        app.append(line="one")
+        undone = app.app_revert(commit=noted)
+        since = app.app_changes_since(query="lines", since=start)
+        return [undone["commit"], since["then"], since["now"]]
+
+    done = execute(rt, program)
+    assert isinstance(done, Executed) and done.commit is not None
+    assert done.value == [None, start, start]
+    named = {done.commit, done.version, *(one for one in done.value if one is not None)}
+    kept = {entry.commit for entry in rt.history(OWNER)}
+    assert named <= kept
+    assert not (rt.store.data_dir / "extra" / "notes.txt").exists()
     rt.close()
 
 

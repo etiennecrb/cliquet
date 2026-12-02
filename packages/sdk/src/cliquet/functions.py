@@ -105,11 +105,20 @@ _CHANGES: dict[str, Any] = {
     },
     "required": ["query", "since", "then", "now", "added", "removed"],
 }
-# What `app_revert` answers: the undo's commit, and the files it wrote.
+# What `app_revert` answers in a program: the undo's commit, and the files it wrote.
 _UNDONE: dict[str, Any] = {
     "title": "AppUndone",
     "type": "object",
-    "properties": {"commit": COMMIT_SCHEMA, "files": FILES_SCHEMA},
+    "properties": {
+        "commit": {
+            **COMMIT_SCHEMA,
+            "description": (
+                "The commit that kept the undo: null when nothing had to change, or when the "
+                "program is kept as one change, whose own commit keeps the undo."
+            ),
+        },
+        "files": FILES_SCHEMA,
+    },
     "required": ["commit", "files"],
 }
 _STRING = {"type": "string"}
