@@ -39,6 +39,9 @@ SHOW_ADDRESSES = (
 # How many characters of diff read_change answers at most, its files' together.
 MAX_DIFF_CHARS = 40_000
 
+# What a publish changes when it changes nothing those who use the app see.
+NO_CHANGE = "No change to the actions, queries, views, rules, roles, kinds of claim or data files."
+
 # What a publish answer adds when it ended the app's preview.
 PREVIEW_ENDED = "The preview ended: the next call of the draft's functions starts another."
 
@@ -661,9 +664,17 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
                     f"{kind.capitalize()} {name} is now for {_roles(tool.get('roles'))}. "
                     f"It was for {_roles(was.get('roles'))}."
                 )
+            # A version from before claims has no `claims`: its actions claimed nothing.
+            if tool.get("claims") != was.get("claims"):
+                changes.append(
+                    f"Action {name} now claims {_claimed(tool.get('claims'))}. "
+                    f"It claimed {_claimed(was.get('claims'))}."
+                )
         for name in old_tools:
             if name not in new_tools:
                 changes.append(f"Removed {kind} {name}.")
+
+    changes += _claim_kind_changes(old.get("claimables", []), new.get("claimables", []))
 
     old_rules = _by_name(old.get("invariants", []))
     new_rules = _by_name(new.get("invariants", []))
@@ -705,8 +716,46 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
     if first:
         return changes
     if not changes:
-        return ["No change to the actions, queries, views, rules, roles or data files."]
+        return [NO_CHANGE]
     return changes
+
+
+def _claim_kind_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """What a version changes in the kinds of claim the app declares, one sentence each."""
+    changes = []
+    old_kinds, new_kinds = _by_name(old), _by_name(new)
+    for name, kind in new_kinds.items():
+        if name not in old_kinds:
+            changes.append(f"New kind of claim {name}, for {_roles(kind.get('roles'))}.")
+            continue
+        was = old_kinds[name]
+        if kind.get("description") != was.get("description"):
+            changes.append(f"The description of kind of claim {name} changed.")
+        if kind.get("roles") != was.get("roles"):
+            changes.append(
+                f"Kind of claim {name} is now for {_roles(kind.get('roles'))}. "
+                f"It was for {_roles(was.get('roles'))}."
+            )
+        if _lengths(kind) != _lengths(was):
+            changes.append(
+                f"A claim of kind {name} now lasts {_lengths(kind)}. It lasted {_lengths(was)}."
+            )
+    for name in old_kinds:
+        if name not in new_kinds:
+            changes.append(
+                f"Removed kind of claim {name}. Its live claims end on time, and can't be renewed."
+            )
+    return changes
+
+
+def _lengths(kind: dict[str, Any]) -> str:
+    return f"{kind.get('minutes')} minutes, {kind.get('max_minutes')} at most"
+
+
+def _claimed(claims: dict[str, str] | None) -> str:
+    if not claims:
+        return "nothing"
+    return ", ".join(f"{argument} as {kind}" for argument, kind in claims.items())
 
 
 def _by_name(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

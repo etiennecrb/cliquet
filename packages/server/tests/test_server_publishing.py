@@ -12,7 +12,7 @@ from cliquet.runtime import Committed, InvalidArguments
 from cliquet_server.apps import left_behind
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
-from cliquet_server.builder.publishing import manifest_changes
+from cliquet_server.builder.publishing import NO_CHANGE, manifest_changes
 from cliquet_server.executor import SandboxError
 
 from .server_helpers import (
@@ -35,14 +35,29 @@ def manifest(
     rules=(),
     roles=(),
     files=(),
+    claimables=(),
 ) -> dict:
-    return {
+    made = {
         "actions": list(actions),
         "queries": list(queries),
         "views": list(views),
         "invariants": [{"name": name, "description": text} for name, text in rules],
         "roles": list(roles),
         "files": list(files),
+    }
+    # As a real manifest, only an app that declares a kind of claim says so.
+    if claimables:
+        made["claimables"] = list(claimables)
+    return made
+
+
+def claimable(name: str, roles=None, minutes=30, max_minutes=240) -> dict:
+    return {
+        "name": name,
+        "description": name,
+        "roles": roles,
+        "minutes": minutes,
+        "max_minutes": max_minutes,
     }
 
 
@@ -90,7 +105,7 @@ def test_tools_added_removed_and_changed() -> None:
     older = {k: v for k, v in add.items() if k != "output_schema"}
     assert manifest_changes(
         manifest(actions=[older]), manifest(actions=[{**add, "output_schema": None}])
-    ) == ["No change to the actions, queries, views, rules, roles or data files."]
+    ) == [NO_CHANGE]
     assert manifest_changes(
         manifest(actions=[add]), manifest(actions=[{**add, "roles": ["owner"]}])
     ) == ["Action add is now for owner. It was for everyone."]
@@ -145,12 +160,64 @@ def test_a_live_file_a_pattern_matches_is_not_left_behind() -> None:
     assert restored.startswith("data/notes.txt is in the live data, but the restored version")
 
 
+def test_kinds_of_claim_added_removed_and_changed() -> None:
+    request = claimable("request", roles=["staff"])
+    assert manifest_changes(manifest(), manifest(claimables=[request])) == [
+        "New kind of claim request, for staff."
+    ]
+    assert manifest_changes(manifest(claimables=[request]), manifest()) == [
+        "Removed kind of claim request. Its live claims end on time, and can't be renewed."
+    ]
+    assert manifest_changes(
+        manifest(claimables=[request]), manifest(claimables=[{**request, "roles": None}])
+    ) == ["Kind of claim request is now for everyone. It was for staff."]
+    assert manifest_changes(
+        manifest(claimables=[request]),
+        manifest(claimables=[{**request, "minutes": 60, "max_minutes": 120}]),
+    ) == [
+        "A claim of kind request now lasts 60 minutes, 120 at most. "
+        "It lasted 30 minutes, 240 at most."
+    ]
+    # Agents read a kind's description to know what its values are.
+    assert manifest_changes(
+        manifest(claimables=[request]),
+        manifest(claimables=[{**request, "description": "A customer request"}]),
+    ) == ["The description of kind of claim request changed."]
+
+
+def test_a_first_version_lists_its_kinds_of_claim() -> None:
+    changes = manifest_changes(None, manifest(claimables=[claimable("request")]))
+
+    assert "New kind of claim request, for everyone." in changes
+
+
+def test_the_arguments_an_action_claims() -> None:
+    request = claimable("request")
+    plain = tool("assign", arguments={"properties": {"request": {}, "to": {}}})
+    claiming = {**plain, "claims": {"request": "request"}}
+    # A manifest kept before claims has no claimables, and its actions no claims.
+    assert manifest_changes(
+        manifest(actions=[plain]), manifest(actions=[claiming], claimables=[request])
+    ) == [
+        "Action assign now claims request as request. It claimed nothing.",
+        "New kind of claim request, for everyone.",
+    ]
+    assert manifest_changes(
+        manifest(actions=[claiming], claimables=[request]),
+        manifest(actions=[{**plain, "claims": {"to": "request"}}], claimables=[request]),
+    ) == ["Action assign now claims to as request. It claimed request as request."]
+    assert manifest_changes(
+        manifest(actions=[claiming], claimables=[request]), manifest(actions=[plain])
+    ) == [
+        "Action assign now claims nothing. It claimed request as request.",
+        "Removed kind of claim request. Its live claims end on time, and can't be renewed.",
+    ]
+
+
 def test_no_change() -> None:
     same = manifest(actions=[tool("add")], rules=[("unique", "Names are unique")])
 
-    assert manifest_changes(same, same) == [
-        "No change to the actions, queries, views, rules, roles or data files."
-    ]
+    assert manifest_changes(same, same) == [NO_CHANGE]
 
 
 FAILING_TEST = "def test_wrong() -> None:\n    assert 1 == 2\n"
@@ -216,9 +283,7 @@ def test_check_app_says_what_changes(builder: Builder) -> None:
     )
     again = builder.check_app("etienne", "tasks")
     assert again["ok"] is True, again["problems"]
-    assert again["changes"] == [
-        "No change to the actions, queries, views, rules, roles or data files."
-    ]
+    assert again["changes"] == [NO_CHANGE]
     assert again["data"] == "The migration rewrites: items.csv."
     builder.delete_file("etienne", "tasks", "migrate.py")
     assert builder.check_app("etienne", "tasks")["data"] == "The live data is kept as it is."
@@ -783,9 +848,7 @@ def test_changes_not_kept_aren_t_known_while_the_live_version_isn_t_running(
     assert blocked.builds == 0
     assert counts(builder)
     # The publish kept the manifest: the next check knows what changes.
-    assert builder.check_app("etienne", "tasks")["changes"] == [
-        "No change to the actions, queries, views, rules, roles or data files."
-    ]
+    assert builder.check_app("etienne", "tasks")["changes"] == [NO_CHANGE]
 
 
 def test_a_delete_during_a_publish_waits_for_it(builder: Builder, monkeypatch) -> None:
