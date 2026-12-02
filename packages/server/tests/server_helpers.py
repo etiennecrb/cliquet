@@ -4,6 +4,7 @@ import contextlib
 import functools
 import hashlib
 import importlib.util
+import itertools
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.builder.drafts import Drafts
+from cliquet_server.cli import _port_taken
 from cliquet_server.db import Database, PersonInfo, SandboxInfo, TokenLimit
 from cliquet_server.endpoints import Registry
 from cliquet_server.engine import SandboxEngine
@@ -218,12 +220,15 @@ def served_example(
 @contextlib.contextmanager
 def running(app: Starlette) -> Generator[str]:
     """Serve `app` on a free local port for the length of the block, and give its address."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    # Bound here and never let go, so no other test, in this worker or another, takes the port
+    # between choosing it and serving on it.
+    listening = socket.socket()
+    listening.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listening.bind(("127.0.0.1", 0))
+    port = listening.getsockname()[1]
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listening]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 15
     while not server.started and time.monotonic() < deadline:
@@ -233,6 +238,39 @@ def running(app: Starlette) -> Generator[str]:
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+        listening.close()
+
+
+# How many ports `free_port` has for each pytest-xdist worker, below the range the system
+# picks a port 0 from.
+_PORT_BLOCK = 200
+
+
+@functools.cache
+def _worker_ports() -> itertools.cycle[int]:
+    """The ports of this worker's block, round and round."""
+    try:
+        low = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except OSError, ValueError, IndexError:
+        low = 32768
+    index = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw") or 0)
+    # Above the ports only root may bind: more workers than blocks share them, round and round.
+    blocks = max(1, (low - 1024) // _PORT_BLOCK)
+    top = low - _PORT_BLOCK * (index % blocks)
+    return itertools.cycle(range(top - _PORT_BLOCK, top))
+
+
+def free_port() -> int:
+    """A port nothing listens on, for a server another process binds later.
+
+    A port the system picked for port 0, then let go, can go to any other socket bound to port
+    0, such as another worker's server, before that process binds it. These ports are below the
+    system's range, in a block of this worker's own, so only this worker's tests take them.
+    """
+    for port in itertools.islice(_worker_ports(), _PORT_BLOCK):
+        if not _port_taken("127.0.0.1", port):
+            return port
+    raise RuntimeError("no free port in this worker's block: stop the servers its tests left")
 
 
 class Watched:
