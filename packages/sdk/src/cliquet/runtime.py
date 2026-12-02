@@ -39,7 +39,7 @@ from cliquet.execution import (
     Raised,
     Returned,
 )
-from cliquet.inputs import Claim, Input, Inputs
+from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
     MAX_QUERY_ANSWER,
@@ -295,26 +295,26 @@ type _FileKey = tuple[str, str, str]
 """A file a program's call takes: the action, its file argument and the reference."""
 
 
-class _ProgramClaims:
-    """The files a program's calls claim, each claimed once, the first time a call takes it,
+class _ProgramUploads:
+    """The files a program's calls take, each taken once, the first time a call needs it,
     then held while the program runs, again and again: so a run again gets the same. Only
     those `kept` are used up at the end; the others are given back."""
 
     def __init__(self, files: Inputs | None, person: str) -> None:
         self._files, self._person = files, person
-        self._held: dict[_FileKey, Claim] = {}
+        self._held: dict[_FileKey, Upload] = {}
         self._given: dict[_FileKey, Input] = {}
         self._kept: set[_FileKey] = set()
 
     def take(self, key: _FileKey) -> Input:
-        """The file of `key`, claimed now if it wasn't yet. Raises `Refused` for one that
+        """The file of `key`, taken now if it wasn't yet. Raises `Refused` for one that
         can't be had, that is past `MAX_FILE_ARGUMENT`, or on a server that takes no file."""
         if key not in self._given:
             if self._files is None:
                 raise Refused(NO_FILES)
-            claim = self._files.claim(self._person, *key)
-            given = claim.claim()
-            self._held[key], self._given[key] = claim, given
+            upload = self._files.upload(self._person, *key)
+            given = upload.take()
+            self._held[key], self._given[key] = upload, given
         given = self._given[key]
         if len(given.content) > MAX_FILE_ARGUMENT:
             raise Refused(file_too_big("changed"))
@@ -326,11 +326,11 @@ class _ProgramClaims:
 
     def settle(self) -> None:
         """Use up the files kept, and give back the others."""
-        for key, claim in self._held.items():
+        for key, upload in self._held.items():
             if key in self._kept:
-                claim.use()
+                upload.use()
             else:
-                claim.release()
+                upload.release()
 
 
 @dataclass
@@ -346,7 +346,7 @@ class _ProgramRun:
 
     base: str | None
     ref: str | None
-    claims: _ProgramClaims
+    uploads: _ProgramUploads
     calls: list[dict[str, Any]] = field(default_factory=list)
     commits: list[str] = field(default_factory=list)
     taken: set[_FileKey] = field(default_factory=set)
@@ -455,7 +455,7 @@ class Runtime:
         remark: str | None = None,
         if_unchanged_since: str | None = None,
         agent: str | None = None,
-        inputs: Mapping[str, Claim] | None = None,
+        inputs: Mapping[str, Upload] | None = None,
     ) -> Outcome:
         """Run an action as `caller`, then commit the change or refuse it.
 
@@ -469,18 +469,18 @@ class Runtime:
         action runs only on that version of the data: on any other, the call is refused
         with `CHANGED`, without running. A call replayed by its `request_id` isn't checked.
 
-        `inputs` holds what the call's file argument claims, by the argument's name: it is
-        claimed once the call is known to run, after those checks, and kept if the write runs
+        `inputs` holds the upload of the call's file argument, by the argument's name: it is
+        taken once the call is known to run, after those checks, and kept if the write runs
         again. A commit uses it up; a call that keeps nothing, or fails, gives it back.
         """
         spec = self._actions.get(action)
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
         self._authorize(caller, spec["roles"], f"the action {action!r}")
-        claims = _Claims(inputs or {})
+        uploads = _Uploads(inputs or {})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
-            given = claims.take()
+            given = uploads.take()
             return self.engine.run_action(
                 caller, now, action, arguments, files, inputs=given or None
             )
@@ -499,7 +499,7 @@ class Runtime:
                 agent=agent,
             )
         finally:
-            claims.settle(outcome)
+            uploads.settle(outcome)
         return outcome
 
     def query_json(
@@ -727,14 +727,14 @@ class Runtime:
         begins, commits or rolls back a transaction acts at once, outside its own change: from
         then on it reads the data as it is, changes none, and never runs again.
 
-        A file argument is the reference `app_ask_for_file` gave, which `files` claims for the
+        A file argument is the reference `app_ask_for_file` gave, which `files` takes for the
         caller the first time a call takes it. It is held while the program runs, again too,
         and used up only when the change of the call that took it is kept; else given back.
         """
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
-        claims = _ProgramClaims(files, caller.id)
+        uploads = _ProgramUploads(files, caller.id)
         try:
             if transaction is not None:
                 if request_id is not None:
@@ -748,7 +748,7 @@ class Runtime:
                     read_only,
                     trailers,
                     version,
-                    claims,
+                    uploads,
                 )
             return self._execute_alone(
                 caller,
@@ -759,10 +759,10 @@ class Runtime:
                 request_id,
                 trailers,
                 version,
-                claims,
+                uploads,
             )
         finally:
-            claims.settle()
+            uploads.settle()
 
     def _execute_alone(
         self,
@@ -774,7 +774,7 @@ class Runtime:
         request_id: str | None,
         trailers: dict[str, str],
         version: str | None,
-        claims: _ProgramClaims,
+        uploads: _ProgramUploads,
     ) -> Executed | NotKept | Outcome:
         """Run a program on a branch of its own, and keep its change as one commit: see
         `execute`."""
@@ -788,7 +788,7 @@ class Runtime:
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
-            run = _ProgramRun(base, branch, claims)
+            run = _ProgramRun(base, branch, uploads)
             try:
                 ended = interpreter.run(person, program, partial(self._answer, caller, run))
                 acted = tuple(run.acted)
@@ -799,7 +799,7 @@ class Runtime:
                     return Executed(ended.value, None, [], [], version, runs, printed=ended.printed)
                 done = self._keep(caller, run, ended, trailers, runs)
                 if done.commit is not None:
-                    claims.keep(run.taken)
+                    uploads.keep(run.taken)
                 return done
             except Lost as error:
                 if run.acted:
@@ -825,7 +825,7 @@ class Runtime:
         read_only: bool,
         trailers: dict[str, str],
         version: str | None,
-        claims: _ProgramClaims,
+        uploads: _ProgramUploads,
     ) -> Executed | NotKept | Outcome:
         """Run a program in the caller's open transaction: each action call commits on the
         transaction's branch, as a tool call in it does, with the program's remark and agent,
@@ -841,7 +841,7 @@ class Runtime:
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
         run = _ProgramRun(
-            start, branch, claims, direct=True, transaction=transaction, trailers=trailers
+            start, branch, uploads, direct=True, transaction=transaction, trailers=trailers
         )
         ended: Ended | None = None
         stayed = False
@@ -858,7 +858,7 @@ class Runtime:
                     )
                 stayed = not dropped
             if isinstance(ended, Finished) or stayed:
-                claims.keep(run.taken)
+                uploads.keep(run.taken)
         if isinstance(ended, Failed):
             return NotKept(ended, run.calls, transaction, stayed)
         assert ended is not None
@@ -876,7 +876,7 @@ class Runtime:
         again. A refusal, a call the role may not make and wrong arguments are the `Raised`
         the program gets; anything else, such as the app's code failing, raises. It takes no
         file: a preview has none."""
-        run = _ProgramRun(None, "HEAD", _ProgramClaims(None, caller.id), direct=True)
+        run = _ProgramRun(None, "HEAD", _ProgramUploads(None, caller.id), direct=True)
         return self._answer(caller, run, call)
 
     def _answer(self, caller: Caller, run: _ProgramRun, call: Call) -> Answer:
@@ -922,7 +922,7 @@ class Runtime:
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
-        reference `app_ask_for_file` gave, whose file the run's claims take."""
+        reference `app_ask_for_file` gave, whose file the run's uploads take."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
         argument = spec.get("file_argument")
@@ -934,7 +934,7 @@ class Runtime:
             key = (name, argument, reference)
 
         def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
-            inputs = None if key is None else {key[1]: run.claims.take(key)}
+            inputs = None if key is None else {key[1]: run.uploads.take(key)}
             return self.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
         outcome = self._program_write(caller, run, name, write, {}, arguments)
@@ -1540,23 +1540,23 @@ class Runtime:
         return self.engine
 
 
-class _Claims:
-    """The files one call claims, each once, the first time the call runs: a write that runs
+class _Uploads:
+    """The files one call takes, each once, the first time the call runs: a write that runs
     again gets the same."""
 
-    def __init__(self, inputs: Mapping[str, Claim]) -> None:
+    def __init__(self, inputs: Mapping[str, Upload]) -> None:
         self._inputs = dict(inputs)
-        self._claimed: dict[str, Claim] = {}
+        self._taken: dict[str, Upload] = {}
         self._given: dict[str, Input] | None = None
 
     def take(self) -> dict[str, Input]:
-        """The files, claimed now if they weren't yet. Raises `Refused` for one that can't be
+        """The files, taken now if they weren't yet. Raises `Refused` for one that can't be
         had, or that is past `MAX_FILE_ARGUMENT`."""
         if self._given is None:
             given = {}
-            for argument, claim in self._inputs.items():
-                given[argument] = claim.claim()
-                self._claimed[argument] = claim
+            for argument, upload in self._inputs.items():
+                given[argument] = upload.take()
+                self._taken[argument] = upload
                 if len(given[argument].content) > MAX_FILE_ARGUMENT:
                     raise Refused(file_too_big("changed"))
             self._given = given
@@ -1565,11 +1565,11 @@ class _Claims:
     def settle(self, outcome: Outcome | None) -> None:
         """Use the files up after a commit, and give them back after anything else."""
         used = isinstance(outcome, Committed) and outcome.commit is not None
-        for claim in self._claimed.values():
+        for upload in self._taken.values():
             if used:
-                claim.use()
+                upload.use()
             else:
-                claim.release()
+                upload.release()
 
 
 def _too_much_data(files: dict[str, bytes], changes: dict[str, bytes | None]) -> Refusal | None:

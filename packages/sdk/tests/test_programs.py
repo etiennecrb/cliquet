@@ -302,7 +302,7 @@ def test_a_program_passes_the_reference_app_ask_for_file_gave(tmp_path: Path) ->
     server = AppServer(rows, OWNER, files=store, interpreter=FunctionInterpreter(program))
     asked = server.call(ASK_FOR_FILE, {"action": "import_rows"}).structured_content
     assert asked is not None and asked["reference"] == "r-1"
-    store.upload("r-1", CSV.encode())
+    store.receive("r-1", CSV.encode())
     answer = server.call(EXECUTE, {"code": "the function"})
     assert not answer.is_error, text(answer)
     assert answer.structured_content is not None and answer.structured_content["result"] == 2

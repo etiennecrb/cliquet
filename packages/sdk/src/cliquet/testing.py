@@ -28,7 +28,7 @@ from cliquet.app import App, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
 from cliquet.errors import Denied, Refused, shortened
 from cliquet.files import declares
-from cliquet.inputs import Claim, Given
+from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
 from cliquet.store import scratch_repository
@@ -358,7 +358,7 @@ _GIVEN = "given-by-the-test"
 
 def _given_file(
     action: Callable[..., Any], argument: str | None, arguments: dict[str, Any]
-) -> dict[str, Claim]:
+) -> dict[str, Upload]:
     """The file a test gives an action's file `argument`, by its name in the schema, taken out
     of `arguments` and put back as a reference, as an agent passes it."""
     if argument is None:
