@@ -296,6 +296,19 @@ def test_serve_needs_a_role_when_the_app_has_several(tmp_path: Path) -> None:
     assert "serving as till (staff) on stdio" in result.stderr
 
 
+def test_serve_without_monty_says_how_to_install_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cliquet import cli, sandbox
+
+    app = new_app(tmp_path / "groceries", lock=False)
+    monkeypatch.setattr(sandbox, "monty_binary", lambda: None)
+    monkeypatch.delenv("CLIQUET_PROGRAMS_PYTHON", raising=False)
+    assert cli.main(["serve", str(app)]) == 1
+    assert capsys.readouterr().err == f"cliquet: {cli.NO_MONTY}\n"
+    assert "cliquet-sdk[interpreter]" in cli.NO_MONTY
+
+
 def test_serve_takes_the_only_role_and_the_git_user(tmp_path: Path) -> None:
     app = new_app(tmp_path / "groceries", lock=False)
     result = cliquet("serve", str(app))

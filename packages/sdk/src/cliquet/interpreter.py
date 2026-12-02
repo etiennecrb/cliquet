@@ -2,19 +2,22 @@
 
 `MontyInterpreter` runs a program in Monty's own worker process, which it starts. The sandbox
 service starts one process per program, as the program's person's own Unix user, that runs
-`main` here and speaks lines of JSON on its standard input and output. The server's interpreter
-speaks the same JSON to the service, over HTTP.
+`main` here and speaks lines of JSON on its standard input and output, and so does
+`ProcessInterpreter`, for `cliquet serve`. The server's interpreter speaks the same JSON to the
+service, over HTTP.
 
 Monty is the SDK's optional extra `interpreter`, installed where the sandbox service runs and
 never in an app's environment: this module imports it only to run a program.
 """
 
 import builtins
+import contextlib
 import dataclasses
 import datetime
 import decimal
 import json
 import math
+import subprocess
 import sys
 import uuid
 from collections.abc import Callable, Mapping
@@ -31,6 +34,7 @@ from cliquet.execution import (
     Finished,
     Kind,
     Limits,
+    Lost,
     Namespace,
     Program,
     Raised,
@@ -122,6 +126,59 @@ class MontyInterpreter:
                     ended = Failed("RuntimeError", stopped, None, None)
         # What it printed comes back after its answer, also when it stopped.
         return dataclasses.replace(ended, printed=printed.text())
+
+
+class ProcessInterpreter:
+    """Runs each program in a process of `python`, a Python with Monty, which runs `main`
+    here: `cliquet serve` serves an app from the app's own environment, which never holds
+    Monty, so it runs programs with the Python it was started from."""
+
+    def __init__(self, python: str) -> None:
+        self.python = python
+
+    def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
+        """Run `program`, calling `answer` at each call, as `MontyInterpreter.run` does. Raises
+        `Lost` when the process stops before the program ends."""
+        command = [self.python, "-I", "-c", _IN_PROCESS]
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            request: dict[str, Any] = {"op": "start", "program": program_json(program)}
+            while True:
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                said = _said(process.stdout.readline())
+                if "ended" in said:
+                    return ended_of(said["ended"])
+                if "call" not in said:
+                    raise RuntimeError(said.get("error", {}).get("message", "Monty failed"))
+                request = {"op": "answer", "answer": answer_json(answer(call_of(said["call"])))}
+        except BrokenPipeError:
+            raise Lost from None
+        finally:
+            process.kill()
+            process.wait()
+            for stream in (process.stdin, process.stdout):
+                with contextlib.suppress(OSError):
+                    stream.close()
+
+
+def _said(line: str) -> dict[str, Any]:
+    """What a `ProcessInterpreter`'s process said on one line: raises `Lost` when it stopped,
+    or said anything but one of its JSON objects."""
+    try:
+        said = json.loads(line)
+    except ValueError:
+        raise Lost from None
+    if not isinstance(said, dict):
+        raise Lost
+    return said
+
+
+# What a `ProcessInterpreter`'s process runs: one program, on its standard streams.
+_IN_PROCESS = "import sys; from cliquet.interpreter import main; sys.exit(main(sys.argv[1:]))"
 
 
 class _Namespace:

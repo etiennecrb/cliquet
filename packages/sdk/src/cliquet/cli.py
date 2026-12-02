@@ -36,8 +36,19 @@ from cliquet.store import StoreError, scratch_repository, write_atomically, writ
 if TYPE_CHECKING:
     from starlette.applications import Starlette
 
+    from cliquet.execution import Interpreter
+
 # Set when the command runs again inside the app's own environment.
 _IN_APP_ENV = "CLIQUET_IN_APP_ENV"
+# Set for `cliquet serve` inside the app's environment: the Python it was started from, which
+# runs agents' programs with Monty, as the app's environment never holds Monty.
+_PROGRAMS_PYTHON = "CLIQUET_PROGRAMS_PYTHON"
+# What `cliquet serve` says where Monty isn't installed.
+NO_MONTY = (
+    "cliquet serve runs agents' programs with Pydantic's Monty, which isn't installed with "
+    "this SDK. Install the SDK with its interpreter extra, cliquet-sdk[interpreter]: in "
+    "Cliquet's repository, uv sync installs it."
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -299,7 +310,12 @@ def _serve(
     http: tuple[str, int] | None,
     argv: list[str],
 ) -> int:
-    """Check the app and its data, then serve it over MCP for one caller."""
+    """Check the app and its data, then serve it over MCP for one caller, who may run
+    programs over the app's functions."""
+    interpreter = _programs()
+    if interpreter is None:
+        print(f"cliquet: {NO_MONTY}", file=sys.stderr)
+        return 1
     root = _repository_root(app_dir)
     if root != app_dir.resolve():
         where = f"inside the repository at {root}" if root else "not in a git repository"
@@ -325,7 +341,8 @@ def _serve(
         return 1
     from cliquet.mcp_server import AppServer, read_instructions, serve_http, serve_stdio
 
-    server = AppServer(runtime, caller, read_instructions(_app_py(app_dir)))
+    instructions = read_instructions(_app_py(app_dir))
+    server = AppServer(runtime, caller, instructions, interpreter=interpreter)
     who = f"{caller.id} ({caller.role})" if caller.role else caller.id
     where = f"http://{http[0]}:{http[1]}/mcp" if http else "stdio"
     print(f"{runtime.manifest['name']}: serving as {who} on {where}.", file=sys.stderr)
@@ -337,6 +354,24 @@ def _serve(
     finally:
         runtime.close()
     return 0
+
+
+def _programs() -> Interpreter | None:
+    """What runs agents' programs for `cliquet serve`: the Python it was started from, inside
+    the app's environment, which never holds Monty, or else Monty in this process. None when
+    Monty isn't installed here."""
+    from cliquet.interpreter import MontyInterpreter, ProcessInterpreter
+    from cliquet.sandbox import monty_binary
+
+    python = os.environ.get(_PROGRAMS_PYTHON)
+    if python:
+        return ProcessInterpreter(python)
+    if monty_binary() is None:
+        return None
+    if not os.environ.get(_IN_APP_ENV):
+        # Read again once the command runs in the app's environment.
+        os.environ[_PROGRAMS_PYTHON] = sys.executable
+    return MontyInterpreter()
 
 
 def _moment(text: str) -> datetime:

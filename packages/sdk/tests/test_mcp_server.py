@@ -608,6 +608,30 @@ def test_serve_over_stdio(served_app: Path) -> None:
     assert git(served_app, "log", "-1", "--format=%an %s").strip() == "till record_sale"
 
 
+def test_serve_runs_an_agent_s_program_from_the_app_s_environment(served_app: Path) -> None:
+    # Started as a person starts it: it runs again in the app's environment, which holds no
+    # Monty, and runs programs with the Python it was started from.
+    env = {key: value for key, value in os.environ.items() if key != "CLIQUET_IN_APP_ENV"}
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "cliquet.cli", "serve", str(served_app), "--role", "staff", "--id", "till"],
+        env=env,
+    )
+    program = """\
+app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0210")
+[line["quantity"] for line in app.stock() if line["sku"] == "TEA-SEN"][0]
+"""
+
+    async def scenario() -> types.CallToolResult:
+        async with Client(params) as client:
+            return await client.call_tool("app_execute", {"code": program})
+
+    done = run(scenario)
+    assert not done.is_error, text(done)
+    assert done.structured_content is not None and done.structured_content["result"] == 10
+    assert git(served_app, "log", "-1", "--format=%an %s").strip() == "till app_execute"
+
+
 def test_serve_treats_its_caller_as_the_owner(served_app: Path) -> None:
     def serving(caller: str) -> StdioServerParameters:
         args = ["-m", "cliquet.cli", "serve", str(served_app), "--role", "staff", "--id", caller]
