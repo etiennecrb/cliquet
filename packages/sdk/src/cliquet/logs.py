@@ -20,14 +20,16 @@ class _Stderr(logging.StreamHandler):
 
 
 def log_to_stderr(names: tuple[str, ...], form: str = "%(message)s") -> None:
-    """Send the records of the loggers `names`, from INFO up, to stderr as `form` says. Done
-    once per logger, however often it is called."""
+    """Send the records of the loggers `names`, from INFO up, to stderr as `form` says. One
+    handler per logger, however often it is called, in the form of the latest call: a process
+    that runs both the SDK's command and the server's writes the server's prefix."""
     for name in names:
         logger = logging.getLogger(name)
-        if not any(isinstance(handler, _Stderr) for handler in logger.handlers):
+        handler = next((h for h in logger.handlers if isinstance(h, _Stderr)), None)
+        if handler is None:
             handler = _Stderr()
-            handler.setFormatter(logging.Formatter(form))
             logger.addHandler(handler)
+        handler.setFormatter(logging.Formatter(form))
         logger.setLevel(logging.INFO)
 
 

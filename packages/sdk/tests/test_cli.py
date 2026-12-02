@@ -50,6 +50,11 @@ def test_cliquet_s_log_goes_to_stderr_once(
     assert out.out == ""
     assert out.err.startswith("cliquet: hello\ncliquet: Error e-0123456789ab: KeyError: 'x'\n")
     assert "Traceback" in out.err
+    # A later command with another form, such as the server's after the SDK's in one process,
+    # writes in its own.
+    log_to_stderr(("cliquet-test-log",), "cliquet-server: %(message)s")
+    logger.info("hello")
+    assert capsys.readouterr().err == "cliquet-server: hello\n"
 
 
 def cliquet(*args: str, cwd: Path = REPO) -> subprocess.CompletedProcess[str]:
