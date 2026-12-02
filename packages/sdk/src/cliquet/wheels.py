@@ -7,14 +7,19 @@ app's code or runs a library's.
 """
 
 import hashlib
+import http.client
 import os
 import platform
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
+import urllib.error
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -34,6 +39,9 @@ MAX_WHEEL = 128 << 20
 """The largest wheel taken: 128 MB."""
 CACHE_LIMIT = 2 << 30
 """How much the server's cache of wheels keeps: 2 GB. The least recently used go first."""
+RETRY_DELAYS = (1.0, 4.0)
+"""How long to wait before each new try of a download that failed on the way, in seconds: a
+connection the index's servers dropped, say, or an answer they couldn't give just then."""
 TEST_TOOLS = ("pytest",)
 """Installed with every app, for `cliquet test`."""
 _WHEEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+!-]*-[A-Za-z0-9_.+!-]+\.whl$")
@@ -103,8 +111,10 @@ class Wheels:
         sdk: Path | None = None,
         limit: int = CACHE_LIMIT,
         remembered: int = 256,
+        retry_delays: tuple[float, ...] = RETRY_DELAYS,
     ) -> None:
         self.cache = Path(cache)
+        self.retry_delays = retry_delays
         self.limit = limit
         self.remembered = remembered
         self._sdk = sdk
@@ -159,29 +169,47 @@ class Wheels:
             os.utime(target)
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
-        handle, temporary = tempfile.mkstemp(dir=target.parent, suffix=".part")
+        handle, name = tempfile.mkstemp(dir=target.parent, suffix=".part")
+        os.close(handle)
+        temporary = Path(name)
         try:
-            digest = hashlib.sha256()
-            size = 0
-            with (
-                os.fdopen(handle, "wb") as out,
-                urllib.request.urlopen(wheel.url, timeout=120) as answer,
-            ):
-                while chunk := answer.read(1 << 16):
-                    size += len(chunk)
-                    if size > MAX_WHEEL:
-                        raise WheelError(f"{wheel.name} is larger than {MAX_WHEEL >> 20} MB")
-                    digest.update(chunk)
-                    out.write(chunk)
-            if digest.hexdigest() != wheel.sha256:
-                raise WheelError(f"{wheel.name} doesn't match its hash: it was not kept")
-            os.replace(temporary, target)
-        except OSError as error:
-            raise WheelUnavailable(f"{wheel.name} can't be downloaded: {error}") from error
+            for delay in (*self.retry_delays, None):
+                try:
+                    self._download(wheel, temporary)
+                    break
+                except (OSError, http.client.HTTPException) as error:
+                    if delay is None or not _transient(error):
+                        raise WheelUnavailable(
+                            f"{wheel.name} can't be downloaded: {error}"
+                        ) from error
+                    if isinstance(error, urllib.error.HTTPError):
+                        error.close()  # it holds the answer's connection
+                    time.sleep(delay)
+            try:
+                os.replace(temporary, target)
+            except OSError as error:
+                raise WheelUnavailable(f"{wheel.name} can't be kept: {error}") from error
         finally:
-            Path(temporary).unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
         self._prune(keep=target)
         return target
+
+    def _download(self, wheel: Wheel, temporary: Path) -> None:
+        """Download the wheel into `temporary`, and check it against its hash."""
+        digest = hashlib.sha256()
+        size = 0
+        with (
+            temporary.open("wb") as out,
+            urllib.request.urlopen(wheel.url, timeout=120) as answer,
+        ):
+            while chunk := answer.read(1 << 16):
+                size += len(chunk)
+                if size > MAX_WHEEL:
+                    raise WheelError(f"{wheel.name} is larger than {MAX_WHEEL >> 20} MB")
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != wheel.sha256:
+            raise WheelError(f"{wheel.name} doesn't match its hash: it was not kept")
 
     def _lock_now(
         self, files: Mapping[str, bytes], python: str, platform_: str, sdk: Path
@@ -268,6 +296,20 @@ class Wheels:
 
 
 _INDEX_VARIABLES = ("UV_INDEX", "UV_EXTRA_INDEX", "UV_DEFAULT_INDEX", "UV_FIND_LINKS")
+
+
+def _transient(error: OSError | http.client.HTTPException) -> bool:
+    """Whether a download failed on the way, so a new try may work: not when the index said
+    the wheel isn't there, or refused it, nor when its name doesn't resolve at all."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, socket.gaierror):
+        # A name the resolver couldn't look up just then, not one that doesn't exist.
+        return reason.errno == socket.EAI_AGAIN
+    return isinstance(
+        reason, (ConnectionError, TimeoutError, ssl.SSLError, http.client.HTTPException)
+    )
 
 
 def _uv(folder: Path, what: str, *arguments: str) -> None:
