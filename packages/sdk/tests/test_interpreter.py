@@ -6,6 +6,7 @@ person's own user, behind the launcher.
 
 import io
 import json
+import sys
 from collections.abc import Callable
 
 import pydantic_monty as monty
@@ -23,6 +24,7 @@ from cliquet.execution import (
     Failed,
     Finished,
     Limits,
+    Lost,
     Namespace,
     Program,
     Raised,
@@ -31,6 +33,7 @@ from cliquet.execution import (
 from cliquet.interpreter import (
     NO_CLOCK,
     MontyInterpreter,
+    ProcessInterpreter,
     answer_json,
     answer_of,
     call_json,
@@ -176,6 +179,39 @@ def test_a_namespace_without_stubs_is_looked_up_at_each_call() -> None:
     ended, calls = run(code, stubs=None, answer=lambda call: Returned(call.function))
     assert ended == Finished("move")
     assert [call.function for call in calls] == ["added", "move"]
+
+
+def test_a_process_of_another_python_runs_a_program_as_monty_does() -> None:
+    # As `cliquet serve` runs one, from the app's environment, which holds no Monty.
+    calls: list[Call] = []
+
+    def answered(call: Call) -> Answer:
+        calls.append(call)
+        return office(call)
+
+    code = """\
+moved = []
+for booking in app.bookings(room="oak"):
+    try:
+        moved.append(app.move(booking=booking["id"], room="pine")["id"])
+    except Refused as refused:
+        print(refused)
+moved
+"""
+    program = Program(code, (Namespace("app", STUBS),), LIMITS)
+    ended = ProcessInterpreter(sys.executable).run("sam", program, answered)
+    assert ended == Finished(["b1"], "Pine is booked from 10:00 to 11:00.\n")
+    assert [call.function for call in calls] == ["bookings", "move", "move"]
+
+
+def test_a_process_that_stops_loses_its_program() -> None:
+    program = Program("app.move(booking='b1', room='pine')", (Namespace("app", STUBS),), LIMITS)
+    # A Python that exits at once, as a process that dies would.
+    with pytest.raises(Lost):
+        ProcessInterpreter("true").run("sam", program, office)
+    # One that says anything but JSON, as `echo` does with its arguments.
+    with pytest.raises(Lost):
+        ProcessInterpreter("echo").run("sam", program, office)
 
 
 def test_each_namespace_is_reached_by_its_name() -> None:
