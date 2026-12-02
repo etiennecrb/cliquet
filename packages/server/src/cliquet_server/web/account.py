@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.accounts import Accounts
-from cliquet_server.db import Database, PersonInfo, Right, may
+from cliquet_server.db import Database, PersonInfo
 from cliquet_server.endpoints import role_label
 from cliquet_server.pages import no_page, problem, render
 from cliquet_server.sandbox_time import next_month, reset_words
@@ -106,20 +106,18 @@ class AccountPage:
         # Its button sends a new email, so it doesn't send them here again.
         locked_out = self.auth.locked_out(person, lost_email=False)
         context.update({"here": "/account", "refusal": refusal, "locked_out": locked_out})
-        context["sandbox_time"] = self._sandbox_time(person, context)
+        context["sandbox_time"] = self._sandbox_time(person)
         response = await self.site.console(request, person, "account.html", context)
         response.status_code = status
         return response
 
-    def _sandbox_time(self, person: PersonInfo, context: dict[str, Any]) -> dict[str, Any] | None:
-        """The sandbox time the person's apps used this month, in whole minutes, of their own
-        budget, whether it is Plus's, and when it resets, from memory: None without a budget,
-        and for a person who owns no app and may not build."""
+    def _sandbox_time(self, person: PersonInfo) -> dict[str, Any] | None:
+        """The sandbox time the person's apps and programs used this month, in whole minutes,
+        of their own budget, whether it is Plus's, and when it resets, from memory: None
+        without a budget. Anyone may spend it, since anyone may send a program."""
         apps = self.site.apps
         meter = apps.meter
         if meter is None or (budget := meter.budget(person.login)) is None:
-            return None
-        if not (context["apps"] or context["drafts"] or may(person, Right.BUILD)):
             return None
         return {
             "used": int(meter.used(person.login) // 60),
