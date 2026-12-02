@@ -13,6 +13,7 @@ from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised
 from cliquet.mcp_server import relayed
 from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.sandbox import version_id
+from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
 from cliquet.tools import ASK_FOR_FILE, BUILT_IN, NoSuchRole, app_role, listed, reserved
 from cliquet_server.apps import PublishRefused, SandboxStarting, restore
@@ -488,6 +489,11 @@ def acting_role(manifest: dict[str, Any], role: str | None) -> str | None:
         return app_role(manifest, roles[0] if role is None and roles else role)
     except NoSuchRole as error:
         raise BuilderError(error.sentence) from None
+
+
+def is_screen(result: Any) -> bool:
+    """Whether a call's result, in what `try_view` gives, is a screen: a view laid out again."""
+    return isinstance(result, dict) and result.get("screen") == FORMAT
 
 
 def _result_text(result: Any) -> str:

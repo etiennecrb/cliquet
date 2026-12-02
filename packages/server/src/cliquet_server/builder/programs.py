@@ -45,7 +45,7 @@ from .core import Builder
 from .errors import BuilderError
 from .files import Edit
 from .steps import PROGRAM_STEPS, STEPS, WrongArguments, admit, admit_try
-from .trying import ViewTried, cut_note, in_theme, picture_name
+from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
 
 NAME: Final = "builder"
 """The name a program reaches the builder's steps by."""
@@ -56,6 +56,8 @@ LIMITS: Final = Limits(seconds=30.0, memory=256 << 20, calls=2_000)
 
 # What a step answers in a program, when not what its tool's run gives.
 _RETURNS = {"screenshot": "list[str]", "click": "dict[str, Any]"}
+# The most JSON of a call's result that click answers a program: a view's screen is its picture.
+MAX_CLICKED_RESULT: Final = 2_000
 
 
 def stubs() -> str:
@@ -315,11 +317,28 @@ class BuildRun:
         shown = png_height(tried.png)
         note = cut_note(self.app, view, role, width, theme, tried.height, shown)
         self.built.pictures.append((_line(name, note), tried.png))
-        return {"picture": name, "calls": tried.calls, "error": tried.error, "kept": tried.kept}
+        calls = [clicked_call(call) for call in tried.calls]
+        return {"picture": name, "calls": calls, "error": tried.error, "kept": tried.kept}
 
     def _named(self, what: str) -> str:
         """A new picture's name, numbered in the program's order."""
         return f"Picture {len(self.built.pictures) + 1}: {what}"
+
+
+def clicked_call(call: dict[str, Any]) -> dict[str, Any]:
+    """One of a click's calls, as a program gets it: its tool, its arguments and its error,
+    with an action's or a query's result when it is small. A view's screen is its picture."""
+    shown = {key: call[key] for key in ("tool", "arguments", "error")}
+    result = call["result"]
+    if call["error"] is not None or is_screen(result):
+        return shown
+    if json_length(result) <= MAX_CLICKED_RESULT:
+        return {**shown, "result": result}
+    return {
+        **shown,
+        "cut": f"Its result is more than {MAX_CLICKED_RESULT:,} bytes of JSON, so it isn't "
+        f"shown: read what you need with one of {APP}'s queries.",
+    }
 
 
 def build(

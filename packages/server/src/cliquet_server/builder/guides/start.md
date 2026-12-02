@@ -56,7 +56,7 @@ Its checks:
 
 Its preview:
 
-- `builder.screenshot(view=None, role=None, theme='light')` takes pictures of each view, or of one, at two widths. `builder.click(view, steps, role=None, width=768, theme='light')` clicks through a view, then makes its actions again on the preview. Each answers the names of its pictures, which follow the program's answer.
+- `builder.screenshot(view=None, role=None, theme='light')` takes pictures of each view, or of one, at two widths. `builder.click(view, steps, role=None, width=768, theme='light')` clicks through a view, then makes its actions again on the preview. Each answers the names of its pictures, which follow the program's answer. `builder.click` also answers the view's `calls`, each with its tool, arguments and error, and an action's or a query's result up to 2,000 bytes of JSON: a view's screen is its picture.
 - `builder.restart_preview()` starts the preview again from the current data, and `builder.stop_preview()` stops it.
 
 What a view may use:

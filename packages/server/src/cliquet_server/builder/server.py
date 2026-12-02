@@ -22,7 +22,6 @@ from pydantic import Field, WithJsonSchema
 from cliquet import views
 from cliquet.errors import described, report_unexpected, shortened
 from cliquet.execution import Interpreter
-from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
 from cliquet_server.apps import Apps, AppStarting, SandboxStarting
 from cliquet_server.arguments import App, Arguments, Role
@@ -41,7 +40,7 @@ from .errors import BuilderError
 from .panel import panel_html, panel_uri, panel_uris
 from .programs import answer_texts, build, functions_text
 from .steps import STEPS, Step, admit, admit_try
-from .trying import ViewTried, cut_note, in_theme, picture_name
+from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
@@ -579,7 +578,7 @@ def _try_view_text(
             result = call["result"]
             if call["error"] is not None:
                 outcome = f"refused or failed: {call['error']}"
-            elif isinstance(result, dict) and result.get("screen") == FORMAT:
+            elif is_screen(result):
                 # A view laid out again: its screen is the picture, not text.
                 outcome = f"laid out again with {_short(result.get('arguments') or {})}"
             else:
