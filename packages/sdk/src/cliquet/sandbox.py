@@ -73,6 +73,7 @@ from cliquet.manifest import sdk_source_problem
 from cliquet.scaffold import ScaffoldError, set_sdk_source
 from cliquet.screenshot import THEMES, find_browser, no_sandbox_asked
 from cliquet.store import StoreError, write_atomically
+from cliquet.tools import TRANSACTION_CALLS
 from cliquet.wheels import MAX_WHEEL, sandbox_platform, sha256_problem, wheel_name_problem
 
 _log = logging.getLogger(__name__)
@@ -239,10 +240,13 @@ class WorkerPool:
         running = warm.program
         assert running is not None
         said = self._ask(warm, request)
-        step = said.get("step") if said is not None else None
-        if said is None or "call" not in said or not isinstance(step, int):
+        if said is None:
+            # It stopped before it could be asked: said as one that stopped while asked.
+            return self._stopped(warm)
+        step = said.get("step")
+        if "call" not in said or not isinstance(step, int):
             self._stop(warm)
-            if said is None or ("ended" not in said and "error" not in said):
+            if "ended" not in said and "error" not in said:
                 return _failed("the program's process stopped without a word")
             return said
         running.said = said
@@ -423,15 +427,28 @@ class WorkerPool:
         code = warm.started.code(5)
         self._stop(warm)
         prints = warm.prints.tail()
+        if warm.program is not None:
+            # Said after "the program's process failed: ", as a route about a program says it.
+            how = f"with code {code}."
+            if code is not None and code < 0:
+                how = (
+                    f"as it died of {_signal_name(code)}, often because it used too much memory: "
+                    f"{_memory_told()}. Make it work on less data at once."
+                )
+            return _failed(
+                f"it stopped before the program ended, {how} If it ran in a transaction, the "
+                "calls it made there stay in it: list them with "
+                f"`app.{TRANSACTION_CALLS}(app_transaction=...)` before you send it again. "
+                f"Its last prints: {prints}"
+            )
         if code == -signal.SIGXCPU:
             return _failed(
                 f"the call used more than {self.cpu_seconds} seconds of CPU, and was stopped"
             )
         if code is not None and code < 0:
-            name = signal.Signals(-code).name if -code in signal.valid_signals() else str(-code)
             return _failed(
-                f"the worker died of {name} during the call, often because it used too much "
-                f"memory: {_memory_told()}. Its last prints: {prints}"
+                f"the worker died of {_signal_name(code)} during the call, often because it "
+                f"used too much memory: {_memory_told()}. Its last prints: {prints}"
             )
         return _failed(
             f"the worker stopped during the call, with code {code}. Its last prints: {prints}"
@@ -534,6 +551,11 @@ class _Running:
 def sandbox_environment(tmp: Path) -> dict[str, str]:
     """The whole environment of a process that runs app code: nothing of the sandbox's."""
     return {"PATH": APP_PATH, "HOME": str(Path.home()), "LANG": APP_LANG, "TMPDIR": str(tmp)}
+
+
+def _signal_name(code: int) -> str:
+    """The name of the signal a process died of, from its exit code: minus the signal."""
+    return signal.Signals(-code).name if -code in signal.valid_signals() else str(-code)
 
 
 def _memory_told() -> str:
