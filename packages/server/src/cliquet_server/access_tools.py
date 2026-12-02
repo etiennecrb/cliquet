@@ -137,7 +137,7 @@ def add_access_tools(mcp: FastMCP, served: Apps) -> frozenset[str]:
         # It takes away access the person gave: destructive, in MCP's meaning.
         annotations=idempotent(DESTROYS),
         description="Take an app back from a member, or cancel a share not yet accepted, as "
-        f"read_app_overview lists them. {WHEN_ASKED}",
+        f"build_app's builder.overview() lists them. {WHEN_ASKED}",
     )
     async def revoke_share(
         app: App,
@@ -156,8 +156,9 @@ def add_access_tools(mcp: FastMCP, served: Apps) -> frozenset[str]:
         if not gone:
             held = f" as {role}" if role is not None else ""
             raise ToolError(
-                f"Nothing of {named} is held by {given}{held}, or waits for them: call "
-                "read_app_overview for its members and the shares not yet accepted."
+                f"Nothing of {named} is held by {given}{held}, or waits for them: "
+                "builder.overview() in build_app lists its members and the shares not yet "
+                "accepted."
             )
         roles = [role_label(one) for one in gone]
         if "@" in given:

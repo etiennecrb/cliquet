@@ -92,7 +92,7 @@ def test_tools_added_removed_and_changed() -> None:
     older = {k: v for k, v in add.items() if k != "output_schema"}
     assert manifest_changes(
         manifest(actions=[older]), manifest(actions=[{**add, "output_schema": None}])
-    ) == ["No change to the tools, the rules, the roles or the data files."]
+    ) == ["No change to the actions, queries, views, rules, roles or data files."]
     assert manifest_changes(
         manifest(actions=[add]), manifest(actions=[{**add, "roles": ["owner"]}])
     ) == ["Action add is now for owner. It was for everyone."]
@@ -151,7 +151,7 @@ def test_no_change() -> None:
     same = manifest(actions=[tool("add")], rules=[("unique", "Names are unique")])
 
     assert manifest_changes(same, same) == [
-        "No change to the tools, the rules, the roles or the data files."
+        "No change to the actions, queries, views, rules, roles or data files."
     ]
 
 
@@ -168,7 +168,10 @@ def test_publish_in_one_step(builder: Builder) -> None:
     assert "code" not in stopped
     assert [check["ok"] for check in stopped["checks"]] == [True, False]
     assert "test_wrong" in stopped["checks"][-1]["detail"]
-    assert stopped["next"] == "Fix this, then call publish_app again. Nothing was published."
+    assert (
+        stopped["next"]
+        == "Fix this, then call builder.publish(remark) again. Nothing was published."
+    )
     assert builder.read_app_overview("etienne", "tasks")["published"] is False
 
     builder.delete_file("etienne", "tasks", "tests/test_extra.py")
@@ -215,7 +218,9 @@ def test_check_app_says_what_changes(builder: Builder) -> None:
     )
     again = builder.check_app("etienne", "tasks")
     assert again["ok"] is True, again["problems"]
-    assert again["changes"] == ["No change to the tools, the rules, the roles or the data files."]
+    assert again["changes"] == [
+        "No change to the actions, queries, views, rules, roles or data files."
+    ]
     assert again["data"] == "The migration rewrites: items.csv."
     builder.delete_file("etienne", "tasks", "migrate.py")
     assert builder.check_app("etienne", "tasks")["data"] == "The live data is kept as it is."
@@ -351,7 +356,7 @@ def test_a_publish_during_another_s_checks_is_refused(builder: Builder, monkeypa
         builder.publish_app("etienne", "tasks", "First version")
     assert str(error.value) == (
         "tasks was published by another call during this one's checks, so nothing was "
-        "published. Call publish_app again."
+        "published. Call builder.publish(remark) again."
     )
     assert builder.apps.repo("etienne", "tasks").data(["items.csv"]) == {}
 
@@ -396,7 +401,8 @@ def test_a_code_edit_during_the_publish_s_tests_is_kept(builder: Builder, monkey
     refused, live = edited_during_the_tests(builder, monkeypatch, "app.py", edited)
 
     assert refused == (
-        "The draft changed while publishing, so nothing was published. Call publish_app again."
+        "The draft changed while publishing, so nothing was published. Call "
+        "builder.publish(remark) again."
     )
     assert builder.read_file("etienne", "tasks", "app.py")["text"] == edited
     assert live["app.py"].decode() == source
@@ -415,7 +421,8 @@ def test_a_migration_edit_during_the_publish_s_tests_is_kept(builder: Builder, m
     refused, _ = edited_during_the_tests(builder, monkeypatch, "migrate.py", edited)
 
     assert refused == (
-        "The draft changed while publishing, so nothing was published. Call publish_app again."
+        "The draft changed while publishing, so nothing was published. Call "
+        "builder.publish(remark) again."
     )
     assert builder.read_file("etienne", "tasks", "migrate.py")["text"] == edited
     repo = builder.apps.repo("etienne", "tasks")
@@ -769,7 +776,7 @@ def test_changes_not_kept_aren_t_known_while_the_live_version_isn_t_running(
     assert counts(builder)
     # The publish kept the manifest: the next check knows what changes.
     assert builder.check_app("etienne", "tasks")["changes"] == [
-        "No change to the tools, the rules, the roles or the data files."
+        "No change to the actions, queries, views, rules, roles or data files."
     ]
 
 

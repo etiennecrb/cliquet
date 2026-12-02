@@ -36,7 +36,7 @@
     <p class="text-base-content/70">Each publish, newest first. Restoring a version publishes its code again, as one new
       publish, with the same checks as any publish. When a later publish had a migration, it also puts back the data from
       before it.{% if can_restore %} To try a version first, ask your assistant to restore it with
-      <code>restore_version</code>, then open <a class="link" href="/build/{{ name }}/preview">the draft's pages</a>.{% endif %}</p>
+      <code>builder.restore(version)</code>, then open <a class="link" href="/build/{{ name }}/preview">the draft's pages</a>.{% endif %}</p>
     <div class="table-scroll">
       <table class="table">
         <thead><tr><th>When</th><th>Who</th><th>Note</th><th>Version</th>{% if can_restore %}<th><span class="sr-only">Restore</span></th>{% endif %}</tr></thead>

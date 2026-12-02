@@ -290,7 +290,8 @@ def test_a_client_that_can_t_draw_gets_text(builder: Builder) -> None:
         assert len(result.content) == 1
         # Words, not a JSON list holding them.
         assert result.content[0].text.startswith("This assistant can't draw views.")
-        assert "take_screenshots" in result.content[0].text
+        assert "builder.screenshot" in result.content[0].text
+        assert "/build/shop/preview" in result.content[0].text
         assert result.structured_content is None
 
     anyio.run(main)

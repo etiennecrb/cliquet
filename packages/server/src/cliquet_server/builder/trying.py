@@ -44,7 +44,7 @@ OUT_OF_DATE = (
 # Why a click on a built-in tool that writes isn't made again on the preview.
 NOT_MADE_AGAIN = (
     "It wasn't made again: the commits and transactions it names are those of the sandbox's "
-    "copy, not the preview's. Make it with try_call."
+    "copy, not the preview's. Make it in a program, with app.<name>(...)."
 )
 # The built-in tools that change data: undo, and the transactions.
 _WRITES = frozenset(name for name, tool in BUILT_IN.items() if tool.writes)
@@ -92,9 +92,10 @@ class Trying:
                 for name, content in sorted(data.items())
             ],
             "link": self.workshop.build_url(app, "preview"),
-            "next": "Try calls with try_call, click through a view with try_view, take "
-            "screenshots, or show a view to the person with preview_app. Give them the link to "
-            "click through the draft in their browser.",
+            "next": "Call the draft's functions on it with app.<name>(...), click through a view "
+            "with builder.click, take pictures with builder.screenshot, or show a view to the "
+            "person with preview_app. Give them the link to click through the draft in their "
+            "browser.",
         }
         restores = self.drafts.restoring(login, app)
         if restores is not None and build.migration is None:
@@ -102,8 +103,8 @@ class Trying:
         if migrated is not None:
             started["migration"] = (
                 "The draft's migrate.py ran on the preview's copy of the data. "
-                f"{migration_changes(migrated)} The live data is unchanged: publish_app runs "
-                "the migration on it."
+                f"{migration_changes(migrated)} The live data is unchanged: "
+                "builder.publish(remark) runs the migration on it."
             )
         return started
 
@@ -162,7 +163,7 @@ class Trying:
                     login, app, build.version, chosen, data, [view] if view else None, theme
                 )
         except CaptureFailed as error:
-            then = _next_picture(app, chosen, view, theme)
+            then = _next_picture(chosen, view, theme)
             raise BuilderError(f"The screenshots can't be taken: {error}. {then}") from error
         except SandboxError as error:
             raise BuilderError(f"The screenshots can't be taken: {error}") from error
@@ -334,7 +335,9 @@ class Trying:
             return restored, None
         migrated, changed, problem = self.workshop.try_migration(login, app, build)
         if problem is not None:
-            raise BuilderError(f"The migration didn't pass. Call check_app to see why: {problem}")
+            raise BuilderError(
+                f"The migration didn't pass. Call builder.check() to see why: {problem}"
+            )
         assert migrated is not None
         return migrated.data, changed
 
@@ -401,7 +404,7 @@ class Trying:
             raise BuilderError(ended or NO_PREVIEW.format(app=session.app)) from error
         except NoSuchRole as error:
             raise BuilderError(
-                f"{error.sentence} Call read_file to see its roles in app.py."
+                f'{error.sentence} Call builder.read_file(path="app.py") to see its roles.'
             ) from error
 
     def _replay(
@@ -512,8 +515,8 @@ def _not_a_view(manifest: dict[str, Any], name: str) -> None:
     the built-in tools the role gets. A view is laid out with try_view or preview_app."""
     if _is_view(manifest, name):
         raise BuilderError(
-            f"{name} is a view, not an action or a query. Click through it with try_view, or "
-            "show it with preview_app."
+            f"{name} is a view, not an action or a query. Click through it with builder.click, "
+            "or show it with preview_app."
         )
 
 
@@ -524,8 +527,8 @@ def _no_file(manifest: dict[str, Any], name: str, arguments: dict[str, Any]) -> 
     argument = actions.get(name, {}).get("file_argument")
     if name == ASK_FOR_FILE or (argument is not None and arguments.get(argument) is not None):
         raise BuilderError(
-            "try_call can't give an action a file: the preview takes no upload. Try it in the "
-            "app's tests instead, where `call` takes a file's bytes or a Path, with run_tests."
+            "The preview takes no file, so the call wasn't made. Try it in the app's tests "
+            "instead, where `call` takes a file's bytes or a Path, with builder.test()."
         )
 
 
@@ -565,25 +568,21 @@ def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
     return None
 
 
-def _next_picture(app: str, role: str | None, view: str | None, theme: Theme) -> str:
+def _next_picture(role: str | None, view: str | None, theme: Theme) -> str:
     """What to call when a view's picture can't be taken."""
-    tried = try_view_call(app, view or "<view>", role, 390, theme)
+    tried = click_call(view or "<view>", role, 390, theme)
     if view is None:
         as_role = f', role="{role}"' if role else ""
-        alone = f'take_screenshots(app="{app}"{as_role}, view="<view>"{_as_theme(theme)})'
+        alone = f'builder.screenshot(view="<view>"{as_role}{_as_theme(theme)})'
         return f"Take that view alone with {alone}, or look at it as wide as a phone with {tried}."
     return f"Look at it as wide as a phone with {tried}."
 
 
-def try_view_call(
-    app: str, view: str, role: str | None, width: int, theme: Theme, steps: str = "[]"
-) -> str:
-    """The try_view call that draws this view for this role at this width, in this theme."""
+def click_call(view: str, role: str | None, width: int, theme: Theme, steps: str = "[]") -> str:
+    """The `builder.click` call that draws this view for this role at this width, in this
+    theme."""
     as_role = f', role="{role}"' if role else ""
-    return (
-        f'try_view(app="{app}", view="{view}", steps={steps}{as_role}, width={width}'
-        f"{_as_theme(theme)})"
-    )
+    return f'builder.click(view="{view}", steps={steps}{as_role}, width={width}{_as_theme(theme)})'
 
 
 def _as_theme(theme: Theme) -> str:
@@ -603,7 +602,6 @@ def picture_name(picture: Picture, theme: Theme) -> str:
 
 
 def cut_note(
-    app: str,
     view: str,
     role: str | None,
     width: int,
@@ -614,7 +612,7 @@ def cut_note(
     """What to say of a picture that shows only the top of its screen, or nothing."""
     if height is None or not 0 < shown < height:
         return ""
-    tried = try_view_call(app, view, role, width, theme, "[...]")
+    tried = click_call(view, role, width, theme, "[...]")
     return (
         f"The picture is cut: it shows the top {shown:,} of the screen's {height:,} pixels. "
         f"To see the rest, call {tried} with steps that click a tab or a link to the part you "

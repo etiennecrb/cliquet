@@ -283,9 +283,7 @@ def add_builder(
         content: list[Any] = []
         dark = in_theme(theme)
         for picture in shots:
-            note = cut_note(
-                app, picture.view, role, picture.width, theme, picture.height, picture.shown
-            )
+            note = cut_note(picture.view, role, picture.width, theme, picture.height, picture.shown)
             line = f"{picture_name(picture, theme)}: {note}"
             content.append(line.rstrip())
             content.append(Image(data=picture.png, format="png"))
@@ -299,7 +297,7 @@ def add_builder(
         """What try_view answers: what the clicks did, then the view's picture."""
         view, role, width, theme = (given[key] for key in ("view", "role", "width", "theme"))
         text = [_try_view_text(view, role, width, theme, given["steps"], tried)]
-        text += [cut_note(app, view, role, width, theme, tried.height, png_height(tried.png))]
+        text += [cut_note(view, role, width, theme, tried.height, png_height(tried.png))]
         text = noticed([line for line in text if line], tried.notice)
         return ToolResult(content=blocks(["\n".join(text), Image(data=tried.png, format="png")]))
 
@@ -412,7 +410,7 @@ def add_builder(
         app: App, confirm: Annotated[str, Field(description="The app's name again.")]
     ) -> dict[str, Any]:
         """Delete an app for good, with its data, history, draft and shares: keep a copy first
-        from read_app_overview's download_url. Only when the person asks."""
+        from builder.overview()'s download_url. Only when the person asks."""
         return await run(core.delete_app, *owned(app), confirm)
 
     @tool(
@@ -478,10 +476,11 @@ def add_builder(
         in_sandbox(login, app)
         shown, notice = await run(core.show_preview, login, app, view, role, arguments)
         if not draws_screens():
+            link = core.workshop.build_url(app, "preview")
             text = (
-                "This assistant can't draw views. Use take_screenshots to look at the view "
-                "yourself, and try_view to click through it. The person can also open the "
-                "preview's link from start_preview in their browser."
+                "This assistant can't draw views. Look at the view yourself with "
+                "builder.screenshot, and click through it with builder.click. The person can "
+                f"also open the preview in their browser: {link}"
             )
             return answer("\n\n".join(noticed([text], notice)))
         text = (
@@ -559,7 +558,8 @@ def crashed(name: str, error: Exception) -> ToolError:
     error_id = report_unexpected(error, f"the builder's tool {name} failed: {described(error)[1]}")
     return ToolError(
         "Cliquet failed on this call, not the app. Try again in a moment. If it fails again, "
-        f"give the person error {error_id} for the server's operator: read_error can't read it."
+        f"give the person error {error_id} for the server's operator: builder.read_error can't "
+        "read it."
     )
 
 

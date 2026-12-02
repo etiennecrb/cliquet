@@ -7,7 +7,8 @@ def no_such_app(app: str) -> str:
     """Why a builder's tool finds no app of the owner's named `app`, and how to find or start
     one."""
     return (
-        f"You have no app named {app}. Call list_apps to see your apps, or create_app to start one."
+        f"You have no app named {app}. Call list_apps to see your apps, or start one with "
+        f'build_app(app="{app}", code="builder.create()").'
     )
 
 

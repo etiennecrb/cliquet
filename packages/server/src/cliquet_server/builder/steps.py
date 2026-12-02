@@ -192,8 +192,8 @@ def create(builder: Builder, login: str, app: str) -> dict[str, Any]:
 
 @_step(
     "the app",
-    "Describe the app: its web pages, MCP addresses, tools, rules, members, versions, latest "
-    "changes and latest errors.",
+    "Describe the app: its web pages, MCP addresses, functions and views, rules, members, "
+    "versions, latest changes and latest errors.",
     ToolShape("read_app_overview", "Read an app's overview", READS),
 )
 def overview(builder: Builder, login: str, app: str) -> dict[str, Any]:
@@ -316,9 +316,7 @@ def edit_file(
     last_line: Annotated[int | None, Field(ge=1)] = None,
     first_text: str | None = None,
     last_text: str | None = None,
-    size: Annotated[int | None, Field(description="The file's size in bytes, from read_file.")] = (
-        None
-    ),
+    size: Annotated[int | None, Field(description="The file's size in bytes, as read.")] = None,
 ) -> dict[str, Any]:
     edit = Edit(path, new, old, replace_all, first_line, last_line, first_text, last_text, size)
     return builder.draft_files.edit_file(login, app, edit)

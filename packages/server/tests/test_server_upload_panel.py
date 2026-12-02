@@ -411,8 +411,8 @@ def test_a_file_chosen_in_the_panel_arrives_in_the_draft(
                 {
                     "type": "text",
                     "text": f"I uploaded {PATH} to the draft of books: "
-                    f"{len(content.encode())} bytes. Read its first lines with read_file, "
-                    "then call check_app to see that books reads it.",
+                    f"{len(content.encode())} bytes. Read its first lines with builder.read_file, "
+                    "then call builder.check() to see that books reads it.",
                 }
             ],
         }

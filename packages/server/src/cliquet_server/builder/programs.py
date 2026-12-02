@@ -11,7 +11,6 @@ program's role, which the first one starts, and keeps what it changes there at o
 """
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, TypeAliasType, Union, get_args, get_origin
@@ -44,7 +43,7 @@ from cliquet_server.sandbox_time import OverBudget
 from .core import Builder
 from .errors import BuilderError
 from .files import Edit
-from .steps import PROGRAM_STEPS, STEPS, WrongArguments, admit, admit_try
+from .steps import PROGRAM_STEPS, WrongArguments, admit, admit_try
 from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
 
 NAME: Final = "builder"
@@ -104,37 +103,6 @@ def _type_text(kind: Any) -> str:
     if origin is not None:
         return f"{origin.__name__}[{', '.join(_type_text(one) for one in args)}]"
     return kind.__name__
-
-
-# The builder's tools that make one step, by name, and the step a program calls instead: the
-# words of a step's answer, written for its tool, then name the function. A preview's try is
-# a call of one of the draft's functions.
-_STEP_TOOLS: Final = {
-    step.tool.name: f"{NAME}.{step.name}" for step in STEPS.values() if step.tool is not None
-}
-_TOOLS = re.compile(
-    r"(?<![\w.])(" + "|".join(map(re.escape, [*_STEP_TOOLS, "try_call"])) + r")\b"
-    r"(\((?:app(?:=\"[^\"]*\")?(?:, )?)?)?"
-)
-
-
-def in_program_words(text: str) -> str:
-    """`text`, an answer written for the builder's tools, with each step's tool named as the
-    function a program calls, such as builder.check() for check_app."""
-
-    def named(found: re.Match[str]) -> str:
-        tool, opened = found[1], found[2]
-        function = f"{APP}.<function>" if tool == "try_call" else _STEP_TOOLS[tool]
-        return f"{function}(" if opened else f"{function}()"
-
-    return _TOOLS.sub(named, text)
-
-
-def _in_words(value: Any) -> Any:
-    """A step's answer with its `next`, what to do next, in a program's words."""
-    if isinstance(value, dict) and isinstance(value.get("next"), str):
-        return {**value, "next": in_program_words(value["next"])}
-    return value
 
 
 @dataclass
@@ -258,7 +226,7 @@ class BuildRun:
                 result = step.run(self.builder, self.login, app, **given)
         except (BuilderError, OverBudget, SandboxStarting, AppStarting) as error:
             return _cant(f"{NAME}.{step.name}", error)
-        value = _in_words(self._shown(step.name, given, result))
+        value = self._shown(step.name, given, result)
         if json_length(value) > MAX_QUERY_ANSWER:
             return Raised(
                 CANT,
@@ -299,9 +267,7 @@ class BuildRun:
         """Keep one of screenshot's pictures, and give its name."""
         role, theme = given["role"], given["theme"]
         name = self._named(picture_name(picture, theme))
-        note = cut_note(
-            self.app, picture.view, role, picture.width, theme, picture.height, picture.shown
-        )
+        note = cut_note(picture.view, role, picture.width, theme, picture.height, picture.shown)
         self.built.pictures.append((_line(name, note), picture.png))
         return name
 
@@ -315,7 +281,7 @@ class BuildRun:
             f"{view}, {who}, after {steps} steps, at {width} pixels{in_theme(theme)}"
         )
         shown = png_height(tried.png)
-        note = cut_note(self.app, view, role, width, theme, tried.height, shown)
+        note = cut_note(view, role, width, theme, tried.height, shown)
         self.built.pictures.append((_line(name, note), tried.png))
         calls = [clicked_call(call) for call in tried.calls]
         return {"picture": name, "calls": calls, "error": tried.error, "kept": tried.kept}
@@ -382,7 +348,7 @@ def build(
 
 def _cant(name: str, error: Exception) -> Raised:
     """What a call of `name` that can't be made raises, for `error`: a start still going on,
-    or what the step's tool would answer, in a program's words."""
+    or what the step answers."""
     if isinstance(error, SandboxStarting | AppStarting):
         which = "Your sandbox" if isinstance(error, SandboxStarting) else "The app"
         return Raised(
@@ -390,7 +356,7 @@ def _cant(name: str, error: Exception) -> Raised:
             f"{which} is still starting, which can take a few minutes after a deploy. Call "
             f"{name} again in a minute: the start goes on meanwhile.",
         )
-    return Raised(CANT, in_program_words(str(error)))
+    return Raised(CANT, str(error))
 
 
 def _edit(number: int, given: Mapping[str, Any]) -> Edit:

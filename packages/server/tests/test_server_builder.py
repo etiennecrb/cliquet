@@ -104,7 +104,7 @@ def test_read_app_overview_of_an_app_that_can_t_be_started(
         info = builder.read_app_overview("etienne", "shop")
 
     assert info["problem"] == "The live version can't be started: the sandbox is away"
-    assert info["next"].startswith("Read the start's error with read_error(app, ")
+    assert info["next"].startswith("Read the start's error with builder.read_error(")
     # The rest comes from what its publish kept, and from its repository, as after a
     # breaking change: what a fix needs to know.
     same = ("version", "description", "web_urls", "tools", "rules", "latest_changes")
@@ -125,7 +125,7 @@ def test_read_app_overview_of_an_app_still_starting(
         info = builder.read_app_overview("etienne", "shop")
 
     assert info["problem"] == "The live version is still starting."
-    assert info["next"] == "Call read_app_overview again in a minute."
+    assert info["next"] == "Call builder.overview() again in a minute."
     assert info["tools"] == up["tools"] and info["version"] == up["version"]
 
 
@@ -149,7 +149,7 @@ def test_read_app_overview_of_an_unknown_app_says_what_to_do(builder: Builder) -
         builder.read_app_overview("etienne", "nope")
 
     assert "list_apps" in str(error.value)
-    assert "create_app" in str(error.value)
+    assert 'code="builder.create()"' in str(error.value)
 
 
 def test_read_app_overview_of_an_unpublished_app(apps: Apps, builder: Builder) -> None:
@@ -158,7 +158,7 @@ def test_read_app_overview_of_an_unpublished_app(apps: Apps, builder: Builder) -
     info = builder.read_app_overview("etienne", "draft")
 
     assert info["published"] is False
-    assert "publish_app" in info["note"]
+    assert "builder.publish(remark)" in info["note"]
 
 
 def test_the_tools_are_served_over_mcp(shop, apps: Apps, settings: Settings) -> None:
@@ -292,9 +292,7 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
         assert edit["properties"] == {
             name: one for name, one in edit_file["properties"].items() if name != "app"
         }
-        assert edit["properties"]["size"]["description"] == (
-            "The file's size in bytes, from read_file."
-        )
+        assert edit["properties"]["size"]["description"] == ("The file's size in bytes, as read.")
         assert tools["discard_draft"].annotations.destructive_hint is True
         assert tools["delete_app"].annotations.destructive_hint is True
         assert tools["publish_app"].annotations.read_only_hint is False
@@ -510,7 +508,7 @@ def test_create_app_takes_no_example(apps: Apps, settings: Settings, builder: Bu
 def test_an_error_reaches_the_assistant_as_text(shop, apps: Apps, settings: Settings) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
-            with pytest.raises(ToolError, match="create_app"):
+            with pytest.raises(ToolError, match=r"builder\.create\(\)"):
                 await client.call_tool("read_app_overview", {"app": "nope"})
 
     anyio.run(main)
@@ -521,7 +519,7 @@ def test_a_tool_s_refusal_is_not_unexpected(
 ) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
-            with pytest.raises(ToolError, match="create_app"):
+            with pytest.raises(ToolError, match=r"builder\.create\(\)"):
                 await client.call_tool("read_app_overview", {"app": "nope"})
 
     anyio.run(main)
@@ -551,8 +549,8 @@ def test_a_tool_that_crashes_is_logged_once_as_unexpected(
     # the server's operator's, not one read_error reads, and the words say so.
     told = re.fullmatch(
         r"Cliquet failed on this call, not the app\. Try again in a moment\. If it fails "
-        r"again, give the person error (e-[0-9a-f]{12}) for the server's operator: read_error "
-        r"can't read it\.",
+        r"again, give the person error (e-[0-9a-f]{12}) for the server's operator: "
+        r"builder\.read_error can't read it\.",
         said,
     )
     assert told is not None, said
@@ -711,9 +709,9 @@ def test_ask_for_file_gives_the_link(builder: Builder) -> None:
 
     # A data name holds only letters, digits, ., _, - and /, which a query keeps as they are.
     assert asked["link"] == f"{BASE}/build/books/upload?path=data/2026/ledger.beancount"
-    assert "list_files" in asked["next"]
-    assert "check_app" in asked["next"]
-    assert "try_call" in asked["next"]
+    assert "builder.list_files()" in asked["next"]
+    assert "builder.check()" in asked["next"]
+    assert "app.<query>()" in asked["next"]
     for path in ("app.py", "data/.x", "../x", "migrate.py", "data/my ledger.beancount"):
         with pytest.raises(BuilderError):
             builder.ask_for_file("etienne", "books", path)
@@ -750,7 +748,7 @@ def test_read_file_in_parts(builder: Builder) -> None:
     assert first["text"] == numbered(1_000)
     assert first["next"] == (
         "Lines 1,001 to 2,500 weren't read. Read more with offset=1001, "
-        "or ask the app's queries with try_call."
+        "or ask the app's queries on the preview, with app.<query>()."
     )
     assert (middle["from"], middle["to"]) == (1_001, 1_010)
     assert middle["text"] == "".join(f"line {n}\n" for n in range(1_001, 1_011))
@@ -802,8 +800,8 @@ def test_read_file_stops_at_40000_characters(builder: Builder) -> None:
     assert f"offset={part['to'] + 1}" in part["next"]
     assert one["text"] == "x" * 40_000
     assert (one["from"], one["to"], one["lines"]) == (1, 1, 1)
-    assert "can't read the rest of that line" in one["next"]
-    assert "try_call" in one["next"]
+    assert "the rest of that line can't be read" in one["next"]
+    assert "app.<query>()" in one["next"]
 
 
 def test_read_file_in_parts_on_live_data(shop, builder: Builder) -> None:
@@ -832,7 +830,7 @@ def test_read_file_counts_characters_not_bytes(builder: Builder) -> None:
     assert part["size"] == len(accented.encode())
     assert long["text"] == "é" * 40_000
     assert (long["to"], long["lines"]) == (1, 1)
-    assert "can't read the rest of that line" in long["next"]
+    assert "the rest of that line can't be read" in long["next"]
 
 
 def test_a_program_reads_a_file_by_its_size_not_its_lines(builder: Builder) -> None:

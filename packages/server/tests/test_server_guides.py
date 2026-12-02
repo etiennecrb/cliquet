@@ -213,7 +213,59 @@ def test_no_guide_example_or_answer_names_a_tool_that_went(builder: Builder) -> 
                 assert found == [], path
 
 
+# The builder's tools that `build_app` replaced, whose function has another name or none:
+# nothing Cliquet says may name them. `builder.read_file` and the like keep their tool's name.
+BUILDER_TOOLS = (
+    "create_app",
+    "read_app_overview",
+    "publish_app",
+    "restore_version",
+    "discard_draft",
+    "check_app",
+    "run_tests",
+    "take_screenshots",
+    "try_view",
+    "start_preview",
+    "try_call",
+)
+
+
+def _prose(path: Path) -> list[str]:
+    """What a file says to a person or an agent: a page or a script whole, and of Python code,
+    each string with a space in it but the docstrings."""
+    if path.suffix != ".py":
+        return [path.read_text()]
+    tree = ast.parse(path.read_text())
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and " " in node.value
+        and id(node) not in docstrings
+    ]
+
+
+def test_no_answer_or_page_names_a_builder_tool_that_went() -> None:
+    for folder in SOURCES[:2]:
+        for path in folder.rglob("*"):
+            if path.suffix not in {".py", ".js", ".html"} or "__pycache__" in path.parts:
+                continue
+            for said in _prose(path):
+                found = [name for name in BUILDER_TOOLS if re.search(rf"\b{name}\b", said)]
+                assert found == [], (path, said)
+
+
 def test_find_classes(builder: Builder) -> None:
+
     stats = builder.find_classes("stat")
     assert stats.startswith("Cliquet's classes")
     assert "stats, on <dl>: numbers side by side" in stats and "status, on <span>" in stats

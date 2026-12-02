@@ -22,7 +22,6 @@ from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,
     clicked_call,
-    in_program_words,
     stubs,
 )
 from cliquet_server.builder.server import BUILD_APP
@@ -445,17 +444,6 @@ def test_the_builder_s_functions_are_typed_from_the_table() -> None:
     assert text.endswith(f"{NAME}: _Builder\n")
     assert all(f"{name}(" in BUILD_APP for name in PROGRAM_STEPS)
     assert "builder.overview()" in BUILD_APP
-
-
-def test_a_step_s_tool_is_named_as_its_function_in_a_program() -> None:
-    said = in_program_words(
-        'Call check_app again, or read_error(app, error), then start_preview(app="shop") and '
-        "try_call. delete_app and builder.read_file stay."
-    )
-    assert said == (
-        "Call builder.check() again, or builder.read_error(error), then "
-        "builder.restart_preview() and app.<function>(). delete_app and builder.read_file stay."
-    )
 
 
 def test_the_start_guide_names_only_the_builder_s_functions() -> None:

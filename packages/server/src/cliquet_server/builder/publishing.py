@@ -38,11 +38,12 @@ SHOW_ADDRESSES = (
 )
 
 # What a publish answer adds when it ended the app's preview.
-PREVIEW_ENDED = "The preview ended: call start_preview to try more."
+PREVIEW_ENDED = "The preview ended: the next call of the draft's functions starts another."
 
 # Why a publish refused: an edit to the code or the migration, made during its checks.
 DRAFT_CHANGED = (
-    "The draft changed while publishing, so nothing was published. Call publish_app again."
+    "The draft changed while publishing, so nothing was published. Call builder.publish(remark) "
+    "again."
 )
 
 
@@ -87,14 +88,15 @@ class Publishing:
         self.previews = workshop.previews
 
     def read_app_overview(self, login: str, app: str) -> dict[str, Any]:
-        """One app: its web pages, MCP addresses, tools, rules, members, latest changes and
-        errors."""
+        """One app: its web pages, MCP addresses, actions, queries and views, rules, members,
+        latest changes and errors."""
         info = self.workshop.find(login, app)
         if info.published_at is None:
             return {
                 "app": app,
                 "published": False,
-                "note": "Not published yet. Nothing is live until you call publish_app.",
+                "note": "Not published yet. Nothing is live until you call "
+                "builder.publish(remark).",
             }
         try:
             live = self.apps.live(login, app)
@@ -103,7 +105,7 @@ class Publishing:
                 login,
                 app,
                 "The live version is still starting.",
-                "Call read_app_overview again in a minute.",
+                "Call builder.overview() again in a minute.",
             )
         except SandboxError as error:
             kept = error.error_id
@@ -112,10 +114,10 @@ class Publishing:
                 app,
                 f"The live version can't be started: {error}",
                 # Cliquet's own failure keeps no error: the app's code isn't to blame.
-                "Call read_app_overview again in a minute."
+                "Call builder.overview() again in a minute."
                 if kept is None
-                else f"Read the start's error with read_error(app, {kept!r}), fix the draft, "
-                "then check, test and publish it.",
+                else f"Read the start's error with builder.read_error(error={kept!r}), fix the "
+                "draft, then check, test and publish it.",
             )
         manifest = live.runtime.manifest
         roles = manifest["roles"]
@@ -182,7 +184,7 @@ class Publishing:
     def check_app(self, login: str, app: str) -> dict[str, Any]:
         """Build the draft, then check its definition, current data and views.
 
-        It also says what the version would change, as publish_app would. It runs no test. The
+        It also says what the version would change, as a publish would. It runs no test. The
         preview builds the draft again at its next follow, even when its code didn't build.
         """
         self.previews.forget_failure(login, app)
@@ -206,7 +208,7 @@ class Publishing:
             return {
                 "ok": False,
                 "problems": error.problems,
-                "next": "Fix app.py, then call check_app again.",
+                "next": "Fix app.py, then call builder.check() again.",
             }
         except SandboxError as error:
             raise BuilderError(
@@ -219,10 +221,10 @@ class Publishing:
             "definition": definition,
             "changes": None,
             "data": data,
-            "next": "Run the tests with run_tests. Before publish_app, tell the person what "
-            "changes and data say."
+            "next": "Run the tests with builder.test(). Before builder.publish(remark), tell the "
+            "person what changes and data say."
             if ok
-            else "Fix the problems, then call check_app again.",
+            else "Fix the problems, then call builder.check() again.",
         }
         try:
             answer["changes"] = manifest_changes(self._live_manifest(login, app, info), manifest)
@@ -239,7 +241,7 @@ class Publishing:
         """Run the draft's tests in its own environment in the sandbox.
 
         It builds the draft for real, so the preview builds it again at its next follow, as
-        after `check_app`.
+        after `builder.check()`.
         """
         self.previews.forget_failure(login, app)
         try:
@@ -253,7 +255,7 @@ class Publishing:
             return {
                 "passed": False,
                 "output": output,
-                "next": "Call check_app, fix app.py, then run the tests again.",
+                "next": "Call builder.check(), fix app.py, then run the tests again.",
             }
         except SandboxError as error:
             raise BuilderError(
@@ -262,8 +264,8 @@ class Publishing:
         return {
             "passed": result.passed,
             "output": result.output,
-            "next": "Start a preview with start_preview to try the app, or call check_app and "
-            "publish_app."
+            "next": "Try the app's functions on the preview with app.<name>(...), or call "
+            "builder.check() and builder.publish(remark)."
             if result.passed
             else "Read the output, fix the app or the tests, then run them again.",
         }
@@ -279,7 +281,7 @@ class Publishing:
                 "app": app,
                 "published": False,
                 "checks": checked.checks,
-                "next": "Fix this, then call publish_app again. Nothing was published.",
+                "next": "Fix this, then call builder.publish(remark) again. Nothing was published.",
             }
         assert checked.build is not None
         # Held across the whole step, slow as it is: see `Drafts`.
@@ -289,7 +291,7 @@ class Publishing:
                 # What the checks found to change is against a version no longer live.
                 raise BuilderError(
                     f"{app} was published by another call during this one's checks, so nothing "
-                    "was published. Call publish_app again."
+                    "was published. Call builder.publish(remark) again."
                 )
             if self.drafts.restoring(login, app) != checked.restores or self._draft_changed(
                 login, app, checked.build
@@ -314,7 +316,7 @@ class Publishing:
             except Moved as error:
                 raise BuilderError(
                     "The app's data changed while publishing, so nothing was published. "
-                    "Call publish_app again."
+                    "Call builder.publish(remark) again."
                 ) from error
             ended = self.previews.end_at_publish(login, app)
             self.drafts.start(login, app, self.apps.repo(login, app).code())
@@ -325,12 +327,12 @@ class Publishing:
         except AppStarting as error:
             raise BuilderError(
                 f"{app} went live, and is starting again. Don't publish again: call "
-                "read_app_overview in a minute for its addresses."
+                "builder.overview() in a minute for its addresses."
             ) from error
         except SandboxError as error:
             raise BuilderError(
                 f"{app} went live, but can't be started now: {error}. Don't publish again: call "
-                "read_app_overview for its addresses and its errors."
+                "builder.overview() for its addresses and its errors."
             ) from error
         manifest = live.runtime.manifest
         addresses = self._addresses(login, app, manifest["roles"])
@@ -524,7 +526,7 @@ class Publishing:
         if entry is None:
             raise BuilderError(
                 f"{app}'s history has no change {shortened(commit, 50)!r}. Pass a change's full "
-                "commit id, as read_app_overview's latest_changes give it."
+                "commit id, as builder.overview()'s latest_changes give it."
             )
         files, left_out = _file_changes(read_diff(store, entry.commit, max_chars=MAX_READ_CHARS))
         answer = {"app": f"{login}/{app}", **_change(entry), "files": files}
@@ -701,7 +703,7 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
     if first:
         return changes
     if not changes:
-        return ["No change to the tools, the rules, the roles or the data files."]
+        return ["No change to the actions, queries, views, rules, roles or data files."]
     return changes
 
 

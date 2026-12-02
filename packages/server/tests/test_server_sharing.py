@@ -594,8 +594,8 @@ def test_an_agent_revokes_a_role_a_member_or_a_share_not_yet_accepted(server) ->
     # email, and named so.
     assert answers[1].is_error
     assert said[1] == (
-        "Nothing of etienne/shop is held by sam, or waits for them: call read_app_overview for "
-        "its members and the shares not yet accepted."
+        "Nothing of etienne/shop is held by sam, or waits for them: builder.overview() in "
+        "build_app lists its members and the shares not yet accepted."
     )
     # A share waiting for a person and an invitation read alike: the owner knows only the email.
     assert said[2] == "The share of etienne/shop with Sam@example.com as owner is cancelled."

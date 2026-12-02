@@ -660,8 +660,9 @@ def test_read_change_takes_a_full_commit_of_the_app_s_history(server) -> None:
 
     for answer in answers:
         assert answer.is_error
-        assert "Pass a change's full commit id, as read_app_overview's latest_changes give it." in (
-            text(answer)
+        assert (
+            "Pass a change's full commit id, as builder.overview()'s latest_changes give it."
+            in (text(answer))
         )
     assert text(answers[0]).startswith(f"shop's history has no change '{sale.commit[:7]}'.")
     server.state.apps.database.create_app("etienne", "notes", NOW)

@@ -218,7 +218,7 @@ def test_a_restore_is_refused_while_the_draft_has_changes(builder: Builder) -> N
         builder.restore_version("etienne", "tasks", first["version"])
 
     assert "changes that aren't published" in str(refused.value)
-    assert "discard_draft" in str(refused.value)
+    assert "builder.discard()" in str(refused.value)
     assert builder.drafts.code("etienne", "tasks")["instructions.md"] == b"Changed.\n"
 
     # The live version itself has nothing to restore.
@@ -226,7 +226,7 @@ def test_a_restore_is_refused_while_the_draft_has_changes(builder: Builder) -> N
     live = builder.read_app_overview("etienne", "tasks")["versions"][0]
     with pytest.raises(BuilderError, match="nothing to restore"):
         builder.restore_version("etienne", "tasks", live["commit"])
-    with pytest.raises(BuilderError, match="read_app_overview"):
+    with pytest.raises(BuilderError, match=r"builder\.overview\(\)"):
         builder.restore_version("etienne", "tasks", "0123456789abcdef")
 
 
@@ -425,6 +425,7 @@ def test_an_edit_during_a_restore_s_publish_is_refused_in_the_same_words(
         builder.publish_app("etienne", "tasks", "Back to the first")
 
     assert str(error.value) == (
-        "The draft changed while publishing, so nothing was published. Call publish_app again."
+        "The draft changed while publishing, so nothing was published. Call "
+        "builder.publish(remark) again."
     )
     assert builder.apps.repo("etienne", "tasks").head() == head

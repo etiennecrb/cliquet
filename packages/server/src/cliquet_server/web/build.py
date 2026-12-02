@@ -168,7 +168,7 @@ class DraftPages:
                 else f"no preview of {info.name} is running"
             )
             return JSONResponse(
-                {"error": f"{why}: ask your assistant for a new one with start_preview"},
+                {"error": f"{why}: ask your assistant for a new one"},
                 status_code=404,
             )
         return render(

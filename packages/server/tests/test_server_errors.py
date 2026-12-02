@@ -149,8 +149,8 @@ def test_a_member_s_failed_call_is_kept_for_the_owner(server: Starlette) -> None
         "tool": "app_execute",
         "line": "The app failed: KeyError: 'Sencha costs 4.20'. Nothing was changed.",
     }
-    assert "read_error(app, error)" in described["note"]
-    with pytest.raises(BuilderError, match="call read_app_overview to see the latest ones"):
+    assert "builder.read_error(error)" in described["note"]
+    with pytest.raises(BuilderError, match=r"call builder\.overview\(\) to see the latest ones"):
         builder.read_error("etienne", "shop", "e-000000000000")
 
 
@@ -204,7 +204,7 @@ def test_only_an_error_of_the_published_app_s_code_is_kept(
         failed = program(server, "sam", "app.secret()")
     assert text(cant) == "etienne/shop can't be started: the sandbox can't be reached"
     assert described["problem"].endswith("the sandbox can't be reached")
-    assert described["next"] == "Call read_app_overview again in a minute."
+    assert described["next"] == "Call builder.overview() again in a minute."
     assert text(failed) == (
         "etienne/shop can't be started: the server failed to start it (RuntimeError): try "
         "again in a minute"
@@ -281,7 +281,7 @@ def test_a_failed_start_is_kept_for_the_owner(
     # The builder says why it can't be started, with its errors, and reads each one.
     assert described["problem"].startswith("The live version can't be started: ")
     assert "Sencha costs 4.20" in described["problem"]
-    assert f"read_error(app, '{error.id}')" in described["next"]
+    assert f"builder.read_error(error='{error.id}')" in described["next"]
     # The owner can still download the data and its history.
     assert described["download_url"].endswith("/manage/etienne/shop/download")
     assert described["errors"]["count"] == 1

@@ -26,13 +26,13 @@ if TYPE_CHECKING:
 # What the answers say when the current data no longer matches the preview's start.
 DATA_CHANGED = (
     "The current data changed since this preview started. "
-    "Call start_preview to start again from it."
+    "Call builder.restart_preview() to start again from it."
 )
 
 
 MIGRATION_CHANGED = (
     "migrate.py changed since this preview started, and the preview doesn't run it again. "
-    "Call start_preview to start again from the current data."
+    "Call builder.restart_preview() to start again from the current data."
 )
 
 
