@@ -17,6 +17,7 @@ import datetime
 import decimal
 import json
 import math
+import re
 import subprocess
 import sys
 import uuid
@@ -96,36 +97,59 @@ class MontyInterpreter:
             max_checkouts_per_worker=1,
             request_timeout=limits.seconds + _GRACE,
         )
-        with (
-            pool,
-            pool.checkout(
-                script_name=_SCRIPT,
-                limits={
-                    "max_feed_duration_secs": limits.seconds,
-                    "max_memory": limits.memory,
-                    "max_suspensions": limits.calls,
-                },
-                type_check=True,
-                type_check_stubs=stubs_of(program.namespaces),
-                type_check_format="json",
-                os_policy={"datetime": "call_host", "random_start": "call_host", "sleep": "zero"},
-            ) as session,
-        ):
+        with pool:
             try:
-                snapshot = session.feed_start(program.code, inputs=inputs, print_callback=printed)
-                ended = run.drive(snapshot)
-            except monty.MontyTypingError as error:
-                ended = _not_fitting(error, program.code)
-            except (monty.MontyRuntimeError, monty.MontySyntaxError) as error:
-                ended = run.failed(error)
-            except monty.MontyCrashedError as error:
-                if error.timed_out:
-                    ended = Failed("TimeoutError", _too_long(limits), None, None)
-                else:
-                    stopped = f"the program's interpreter stopped: {error}"
-                    ended = Failed("RuntimeError", stopped, None, None)
+                ended = _feed(pool, program, inputs, run, printed, type_check=True)
+            except _PlainDicts:
+                ended = _feed(pool, program, inputs, run, printed, type_check=False)
         # What it printed comes back after its answer, also when it stopped.
         return dataclasses.replace(ended, printed=printed.text())
+
+
+class _PlainDicts(Exception):
+    """The type check refused a program only for plain dicts given where records go."""
+
+
+def _feed(
+    pool: pydantic_monty.Monty,
+    program: Program,
+    inputs: dict[str, Any],
+    run: _Run,
+    printed: _Printed,
+    *,
+    type_check: bool,
+) -> Ended:
+    """Run `program` in a session of `pool`'s, type-checked against its namespaces' stubs when
+    `type_check` is set. Raises `_PlainDicts` when the check refused only plain dicts given for
+    records: the program may then run unchecked, since no call was made and each call checks
+    its arguments. That run may act, as a transaction's commit does, before a call refuses
+    its arguments, as any program may before a call it makes later fails."""
+    import pydantic_monty as monty
+
+    limits = program.limits
+    with pool.checkout(
+        script_name=_SCRIPT,
+        limits={
+            "max_feed_duration_secs": limits.seconds,
+            "max_memory": limits.memory,
+            "max_suspensions": limits.calls,
+        },
+        type_check=type_check,
+        type_check_stubs=stubs_of(program.namespaces) if type_check else None,
+        type_check_format="json",
+        os_policy={"datetime": "call_host", "random_start": "call_host", "sleep": "zero"},
+    ) as session:
+        try:
+            snapshot = session.feed_start(program.code, inputs=inputs, print_callback=printed)
+            return run.drive(snapshot)
+        except monty.MontyTypingError as error:
+            return _not_fitting(error, program.code, stubs_of(program.namespaces))
+        except (monty.MontyRuntimeError, monty.MontySyntaxError) as error:
+            return run.failed(error)
+        except monty.MontyCrashedError as error:
+            if error.timed_out:
+                return Failed("TimeoutError", _too_long(limits), None, None)
+            return Failed("RuntimeError", f"the program's interpreter stopped: {error}", None, None)
 
 
 class ProcessInterpreter:
@@ -337,16 +361,56 @@ def _too_long(limits: Limits) -> str:
     )
 
 
-def _not_fitting(error: pydantic_monty.MontyTypingError, code: str) -> Failed:
+# What the type checker says of an argument built as plain dicts, such as a list of literal dicts
+# held in a variable, where a function of the stubs takes a record: it can't tell those dicts are
+# the record. The first names what was expected, the second the record whose key it is.
+_PLAIN_DICTS = (
+    re.compile(
+        r"^Argument to bound method `\w+\.\w+` is incorrect: "
+        r"Expected `([^`]*)`, found `[^`]*\bdict\["
+    ),
+    re.compile(
+        r"^Invalid argument to key \"[^\"]*\" with declared type `[^`]*` "
+        r"on TypedDict `(\w+)`: value of type `[^`]*\bdict\["
+    ),
+)
+# How the stubs declare a record: as a class, or with TypedDict's call for an awkward key.
+_RECORD = re.compile(r"^(?:class (\w+)\(TypedDict|(\w+) = TypedDict\()", re.MULTILINE)
+
+
+def _records(stubs: str) -> set[str]:
+    """The names of the records the stubs declare."""
+    return {one for found in _RECORD.findall(stubs) for one in found if one}
+
+
+def _names_a_record(message: str, records: set[str]) -> bool:
+    """Whether a type error says plain dicts were given where one of `records` goes."""
+    for pattern in _PLAIN_DICTS:
+        if (match := pattern.match(message)) is not None:
+            return bool(set(re.findall(r"\w+", match[1])) & records)
+    return False
+
+
+def _not_fitting(error: pydantic_monty.MontyTypingError, code: str, stubs: str) -> Failed:
     """A program the type check refused, before it made any call: its first error's line,
-    and every error."""
+    and every error but plain dicts given for the stubs' records, which each call checks.
+    Raises `_PlainDicts` when those are all it found: the program may then run unchecked."""
     try:
         found = json.loads(error.display())
     except ValueError:
         return Failed("TypeError", str(error), None, None)
-    errors = [
-        one for one in found if isinstance(one, dict) and one.get("severity", "error") == "error"
-    ] or [one for one in found if isinstance(one, dict)]
+    found = [one for one in found if isinstance(one, dict)] if isinstance(found, list) else []
+    errors = [one for one in found if one.get("severity", "error") == "error"]
+    records = _records(stubs)
+    fitting = [
+        one
+        for one in errors
+        if one.get("code") == "invalid-argument-type"
+        and _names_a_record(str(one.get("message")), records)
+    ]
+    if errors and len(fitting) == len(errors):
+        raise _PlainDicts
+    errors = [one for one in errors if one not in fitting] or found
     if not errors:
         return Failed("TypeError", str(error), None, None)
     said = []

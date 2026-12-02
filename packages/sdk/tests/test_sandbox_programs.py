@@ -320,3 +320,25 @@ def test_the_sandbox_s_programs_count_among_all_its_processes(
         pool._worker(Path(f"/{login}/stock"), "python", Of("8" if login == "eve" else "9"))
     assert held(pool) == ["/ann/.programs/1", "/ann/stock", "/sam/.programs/1"]
     assert processes(pool) == 5 <= pool.total
+
+
+def test_records_built_as_plain_dicts_reach_the_call_in_the_sandbox(tmp_path: Path) -> None:
+    stubs = """\
+from typing import TypedDict
+
+class Booking(TypedDict):
+    id: str
+    room: str
+
+class _App:
+    def book(self, *, bookings: list[Booking]) -> int: ...
+
+app: _App
+"""
+    code = 'bookings = [{"id": "b1", "room": "oak"}]\napp.book(bookings=bookings)'
+    sent = program_json(Program(code, (Namespace("app", stubs),), LIMITS))
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        said = client.post(STARTS, json={"program": sent}).json()
+        assert said["call"]["arguments"] == {"bookings": [{"id": "b1", "room": "oak"}]}
+        ended = client.post(f"{STARTS}/{said['id']}", json=returned(1, 1)).json()
+        assert ended["ended"] == {"finished": {"value": 1}}
