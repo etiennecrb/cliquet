@@ -182,10 +182,11 @@ class Apps:
         """Count the block as time the owner's sandbox is busy, when the server counts it."""
         return contextlib.nullcontext() if self.meter is None else self.meter.busy(login)
 
-    def over_budget(self, login: str) -> OverBudget | None:
+    def over_budget(self, login: str, grace: float = 0.0) -> OverBudget | None:
         """Why a new call into the owner's sandbox is refused, when the month's sandbox time
-        that holds it is used, or None. It reads memory only."""
-        return None if self.meter is None else self.meter.refused(login)
+        that holds it is used, and `grace` seconds past the owner's, or None. It reads memory
+        only."""
+        return None if self.meter is None else self.meter.refused(login, grace)
 
     def repo(self, login: str, name: str) -> AppRepo:
         """The app's repository on the server."""

@@ -19,7 +19,13 @@ from cliquet_server.app import create_app
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import LocalExecutor, SandboxClient
 from cliquet_server.me import RUN, SHOW
-from cliquet_server.sandbox_time import SandboxTime, call_runs_app_code, runs_app_code
+from cliquet_server.sandbox_time import (
+    GRACE_TOLD,
+    PROGRAM_GRACE,
+    SandboxTime,
+    call_runs_app_code,
+    runs_app_code,
+)
 from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (
@@ -400,8 +406,9 @@ def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock
     mine = call(capped, "etienne", RUN, STOCK)
     theirs = call(capped, "sam", RUN, {**STOCK, "role": "staff"})
     shown = call(capped, "sam", SHOW, {"app": "etienne/shop", "view": "till", "role": "staff"})
-    assert [text(one) for one in (mine, shown)] == [OWNER_WORDS, OTHERS_WORDS]
-    # sam's program runs in sam's own sandbox: only its call into etienne's is refused.
+    assert text(shown) == OTHERS_WORDS
+    # Each program runs, etienne's on the grace past the budget: only its call is refused.
+    assert text(mine).startswith(f"The program stopped with Denied: {GRACE_TOLD}\n")
     assert text(theirs).startswith(f"The program stopped with Denied: {OTHERS_WORDS}\n")
     assert mine.is_error and theirs.is_error and shown.is_error
     program, written, guide = tools(
@@ -495,6 +502,51 @@ def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
     assert caught.structured_content["result"] == OTHERS_WORDS
 
 
+def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
+    capped: Starlette, clock: Clock
+) -> None:
+    shop = {"app": "etienne/shop", "role": "owner"}
+
+    def run(code: str, **more: Any) -> types.CallToolResult:
+        return call(capped, "etienne", RUN, {**shop, "code": code, **more})
+
+    def result(answer: types.CallToolResult) -> Any:
+        assert not answer.is_error, text(answer)
+        assert answer.structured_content is not None
+        return answer.structured_content["result"]
+
+    t = result(run("app.app_begin_transaction()"))["transaction"]
+    sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0803")'
+    result(run(sale, app_transaction=t))
+    meter = meter_of(capped)
+    spend(meter, clock, "etienne", 600)
+    # The program runs on a little time past the budget, enough to end the transaction.
+    commit = f'app.app_commit_transaction(app_transaction="{t}")'
+    ended = run(f'{commit}\napp.app_history(limit=1)[0]["action"]')
+    assert result(ended) == "record_sale"
+    caught = run(
+        "rolled = app.app_begin_transaction()\n"
+        'app.app_rollback_transaction(app_transaction=rolled["transaction"])\n'
+        "try:\n    app.stock()\n    told = None\nexcept Denied as denied:\n    told = str(denied)\n"
+        "told"
+    )
+    assert result(caught) == GRACE_TOLD
+    token = app_token(capped)
+
+    async def history(address: str) -> types.CallToolResult:
+        async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
+            code = 'app.app_history(limit=1)[0]["action"]'
+            return await client.call_tool("app_execute", {"code": code})
+
+    # The same holds at the app's address.
+    with running(capped) as address:
+        assert result(anyio.run(history, address)) == "record_sale"
+    # The grace is bounded: once it is used too, the program is refused before it runs.
+    spend(meter, clock, "etienne", PROGRAM_GRACE)
+    refused = run("app.app_history(limit=1)")
+    assert refused.is_error and text(refused) == OWNER_WORDS
+
+
 def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(
     capped: Starlette, clock: Clock
 ) -> None:
@@ -552,7 +604,8 @@ def test_a_call_that_began_before_the_budget_ran_out_finishes(
     done = call(capped, "etienne", RUN, SALE)
     assert not done.is_error
     assert meter.used("etienne") >= 629
-    assert text(call(capped, "etienne", RUN, STOCK)) == OWNER_WORDS
+    refused = text(call(capped, "etienne", RUN, STOCK))
+    assert refused.startswith(f"The program stopped with Denied: {GRACE_TOLD}\n")
 
 
 def test_past_the_server_s_ceiling_every_owner_is_refused(

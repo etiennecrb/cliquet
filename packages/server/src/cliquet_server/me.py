@@ -85,7 +85,7 @@ from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
-from cliquet_server.sandbox_time import runs_app_code
+from cliquet_server.sandbox_time import PROGRAM_GRACE, runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
 from cliquet_server.tooling import (
@@ -474,8 +474,9 @@ class Me:
         if over is not None:
             raise Refusal(over.told(person.login == info.login))
         if how == RUN:
-            # A program runs in the person's own sandbox, on their own month's time.
-            own = self.apps.over_budget(person.login)
+            # A program runs in the person's own sandbox, on their own month's time, and a
+            # little past it, to end a transaction.
+            own = self.apps.over_budget(person.login, PROGRAM_GRACE)
             if own is not None:
                 raise Refusal(own.told(True))
             # The person's own sandbox is waited for here, holding no thread.

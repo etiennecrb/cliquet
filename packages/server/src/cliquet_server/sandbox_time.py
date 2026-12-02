@@ -48,6 +48,15 @@ WRITTEN_EVERY = 60.0
 LOGGED_EVERY = 3600.0
 # The key the whole server's refusals are logged under: no login has a space.
 _SERVER = "the server"
+# The sandbox time, in seconds, a person's programs may still use in a month once their
+# budget is used, each call they make that runs an app's code refused: enough for an agent
+# to read the history and end its transactions, and bounded, so the budget still holds.
+PROGRAM_GRACE = 300.0
+# What a program on that grace is told of each call it makes that runs an app's code.
+GRACE_TOLD = (
+    "Your sandbox time for this month is used: this program may only read the history and "
+    "commit or roll back a transaction."
+)
 
 
 # The functions a program calls that never run the app's code: the history, and its
@@ -220,10 +229,11 @@ class SandboxTime:
             self._roll(month_of(now))
             return self._used.get(login, 0.0) + self._running(login, now)
 
-    def refused(self, login: str) -> OverBudget | None:
+    def refused(self, login: str, grace: float = 0.0) -> OverBudget | None:
         """Why a new call into the owner's sandbox is refused, or None when the month's time
-        is left for it: the whole server's first, then the owner's. A refusal is logged once
-        an hour, the whole server's as an error, an owner's as a warning."""
+        is left for it: the whole server's first, then the owner's, past which `grace` more
+        seconds are let through. A refusal is logged once an hour, the whole server's as an
+        error, an owner's as a warning."""
         now = self._clock()
         with self._lock:
             self._roll(month_of(now))
@@ -248,7 +258,7 @@ class SandboxTime:
             )
             return OverBudget(words, words, wait, server=True)
         budget = self.budget(login)
-        if budget is not None and mine >= budget * 60:
+        if budget is not None and mine >= budget * 60 + grace:
             if self._logged.first(login):
                 _log.warning(
                     "%s's apps used their %d minutes of sandbox time for %s: their calls are "
