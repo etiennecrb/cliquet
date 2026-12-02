@@ -280,6 +280,23 @@ def test_the_owner_releases_anyone_s_claim_by_its_id_or_key(office: Office) -> N
         office.rt.release_claim(OWNER)
 
 
+def test_release_takes_a_claim_s_id_or_its_key(office: Office) -> None:
+    first = office.take(RUN, "request:r-1")
+    second = office.take(INTAKE, "request:r-2")
+    assert office.rt.release(OWNER, first.id).ended == cl.RELEASED_BY_OWNER
+    assert office.rt.release(OWNER, "request:r-2").id == second.id
+    mine = office.take(RUN, "request:r-3")
+    with pytest.raises(Denied, match="Only the app's owner may release a claim by its key"):
+        office.rt.release(RUN, "request:r-3")
+    with pytest.raises(Denied, match=f"changed data under claim {mine.id}"):
+        office.rt.release(OWNER, "request:r-3", relied={mine.id})
+    with pytest.raises(Denied, match=f"changed data under claim {mine.id}"):
+        office.rt.release(RUN, mine.id, relied={mine.id})
+    with pytest.raises(InvalidArguments, match="No live claim holds 'request:r-9'"):
+        office.rt.release(OWNER, "request:r-9", relied={mine.id})
+    assert office.rt.release(RUN, mine.id).ended == cl.RELEASED
+
+
 @pytest.mark.parametrize("end", ["commit", "rollback", "publish"])
 def test_a_claim_taken_in_a_transaction_ends_with_it(office: Office, end: str) -> None:
     transaction = office.rt.begin(INTAKE)
