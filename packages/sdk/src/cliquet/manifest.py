@@ -37,7 +37,14 @@ from cliquet.context import ActionContext, InvariantContext, QueryContext
 from cliquet.errors import AppError, Problem
 from cliquet.files import holds_file, is_file_schema
 from cliquet.screens import Screen
-from cliquet.tools import DATA_VERSION, MAX_FULL_NAME, MAX_KEY, PREFIX, full_name, reserved
+from cliquet.tools import (
+    DATA_VERSION,
+    MAX_FULL_NAME,
+    MAX_KEY,
+    PREFIX,
+    full_name,
+    reserved,
+)
 
 _ARGUMENTS = ConfigDict(validate_by_name=True, validate_by_alias=True, extra="forbid")
 _SCRIPT_BLOCK = re.compile(

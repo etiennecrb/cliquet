@@ -58,6 +58,8 @@ from cliquet.tools import (
     EXECUTE,
     REMARK,
     REQUEST_ID,
+    SCREEN_CALL,
+    SCREEN_KINDS,
     STEPS,
     TRANSACTION,
     UNCHANGED,
@@ -228,6 +230,8 @@ class AppServer:
                     meta={"ui": {"resourceUri": self._renderer}},
                 )
             )
+        if self._views:
+            listed.append(self._screen_call_tool())
         if self.functions is not None:
             listed.append(
                 types.Tool(
@@ -250,6 +254,17 @@ class AppServer:
             )
         return listed
 
+    def _screen_call_tool(self) -> types.Tool:
+        """The tool the app's screens call it with, which a host never shows its model."""
+        return types.Tool(
+            name=SCREEN_CALL,
+            title="Call the app from a screen",
+            description="Used by the app's screens. Don't call it yourself.",
+            input_schema=_SCREEN_CALL_SCHEMA,
+            annotations=_WRITE,
+            meta={"ui": {"visibility": ["app"]}},
+        )
+
     def _inputs(
         self, schema: dict[str, Any], added: dict[str, Any] | None = None
     ) -> dict[str, Any]:
@@ -261,6 +276,11 @@ class AppServer:
         if self._transactions:
             properties[TRANSACTION] = tools.TRANSACTION_SCHEMA
         return schema
+
+    @property
+    def views(self) -> list[types.Tool]:
+        """The tools of the caller's views, in the app's order."""
+        return [tool for tool in self.tools if tool.name in self._views]
 
     async def _list_tools(
         self, ctx: Any, params: types.PaginatedRequestParams | None
@@ -409,6 +429,11 @@ class AppServer:
         draws_screens: bool,
         advice: Callable[[str, str], str] | None = None,
     ) -> types.CallToolResult:
+        if name == SCREEN_CALL:
+            called = self._screen_called(arguments)
+            if isinstance(called, str):
+                return _error(called)
+            name, arguments = called
         transaction = None
         if name in {*self._actions, *self._queries, *self._views, *tools.IN_TRANSACTION}:
             transaction = arguments.pop(TRANSACTION, None)
@@ -422,6 +447,22 @@ class AppServer:
                     f"{TRANSACTION} must be the id app_begin_transaction gave, such as t-…"
                 )
         return self._run(name, arguments, draws_screens, transaction, advice)
+
+    def _screen_called(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | str:
+        """The app's action, query or view a screen calls with `app_screen_call`, and its
+        arguments, or what is wrong with the call, as the screen shows it under its button."""
+        kind, name = arguments.get("kind"), arguments.get("name")
+        given = arguments.get("arguments") or {}
+        if kind not in SCREEN_KINDS or not isinstance(name, str) or not isinstance(given, dict):
+            return (
+                f"{SCREEN_CALL} takes the kind of call, one of {tools.listed(list(SCREEN_KINDS))}, "
+                "the name of the app's action, query or view, and its arguments as an object."
+            )
+        found = {"action": self._actions, "query": self._queries, "view": self._views}[kind]
+        if name not in found:
+            role = f" for the role {self.caller.role}" if self.caller.role else ""
+            return f"The app has no {kind} {name!r}{role}: it may have changed. Open it again."
+        return name, dict(given)
 
     def _run(
         self,
@@ -470,7 +511,7 @@ class AppServer:
             result = _error(self.shown(name, e, text, f"{failed}."))
         if result is None:
             role = f" for the role {self.caller.role}" if self.caller.role else ""
-            names = tools.listed([tool.name for tool in self.tools])
+            names = tools.listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
             result = _error(f"There is no tool {name!r}{role}. The tools are {names}.")
         if transaction is None:
             return result
@@ -714,6 +755,18 @@ class AppServer:
             content=_text(f"Rolled back transaction {t}. Nothing it did was kept.")
         )
 
+
+# What `app_screen_call` takes: the kind of call, the name of the app's action, query or view, and
+# its arguments, with those Cliquet adds, such as `app_request_id`.
+_SCREEN_CALL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": list(SCREEN_KINDS)},
+        "name": {"type": "string"},
+        "arguments": {"type": "object"},
+    },
+    "required": ["kind", "name"],
+}
 
 # What a reference's answer says of it: what the person sees, and how long it lasts.
 REFERENCE_WORKS = (

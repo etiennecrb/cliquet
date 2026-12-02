@@ -313,7 +313,7 @@ def addresses(site: Site, live: Live) -> dict[str, Any]:
 def pick_view(request: Request, server: Any) -> dict[str, Any] | Response:
     """The server's views as tabs, and the one `?view=` picks, or the page saying it is
     missing."""
-    views = [tool for tool in server.tools if tool.meta is not None and "ui" in tool.meta]
+    views = server.views
     view = request.query_params.get("view") or (views[0].name if views else None)
     if views and view not in {tool.name for tool in views}:
         return problem(request, 404, "No such screen", f"There is no screen {view}.")

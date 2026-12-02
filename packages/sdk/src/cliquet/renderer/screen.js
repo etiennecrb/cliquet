@@ -15,6 +15,8 @@
   // The bridge to the host, shared with Cliquet's other trusted pages: see bridge.js.
   const { request, notify } = window.CliquetBridge;
   const FORMAT = VOCABULARY.format;
+  // The tool of the server that showed the screen that calls the app.
+  const SCREEN_CALL = VOCABULARY.app_screen_call;
 
   // What a screen may be made of. The server checked the tree already: this is the second lock.
   const ELEMENTS = new Map(
@@ -174,7 +176,7 @@
     return has(tools, name) && isObject(tools[name]) ? tools[name] : {};
   }
 
-  // Call one of the screen's tools, in its transaction and through its relay.
+  // Call one of the screen's actions or views, in its transaction and through its relay.
   function callTool(name, args) {
     const screen = state.screen || {};
     const tool = toolOf(screen, name);
@@ -182,16 +184,20 @@
     // Every call of a screen shown in a transaction stays in it.
     if (typeof screen.transaction === "string") params.app_transaction = screen.transaction;
     if (tool.kind === "action") params.app_request_id = newRequestId();
-    // A screen shown by another server than the app's reaches the app through that server's
-    // tool for each kind of call, which takes the app's tool by name.
+    // A screen shown by another server than the app's names, in `fixed`, what that server
+    // needs to reach the app, such as the app and the role.
     const relay = isObject(screen.relay) ? screen.relay : {};
-    const route = isObject(relay.routes) ? relay.routes[tool.kind] : null;
-    if (!isObject(route) || typeof route.tool !== "string") {
-      return request("tools/call", { name, arguments: params });
-    }
     const fixed = isObject(relay.fixed) ? relay.fixed : {};
-    const call = { ...fixed, [route.key]: name, arguments: params };
-    return request("tools/call", { name: route.tool, arguments: call });
+    // A route sends a kind of call to a tool of its own, which takes the call's name.
+    const routes = isObject(relay.routes) ? relay.routes : {};
+    const route = has(routes, tool.kind) ? routes[tool.kind] : null;
+    if (isObject(route) && typeof route.tool === "string") {
+      const call = { ...fixed, [route.key]: name, arguments: params };
+      return request("tools/call", { name: route.tool, arguments: call });
+    }
+    // Every other call goes through the server's app_screen_call, which never reaches a model.
+    const call = { ...fixed, kind: tool.kind, name, arguments: params };
+    return request("tools/call", { name: SCREEN_CALL, arguments: call });
   }
 
   // Show that a click works, from a form's call to the layout after it, or a link's layout,
