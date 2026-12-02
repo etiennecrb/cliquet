@@ -46,7 +46,7 @@ from cliquet_server.db import PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
-from cliquet_server.programs import interpreter_for
+from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget, runs_app_code
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
@@ -232,6 +232,7 @@ class Registry:
 
     def __init__(self, apps: Apps, limits: Limits | None = None) -> None:
         self._apps = apps
+        self._programs = CallerSandbox(apps)
         # The references to the files people upload for an action, for every app's servers.
         settings = apps.settings
         self.inputs = References(settings.data_dir / "inputs", settings.base_url)
@@ -378,7 +379,7 @@ class Registry:
                 icons=app_icons(live.info, self._base_url),
                 website_url=self._website_url,
                 files=self.inputs.for_app(login, name),
-                interpreter=interpreter_for(self._apps, login, who),
+                interpreter=self._programs,
                 person=who,
             )
             self._servers[key] = server

@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
+from cliquet.execution import Answer, Call, Finished, Limits, Namespace, Program, Returned
 from cliquet.launcher import SERVICE, UID_BASE, USER_PREFIX, launcher_script, sudoers_rule
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
@@ -28,9 +29,11 @@ from cliquet_server.executor import (
     SandboxFault,
     SdkArchive,
     WrongShard,
+    encoded,
     sdk_archive,
 )
 from cliquet_server.identity import login_problem
+from cliquet_server.interpreter import SandboxInterpreter
 from cliquet_server.limiter import Once
 from cliquet_server.settings import Settings, SettingsError
 from cliquet_server.sprites import (
@@ -1122,6 +1125,69 @@ def test_a_real_sprite_keeps_two_owners_apart(database: Database, sandboxes: Fak
         # Removing the last owner destroys the Sprite.
         executor.destroy("bob")
         assert api.get(name) is None and database.shards() == []
+    finally:
+        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
+        try:
+            for made in database.shards():
+                api.destroy(made.name)
+        finally:
+            executor.close()
+
+
+@real_sprite
+def test_a_real_sprite_runs_a_member_s_program_as_the_member(
+    database: Database, sandboxes: FakeSandboxes
+) -> None:
+    sandboxes.real = True
+    token = os.environ["CLIQUET_SPRITES_TOKEN"]
+    api = SpritesApi(token)
+    # etienne owns the shop, and sam, who owns no app, shares their Sprite: sam's program
+    # runs there as sam's own user, never as etienne's.
+    executor = SpritesExecutor(
+        api, database, token, prefix="cliquet-test-", owners_per_sprite=2, sdk_root=SDK
+    )
+    shown = _shown_steps()
+    seen: list[str] = []
+    try:
+        owner = executor.sandbox("etienne")
+        code = example_code()
+        version = version_id(code)
+        owner.put_version("etienne", "shop", version, code)
+        request = {
+            "op": "query",
+            "caller": {"id": "sam", "role": "staff"},
+            "now": NOW.isoformat(),
+            "name": "stock",
+            "arguments": {},
+            "files": encoded(example_data()),
+        }
+        shard = database.shard("etienne")
+        assert shard is not None
+        name = shard.name
+
+        def answer(call: Call) -> Answer:
+            # While sam's program waits for this call, list who runs what on the Sprite.
+            listed = api.exec(name, ["ps", "-eo", "uid,args"])
+            assert listed.code == 0, listed.stderr
+            seen.extend(listed.stdout.splitlines())
+            return Returned(owner.run("etienne", "shop", version, request)["result"])
+
+        program = Program("len(app.stock())", (Namespace("app", None),), Limits(30, 256 << 20, 5))
+        assert SandboxInterpreter(executor).run("sam", program, answer) == Finished(5)
+        shard = database.shard("sam")
+        assert shard is not None and shard.name == name and shard.logins == ("etienne", "sam")
+        etienne_id, sam_id = (shard.owner_id(login) for login in ("etienne", "sam"))
+        assert etienne_id is not None and sam_id is not None
+        # Root's launcher starts it, then it runs as a person's user: sam's alone.
+        programs = [line.split(None, 1) for line in seen if "cliquet.interpreter" in line]
+        print(f"the program's processes: {programs}")
+        users = {int(uid) for uid, _ in programs if int(uid) >= UID_BASE}
+        assert users == {UID_BASE + sam_id}
+        # sam's folder holds no app: only the interpreter ran there.
+        found = api.exec(
+            name, ["sudo", "-n", "find", f"{OWNERS}/{sam_id}", "-mindepth", "1", "-type", "d"]
+        )
+        assert found.code == 0 and found.stdout.strip() == "", found
     finally:
         logging.getLogger("cliquet_server.sprites").removeHandler(shown)
         try:

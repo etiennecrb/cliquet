@@ -31,6 +31,8 @@ from cliquet_server.executor import (
 )
 from cliquet_server.interpreter import SandboxInterpreter
 
+from .server_helpers import one_unexpected
+
 LIMITS = Limits(seconds=5, memory=64 << 20, calls=100)
 MOVES = """\
 moved, stuck = [], []
@@ -210,10 +212,12 @@ def test_the_answers_go_to_the_person_s_program_step_by_step() -> None:
     assert sent[1][2] == {"step": 1, "answer": {"value": [{"id": "b1"}, {"id": "b2"}]}}
     refused = {"kind": REFUSED, "message": "Pine is booked from 10:00 to 11:00."}
     assert sent[2][2] == {"step": 2, "answer": {"raised": refused}}
-    assert isinstance(interpreter.executor, OneSandbox) and interpreter.executor.asked == ["sam"]
+    assert isinstance(interpreter.sandboxes, OneSandbox) and interpreter.sandboxes.asked == ["sam"]
 
 
-def test_a_program_whose_answer_failed_is_stopped_in_the_sandbox() -> None:
+def test_a_program_whose_answer_failed_is_stopped_in_the_sandbox(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     sent: list[tuple[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -225,13 +229,37 @@ def test_a_program_whose_answer_failed_is_stopped_in_the_sandbox() -> None:
             return httpx.Response(200, json={"id": "p1", "call": call, "step": 1})
         return httpx.Response(500, json={"error": "the program's process failed"})
 
-    with pytest.raises(SandboxError):
+    # The failure is the person's own sandbox's: said to them, never kept as the app's error.
+    with pytest.raises(SandboxFault) as failed:
         faked(handler).run("sam", program(), office)
+    assert str(failed.value).startswith("the sandbox that runs your programs failed: ")
+    assert "the program's process failed" in str(failed.value)
+    assert one_unexpected(caplog, SandboxError).getMessage() == (
+        "unexpected: sam's program failed in their sandbox"
+    )
     assert sent == [
         ("POST", "/people/sam/executions"),
         ("POST", "/people/sam/executions/p1"),
         ("DELETE", "/people/sam/executions/p1"),
     ]
+
+
+def test_what_an_answer_raises_goes_on_as_it_is() -> None:
+    # As the owner's sandbox failing in an action the program called: the app's, not theirs.
+    owner_s = SandboxError("the owner's sandbox failed")
+
+    def broken(call: Call) -> Answer:
+        raise owner_s
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            return httpx.Response(200, json={})
+        call = call_json(Call("app", "bookings", {"room": "oak"}, 2))
+        return httpx.Response(200, json={"id": "p1", "call": call, "step": 1})
+
+    with pytest.raises(SandboxError) as raised:
+        faked(handler).run("sam", program(), broken)
+    assert raised.value is owner_s
 
 
 def test_a_full_sandbox_says_so_in_cliquet_s_words() -> None:

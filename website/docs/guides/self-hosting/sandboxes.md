@@ -1,11 +1,11 @@
 ---
 icon: lucide/box
-description: "Run each owner's apps in a Fly Sprite or a Docker container, and what each keeps apart."
+description: "Run each person's apps and programs in a Fly Sprite or a Docker container, and what each keeps apart."
 ---
 
 # Sandboxes
 
-Your server runs apps' code in sandboxes, never in the server process. Choose the sandbox with `CLIQUET_EXECUTOR`: `sprites`, `docker` or `local`. [Architecture](../architecture.md#the-sandbox) describes what a sandbox keeps away from your data.
+Your server runs apps' code, and agents' programs, in sandboxes, never in the server process. Choose the sandbox with `CLIQUET_EXECUTOR`: `sprites`, `docker` or `local`. [Architecture](../architecture.md#the-sandbox) describes what a sandbox keeps away from your data.
 
 | Executor | Where an owner's apps run | For |
 | --- | --- | --- |
@@ -13,11 +13,25 @@ Your server runs apps' code in sandboxes, never in the server process. Choose th
 | `docker` | A Docker container for each owner, on the server's own host | A Linux host that holds nothing else |
 | `local` | None: apps run as the server's own processes | Your own apps, on your own machine |
 
+## Each person's sandbox
+
+Each person's code runs only in their own sandbox. An owner's sandbox runs their apps. A [program](../../agents.md#programs) runs in the sandbox of the person who sent it, never in the app owner's, so a member's program can't reach the owner's apps' code.
+
+A person who owns no app gets a sandbox the first time they send a program. It is set up as an owner's is, but holds no app: only the interpreter that runs programs. Meanwhile, the program is answered that their sandbox is being set up, and to send it again in a minute. At boot, the server sets up the sandbox of each person who sent one in the last `CLIQUET_WARM_DAYS` days, as it does an owner's.
+
+What it costs, by executor:
+
+- **`sprites`:** with one owner per Sprite, a Sprite of their own, set up in about a minute. A Sprite costs storage all month, for Python, the SDK and Chromium, and computing time only while it runs. With Sprites shared, a seat on one, with a Unix user of its own and nothing more stored: the person counts toward `CLIQUET_SPRITES_OWNERS_PER_SPRITE` as an owner does.
+- **`docker`:** a container of their own, with its two volumes, its Python environment and an empty folder for apps. It may use `CLIQUET_SANDBOX_MEMORY_MB` of memory, and stops after `CLIQUET_SANDBOX_IDLE_SECONDS` unused.
+- **`local`:** nothing more: the one sandbox runs every program, each in a process of its own.
+
+A program's run counts as its sender's [sandbox time](operations.md#sandbox-time), and each action or query it calls as the app owner's.
+
 ## Fly Sprites
 
 Set `CLIQUET_EXECUTOR=sprites`, and give the server a Sprites organization token, `CLIQUET_SPRITES_TOKEN`, as a secret. The server can run anywhere: only its Sprites run on Fly. By default each owner has a Sprite of their own: see [Owners on one Sprite](#owners-on-one-sprite).
 
-A Sprite keeps no data, so the server can make one again at any time. It does when a new owner needs one, and after each deploy that changes the SDK's code: setting one up takes about a minute, and its owners' apps are built again on it. At boot, the server sets up, four at a time, the Sprites of the owners who used Cliquet in the last `CLIQUET_WARM_DAYS` days, 7 by default, most recent first. Any other Sprite is set up on the first request of one of its owners. Meanwhile, an app that isn't ready answers that it is starting, and its pages open by themselves once it is.
+A Sprite keeps no data, so the server can make one again at any time. It does when a new owner needs one, or a person sends their first program, and after each deploy that changes the SDK's code: setting one up takes about a minute, and its owners' apps are built again on it. At boot, the server sets up, four at a time, the Sprites of the owners who used Cliquet in the last `CLIQUET_WARM_DAYS` days, 7 by default, most recent first. Any other Sprite is set up on the first request of one of its owners. Meanwhile, an app that isn't ready answers that it is starting, and its pages open by themselves once it is.
 
 Before it writes anything to a new Sprite, the server sets two of its policies, and reads them back:
 
@@ -52,7 +66,7 @@ Owners who share a Sprite share its kernel, CPU, memory and disk:
 - **The service and the launcher:** they keep owners apart. A breach of either exposes every owner on that Sprite, and a forged write for any app called there would be kept.
 - **Memory:** reaching the Sprite's memory limit restarts it for every owner on it. A Sprite keeps at most 6 warm workers per owner, and 40 in all. A warm worker is a process that keeps one version of an app ready.
 
-The Sprite stays the boundary around your server and its secrets. App code never runs in the server process, and the server checks everything a sandbox sends back. [Sandbox time](operations.md#sandbox-time) is still counted per owner.
+The Sprite stays the boundary around your server and its secrets. App code never runs in the server process, and the server checks everything a sandbox sends back. [Sandbox time](operations.md#sandbox-time) is still counted per person.
 
 ## Docker containers
 

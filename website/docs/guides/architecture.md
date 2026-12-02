@@ -88,6 +88,8 @@ The *sandbox* is where an app's code runs. Cliquet never runs an app's code on t
 
 Several owners may share one Sprite. In it, each owner's code runs as a user of its own, walled off from the others'. It can't read or change another owner's code, see what that code is doing, or reach the Sprite's own controls.
 
+An agent's [program](../agents.md#programs) runs in the sandbox of the person who sent it, never in the app owner's. A member who sends one gets a sandbox of their own, which holds no app, only what runs programs.
+
 Owners who share a Sprite share its processor, its memory and its disk, and the system under them. A flaw in that system, or in the part of Cliquet that keeps owners apart there, could let one owner's code reach what the others' apps handle there. The server stays apart from the Sprite either way.
 
 The sandbox holds the apps' code, never their data. For each call, Cliquet sends the app only its own files, and takes back the files it changed. Cliquet then checks the answer as if the code could have gone wrong: only the app's own files, sizes within limits, and screens checked again. Roles are checked before any code runs.

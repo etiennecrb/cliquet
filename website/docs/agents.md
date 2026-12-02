@@ -183,7 +183,7 @@ for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
 
 A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `app_execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
 
-For now, only an app's owner can run programs on it, except on a server you run on your own machine. A member's assistant calls the app's tools one at a time.
+Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's.
 
 ## API tokens
 

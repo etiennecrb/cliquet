@@ -2,7 +2,9 @@
 
 What counts is the time an owner's apps keep a sandbox busy: the wall time during which at
 least one call the server makes for them runs, so their calls that overlap count once, and
-owners who share a sandbox are counted apart. What the server starts on its own, its warm-up
+owners who share a sandbox are counted apart. A person's program runs in their own sandbox,
+so its run counts as theirs, owner of apps or not, and each action it calls as the app's
+owner's, as any call of the app's does. What the server starts on its own, its warm-up
 at boot and an executor's probes, counts nothing. A month is a calendar month in UTC, and an
 interval across its end is split between the two.
 
