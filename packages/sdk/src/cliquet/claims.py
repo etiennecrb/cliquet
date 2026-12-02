@@ -213,6 +213,12 @@ class Claims:
         """The live claim that holds `key` at `now`, if one does."""
         return next((record for record in self.live(now) if key in record.keys), None)
 
+    def settled(self, claim: object, now: datetime) -> Record | None:
+        """The claim of this id, live or ended, settled in memory: None when there is none,
+        or it was forgotten."""
+        record = self.records.load(claim)
+        return record if record is not None and self._settled(record, now) else None
+
     def holds(self, claim: object, key: str, now: datetime) -> bool:
         """Whether the claim of this id is live at `now`, and holds `key`."""
         record = self.records.load(claim)
@@ -379,6 +385,11 @@ def held_text(key: str, record: Record, now: datetime, owner: bool) -> str:
 
 def ended_text(record: Record, now: datetime) -> str:
     """How a claim ended, as a later call with its id is told."""
+    return f"{ended_phrase(record, now)}. Take a new claim to go on."
+
+
+def ended_phrase(record: Record, now: datetime) -> str:
+    """How and when a claim ended, without a full stop: "Claim c-… expired at …"."""
     how = {
         RELEASED: "was released",
         EXPIRED: "expired",
@@ -386,7 +397,7 @@ def ended_text(record: Record, now: datetime) -> str:
         RELEASED_BY_OWNER: "was released by the app's owner",
     }.get(record.ended or "", "ended")
     when = clock(datetime.fromisoformat(record.ended_at or record.until), now)
-    return f"Claim {record.id} {how} at {when}. Take a new claim to go on."
+    return f"Claim {record.id} {how} at {when}"
 
 
 def clock(moment: datetime, now: datetime) -> str:

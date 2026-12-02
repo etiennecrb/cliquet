@@ -293,6 +293,32 @@ def test_a_result_over_1_mb_is_refused(tmp_path: Path) -> None:
     assert served.store.head() == head
 
 
+def test_the_engine_passes_the_validated_values_of_claimed_arguments() -> None:
+    claims = {
+        "name": "claim",
+        "roles": None,
+        "input_schema": NO_ARGUMENTS,
+        "claims": {"sku": "item"},
+    }
+    manifest = {**MANIFEST, "actions": [*MANIFEST["actions"], claims]}
+    answer = {"changes": {}, "result": None, "claimed": {"sku": "tea"}}
+    engine, _ = made([answer], manifest=manifest)
+    assert engine.run_action(OWNER, NOW, "claim", {}, {}) == Changes({}, claimed={"sku": "tea"})
+    # An action that claims nothing has none, whatever the sandbox says.
+    engine, _ = made([answer], manifest=manifest)
+    assert engine.run_action(OWNER, NOW, "record_sale", {}, {}) == Changes({})
+    # An argument the call left out, or sent as None, may have no value: it makes no key.
+    for sent in ({}, {"sku": None}):
+        engine, _ = made([{**answer, "claimed": {}}], manifest=manifest)
+        assert engine.run_action(OWNER, NOW, "claim", sent, {}) == Changes({}, claimed={})
+    # Values missing for one sent, of another argument, or not text, keep nothing rather than
+    # miss a claim.
+    for claimed in (None, {}, {"other": "tea"}, {"sku": 7}, ["tea"]):
+        engine, _ = made([{**answer, "claimed": claimed}], manifest=manifest)
+        with pytest.raises(AppFailed, match="no values for the arguments the action claims"):
+            engine.run_action(OWNER, NOW, "claim", {"sku": "tea"}, {})
+
+
 def test_a_migration_may_remove_a_file_the_repository_has() -> None:
     engine, _ = made([{"changes": {"old.csv": None, "items.csv": b64("x")}}])
     assert engine.migrate(OWNER, {"old.csv": b"old"}) == Changes(

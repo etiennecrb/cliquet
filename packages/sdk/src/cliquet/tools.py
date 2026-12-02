@@ -26,6 +26,8 @@ REQUEST_ID = "app_request_id"
 TRANSACTION = "app_transaction"
 REMARK = "app_remark"
 UNCHANGED = "app_if_unchanged_since"
+# The claim a program's call of an action that claims arguments works under, by its id.
+CLAIM = "app_claim"
 # What the server adds to every query's answer: the version of the data the query read, the
 # id of its commit, which an action takes back as `app_if_unchanged_since`.
 DATA_VERSION = "app_data_version"
