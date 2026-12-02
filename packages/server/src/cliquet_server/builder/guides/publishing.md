@@ -2,7 +2,7 @@
 
 `builder.check()` says what the new version changes, without publishing anything:
 
-- `changes`: what changes for the people and agents who use the app: the actions, queries, views, rules, roles and data files added, removed or changed;
+- `changes`: what changes for the people and agents who use the app: the actions, queries, views, rules, roles, kinds of claim and data files added, removed or changed;
 - `data`: what happens to the data, such as "First data: items.csv." or "The migration rewrites: items.csv.".
 
 Show both to the person, in your own words: which actions, queries and views were added, removed or changed, which rules were removed, and what happens to the data. Publish only when they agree.
