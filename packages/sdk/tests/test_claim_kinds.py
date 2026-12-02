@@ -1,0 +1,312 @@
+import pytest
+from conftest import WriteApp, module_name
+
+import cliquet
+from cliquet import ActionContext, App, Claimable
+from cliquet.claim_rules import is_text_schema
+from cliquet.errors import AppError
+from cliquet.manifest import build_manifest
+
+# Customer requests, which investigators and intake claim before they work on one.
+DESK = """
+\"\"\"Customer requests, investigated and merged by agents.\"\"\"
+
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from cliquet import ActionContext, App, Field
+
+desk = App("desk", files=["requests.csv"], roles=["investigator", "intake", "owner"])
+
+REQUEST = desk.claimable(
+    "request",
+    "A customer request, by its id as `requests` lists it",
+    roles=["intake", "investigator"],
+    minutes=20,
+    max_minutes=60,
+)
+REPORT = desk.claimable("report", "An account's monthly report", roles=["owner"])
+
+RequestId = Annotated[str, Field(pattern="^r-[0-9]+$")]
+
+
+class Decision(StrEnum):
+    BUILD = "build"
+    LATER = "later"
+
+
+@desk.action(roles=["investigator"], claims={"request": REQUEST})
+def record_findings(ctx: ActionContext, request: RequestId, findings: str) -> None:
+    \"\"\"Record what the investigation found.\"\"\"
+
+
+@desk.action(roles=["intake"], claims={"into": REQUEST, "duplicate": REQUEST})
+def merge_requests(
+    ctx: ActionContext,
+    into: Literal["r-1", "r-2"],
+    duplicate_: Annotated[Decision, Field(alias="duplicate")],
+) -> None:
+    \"\"\"Merge a duplicate request into another.\"\"\"
+
+
+@desk.action(roles=["owner"])
+def decide(ctx: ActionContext, request: str) -> None:
+    \"\"\"Decide what to do with a request.\"\"\"
+"""
+
+# The same app, as it was before it claimed anything.
+UNCLAIMED = (
+    DESK.replace(', claims={"request": REQUEST}', "")
+    .replace(', claims={"into": REQUEST, "duplicate": REQUEST}', "")
+    .replace(DESK[DESK.index("REQUEST = ") : DESK.index("RequestId = ")], "")
+)
+
+# The keys of a manifest, and of an action's, from before claims.
+KEYS = {
+    "sdk_version",
+    "name",
+    "title",
+    "description",
+    "files",
+    "roles",
+    "accent",
+    "icon",
+    "timezone",
+    "language",
+    "script",
+    "actions",
+    "invariants",
+    "queries",
+    "views",
+}
+ACTION_KEYS = {
+    "name",
+    "description",
+    "roles",
+    "destructive",
+    "input_schema",
+    "output_schema",
+    "file_argument",
+}
+
+
+def manifest(write_app: WriteApp, source: str) -> dict:
+    path = write_app(source)
+    return build_manifest(path, module_name(path))
+
+
+def problems(write_app: WriteApp, source: str) -> str:
+    with pytest.raises(AppError) as error:
+        manifest(write_app, source)
+    return str(error.value)
+
+
+def test_a_kind_is_declared_and_named_by_actions() -> None:
+    app = App("desk", files=["requests.csv"])
+    request = app.claimable("request", "A request, by its id", minutes=10)
+    assert request == Claimable("request", "A request, by its id", None, 10, None)
+    assert app.claimables == [request]
+    assert cliquet.Claimable is Claimable
+
+    @app.action(claims={"request": request})
+    def close(ctx: ActionContext, request: str) -> None:
+        """Close a request."""
+
+    @app.action
+    def note(ctx: ActionContext, text: str) -> None:
+        """Note something."""
+
+    closing, noting = app.find_action(close), app.find_action(note)
+    assert closing is not None and closing.claims == {"request": request}
+    assert noting is not None and noting.claims is None
+
+
+def test_the_manifest_lists_the_kinds_and_what_each_action_claims(write_app: WriteApp) -> None:
+    m = manifest(write_app, DESK)
+    assert m["claimables"] == [
+        {
+            "name": "request",
+            "description": "A customer request, by its id as `requests` lists it",
+            "roles": ["investigator", "intake"],  # in the app's order
+            "minutes": 20,
+            "max_minutes": 60,
+        },
+        {
+            "name": "report",
+            "description": "An account's monthly report",
+            "roles": ["owner"],
+            "minutes": 30,
+            "max_minutes": 120,
+        },
+    ]
+    actions = {action["name"]: action for action in m["actions"]}
+    assert actions["record_findings"]["claims"] == {"request": "request"}
+    # By the argument's name in the schema: its alias, when it has one.
+    assert actions["merge_requests"]["claims"] == {"into": "request", "duplicate": "request"}
+    assert "claims" not in actions["decide"]
+
+
+def test_an_app_that_claims_nothing_keeps_its_manifest(write_app: WriteApp) -> None:
+    before = manifest(write_app, UNCLAIMED)
+    assert set(before) == KEYS
+    assert all(set(action) == ACTION_KEYS for action in before["actions"])
+    # Declaring a kind adds its list, and naming it adds an action's claims, and nothing else.
+    after = manifest(write_app, DESK)
+    assert after.pop("claimables")
+    for action in after["actions"]:
+        action.pop("claims", None)
+    assert after == before
+
+
+def test_an_alias_or_a_python_name_may_name_a_claimed_argument(write_app: WriteApp) -> None:
+    source = DESK.replace(
+        'claims={"into": REQUEST, "duplicate": REQUEST}', 'claims={"duplicate_": REQUEST}'
+    )
+    actions = {action["name"]: action for action in manifest(write_app, source)["actions"]}
+    assert actions["merge_requests"]["claims"] == {"duplicate": "request"}
+    twice = 'claims={"duplicate_": REQUEST, "duplicate": REPORT}'
+    source = source.replace('claims={"duplicate_": REQUEST}', twice)
+    text = problems(write_app, source)
+    assert "it claims `duplicate` twice, by its name and its alias. Claim it once." in text
+
+
+def test_arguments_that_share_an_alias_still_get_a_manifest(write_app: WriteApp) -> None:
+    source = DESK.replace("findings: str)", 'findings: Annotated[str, Field(alias="request")])')
+    actions = {action["name"]: action for action in manifest(write_app, source)["actions"]}
+    assert actions["record_findings"]["claims"] == {"request": "request"}
+
+
+@pytest.mark.parametrize(
+    ("lengths", "minutes", "max_minutes"),
+    [
+        ("", 30, 120),
+        (", minutes=60", 60, 120),
+        (", minutes=200", 200, 200),
+        (", max_minutes=20", 20, 20),
+        (", max_minutes=600", 30, 600),
+        (", minutes=1, max_minutes=1440", 1, 1440),
+    ],
+)
+def test_a_kind_s_lengths_have_defaults(
+    write_app: WriteApp, lengths: str, minutes: int, max_minutes: int
+) -> None:
+    source = DESK.replace('roles=["owner"])', f'roles=["owner"]{lengths})', 1)
+    report = manifest(write_app, source)["claimables"][1]
+    assert (report["minutes"], report["max_minutes"]) == (minutes, max_minutes)
+
+
+def test_a_kind_s_roles_follow_an_action_s_rules(write_app: WriteApp) -> None:
+    alone = """
+    \"\"\"Notes.\"\"\"
+
+    from cliquet import App
+
+    notes = App("notes", files=["notes.md"]{roles})
+    NOTE = notes.claimable("note", "A note, by its title")
+    """
+    m = manifest(write_app, alone.format(roles=""))
+    assert m["claimables"][0]["roles"] is None  # an app without roles lets anyone claim
+    m = manifest(write_app, alone.format(roles=', roles=["writer"]'))
+    assert m["claimables"][0]["roles"] == ["writer"]
+    text = problems(write_app, alone.format(roles=', roles=["writer", "reader"]'))
+    assert "claimable 'note': the app has several roles (writer, reader)" in text
+
+
+KIND = 'REPORT = desk.claimable("report", "An account\'s monthly report", roles=["owner"])'
+
+
+@pytest.mark.parametrize(
+    ("new", "message"),
+    [
+        (
+            KIND.replace('"report"', '"monthly-report"'),
+            "the kind's name 'monthly-report' isn't a plain word",
+        ),
+        (KIND.replace('"report"', '"report:id"'), "isn't a plain word"),
+        (KIND.replace('"report"', '"Report"'), "isn't a plain word"),
+        (KIND.replace('"report"', '"2report"'), "isn't a plain word"),
+        (KIND.replace('"report"', '""'), "isn't a plain word"),
+        (KIND.replace('"report"', '"request"'), "two kinds of claim are named 'request'"),
+        (KIND.replace('"An account\'s monthly report"', '" "'), "describe what its values are"),
+        (KIND.replace('["owner"]', '["boss"]'), "role 'boss' is not declared in App"),
+        (KIND.replace('["owner"]', "[]"), "roles=[] lets nobody use it"),
+        (
+            KIND.replace('["owner"]', '["owner"], minutes=0'),
+            "minutes=0 isn't a whole number of minutes from 1 to 1440",
+        ),
+        (
+            KIND.replace('["owner"]', '["owner"], max_minutes=1441'),
+            "max_minutes=1441 isn't a whole number of minutes from 1 to 1440",
+        ),
+        (KIND.replace('["owner"]', '["owner"], minutes=True'), "minutes=True isn't a whole"),
+        (KIND.replace('["owner"]', '["owner"], minutes=1.5'), "minutes=1.5 isn't a whole"),
+        (KIND.replace('["owner"]', '["owner"], max_minutes="60"'), "max_minutes='60' isn't"),
+        (
+            KIND.replace('["owner"]', '["owner"], minutes=90, max_minutes=60'),
+            "minutes=90 is longer than max_minutes=60",
+        ),
+    ],
+)
+def test_a_bad_kind_is_refused(write_app: WriteApp, new: str, message: str) -> None:
+    assert KIND in DESK
+    assert message in problems(write_app, DESK.replace(KIND, new))
+
+
+CLAIMS = 'claims={"request": REQUEST})'
+
+
+@pytest.mark.parametrize(
+    ("new", "message"),
+    [
+        ('claims={"req": REQUEST})', "claims={'req': ...} names no argument of it"),
+        ('claims={"ctx": REQUEST})', "claims={'ctx': ...} names no argument of it"),
+        (
+            'claims={"findings": "request"})',
+            "it claims `findings` as 'request', which isn't a kind",
+        ),
+        (
+            'claims={"findings": Claimable("request", "A request", None, None, None)})',
+            "it claims `findings` as the kind 'request', which this app didn't declare",
+        ),
+        ('claims=["request"])', "claims= maps its arguments to the kinds the app declares"),
+    ],
+)
+def test_a_bad_claim_is_refused(write_app: WriteApp, new: str, message: str) -> None:
+    source = DESK.replace(
+        "from cliquet import ActionContext", "from cliquet import Claimable, ActionContext"
+    )
+    assert CLAIMS in source
+    assert message in problems(write_app, source.replace(CLAIMS, new))
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "int",
+        "str | None",
+        "str | None = None",
+        "date",
+        "File",
+        "list[str]",
+        "Annotated[str | int, Field(description='Its id')]",
+    ],
+)
+def test_a_claimed_argument_is_plain_text(write_app: WriteApp, argument: str) -> None:
+    source = DESK.replace("request: RequestId,", f"findings: str, request: {argument},").replace(
+        "findings: str) -> None:", ") -> None:"
+    )
+    source = source.replace(
+        "from enum import StrEnum", "from datetime import date\nfrom enum import StrEnum"
+    ).replace("from cliquet import ActionContext", "from cliquet import File, ActionContext")
+    assert "it claims `request`, which isn't plain text" in problems(write_app, source)
+
+
+def test_a_text_schema_has_no_format_and_no_none() -> None:
+    defs = {"Decision": {"enum": ["build"], "type": "string"}, "Line": {"type": "object"}}
+    assert is_text_schema({"type": "string", "pattern": "^r-"}, defs)
+    assert is_text_schema({"$ref": "#/$defs/Decision"}, defs)
+    assert not is_text_schema({"$ref": "#/$defs/Line"}, defs)
+    assert not is_text_schema({"$ref": "#/$defs/Gone"}, defs)
+    assert not is_text_schema({"type": "string", "format": "date"}, defs)
+    assert not is_text_schema({"anyOf": [{"type": "string"}, {"type": "null"}]}, defs)
+    assert not is_text_schema(None, None)

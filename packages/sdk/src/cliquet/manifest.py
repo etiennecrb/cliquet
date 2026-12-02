@@ -15,7 +15,7 @@ import sys
 import tomllib
 import unicodedata
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -24,7 +24,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, TypeAdapter, create_model
 
 from cliquet import __version__
-from cliquet.app import App, ViewSpec
+from cliquet.app import App, Claimable, ViewSpec
 from cliquet.checks import (
     check_clock,
     check_environment,
@@ -33,6 +33,7 @@ from cliquet.checks import (
     check_result,
     check_tests,
 )
+from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths, lengths_problem
 from cliquet.context import ActionContext, InvariantContext, QueryContext
 from cliquet.errors import AppError, Problem
 from cliquet.files import holds_file, is_file_schema
@@ -452,8 +453,10 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
     problems += check_randomness(loaded.source, file)
     problems += check_environment(loaded.source, file)
     problems += check_tests(loaded.path.parent, app.files)
+    claimables = _claimables(app, file, problems)
     actions = [
-        _action(app, spec.fn, spec.roles, spec.destructive, file, problems) for spec in app.actions
+        _action(app, spec.fn, spec.roles, spec.destructive, spec.claims, file, problems)
+        for spec in app.actions
     ]
     queries = [_query(app, spec.fn, spec.roles, file, problems) for spec in app.queries]
     invariants = [_invariant(spec.fn, spec.description, file, problems) for spec in app.invariants]
@@ -463,7 +466,7 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
     if problems:
         # A model several tools use has the same problem in each: it is said once.
         raise AppError(list(dict.fromkeys(problems)))
-    return {
+    manifest = {
         "sdk_version": __version__,
         "name": app.name,
         "title": title,
@@ -480,6 +483,10 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
         "queries": queries,
         "views": views,
     }
+    # Only an app that declares a kind has them: an app that claims nothing keeps its manifest.
+    if claimables:
+        manifest["claimables"] = claimables
+    return manifest
 
 
 def arguments_model(fn: Callable[..., Any], context: type) -> type[BaseModel]:
@@ -646,12 +653,13 @@ def _action(
     fn: Callable[..., Any],
     roles: tuple[str, ...] | None,
     destructive: bool,
+    claims: Mapping[str, Claimable] | None,
     file: str,
     problems: list[Problem],
 ) -> dict[str, Any]:
     where = _where(fn, file)
     sig = _signature(fn, ActionContext, where, problems)
-    schema = _input_schema(fn, sig, where, file, problems)
+    schema, names = _input_schema(fn, sig, where, file, problems)
     file_argument = _file_argument(schema, where, problems)
     output = None
     if sig:
@@ -662,7 +670,7 @@ def _action(
         elif result is not None:
             output = _output_schema(fn, where, file, problems)
             problems += check_result(result, file)
-    return {
+    action = {
         "name": _name(fn),
         "description": _description(fn, where, problems),
         "roles": _roles(app, roles, where, problems),
@@ -672,6 +680,100 @@ def _action(
         # The argument that is a file the person uploads, by its name in the schema, or None.
         "file_argument": file_argument,
     }
+    claimed = _claims(app, claims, schema, names, where, problems)
+    # Only an action that claims something says so: an app that claims nothing keeps its
+    # manifest.
+    if claimed:
+        action["claims"] = claimed
+    return action
+
+
+def _claimables(app: App, file: str, problems: list[Problem]) -> list[dict[str, Any]]:
+    """The kinds of keys the app's agents may claim, as `App.claimable` declared them, each
+    with the roles that may claim it and its lengths, defaults filled in."""
+    kinds = []
+    for kind in app.claimables:
+        where = f"{file} claimable {kind.name!r}"
+        problem = kind_name_problem(kind.name)
+        if problem is not None:
+            problems.append(Problem(where, problem))
+        if not isinstance(kind.description, str) or not kind.description.strip():
+            message = (
+                "describe what its values are in one line, for agents, such as "
+                '"A customer request, by its id as `requests` lists it"'
+            )
+            problems.append(Problem(where, message))
+        problem = lengths_problem(kind.minutes, kind.max_minutes)
+        if problem is not None:
+            problems.append(Problem(where, problem))
+            minutes, longest = kind.minutes, kind.max_minutes
+        else:
+            minutes, longest = lengths(kind.minutes, kind.max_minutes)
+        kinds.append(
+            {
+                "name": kind.name,
+                "description": kind.description,
+                "roles": _roles(app, kind.roles, where, problems),
+                "minutes": minutes,
+                "max_minutes": longest,
+            }
+        )
+    names = [kind.name for kind in app.claimables if isinstance(kind.name, str)]
+    for name in sorted({name for name in names if names.count(name) > 1}):
+        problems.append(Problem(file, f"two kinds of claim are named {name!r}. Rename one."))
+    return kinds
+
+
+def _claims(
+    app: App,
+    claims: object,
+    schema: dict[str, Any] | None,
+    names: dict[str, str],
+    where: str,
+    problems: list[Problem],
+) -> dict[str, str]:
+    """The arguments an action claims, by their names in its schema, each with its kind's
+    name. `claims` names each by its Python name or its alias, and `names` maps the Python
+    names to the schema's. Each must be plain text, and each kind one this app declares."""
+    if not claims:
+        return {}
+    example = 'such as claims={"request": REQUEST}, where REQUEST = app.claimable(...)'
+    if not isinstance(claims, Mapping):
+        message = f"claims= maps its arguments to the kinds the app declares, {example}"
+        problems.append(Problem(where, message))
+        return {}
+    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
+    keys = {name: name for name in properties} | names
+    claimed = {}
+    for argument, kind in claims.items():
+        key = keys.get(argument) if isinstance(argument, str) else None
+        if schema is not None and key is None:
+            message = (
+                f"claims={{{argument!r}: ...}} names no argument of it. Name the argument whose "
+                "value is a key, such as `request` for `request: str`."
+            )
+            problems.append(Problem(where, message))
+        elif key is not None and not is_text_schema(properties[key], defs):
+            message = (
+                f"it claims `{argument}`, which isn't plain text: a key is its kind and the "
+                "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
+                "enum of strings, without None, or claim another argument."
+            )
+            problems.append(Problem(where, message))
+        if not any(kind is declared for declared in app.claimables):
+            what = (
+                f"the kind {kind.name!r}, which this app didn't declare"
+                if isinstance(kind, Claimable)
+                else f"{kind!r}, which isn't a kind"
+            )
+            message = f"it claims `{argument}` as {what}. Pass a kind this app declares, {example}."
+            problems.append(Problem(where, message))
+        elif key in claimed:
+            message = f"it claims `{key}` twice, by its name and its alias. Claim it once."
+            problems.append(Problem(where, message))
+        elif key is not None:
+            claimed[key] = kind.name
+    return claimed
 
 
 # What a file argument's description ends with, for the agent: the reference to pass.
@@ -725,18 +827,23 @@ def _input_schema(
     where: str,
     file: str,
     problems: list[Problem],
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, dict[str, str]]:
     """The JSON schema of what a function takes, by alias, once its arguments' names and its
-    models' fields are checked, or None with a problem."""
+    models' fields are checked, or None with a problem; and each argument's name in the schema,
+    by its Python name."""
     model = _arguments(fn, sig, where, problems) if sig else None
     if model is None:
         _argument_names(sig, None, where, problems)
-        return None
+        return None, {}
     schema = model.model_json_schema()
     _argument_names(sig, schema, where, problems)
     twin = model.model_json_schema(by_alias=False)
     _field_names(schema, twin, file, problems, arguments=True)
-    return schema
+    # A function's arguments are the top's properties, in the same order in both, unless two
+    # share an alias.
+    properties, twins = schema.get("properties", {}), twin.get("properties", {})
+    same = len(twins) == len(properties)
+    return schema, dict(zip(twins, properties, strict=True)) if same else {}
 
 
 def _argument_names(
@@ -776,7 +883,7 @@ def _query(
 ) -> dict[str, Any]:
     where = _where(fn, file)
     sig = _signature(fn, QueryContext, where, problems)
-    schema = _input_schema(fn, sig, where, file, problems)
+    schema, _ = _input_schema(fn, sig, where, file, problems)
     _no_file(schema, where, problems)
     output = None
     if sig:
@@ -841,7 +948,7 @@ def _view(
     """A view's entry. Its layout isn't here: it depends on the data and its arguments."""
     where = _where(fn, file)
     sig = _signature(fn, QueryContext, where, problems)
-    schema = _input_schema(fn, sig, where, file, problems)
+    schema, _ = _input_schema(fn, sig, where, file, problems)
     _no_file(schema, where, problems)
     if sig:
         if sig.return_annotation is not Screen:
