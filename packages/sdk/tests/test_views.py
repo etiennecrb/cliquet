@@ -1711,7 +1711,8 @@ def test_a_view_is_a_tool_drawn_by_the_renderer(
             assert (overview.description or "").startswith("The tasks, with a search")
             assert overview.annotations is not None and overview.annotations.read_only_hint
             assert set(overview.input_schema["properties"]) == {"containing", "app_transaction"}
-            assert tools["tasks"].meta is None
+            # A query is a function of a program, never a tool.
+            assert "tasks" not in tools
 
             (resource,) = (await client.list_resources()).resources
             assert (str(resource.uri), resource.mime_type) == (
@@ -1884,12 +1885,19 @@ def test_the_preview_serves_the_view_and_its_tools(tmp_path: Path) -> None:
     (page,) = rpc("resources/read", {"uri": views.renderer_uri()}).json()["contents"]
     assert page["mimeType"] == views.MIME_TYPE
 
-    added = rpc("tools/call", {"name": "add", "arguments": {"task": "Water plants"}}).json()
+    def app_screen_call(kind: str, name: str, arguments: dict[str, Any]) -> Any:
+        called = {"kind": kind, "name": name, "arguments": arguments}
+        return rpc("tools/call", {"name": "app_screen_call", "arguments": called}).json()
+
+    added = app_screen_call("action", "add", {"task": "Water plants"})
     assert "isError" not in added or added["isError"] is False
-    found = rpc("tools/call", {"name": "tasks", "arguments": {"containing": "Water"}}).json()
+    found = app_screen_call("query", "tasks", {"containing": "Water"})
     assert found["structuredContent"]["result"] == ["Water plants"]
-    refused = rpc("tools/call", {"name": "add", "arguments": {"task": ""}}).json()
+    refused = app_screen_call("action", "add", {"task": ""})
     assert refused["isError"] and "A task needs a name" in refused["content"][0]["text"]
+    # A screen calls the app through app_screen_call only: the app's functions are no tools.
+    direct = rpc("tools/call", {"name": "add", "arguments": {"task": "Water plants"}}).json()
+    assert direct["isError"] and "one of the app's functions" in direct["content"][0]["text"]
 
     assert rpc("resources/read", {"uri": "ui://other"}).status_code == 500
     assert rpc("prompts/list").status_code == 400
@@ -1970,7 +1978,9 @@ def test_preview_works_on_a_copy_of_the_data(tmp_path: Path) -> None:
             time.sleep(0.1)
 
         def rpc(name: str, arguments: dict[str, Any]) -> Any:
-            body = {"method": "tools/call", "params": {"name": name, "arguments": arguments}}
+            called = {"kind": "query" if name == "tasks" else "action", "name": name}
+            screens = {"name": "app_screen_call", "arguments": {**called, "arguments": arguments}}
+            body = {"method": "tools/call", "params": screens}
             request = urllib.request.Request(
                 f"http://127.0.0.1:{port}/rpc",
                 data=json.dumps(body).encode(),
@@ -1981,12 +1991,6 @@ def test_preview_works_on_a_copy_of_the_data(tmp_path: Path) -> None:
 
         assert not rpc("add", {"task": "Only in the preview"}).get("isError")
         assert rpc("tasks", {})["structuredContent"]["result"][-1] == "Only in the preview"
-        # The preview's caller is the app's owner: they read an error of the app in full.
-        # There was no data in 2020, so the query fails on it.
-        asked = {"query": "tasks", "since": "2020-01-01T00:00:00+00:00"}
-        failed = rpc("app_changes_since", asked)
-        assert failed["isError"]
-        assert "It failed with: FileNotFoundError: " in failed["content"][0]["text"]
     finally:
         process.terminate()
         _, stderr = process.communicate(timeout=10)

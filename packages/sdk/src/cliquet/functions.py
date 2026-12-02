@@ -1,10 +1,11 @@
 """What a program and its agent see of an app's functions, from its manifest and a role.
 
-A program calls the app's actions and queries, and three of Cliquet's built-in tools, as
-methods of `app`: `app.move(booking="B-0007", room="pine")`. `app_functions` gives, for one
-role, the `Namespace` whose stubs a program is type-checked against, the table the server
-routes and checks each `Call` by, and the text an agent reads to write the program. Each
-function answers what its tool's result holds, as plain dicts and lists: an action its
+A program calls the app's actions and queries, and Cliquet's built-ins on its history and
+transactions, as methods of `app`: `app.move(booking="B-0007", room="pine")`. `app_functions`
+gives, for one role, the `Namespace` whose stubs a program is type-checked against, the table
+the server routes and checks each `Call` by, and the text an agent reads to write the program.
+Each
+function answers what its call's result holds, as plain dicts and lists: an action its
 result, a query its answer, with nothing Cliquet adds.
 """
 
@@ -171,8 +172,8 @@ _COMMITTED: dict[str, Any] = {
     },
     "required": ["commits", "files"],
 }
-# The built-in tools a program calls as functions, in their order, each with the JSON schema
-# of what it answers, and what a program is told of it, when the tool's own words don't fit.
+# The built-ins a program calls as functions, in their order, each with the JSON schema
+# of what it answers, and what a program is told of it, when the table's own words don't fit.
 _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     "app_history": ({"type": "array", "items": _entry()}, None),
     "app_changes_since": (_CHANGES, None),
@@ -234,7 +235,7 @@ def _awkward(name: str) -> bool:
 
 def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
     """The functions of the app whose manifest this is, for a caller with `role`: None for an
-    app without roles. Only the actions, queries and built-in tools the role may use."""
+    app without roles. Only the actions, queries and built-ins the role may use."""
     usable = access(manifest, role)
     built_in = [
         _Source.built_in(name, usable) for name in _BUILT_INS if BUILT_IN[name].gets(usable)
@@ -263,7 +264,7 @@ def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
 
 @dataclass(frozen=True)
 class _Source:
-    """What a function is made from: an action's or a query's manifest, or a built-in tool."""
+    """What a function is made from: an action's or a query's manifest, or a built-in."""
 
     name: str
     kind: FunctionKind
@@ -287,8 +288,8 @@ class _Source:
 
     @classmethod
     def built_in(cls, name: str, usable: Access) -> _Source:
-        """A built-in tool's, without the arguments Cliquet adds for a whole call: a
-        transaction's tools take the transaction as their own."""
+        """A built-in's, without the arguments Cliquet adds for a whole program: a
+        transaction's functions take the transaction as their own."""
         tool = BUILT_IN[name]
         schema = tool.schema(usable)
         added = _PROGRAM_ARGUMENTS - set(tool.required)

@@ -58,9 +58,9 @@ READ_ONLY_SCHEMA: Final[dict[str, Any]] = {
 TRANSACTION_SCHEMA_FOR_PROGRAMS: Final[dict[str, Any]] = {
     **TRANSACTION_SCHEMA,
     "description": (
-        "Optional. The id from app_begin_transaction: each of the program's calls is made in "
-        "that transaction, for a person to review, and kept only once it is committed. The "
-        "program then reads the transaction's data, and isn't run again."
+        f"Optional. The id {NAME}.app_begin_transaction() gave: each of the program's calls is "
+        "made in that transaction, for a person to review, and kept only once it is committed. "
+        "The program then reads the transaction's data, and isn't run again."
     ),
 }
 
@@ -71,9 +71,10 @@ ABOUT: Final = (
     f"{size_text(MAX_QUERY_ANSWER)}: return counts and short lists, not the data. What it "
     f"prints comes back after it, up to {MAX_PRINTED:,} characters, also when it fails. Each "
     "action it calls is checked against the app's rules as it runs. When it ends, what its "
-    f"actions changed is kept as one change, which one {REVERT} undoes; an exception it "
-    "doesn't catch keeps nothing. If someone changes the data while it runs, it runs again "
-    "from the start on the new data, so it must do the same on the same data. Python as "
+    f"actions changed is kept as one change, which one `{NAME}.{REVERT}(...)` undoes; an "
+    "exception it doesn't catch keeps nothing. If someone changes the data while it runs, it "
+    "runs again from the start on the new data, so it must do the same on the same data. "
+    "Python as "
     "Pydantic's Monty runs it: functions, classes, comprehensions and try/except, with the "
     "standard modules it has, such as json, re, math, datetime, decimal and collections. It "
     "has no files, network, environment, clock or randomness: ask the app for the date. "
@@ -144,7 +145,8 @@ def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered
     elif outcome.commit is not None:
         text = (
             f"Kept as one change, commit {outcome.commit}, changing {_files(outcome.files)}, "
-            f"by {_calls(calls)}. {REVERT} with that commit undoes it all."
+            f"by {_calls(calls)}. In a program, `{NAME}.{REVERT}(commit=...)` with that commit "
+            "undoes it all."
         )
     elif outcome.acted:
         text = (
@@ -198,7 +200,7 @@ def not_kept(outcome: NotKept) -> str:
         then = "before you send it again" if lost else "then fix the program"
         parts.append(
             f"The {_calls(made)} it made {stay} in transaction {outcome.transaction}, where "
-            f"another call came meanwhile: see them with {TRANSACTION_CALLS} {then}"
+            f"another call came meanwhile: see them with `{NAME}.{TRANSACTION_CALLS}(...)` {then}"
         )
     elif outcome.transaction is not None:
         without = f", without the {_calls(made)} it made" if made else ""
@@ -228,7 +230,8 @@ def _in_transaction(outcome: Executed, read_only: bool) -> str:
         return f"The program changed nothing in {where}."
     return (
         f"Made {_calls(len(outcome.calls))} in {where}, changing {_files(outcome.files)}: "
-        f"they are kept only once the transaction is committed, and {TRANSACTION_CALLS} lists "
+        f"they are kept only once the transaction is committed, and "
+        f"`{NAME}.{TRANSACTION_CALLS}(...)` lists "
         f"them. It left the transaction's data at {DATA_VERSION} {outcome.version}."
     )
 

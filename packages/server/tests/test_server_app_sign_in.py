@@ -86,8 +86,9 @@ def test_a_limited_token_gets_its_role_s_tools(signed_server, signed_address: st
             return {tool.name for tool in (await client.list_tools()).tools}
 
     sam = anyio.run(lambda: names(staff))
-    assert "record_sale" in sam and "set_price" not in sam
-    assert "set_price" in anyio.run(lambda: names(owner))
+    # The views of the role: the owner's takings are theirs alone.
+    assert "till" in sam and "takings" not in sam
+    assert "takings" in anyio.run(lambda: names(owner))
 
 
 def test_a_limited_token_is_refused_everywhere_else(signed_server, signed_address: str) -> None:
@@ -120,8 +121,8 @@ def test_a_token_for_several_apps_works_at_each_as_its_role(
             return {tool.name for tool in (await client.list_tools()).tools}
 
     at_shop = anyio.run(lambda: names(SHOP))
-    assert "record_sale" in at_shop and "set_price" not in at_shop
-    assert "set_price" in anyio.run(lambda: names("/apps/etienne/cafe/mcp"))
+    assert "till" in at_shop and "takings" not in at_shop
+    assert "takings" in anyio.run(lambda: names("/apps/etienne/cafe/mcp"))
     # Anywhere else, it says each app it works for, at its own address.
     elsewhere = (
         "This token is limited to etienne/cafe as owner and etienne/shop as staff, "
@@ -264,9 +265,8 @@ def test_the_caller_is_the_person(signed_server, signed_address: str) -> None:
 
     async def call() -> None:
         async with app_client(signed_address, SHOP, token) as client:
-            done = await client.call_tool(
-                "record_sale", {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0600"}
-            )
+            sale = 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0600")'
+            done = await client.call_tool("app_execute", {"code": sale})
             assert not done.is_error
 
     anyio.run(call)
@@ -284,8 +284,8 @@ def test_two_people_do_not_share_a_server(signed_server, signed_address: str) ->
             app_client(signed_address, SHOP, sam_token) as sam,
             app_client(signed_address, SHOP, owner_token) as owner,
         ):
-            assert "record_sale" in {t.name for t in (await sam.list_tools()).tools}
-            assert "record_sale" in {t.name for t in (await owner.list_tools()).tools}
+            assert "till" in {t.name for t in (await sam.list_tools()).tools}
+            assert "till" in {t.name for t in (await owner.list_tools()).tools}
 
     anyio.run(connect)
     callers = {key[:4] for key in signed_server.state.registry._servers}

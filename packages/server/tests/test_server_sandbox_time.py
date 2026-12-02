@@ -14,11 +14,12 @@ from sqlalchemy.exc import OperationalError
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from cliquet import views
 from cliquet_server.app import create_app
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import LocalExecutor, SandboxClient
-from cliquet_server.me import READ, RUN, SHOW, WRITE
-from cliquet_server.sandbox_time import SandboxTime, runs_app_code
+from cliquet_server.me import RUN, SHOW
+from cliquet_server.sandbox_time import SandboxTime, call_runs_app_code, runs_app_code
 from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (
@@ -54,9 +55,19 @@ SERVER_WORDS = (
     "This server has used this month's sandbox time, so no app's code runs until it resets on "
     "1 December 2026 at 00:00 UTC."
 )
-STOCK = {"app": "etienne/shop", "tool": "stock", "role": "owner"}
-SALE = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0951", "app_remark": "A sale"}
-SCREEN_CALL = {"method": "tools/call", "params": {"name": "stock", "arguments": {}}}
+# A program that reads the stock, and one that records a sale, as the person's agent runs them.
+STOCK = {"app": "etienne/shop", "code": "len(app.stock())", "role": "owner", "read_only": True}
+SALE = {
+    **STOCK,
+    "code": 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0951")',
+    "read_only": False,
+    "app_remark": "A sale",
+}
+# A screen's call of the stock, as the app's page relays it.
+SCREEN_CALL = {
+    "method": "tools/call",
+    "params": {"name": "app_screen_call", "arguments": {"kind": "query", "name": "stock"}},
+}
 
 
 class Clock:
@@ -321,18 +332,14 @@ def test_this_month_and_the_one_before_are_kept(owners: Database, clock: Clock) 
     assert refused is not None and refused.server
 
 
-def test_the_history_and_the_transactions_never_reach_the_sandbox() -> None:
-    outside = [
-        "app_history",
-        "app_ask_for_file",
-        "app_begin_transaction",
-        "app_transaction_calls",
-        "app_commit_transaction",
-        "app_rollback_transaction",
-        "ui://cliquet/screens",
-    ]
-    assert not any(runs_app_code(name) for name in outside)
-    assert all(runs_app_code(name) for name in ("stock", "app_revert", "app_changes_since"))
+def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
+    never = ("app_ask_for_file", "ui://cliquet/screens", "app_execute")
+    assert not any(runs_app_code(name) for name in never)
+    assert all(runs_app_code(name) for name in ("till", "app_screen_call"))
+    # A program's own calls are checked, but for the history and its transactions.
+    assert all(call_runs_app_code(name) for name in ("stock", "app_changes_since", "app_revert"))
+    outside = ("app_history", "app_begin_transaction", "app_commit_transaction")
+    assert not any(call_runs_app_code(name) for name in outside)
 
 
 def test_the_budgets_are_settings(tmp_path: Path) -> None:
@@ -390,13 +397,13 @@ def meter_of(server: Starlette) -> SandboxTime:
 def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock: Clock) -> None:
     a_shop_member(capped, "staff")
     spend(meter_of(capped), clock, "etienne", 600)
-    mine = call(capped, "etienne", READ, STOCK)
-    theirs = call(capped, "sam", READ, {**STOCK, "role": "staff"})
+    mine = call(capped, "etienne", RUN, STOCK)
+    theirs = call(capped, "sam", RUN, {**STOCK, "role": "staff"})
     shown = call(capped, "sam", SHOW, {"app": "etienne/shop", "view": "till", "role": "staff"})
-    assert [text(one) for one in (mine, theirs, shown)] == [OWNER_WORDS, *[OTHERS_WORDS] * 2]
+    assert [text(one) for one in (mine, shown)] == [OWNER_WORDS, OTHERS_WORDS]
+    # sam's program runs in sam's own sandbox: only its call into etienne's is refused.
+    assert text(theirs).startswith(f"The program stopped with Denied: {OTHERS_WORDS}\n")
     assert mine.is_error and theirs.is_error and shown.is_error
-    # The history needs no sandbox.
-    assert not call(capped, "etienne", READ, {**STOCK, "tool": "app_history"}).is_error
     built, program, written, guide = tools(
         capped,
         ("run_tests", {"app": "shop"}),
@@ -417,7 +424,7 @@ def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock
     assert screen.headers["Retry-After"] == str(wait(clock))
     assert screen.json() == {"error": OWNER_WORDS}
     # Another owner's apps still run.
-    assert not call(capped, "lou", READ, {**STOCK, "app": "lou/cafe"}).is_error
+    assert not call(capped, "lou", RUN, {**STOCK, "app": "lou/cafe"}).is_error
 
 
 def test_past_an_owner_s_budget_a_screen_gets_a_429_and_an_agent_a_tool_error(
@@ -427,31 +434,67 @@ def test_past_an_owner_s_budget_a_screen_gets_a_429_and_an_agent_a_tool_error(
     token = app_token(capped, "staff", person=sam)
     spend(meter_of(capped), clock, "etienne", 600)
 
-    async def calls(address: str) -> list[types.CallToolResult]:
+    async def calls(address: str) -> tuple[types.CallToolResult, types.CallToolResult, int]:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            return [
-                await client.call_tool("stock", {}),
-                await client.call_tool("stock", {}),
-                await client.call_tool("app_history", {}),
-            ]
+            first = await client.call_tool("app_execute", {"code": "len(app.stock())"})
+            second = await client.call_tool("app_execute", {"code": "len(app.stock())"})
+            page = await client.read_resource(views.renderer_uri())
+            return first, second, len(page.contents)
 
     with running(capped) as address:
-        first, second, history = anyio.run(calls, address)
+        first, second, pages = anyio.run(calls, address)
     # The server stopped, as at a deploy: the screen's call would start the app again.
     with signed_in(capped) as client:
         refused = client.post("/apps/etienne/shop/owner/rpc", json=SCREEN_CALL)
     assert refused.status_code == 429
     assert refused.headers["Retry-After"] == str(wait(clock))
     assert refused.json() == {"error": OWNER_WORDS}
-    assert first.is_error and second.is_error and not history.is_error
-    assert text(first) == OTHERS_WORDS
+    # What needs no sandbox is answered, such as the page that draws the screens.
+    assert first.is_error and second.is_error and pages == 1
+    assert text(first).startswith(f"The program stopped with Denied: {OTHERS_WORDS}\n")
     # Its owner sees it among the app's errors, once an hour.
     (kept,) = capped.state.apps.database.errors("etienne", "shop", clock.now)
     assert (
         kept.text
         == f"sam with the token 'shop as staff 0' was refused at the app's address: {OWNER_WORDS}"
     )
-    assert kept.tool == "stock"
+    assert kept.tool == "app_execute"
+
+
+def test_past_an_owner_s_budget_a_program_still_ends_its_transaction(
+    capped: Starlette, clock: Clock
+) -> None:
+    a_shop_member(capped)
+    shop = {"app": "etienne/shop", "role": "owner"}
+
+    def run(code: str, **more: Any) -> types.CallToolResult:
+        return call(capped, "sam", RUN, {**shop, "code": code, **more})
+
+    begun = run("app.app_begin_transaction()")
+    assert begun.structured_content is not None, text(begun)
+    t = begun.structured_content["result"]["transaction"]
+    sale = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="R-0802")'
+    assert not run(sale, app_transaction=t).is_error
+    spend(meter_of(capped), clock, "etienne", 600)
+    # The history and the transaction's own functions run no app code: they still answer.
+    ended = run(
+        f'calls = app.app_transaction_calls(app_transaction="{t}")["calls"]\n'
+        f'app.app_commit_transaction(app_transaction="{t}")\n'
+        'app.app_history(limit=1)[0]["action"] if calls else None'
+    )
+    assert not ended.is_error, text(ended)
+    assert ended.structured_content is not None
+    assert ended.structured_content["result"] == "record_sale"
+    # Each call that runs it is refused, and the program may catch the refusal.
+    caught = run(
+        "rolled = app.app_begin_transaction()\n"
+        'app.app_rollback_transaction(app_transaction=rolled["transaction"])\n'
+        "try:\n    app.stock()\n    told = None\nexcept Denied as denied:\n    told = str(denied)\n"
+        "told"
+    )
+    assert not caught.is_error, text(caught)
+    assert caught.structured_content is not None
+    assert caught.structured_content["result"] == OTHERS_WORDS
 
 
 def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(
@@ -483,7 +526,7 @@ def test_past_an_owner_s_budget_their_apps_don_t_start(
     apps.forget("etienne", "shop")
     spend(meter_of(capped), clock, "etienne", 600)
     with caplog.at_level(logging.WARNING):
-        refused = call(capped, "etienne", READ, STOCK)
+        refused = call(capped, "etienne", RUN, STOCK)
         (overview,) = tools(capped, ("read_app_overview", {"app": "shop"}))
     assert text(refused) == OWNER_WORDS
     assert OWNER_WORDS in text(overview)
@@ -508,10 +551,10 @@ def test_a_call_that_began_before_the_budget_ran_out_finishes(
         return run(self, *args)
 
     monkeypatch.setattr(SandboxClient, "run", slow)
-    done = call(capped, "etienne", WRITE, {**STOCK, "tool": "record_sale", "arguments": SALE})
+    done = call(capped, "etienne", RUN, SALE)
     assert not done.is_error
     assert meter.used("etienne") >= 629
-    assert text(call(capped, "etienne", READ, STOCK)) == OWNER_WORDS
+    assert text(call(capped, "etienne", RUN, STOCK)) == OWNER_WORDS
 
 
 def test_past_the_server_s_ceiling_every_owner_is_refused(
@@ -520,7 +563,7 @@ def test_past_the_server_s_ceiling_every_owner_is_refused(
     server = served(settings, executor, clock, CLIQUET_SANDBOX_MINUTES_PER_MONTH="10")
     spend(meter_of(server), clock, "lou", 600)
     with caplog.at_level(logging.WARNING):
-        mine = call(server, "etienne", READ, STOCK)
+        mine = call(server, "etienne", RUN, STOCK)
         (built,) = tools(server, ("check_app", {"app": "shop"}))
     assert text(mine) == text(built) == SERVER_WORDS
     # Logged once by Cliquet: FastMCP logs each refusal of a tool too.
@@ -564,12 +607,12 @@ def test_the_counts_are_written_as_the_server_stops_and_read_as_it_starts(
         spend(meter_of(first), clock, "etienne", 600)
     again = create_app(budgeted(settings, **env), executor=executor, clock=clock)
     assert meter_of(again).used("etienne") == 600
-    assert text(call(again, "etienne", READ, STOCK)) == OWNER_WORDS
+    assert text(call(again, "etienne", RUN, STOCK)) == OWNER_WORDS
 
 
 def test_without_a_budget_nothing_is_counted_or_refused(server: Starlette) -> None:
     assert server.state.apps.meter is None
-    assert not any(call(server, "etienne", READ, STOCK).is_error for _ in range(3))
+    assert not any(call(server, "etienne", RUN, STOCK).is_error for _ in range(3))
     with signed_in(server) as client:
         page = client.get("/account").text
     assert "Sandbox time" not in page
@@ -643,10 +686,8 @@ def test_every_call_into_a_sandbox_is_counted(
     token = app_token(capped, "staff", person=sam)
     capped.state.apps.forget("etienne", "shop")
     # A person's start, then each of the person's tools.
-    assert not call(capped, "etienne", READ, STOCK).is_error
-    assert not call(
-        capped, "etienne", WRITE, {**STOCK, "tool": "record_sale", "arguments": SALE}
-    ).is_error
+    assert not call(capped, "etienne", RUN, STOCK).is_error
+    assert not call(capped, "etienne", RUN, SALE).is_error
     assert not call(
         capped, "sam", SHOW, {"app": "etienne/shop", "view": "till", "role": "staff"}
     ).is_error
@@ -655,7 +696,7 @@ def test_every_call_into_a_sandbox_is_counted(
 
     async def agent(address: str) -> types.CallToolResult:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            return await client.call_tool("stock", {})
+            return await client.call_tool("app_execute", {"code": "len(app.stock())"})
 
     with running(capped) as address:
         assert not anyio.run(agent, address).is_error

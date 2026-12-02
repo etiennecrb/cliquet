@@ -64,9 +64,13 @@ def test_app_execute_is_listed_with_the_role_s_functions_only_with_an_interprete
     assert reader.description is not None and "app.note(" not in reader.description
     # A role that only reads has no change to name or retry.
     assert list(reader.input_schema["properties"]) == ["code", "read_only"]
-    assert f"run one short Python program with `{EXECUTE}`" in (
+    assert f"Use the app with `{EXECUTE}`: one short Python program" in (
         served(rt, notes).server.instructions or ""
     )
+    # With the views, it is all an agent sees: the app's functions are no tools of their own.
+    assert {tool.name for tool in served(rt, notes).tools} <= {EXECUTE, "app_screen_call"} | {
+        view["name"] for view in rt.manifest["views"]
+    }
 
 
 def test_a_program_answers_its_value_version_and_commit(rt: Runtime) -> None:
@@ -188,7 +192,7 @@ def test_a_lost_program_says_what_stays(rt: Runtime) -> None:
     lost = server.call(EXECUTE, {"code": "x", "app_transaction": transaction})
     assert lost.is_error and text(lost).endswith(
         f"The 1 action call it made stays in transaction {transaction}, where another call came "
-        "meanwhile: see them with app_transaction_calls before you send it again."
+        "meanwhile: see them with `app.app_transaction_calls(...)` before you send it again."
     )
     lost = AppServer(rt, OWNER, interpreter=LosesAfter(notes)).call(
         EXECUTE, {"code": "x", "app_transaction": transaction}
@@ -249,8 +253,8 @@ def test_a_program_in_a_transaction_says_its_calls_wait_there(rt: Runtime) -> No
     said = answer.content[1].model_dump()["text"]
     assert said == (
         f"Made 2 action calls in transaction {transaction}, changing extra/notes.txt: they are "
-        "kept only once the transaction is committed, and app_transaction_calls lists them. It "
-        f"left the transaction's data at app_data_version {version}."
+        "kept only once the transaction is committed, and `app.app_transaction_calls(...)` lists "
+        f"them. It left the transaction's data at app_data_version {version}."
     )
 
     def stops(app: Any) -> None:

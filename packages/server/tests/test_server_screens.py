@@ -80,8 +80,8 @@ def test_rpc_lists_and_calls_as_person(server) -> None:
     with signed_in(server) as client:
         listed = client.post("/apps/etienne/shop/staff/rpc", json={"method": "tools/list"}).json()
         names = {tool["name"] for tool in listed["tools"]}
-        assert "record_sale" in names
-        assert "set_price" not in names
+        assert {"shelves", "app_screen_call"} <= names
+        assert "takings" not in names
         shown = client.post(
             "/apps/etienne/shop/staff/rpc",
             json={"method": "tools/call", "params": {"name": "shelves", "arguments": {}}},
@@ -92,8 +92,12 @@ def test_rpc_lists_and_calls_as_person(server) -> None:
             json={
                 "method": "tools/call",
                 "params": {
-                    "name": "record_sale",
-                    "arguments": {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0400"},
+                    "name": "app_screen_call",
+                    "arguments": {
+                        "kind": "action",
+                        "name": "record_sale",
+                        "arguments": {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0400"},
+                    },
                 },
             },
         ).json()

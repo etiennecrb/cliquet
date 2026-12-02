@@ -29,10 +29,9 @@ from cliquet_server.inputs import LIFETIME, OPEN_REFERENCES, TOO_BIG, Pending, R
 from cliquet_server.me import (
     ASK_FILE,
     DESCRIBE,
-    READ,
     RUN,
+    SHOW,
     UPLOAD_FILE,
-    WRITE,
     Me,
     answered,
     make_me,
@@ -276,36 +275,16 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
     assert linked.structured_content["link"] == f"{base}/uploads/{reference}"
     assert "Give the person this link" in everything(linked)
     assert "The person now sees a panel" in everything(shown)
-    early = me(
-        rows,
-        "etienne",
-        WRITE,
-        app="etienne/rows",
-        tool="import_rows",
-        arguments={"statement": reference, "app_remark": "March"},
-    )
+    imports = f'app.import_rows(statement="{reference}")'
+    early = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
     assert early.is_error and "hasn't uploaded the file" in everything(early)
 
     data = base64.b64encode(CSV).decode()
     upload = me(rows, "etienne", UPLOAD_FILE, reference=reference, name="mars.csv", size=len(CSV),
                 offset=0, data=data)  # fmt: skip
-    done = me(
-        rows,
-        "etienne",
-        WRITE,
-        app="etienne/rows",
-        tool="import_rows",
-        arguments={"statement": reference, "app_remark": "March"},
-    )
-    again = me(
-        rows,
-        "etienne",
-        WRITE,
-        app="etienne/rows",
-        tool="import_rows",
-        arguments={"statement": reference},
-    )
-    history = me(rows, "etienne", READ, app="etienne/rows", tool="app_history")
+    done = me(rows, "etienne", RUN, app="etienne/rows", code=imports, app_remark="March")
+    again = me(rows, "etienne", RUN, app="etienne/rows", code=imports)
+    history = me(rows, "etienne", RUN, app="etienne/rows", code="app.app_history()")
 
     assert upload.structured_content == {
         "reference": reference,
@@ -315,6 +294,7 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
     }
     assert not done.is_error and done.structured_content["result"]["rows"] == 2
     assert again.is_error and "There is no file" in everything(again)
+    assert not history.is_error
     for answer in (linked, shown, early, upload, done, again, history):
         assert MARKER not in everything(answer)
     repo = rows.state.apps.repo("etienne", "rows")
@@ -343,14 +323,10 @@ def test_a_program_passes_the_reference_and_uses_it_up_once_kept(rows: Starlette
 
 def test_describe_app_names_the_tool_that_asks_for_a_file(rows: Starlette) -> None:
     answer = me(rows, "etienne", DESCRIBE, app="etienne/rows")
-    described = answer.structured_content
-    listed = {tool["name"]: tool for tool in described["tools"]}
     assert f"call {ASK_FILE} itself" in everything(answer)
-
-    assert listed[ASK_FOR_FILE]["call_with"] == ASK_FILE
-    assert listed["import_rows"]["example"] == {"statement": f"<the reference {ASK_FILE} gives>"}
-    assert described["example_call"][WRITE]["arguments"]["statement"].startswith("<the reference")
-    wrong = me(rows, "etienne", READ, app="etienne/rows", tool=ASK_FOR_FILE)
+    # The function says what its file argument takes.
+    assert f"A file argument takes the reference {ASK_FOR_FILE} gave" in everything(answer)
+    wrong = me(rows, "etienne", SHOW, app="etienne/rows", view=ASK_FOR_FILE)
     assert wrong.is_error and f"call {ASK_FILE}" in everything(wrong)
 
 
@@ -365,12 +341,7 @@ def test_the_panel_takes_parts_only_for_its_person(rows: Starlette) -> None:
                 offset=0, data=data)  # fmt: skip
     asked_by_sam = me(rows, "sam", ASK_FILE, app="etienne/rows", action="import_rows")
     used_by_sam = me(
-        rows,
-        "sam",
-        WRITE,
-        app="etienne/rows",
-        tool="import_rows",
-        arguments={"statement": reference},
+        rows, "sam", RUN, app="etienne/rows", code=f'app.import_rows(statement="{reference}")'
     )
 
     assert theirs.is_error and "isn't yours" in everything(theirs)

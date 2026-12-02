@@ -1,11 +1,14 @@
 import anyio
 import httpx
 
-from .server_helpers import app_client, app_token
+from .server_helpers import app_client, app_token, at_app
+
+# A program that reads the stock of each product.
+LEVELS = '{row["sku"]: row["quantity"] for row in app.stock()}'
 
 
 def levels(result) -> dict[str, int]:
-    return {row["sku"]: row["quantity"] for row in result.structured_content["result"]}
+    return result.structured_content["result"]
 
 
 def test_the_demo(server, address: str) -> None:
@@ -22,21 +25,21 @@ def test_the_demo(server, address: str) -> None:
             staff_token = app_token(server, "staff")
             async with app_client(address, "/apps/etienne/shop/mcp", staff_token) as staff:
                 tools = {tool.name for tool in (await staff.list_tools()).tools}
-                assert "record_sale" in tools
-                sale = await staff.call_tool(
-                    "record_sale",
-                    {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0900"},
+                assert {"app_execute", "till"} <= tools
+                sale = await at_app(
+                    staff, 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0900")'
                 )
                 assert not sale.is_error
 
             owner_token = app_token(server, "owner")
             async with app_client(address, "/apps/etienne/shop/mcp", owner_token) as owner:
-                stock = await owner.call_tool("stock")
+                stock = await at_app(owner, LEVELS, read_only=True)
                 assert levels(stock)["TEA-SEN"] == 9
 
-                history = (await owner.call_tool("app_history")).structured_content["changes"]
-                latest = history[0]
-                assert latest["action"] == "record_sale"
+                history = await at_app(owner, "app.app_history()", read_only=True)
+                latest = history.structured_content["result"][0]
+                assert latest["action"] == "app_execute"
+                assert latest["calls"][0]["action"] == "record_sale"
                 assert latest["caller"] == "etienne"
 
                 screen = await web.post(
@@ -49,11 +52,12 @@ def test_the_demo(server, address: str) -> None:
                 assert "structuredContent" in screen.json()
 
                 again = await web.get("/manage/etienne/shop/history")
-                assert "record_sale" in again.text
+                assert "app_execute" in again.text
 
-                reverted = await owner.call_tool("app_revert", {"commit": latest["commit"]})
+                undo = f'app.app_revert(commit="{latest["commit"]}")'
+                reverted = await at_app(owner, undo)
                 assert not reverted.is_error
-                back = await owner.call_tool("stock")
+                back = await at_app(owner, LEVELS, read_only=True)
                 assert levels(back)["TEA-SEN"] == 11
 
     anyio.run(scenario)

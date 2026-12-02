@@ -350,7 +350,10 @@ def test_an_action_result_must_be_json(write_app: WriteApp) -> None:
 def test_the_app_s_own_names_are_reserved(write_app: WriteApp) -> None:
     for name in ("app_history", "App_Totals"):
         source = VALID.replace("def totals(", f"def {name}(")
-        kept = f"'{name}' starts with app_, which is kept for the tools every Cliquet app has"
+        kept = (
+            f"'{name}' starts with app_, which is kept for the functions and tools every "
+            "Cliquet app has"
+        )
         assert kept in problems(write_app(source))
     action = VALID.replace(
         "amount: Decimal) -> None:", "amount: Decimal, app_transaction: str) -> None:"
@@ -605,37 +608,38 @@ def test_what_a_client_gets_as_data_stays_free(write_app: WriteApp) -> None:
     ) in problems(write_app(source))
 
 
-def test_a_tool_s_full_name_fits_every_mcp_client(write_app: WriteApp) -> None:
+def test_a_view_s_full_name_fits_every_mcp_client(write_app: WriteApp) -> None:
     # mcp__demo__ leaves 53 characters of the 64 some clients accept.
     fits, long = "t" * 53, "t" * 54
-    m = manifest(write_app(VALID.replace("def totals(", f"def {fits}(")))
-    assert [q["name"] for q in m["queries"]] == [fits]
+    m = manifest(write_app(VALID.replace("def overview(", f"def {fits}(")))
+    assert [v["name"] for v in m["views"]] == [fits]
     assert (
         f"{long}: the name is too long. Some MCP clients accept a tool's full name only up to "
         f"64 characters, and mcp__demo__{long} is 65. Shorten the function's name to at most "
         "53 characters."
-    ) in problems(write_app(VALID.replace("def totals(", f"def {long}(")))
-    for old in ("def add(", "def overview("):
-        assert "the name is too long" in problems(write_app(VALID.replace(old, f"def {long}(")))
+    ) in problems(write_app(VALID.replace("def overview(", f"def {long}(")))
+    # An action and a query are functions a program calls, not tools: no client names them.
+    for old in ("def add(", "def totals("):
+        assert manifest(write_app(VALID.replace(old, f"def {long}(")))
     # When the app's name is the longer of the two, the problem says to shorten that one.
     app, tool = "d" * 33, "t" * 25
-    source = VALID.replace('App("demo"', f'App("{app}"').replace("def totals(", f"def {tool}(")
+    source = VALID.replace('App("demo"', f'App("{app}"').replace("def overview(", f"def {tool}(")
     assert (
         f"and mcp__{app}__{tool} is 65. Shorten the app's name, the longer of the two, to at "
         "most 32 characters, or the function's to at most 24 characters."
     ) in problems(write_app(source))
 
 
-def test_an_app_s_name_leaves_room_for_the_built_in_tools(write_app: WriteApp) -> None:
-    # The longest built-in tool, app_rollback_transaction, must fit too: 33 characters at most.
-    fits, long = "d" * 33, "d" * 34
+def test_an_app_s_name_leaves_room_for_cliquet_s_tools(write_app: WriteApp) -> None:
+    # The longest of Cliquet's tools, app_ask_for_file, must fit too: 41 characters at most.
+    fits, long = "d" * 41, "d" * 42
     assert manifest(write_app(VALID.replace('App("demo"', f'App("{fits}"')))["name"] == fits
     with pytest.raises(AppError) as error:
         manifest(write_app(VALID.replace('App("demo"', f'App("{long}"')))
     assert (
-        "the name is 34 characters long, and an app's name is at most 33. Some MCP clients "
+        "the name is 42 characters long, and an app's name is at most 41. Some MCP clients "
         f"accept a tool's full name only up to 64 characters, and mcp__{long}__"
-        "app_rollback_transaction, a tool every Cliquet app has, is 65. Shorten the app's name."
+        "app_ask_for_file, of a tool Cliquet gives an app, is 65. Shorten the app's name."
     ) in str(error.value)
 
 

@@ -114,12 +114,10 @@ def test_an_owner_shares_and_a_member_uses_a_role(tmp_path: Path, executor: Loca
         async def member_agent() -> None:
             async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
                 names = {tool.name for tool in (await client.list_tools()).tools}
-                assert "record_sale" in names
-                assert "set_price" not in names
-                done = await client.call_tool(
-                    "record_sale",
-                    {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0700"},
-                )
+                assert "till" in names
+                assert "takings" not in names
+                sale = 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="R-0700")'
+                done = await client.call_tool("app_execute", {"code": sale})
                 assert not done.is_error
 
         anyio.run(member_agent)

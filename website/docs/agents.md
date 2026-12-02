@@ -163,7 +163,7 @@ A file is at most 5 MB. Its reference works once, for you alone, and ends an hou
 
 ## Programs
 
-For a job of many calls, such as moving every booking of a week to another room, your assistant can send one short Python program instead of one call per booking. The program calls the app's actions and queries as functions, such as `app.move(booking="B-0007", room="pine")`, and answers with what it did:
+Your assistant reads and changes an app's data with a short Python program. The program calls the app's actions and queries as functions, such as `app.move(booking="B-0007", room="pine")`, and answers with what it did. A job of many calls, such as moving every booking of a week to another room, is one program, not one call per booking:
 
 ```python
 moved, stuck = [], []
@@ -176,7 +176,7 @@ for booking in app.bookings(since="2026-11-23", days=5, room="pine"):
 {"moved": moved, "stuck": stuck}
 ```
 
-- **Checked as it runs.** Each action is checked against the app's rules, as a call on its own is. A refusal is an error the program can catch, so it goes on, and tells you which bookings didn't move.
+- **Checked as it runs.** Each action is checked against the app's rules as it runs. A refusal is an error the program can catch, so it goes on, and tells you which bookings didn't move.
 - **Kept whole, or not at all.** What the program changes is one change in the history, which lists each of its calls. One [undo](history.md#undo-a-change) takes it all back. A program stopped by an error it didn't catch keeps nothing.
 - **Run again when the data moved.** If someone changes the data while it runs, it runs again from the start, on the new data.
 - **Walled off.** It runs in your own sandbox, with no files, network or clock. It reaches the data only through the app's functions your role may use.
@@ -187,7 +187,7 @@ When an action takes a file, your assistant asks you for it with `ask_for_app_fi
 
 A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `app_execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
 
-Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's.
+Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's. Once the owner's time is used, each such call is refused, but the program can still read the history and end a transaction.
 
 ## API tokens
 
@@ -207,7 +207,7 @@ Each token works in one of two places, never both:
 | **Everywhere** | Your MCP server URL, `https://app.cliquet.dev/me/mcp` | Every app you may use, as when you sign in |
 | **Limited to some apps** | Each app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp` | Each of those apps, with the role you chose in it |
 
-A limited token suits a routine: it reaches only the apps it needs, with the smallest role that does the job. At an app's own URL, the routine sees that app's tools directly, with no app to open first.
+A limited token suits a routine: it reaches only the apps it needs, with the smallest role that does the job. At an app's own URL, the routine sees that app's functions and screens directly, with no app to open first.
 
 ### Make a token
 

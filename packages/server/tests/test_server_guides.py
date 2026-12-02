@@ -13,8 +13,9 @@ from cliquet.tools import MAX_APP_NAME, MAX_FULL_NAME, MAX_KEY
 from cliquet_server.builder import Builder, BuilderError, docs
 from cliquet_server.builder.docs import EXAMPLES as BUILDER_EXAMPLES
 from cliquet_server.builder.server import INSTRUCTIONS
+from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 
-from .server_helpers import EXAMPLES, draft_example, me_server, text
+from .server_helpers import EXAMPLES, SDK, draft_example, me_server, text
 from .test_server_builder import APP_ONLY
 
 RULES = (
@@ -173,6 +174,43 @@ def test_the_guides_name_only_tools_that_exist(builder: Builder) -> None:
         for old in OLD_NAMES:
             assert old not in written, (topic, old)
         assert "confirm=" not in written.replace("confirm=<the app's name>", ""), topic
+
+
+# The tools an agent used an app with before programs: nothing Cliquet says may name them.
+GONE = ("read_app_data", "write_app_data", "show_app_view")
+# The built-ins a program calls on `app`: none is a tool of its own any more.
+BUILT_INS = (
+    "app_history",
+    "app_changes_since",
+    "app_revert",
+    "app_begin_transaction",
+    "app_transaction_calls",
+    "app_commit_transaction",
+    "app_rollback_transaction",
+)
+# Where Cliquet's words are: its code, its guides and examples, its pages and its docs.
+SOURCES = (
+    SDK / "src" / "cliquet",
+    Path(__file__).parents[1] / "src" / "cliquet_server",
+    Path(__file__).parents[3] / "website" / "docs",
+)
+
+
+def test_no_guide_example_or_answer_names_a_tool_that_went(builder: Builder) -> None:
+    texts = {topic: builder.docs(topic) for topic in TOPICS}
+    texts |= {name: builder.docs(name, "instructions.md") for name in BUILDER_EXAMPLES}
+    texts |= {"builder": INSTRUCTIONS, "me": ME_INSTRUCTIONS}
+    for where, written in texts.items():
+        for name in GONE:
+            assert name not in written, (where, name)
+        # A built-in is called on `app` in a program, never as a tool.
+        for name in BUILT_INS:
+            assert re.search(rf"(?<![.\w]){name}\(", written) is None, (where, name)
+    for folder in SOURCES:
+        for path in folder.rglob("*"):
+            if path.suffix in {".py", ".md", ".js", ".html"} and "__pycache__" not in path.parts:
+                found = [name for name in GONE if name in path.read_text()]
+                assert found == [], path
 
 
 def test_find_classes(builder: Builder) -> None:

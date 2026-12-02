@@ -23,12 +23,10 @@ from cliquet_server.me import (
     DECLINE,
     DESCRIBE,
     LIST,
-    READ,
     RUN,
     SCREEN,
     SHOW,
     UPLOAD_FILE,
-    WRITE,
 )
 from cliquet_server.settings import Settings, SettingsError
 
@@ -245,8 +243,6 @@ APP_ONLY = {"preview_call", "upload_file", "issue_token", UPLOAD_FILE, SCREEN}
 ME_TOOLS = {
     LIST,
     DESCRIBE,
-    READ,
-    WRITE,
     RUN,
     SHOW,
     SCREEN,
@@ -272,8 +268,7 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
         assert set(tools["create_app"].input_schema["properties"]) == {"app"}
         assert set(tools["find_classes"].input_schema["properties"]) == {"text"}
         assert set(tools["find_icons"].input_schema["properties"]) == {"text"}
-        # In the order of the person's read_app_data: the app, the tool, the role, then its
-        # arguments.
+        # The app, the tool, the role, then its arguments.
         assert list(tools["try_call"].input_schema["properties"]) == [
             "app",
             "tool",
@@ -594,7 +589,7 @@ def test_me_serves_the_builder_next_to_the_apps(server, address: str) -> None:
         token = app_token(server, "staff")
         async with app_client(address, "/apps/etienne/shop/mcp", token) as app:
             names = {tool.name for tool in (await app.list_tools()).tools}
-            assert "record_sale" in names
+            assert {"app_execute", "till"} <= names
 
     anyio.run(main)
 

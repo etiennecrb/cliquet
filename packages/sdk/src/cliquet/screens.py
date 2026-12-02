@@ -1346,8 +1346,8 @@ class _Checking:
             )
         elif name in tools.BUILT_IN:
             why = (
-                f"a form calls the actions of its own app only. {name} is one of the tools "
-                "every app gives an assistant."
+                f"a form calls the actions of its own app only. {name} is one of the built-ins "
+                "every app gives an agent."
             )
         elif name in self.actions and self.role is None:
             why = f"the app's callers can't use {name}. Take the form out."

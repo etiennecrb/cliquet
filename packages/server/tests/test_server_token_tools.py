@@ -141,7 +141,7 @@ def test_a_token_for_everywhere_gets_the_secret_and_its_revoke_takes_it_back(
     }
     # The new token works at the app's address, as staff.
     tools = at_the_app(address, secret)
-    assert isinstance(tools, set) and "record_sale" in tools and "set_price" not in tools
+    assert isinstance(tools, set) and "till" in tools and "takings" not in tools
     # The list names its maker, marks the token that calls, and holds no secret.
     rows = {row["name"]: row for row in listed.structured_content["tokens"]}
     assert rows["Worker"]["made_by"] == "Builder" and rows["Worker"]["current"] is False
@@ -427,7 +427,7 @@ def test_the_panel_s_tool_makes_the_token_for_a_sign_in_only(
     # The secret is the panel's alone: the text a host may give its model holds none.
     assert SECRET.fullmatch(answer["token"]) and not SECRET.search(text(made))
     tools = at_the_app(address, answer["token"])
-    assert isinstance(tools, set) and "record_sale" in tools
+    assert isinstance(tools, set) and "till" in tools
     database = server.state.apps.database
     (worker, _) = database.tokens(database.person_by_login("etienne").id)
     assert worker.name == "Worker" and worker.made_by is None

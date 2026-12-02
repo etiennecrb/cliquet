@@ -15,7 +15,6 @@ from cliquet_server import diffs
 from cliquet_server.builder.files import MAX_READ_CHARS
 from cliquet_server.db import Right
 from cliquet_server.diffs import Line, read_diff
-from cliquet_server.me import READ
 
 from .server_helpers import (
     APPS,
@@ -23,10 +22,11 @@ from .server_helpers import (
     a_shop_member,
     act_as,
     app_client,
-    call,
     csrf_for,
     git,
     kept,
+    program,
+    program_value,
     signed_in,
     text,
     tools,
@@ -241,8 +241,7 @@ def test_a_publish_is_told_from_the_app_s_own_action_named_publish(server) -> No
         own_page = client.get(f"{HISTORY}/{own.commit}").text
         migrated_page = client.get(f"{HISTORY}/{migrated}").text
         code_page = client.get(f"{HISTORY}/{code_only}")
-    shop = {"app": "etienne/shop", "role": "owner"}
-    told = call(server, "etienne", READ, {**shop, "tool": "app_history", "arguments": {}})
+    told = program(server, "etienne", "app.app_history()", role="owner", read_only=True)
 
     # The app's own action is listed as any other, between the publishes that changed the data.
     # The one that changed only the code made no change to the data.
@@ -261,7 +260,7 @@ def test_a_publish_is_told_from_the_app_s_own_action_named_publish(server) -> No
     assert lines_of(migrated_page, "added") == ["+TEA-ROO,Rooibos tea 100 g,5.40,8"]
     assert code_page.status_code == 404
     # app_history tells them apart the same way, for the owner's agent.
-    changes = told.structured_content["changes"]
+    changes = program_value(told)
     assert [(one["commit"], one["action"]) for one in changes] == [
         (migrated, "app_publish"),
         (own.commit, "publish"),

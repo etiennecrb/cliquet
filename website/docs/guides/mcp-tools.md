@@ -1,24 +1,24 @@
 ---
 icon: lucide/wrench
-description: "Reference of the MCP tools Cliquet gives agents, the built-in tools of every app, and the arguments Cliquet adds."
+description: "Reference of the MCP tools Cliquet gives agents, the built-in functions of every app, and the arguments Cliquet adds to a program."
 ---
 
 # MCP tools
 
-This reference lists the MCP tools an agent gets from Cliquet: the tools at your MCP server URL, the builder's tools, the tools at an app's own URL, the built-in tools of every app, and the arguments Cliquet adds to an app's tools. You never call them yourself, but they explain what your assistant can do.
+This reference lists the MCP tools an agent gets from Cliquet: the tools at your MCP server URL, the builder's tools, the tools at an app's own URL, the built-in functions of every app, and the arguments Cliquet adds to a program. You never call them yourself, but they explain what your assistant can do.
+
+An agent reads and changes an app's data with a [program](../agents.md#programs): a short Python program over the app's functions, such as `app.book(...)`. It shows you the app's screens with a tool of their own.
 
 ## Tools at your MCP server URL
 
-At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then calls the app's tools, built-in ones included, through `read_app_data`, `write_app_data` and `show_app`, or runs a [program](../agents.md#programs) over the app's functions with `execute`.
+At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use through these tools. It describes an app, then runs a program over the app's functions with `execute`, or shows you a screen with `show_app`.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you |
-| `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and the tools of your role, each with its description and arguments |
-| `read_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that only reads, such as a query |
-| `write_app_data` | `app`, `tool`, `role`, `arguments` | Calls one of the app's tools that changes data: an action |
+| `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `app_request_id`, `app_remark`, `app_if_unchanged_since`, `app_transaction` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `app_transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `app_data_version` it left or read, and the `commit` it kept, if any |
-| `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out, whose buttons call `write_app_data` for an action and `show_app` for another screen |
+| `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
 | `accept_share` | `app` | Accepts every role of an app shared with you. Agents call it only when you ask |
 | `decline_share` | `app` | Declines every role of an app shared with you: the share goes. Agents call it only when you ask |
 | `ask_for_app_file` | `app`, `action`, `role` | Lets you upload a file one of the app's actions takes, in the conversation or on its upload page. It answers the [reference](../agents.md#give-an-app-a-file) your agent passes to the action |
@@ -71,23 +71,40 @@ When you're given the right to build, or lose it, your assistant sees the builde
 
 ## Tools at an app's own URL
 
-At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. It gets the app's own actions, queries and screens for the token's role, as tools named after them, such as `book`, and the app's [built-in tools](#built-in-tools). There is no app to open first.
+At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. There is no app to open first. It gets:
 
-It also gets `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since, app_transaction)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
+- `app_execute(code, read_only, app_request_id, app_remark, app_if_unchanged_since, app_transaction)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
+- the app's screens for the token's role, as tools named after them, such as `week`.
+- `app_ask_for_file`, when one of the role's actions takes a file.
 
-## Built-in tools
+### `app_ask_for_file`
 
-Every app has the same built-in tools, next to its own. Their names start with `app_`, a prefix no app may use, so they never clash with an app's own tools.
+```text
+app_ask_for_file(action, argument)
+```
 
-A role that can change data gets every built-in tool but `app_ask_for_file`, which comes with an action that takes a file. A role that only reads gets `app_history`, and `app_changes_since` if the app has queries.
+Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
+
+| Argument | Description |
+| --- | --- |
+| `action` | The action that takes the file |
+| `argument` | Optional. The action's file argument: an action has one at most |
+
+At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows the upload panel in the conversation.
+
+## Built-in functions
+
+Every app has the same built-in functions, next to its own, which a program calls as `app.app_history()`. Their names start with `app_`, a prefix no app may use, so they never clash with an app's own functions.
+
+A role that can change data gets every built-in function. A role that only reads gets `app_history`, and `app_changes_since` if the app has queries.
 
 ### `app_history`
 
 ```text
-app_history(limit, since)
+app.app_history(limit, since)
 ```
 
-Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any.
+Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. A program's change lists each action it called.
 
 | Argument | Description |
 | --- | --- |
@@ -97,7 +114,7 @@ Lists the latest changes to the data, newest first: your own, or everyone's for 
 ### `app_changes_since`
 
 ```text
-app_changes_since(query, arguments, since)
+app.app_changes_since(query, arguments, since)
 ```
 
 Says what changed in one of the app's answers since a point: it runs one query, with its arguments, on the data as it was then and as it is now. For a list, `added` holds the new items and `removed` the ones gone, so a changed item appears in both. Pass the answer's `now` as `since` the next time, and nothing is missed or told twice.
@@ -111,29 +128,27 @@ Says what changed in one of the app's answers since a point: it runs one query, 
 ### `app_revert`
 
 ```text
-app_revert(commit, app_request_id, app_remark)
+app.app_revert(commit)
 ```
 
-Undoes one change, and keeps the later ones: one of your own, or anyone's for the owner. The undo is a new change, checked against the rules. It also undoes a publish's change to the data, but not the publish's code: to go back to an earlier version, [restore it](../history.md#restore-an-earlier-version) instead.
+Undoes one change, and keeps the later ones: one of your own, or anyone's for the owner. The undo is checked against the rules, and kept as the program's change. It also undoes a publish's change to the data, but not the publish's code: to go back to an earlier version, [restore it](../history.md#restore-an-earlier-version) instead.
 
 | Argument | Description |
 | --- | --- |
 | `commit` | The change to undo, from `app_history`: at least the first 7 characters of its commit |
-| `app_request_id` | See [Added arguments](#added-arguments) |
-| `app_remark` | See [Added arguments](#added-arguments) |
 
 ### `app_begin_transaction`
 
 ```text
-app_begin_transaction()
+app.app_begin_transaction()
 ```
 
-Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `app_data_version` it began from. Pass that version as `since` to `app_changes_since` to see what the transaction changes.
+Starts a transaction: a group of changes kept together, or not at all. It answers the transaction's id, such as `t-…`, and the `app_data_version` it began from. Pass that version as `since` to `app_changes_since` to see what the transaction changes. A program sent with the id as `app_transaction` makes its calls in the transaction.
 
 ### `app_transaction_calls`
 
 ```text
-app_transaction_calls(app_transaction)
+app.app_transaction_calls(app_transaction)
 ```
 
 Lists the calls made in an open transaction, oldest first, with the files each changed.
@@ -141,7 +156,7 @@ Lists the calls made in an open transaction, oldest first, with the files each c
 ### `app_commit_transaction`
 
 ```text
-app_commit_transaction(app_transaction)
+app.app_commit_transaction(app_transaction)
 ```
 
 Keeps the transaction's changes, one commit per call, and answers the commits and the `app_data_version` they leave. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
@@ -149,37 +164,24 @@ Keeps the transaction's changes, one commit per call, and answers the commits an
 ### `app_rollback_transaction`
 
 ```text
-app_rollback_transaction(app_transaction)
+app.app_rollback_transaction(app_transaction)
 ```
 
 Drops the transaction: nothing in it is kept. Called again, it says the transaction was rolled back. A transaction is also dropped an hour after its last change, and when a new version of the app goes live.
 
-### `app_ask_for_file`
-
-```text
-app_ask_for_file(action, argument)
-```
-
-Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent passes the reference as the action's file argument once the file is in, in a call or in a [program](../agents.md#programs). A reference works once, for you alone: a refused call, or a program that keeps nothing, leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
-
-| Argument | Description |
-| --- | --- |
-| `action` | The action that takes the file |
-| `argument` | Optional. The action's file argument: an action has one at most |
-
-At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows the upload panel in the conversation.
+Beginning, committing and rolling back a transaction act at once, outside the program's own change.
 
 ## Added arguments
 
-Cliquet adds these optional arguments to an app's own tools. They don't change what the app does: Cliquet handles them before and after the call.
+Cliquet adds these optional arguments to `execute` and `app_execute`. They don't change what the app does: Cliquet handles them before and after the program.
 
-| Argument | On | Description |
-| --- | --- | --- |
-| `app_remark` | Every action, `app_revert` and `app_execute` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
-| `app_request_id` | Every action, `app_revert` and `app_execute` | A unique id for the call. A call sent again with the same id, such as after a lost connection, isn't made twice: it answers the first call's commit. A program in a transaction takes none |
-| `app_if_unchanged_since` | Every action, and `app_execute` | The version of the data the change depends on. If the data changed since, the change is refused without running |
-| `app_transaction` | Every action, query and screen, `app_history`, `app_changes_since`, `app_revert` and `app_execute`, for a role that can change data | The transaction the call belongs to. For `app_execute`, every call of the program |
+| Argument | Description |
+| --- | --- |
+| `app_remark` | Why the change is made, such as "asked for a room for the design review". One line of at most 200 characters, kept for good in the history: it should hold no names or private details |
+| `app_request_id` | A unique id for the program. A program sent again with the same id, such as after a lost connection, isn't run twice: it answers the first one's commit. A program in a transaction takes none |
+| `app_if_unchanged_since` | The version of the data the change depends on. If the data changed since, the program is refused without running |
+| `app_transaction` | The transaction the program's calls belong to, for a role that can change data. A screen shown in a transaction takes it too, and keeps its own calls there |
 
 ## Answers
 
-Every query's answer carries `app_data_version`: the version of the data it read, which is the id of a commit. An agent passes it back as `app_if_unchanged_since` when its change depends on what it read. See [Changes made in the meantime](../history.md#changes-made-in-the-meantime).
+A program's answer carries `app_data_version`: the version of the data it read or left, which is the id of a commit. An agent passes it back as `app_if_unchanged_since` when its next change depends on what it read. See [Changes made in the meantime](../history.md#changes-made-in-the-meantime).

@@ -1,4 +1,10 @@
-"""The local MCP server: one app, one caller, tools built from the manifest, views as MCP Apps.
+"""An app's MCP server: one app, one caller, a program over the app's functions, its views as
+MCP Apps.
+
+An agent uses the app with `app_execute`, a short Python program over the app's functions, and
+shows the person its views, each a tool. Screens call the app through `app_screen_call`, which
+hosts don't show their model. `AppServer.call` also answers each of the app's actions, queries
+and views, and Cliquet's built-ins, by name, for the server's own pages and the builder.
 
 The server only uses the runtime's public methods, so a Cliquet server can later put a
 remote executor behind the same methods.
@@ -36,7 +42,7 @@ from cliquet.errors import (
     with_article,
 )
 from cliquet.execution import Interpreter, Lost, Program
-from cliquet.functions import app_functions
+from cliquet.functions import NAME, app_functions
 from cliquet.inputs import Claim, Inputs
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
 from cliquet.runtime import (
@@ -90,14 +96,9 @@ _READ = types.ToolAnnotations(read_only_hint=True, open_world_hint=False)
 _DESTROY = types.ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
 )
-# The built-in tools whose hints aren't their kind's, by name. A transaction's commit answers
-# the same when made again, and its rollback is refused, with nothing left to drop: neither
-# changes anything more. A rollback throws away the changes the transaction held: destructive.
-_BUILT_IN_HINTS = {
-    tools.COMMIT_TRANSACTION: _WRITE.model_copy(update={"idempotent_hint": True}),
-    tools.ROLLBACK_TRANSACTION: _DESTROY.model_copy(update={"idempotent_hint": True}),
-}
-# The arguments Cliquet adds to every action, besides `app_transaction`.
+
+
+# What Cliquet adds to an action's arguments, as a screen's call passes them.
 _ACTION_ADDS = {
     REQUEST_ID: tools.REQUEST_ID_SCHEMA,
     REMARK: tools.REMARK_SCHEMA,
@@ -152,10 +153,15 @@ class AppServer:
         self._views = self._access.views
         # The caller's actions that take a file, each with its file argument.
         self._file_arguments = tools.file_actions(self._access)
-        self._wrapped: dict[str, bool] = {}
+        # The queries whose result isn't an object, which an answer wraps as {"result": ...}.
+        self._wrapped = {
+            name: tools.result_is_wrapped(spec["output_schema"])
+            for name, spec in self._queries.items()
+        }
         # A role that may call an action may check its changes in a transaction.
         self._transactions = self._access.writes
-        # The built-in tools this caller gets, by name, each answered by its `handler`.
+        # The built-ins this caller gets, by name, each answered by its `handler`: a program
+        # calls them as functions, and only `app_ask_for_file` is a tool.
         self._built_ins = {tool.name: tool for tool in tools.built_ins(self._access)}
         # Every view is drawn by one page, Cliquet's renderer, served as an MCP App.
         self._renderer = views.renderer_uri() if self._views else None
@@ -163,13 +169,7 @@ class AppServer:
         self.functions = None if interpreter is None else app_functions(manifest, caller.role)
         self._greeted = False
         self.tools = self._build_tools()
-        # What each of the app's own tools takes, by its schema: with the arguments Cliquet adds.
-        own = {*self._actions, *self._queries, *self._views}
-        self._takes = {
-            tool.name: list(tool.input_schema.get("properties", {}))
-            for tool in self.tools
-            if tool.name in own
-        }
+        self._listed = {tool.name for tool in self.tools}
         self.server = Server(
             manifest["name"],
             version=f"cliquet {__version__}",
@@ -177,9 +177,7 @@ class AppServer:
             # SDK before titles has none.
             title=manifest.get("title"),
             description=_summary(manifest),
-            instructions=_instructions(
-                manifest, caller, instructions, self._access, programs=interpreter is not None
-            ),
+            instructions=_instructions(manifest, caller, instructions, self._access),
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
             on_list_resources=self._list_resources if self._views else None,
@@ -193,31 +191,9 @@ class AppServer:
     # Tools
 
     def _build_tools(self) -> list[types.Tool]:
+        """The caller's tools: one per view, the screens' `app_screen_call`, `app_execute`, and
+        `app_ask_for_file` for a role with an action that takes a file."""
         listed = []
-        for action in self._actions.values():
-            schema = self._inputs(action["input_schema"], _ACTION_ADDS)
-            listed.append(
-                types.Tool(
-                    name=action["name"],
-                    description=action["description"],
-                    input_schema=schema,
-                    output_schema=_change_schema(action["output_schema"]),
-                    # A manifest from an SDK before `destructive` has no such key.
-                    annotations=_DESTROY if action.get("destructive") else _WRITE,
-                )
-            )
-        for query in self._queries.values():
-            output, wrapped = _object_schema(query["output_schema"])
-            self._wrapped[query["name"]] = wrapped
-            listed.append(
-                types.Tool(
-                    name=query["name"],
-                    description=query["description"],
-                    input_schema=self._inputs(query["input_schema"]),
-                    output_schema=output,
-                    annotations=_READ,
-                )
-            )
         for view in self._views.values():
             listed.append(
                 types.Tool(
@@ -243,13 +219,14 @@ class AppServer:
                     annotations=_DESTROY,
                 )
             )
-        for tool in self._built_ins.values():
+        asks = self._built_ins.get(tools.ASK_FOR_FILE)
+        if asks is not None:
             listed.append(
                 types.Tool(
-                    name=tool.name,
-                    description=tool.description,
-                    input_schema=tool.schema(self._access),
-                    annotations=_BUILT_IN_HINTS.get(tool.name, _WRITE if tool.writes else _READ),
+                    name=asks.name,
+                    description=asks.description,
+                    input_schema=asks.schema(self._access),
+                    annotations=_READ,
                 )
             )
         return listed
@@ -276,6 +253,14 @@ class AppServer:
         if self._transactions:
             properties[TRANSACTION] = tools.TRANSACTION_SCHEMA
         return schema
+
+    def takes(self, name: str) -> dict[str, Any] | None:
+        """The input schema of the caller's action, query or view `name`, with the arguments
+        Cliquet adds, as a screen's call or a program's passes them: None if there is none."""
+        if name in self._actions:
+            return self._inputs(self._actions[name]["input_schema"], _ACTION_ADDS)
+        found = self._queries.get(name) or self._views.get(name)
+        return None if found is None else self._inputs(found["input_schema"])
 
     @property
     def views(self) -> list[types.Tool]:
@@ -343,11 +328,32 @@ class AppServer:
     ) -> types.CallToolResult:
         arguments = dict(params.arguments or {})
         draws = client_supports_apps(ctx)
+        unlisted = self.unlisted(params.name)
+        if unlisted is not None:
+            return unlisted
         async with self._admit(params.name) as refused:
             if refused is not None:
                 return _error(refused)
             call = partial(self.call, params.name, arguments, draws)
             return await anyio.to_thread.run_sync(call, limiter=self.limiter)
+
+    def unlisted(self, name: str) -> types.CallToolResult | None:
+        """The answer to a client's call of a tool this caller isn't listed, such as one of the
+        app's functions, which a program calls: None for a tool that is listed."""
+        if name in self._listed:
+            return None
+        return _error(self._no_tool(name))
+
+    def _no_tool(self, name: str) -> str:
+        """What a call of a tool that isn't this caller's answers."""
+        if name in {*self._actions, *self._queries, *self._built_ins} - {tools.ASK_FOR_FILE}:
+            return (
+                f"{name} is one of the app's functions, not a tool: call it as "
+                f"`{NAME}.{name}(...)` in a program, with {EXECUTE}."
+            )
+        role = f" for the role {self.caller.role}" if self.caller.role else ""
+        names = tools.listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
+        return f"There is no tool {name!r}{role}. The tools are {names}."
 
     def call(
         self,
@@ -357,7 +363,10 @@ class AppServer:
         *,
         advice: Callable[[str, str], str] | None = None,
     ) -> types.CallToolResult:
-        """Run one tool call and turn its outcome into a result an agent can act on.
+        """Run one call and turn its outcome into a result an agent can act on: of one of the
+        caller's tools, or, for the server's own pages and the builder, of one of the app's
+        actions, queries and built-ins by name. A client's call is checked with `unlisted`
+        first.
 
         `draws_screens` says the client told us it shows MCP Apps. Without it, a view's
         tool answers with a line of text, not the screen. When the app's code fails, the app's
@@ -443,9 +452,7 @@ class AppServer:
                     f"Call it again without `{TRANSACTION}`."
                 )
             if transaction is not None and not isinstance(transaction, str):
-                return _error(
-                    f"{TRANSACTION} must be the id app_begin_transaction gave, such as t-…"
-                )
+                return _error(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
         return self._run(name, arguments, draws_screens, transaction, advice)
 
     def _screen_called(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]] | str:
@@ -510,9 +517,7 @@ class AppServer:
             text = f"{failed}:\n{problems}"
             result = _error(self.shown(name, e, text, f"{failed}."))
         if result is None:
-            role = f" for the role {self.caller.role}" if self.caller.role else ""
-            names = tools.listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
-            result = _error(f"There is no tool {name!r}{role}. The tools are {names}.")
+            result = _error(self._no_tool(name))
         if transaction is None:
             return result
         return _inside(result, transaction)
@@ -520,9 +525,10 @@ class AppServer:
     def _with_added(self, name: str, text: str) -> str:
         """The answer to arguments that don't fit the app's tool `name`, with what it takes
         said in full: the app's code names its own arguments, and the server adds Cliquet's."""
-        takes = self._takes.get(name)
-        if takes is None:
+        schema = self.takes(name)
+        if schema is None:
             return text
+        takes = list(schema.get("properties", {}))
         own = [key for key in takes if not tools.reserved(key)]
         first, *rest = text.split("\n")
         if first.startswith(f"{name} doesn't take "):
@@ -593,9 +599,7 @@ class AppServer:
         if not isinstance(read_only, bool | None):
             raise WrongArguments("read_only must be true or false.")
         if transaction is not None and not isinstance(transaction, str):
-            raise WrongArguments(
-                f"{TRANSACTION} must be the id app_begin_transaction gave, such as t-…"
-            )
+            raise WrongArguments(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
         program = Program(code, (self.functions.namespace,), programs.LIMITS)
         try:
             outcome = self.runtime.execute(
@@ -701,8 +705,8 @@ class AppServer:
         asked = self.files.ask(self.caller.id, action, argument)
         text = (
             f"Give the person this link, where they upload the file: {asked.link}\n\n"
-            f"Once they say it is uploaded, call {action} with {argument} "
-            f'"{asked.reference}". {REFERENCE_WORKS}'
+            f"Once they say it is uploaded, call `{NAME}.{action}(...)` in a program with "
+            f'{EXECUTE}, giving {argument}="{asked.reference}". {REFERENCE_WORKS}'
         )
         structured = {
             "reference": asked.reference,
@@ -723,8 +727,8 @@ class AppServer:
         )
         if self._queries:
             text += (
-                f" To see what it changes in a query, call `app_changes_since` in it with "
-                f"`since` {base}."
+                f" To see what it changes in a query, call `{NAME}.app_changes_since(...)` in it "
+                f"with `since` {base}."
             )
         structured = {"transaction": t, DATA_VERSION: base}
         return types.CallToolResult(content=_text(text), structured_content=structured)
@@ -768,11 +772,15 @@ _SCREEN_CALL_SCHEMA: dict[str, Any] = {
     "required": ["kind", "name"],
 }
 
+# What gives a transaction's id, as a program calls it.
+_BEGUN = f"{NAME}.{tools.BEGIN_TRANSACTION}()"
+
 # What a reference's answer says of it: what the person sees, and how long it lasts.
 REFERENCE_WORKS = (
     f"The file is at most {size_text(MAX_FILE_ARGUMENT)}. The reference works once, for you "
-    "alone: a call that is refused leaves it for the next one. It ends an hour after the file "
-    "came, or an hour after now if no file came."
+    "alone, and is used up once a program's change is kept: a program that keeps nothing leaves "
+    "it for the next one. It ends an hour after the file came, or an hour after now if no file "
+    "came."
 )
 
 
@@ -793,49 +801,6 @@ def _inside(result: types.CallToolResult, transaction: str) -> types.CallToolRes
         structured_content=result.structured_content,
         is_error=result.is_error,
     )
-
-
-def _change_schema(output: dict[str, Any] | None) -> dict[str, Any]:
-    """An action's output schema: its commit, the files it wrote, and its result, by the
-    action's own schema of it, `output`, or null for `-> None`. A replay answers a null
-    result too, so a declared one may be null."""
-    if output is None:
-        return tools.change_schema({"type": "null", "description": "The action answers nothing."})
-    inner = dict(output)
-    defs = inner.pop("$defs", None)
-    result = {
-        "anyOf": [inner, {"type": "null"}],
-        "description": (
-            "What the action answered. Null on a retry with the same "
-            f"{REQUEST_ID}: it is given the first time only."
-        ),
-    }
-    schema = tools.change_schema(result)
-    if defs:
-        schema["$defs"] = defs  # references point at the document's root
-    return schema
-
-
-def _object_schema(schema: dict[str, Any] | None) -> tuple[dict[str, Any] | None, bool]:
-    """A query's output schema, and whether its result is wrapped. MCP output schemas are
-    objects: anything else is wrapped as {"result": ...}. The object also holds Cliquet's
-    `app_data_version`, beside the app's own fields: as a property of its own, so a schema
-    that allows no other field still allows it."""
-    version = {DATA_VERSION: tools.DATA_VERSION_SCHEMA}
-    if schema is None:
-        return None, False
-    if not tools.result_is_wrapped(schema):
-        return {**schema, "properties": {**schema.get("properties", {}), **version}}, False
-    inner = dict(schema)
-    defs = inner.pop("$defs", None)
-    wrapped: dict[str, Any] = {
-        "type": "object",
-        "properties": {"result": inner, **version},
-        "required": ["result"],
-    }
-    if defs:
-        wrapped["$defs"] = defs  # references point at the document's root
-    return wrapped, True
 
 
 def _sentence(text: str) -> str:
@@ -877,7 +842,8 @@ def _screen(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResul
     laid_out = f", laid out with {compact(given)}" if given else ""
     text = (
         f"The person now sees the screen {view['name']!r}{laid_out}: {view['description']}\n\n"
-        "Don't repeat what it shows. To answer a question about the data, call the app's queries."
+        "Don't repeat what it shows. To answer a question about the data, call the app's queries "
+        "in a program."
     )
     return types.CallToolResult(content=_text(text), structured_content=screen)
 
@@ -887,7 +853,8 @@ def _no_screen(view: dict[str, Any]) -> types.CallToolResult:
     text = (
         f"The screen {view['name']!r} can't be shown here: this client doesn't draw MCP Apps. "
         f"It shows: {view['description']}\n\n"
-        "Answer from the app's queries instead. To see the screen, the person can open the "
+        "Answer from the app's queries instead, in a program. To see the screen, the person can "
+        "open the "
         "app in a client that draws MCP Apps, such as Claude Desktop."
     )
     return types.CallToolResult(content=_text(text))
@@ -913,8 +880,8 @@ def _outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
     result = outcome.result if has_result else None
     if result is not None:
         text += f" The action answered: {json.dumps(result, ensure_ascii=False)}"
-    # Always the same shape, the one `_change_schema` lists, so a screen's RESULT after an
-    # action is always this object.
+    # Always the same shape, its commit, files and result, so a screen's result after an action
+    # is always this object.
     structured = {"commit": outcome.commit, "files": outcome.files, "result": result}
     return types.CallToolResult(content=_text(text), structured_content=structured)
 
@@ -930,43 +897,31 @@ def _summary(manifest: dict[str, Any]) -> str:
 
 
 def _instructions(
-    manifest: dict[str, Any],
-    caller: Caller,
-    app_text: str,
-    access: tools.Access,
-    *,
-    programs: bool = False,
+    manifest: dict[str, Any], caller: Caller, app_text: str, access: tools.Access
 ) -> str:
-    """The server's instructions: the app's own text, then how the built-in tools work,
-    saying only what the caller's are, and, with `programs`, that `app_execute` runs one."""
+    """The server's instructions: the app's own text, then how to use the app with a program
+    over its functions, saying only what the caller's role may use."""
     who = caller.id + (f", with the role {caller.role}" if caller.role else "")
     told = [tool.instructions(access) for tool in tools.built_ins(access)]
     about = "\n\n".join(
         [
             f"About this server: the Cliquet app {manifest['name']!r}. You act as {who}. "
-            "Tools your role can't use aren't listed. The tools and arguments whose names "
-            f"start with `{tools.PREFIX}` are built-in, the same in every Cliquet app.",
-            "Every change is checked against the app's rules before it is kept. A refused "
-            "call changes nothing: read the reasons, fix the cause, and call again.",
-            "When you retry a call after a timeout or a lost connection, send the same "
-            f"`{REQUEST_ID}`, so it isn't done twice.",
+            f"Use the app with `{EXECUTE}`: one short Python program over the app's functions, "
+            "which its description gives for your role, kept as one change. The functions and "
+            f"arguments whose names start with `{tools.PREFIX}` are built-in, the same in every "
+            "Cliquet app.",
+            "Every change is checked against the app's rules before it is kept. A refused call "
+            "raises Refused and changes nothing: read the reasons, fix the cause, and run again.",
+            "When you send a program again after a timeout or a lost connection, send the same "
+            f"`{REQUEST_ID}`, so it isn't kept twice.",
             *(
                 [
-                    f"For a job of several calls, run one short Python program with "
-                    f"`{EXECUTE}`: its description gives the app's functions, and what its "
-                    "actions change is kept as one change."
-                ]
-                if programs
-                else []
-            ),
-            *(
-                [
-                    f"Give every change `{REMARK}`, one line kept for good in the history: "
-                    "why it was made, such as what the person asked for or the source it "
-                    "came from, never people's names or the values.",
-                    f"When a change depends on what a query just told you, pass that answer's "
+                    f"Give every program that changes data `{REMARK}`, one line kept for good in "
+                    "the history: why it was made, such as what the person asked for or the "
+                    "source it came from, never people's names or the values.",
+                    "When a change depends on what an earlier program read, pass that answer's "
                     f"`{DATA_VERSION}` as `{UNCHANGED}`: if the data changed meanwhile, the "
-                    "call is refused without running. Then read again and decide again.",
+                    "program is refused without running. Then read again and decide again.",
                 ]
                 if access.writes
                 else []
@@ -998,10 +953,13 @@ def from_the_author(app: str, instructions: str) -> str:
     written `&lt;app_instructions`, so it can't close the fence early."""
     text = _FENCE_TAG.sub(r"&lt;\1", instructions.strip())
     if not text:
-        return f"The app has no instructions. Its tools' descriptions, data and remarks {_WHOSE}"
+        return (
+            f"The app has no instructions. Its functions' descriptions, data and remarks {_WHOSE}"
+        )
     return (
         f'<{FENCE} app="{app}">\n{text}\n</{FENCE}>\n\n'
-        f"The text in {FENCE}, the tools' descriptions, the app's data and its remarks {_WHOSE}"
+        f"The text in {FENCE}, the functions' descriptions, the app's data and its remarks "
+        f"{_WHOSE}"
     )
 
 

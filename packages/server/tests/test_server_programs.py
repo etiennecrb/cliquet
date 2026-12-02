@@ -29,7 +29,7 @@ from cliquet_server.app import create_app
 from cliquet_server.apps import SETTING_UP, Apps
 from cliquet_server.db import PersonInfo
 from cliquet_server.executor import LocalExecutor, SandboxClient
-from cliquet_server.me import DESCRIBE, READ, RUN, WRITE
+from cliquet_server.me import DESCRIBE, RUN, SHOW
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
@@ -124,11 +124,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     )
 
     # The history lists it once, call by call, with its remark.
-    history = call(
-        office, "etienne", READ, {"app": "etienne/rooms", "role": "admin", "tool": "app_history"}
-    )
-    assert isinstance(history.structured_content, dict)
-    (latest, *_) = history.structured_content["changes"]
+    (latest, *_) = value(run(office, "app.app_history()", read_only=True))
     assert (latest["commit"], latest["action"], latest["remark"]) == (
         commit,
         EXECUTE,
@@ -139,9 +135,7 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     ]
 
     # One undo takes it all back.
-    undo = {"app": "etienne/rooms", "role": "admin", "tool": "app_revert"}
-    undo["arguments"] = {"commit": commit}
-    undone = call(office, "etienne", WRITE, undo)
+    undone = run(office, f'app.app_revert(commit="{commit}")', app_remark="moved by mistake")
     assert not undone.is_error, text(undone)
     assert rooms_now(office) == before
 
@@ -225,9 +219,13 @@ def test_a_program_calls_only_the_functions_of_its_role(office: Starlette) -> No
     assert isinstance(described.structured_content, dict)
     functions = described.structured_content["functions"]
     assert "app.move(" in functions and "app.add_room(" not in functions
-    # The tools list leaves the program's tool to its own section.
-    assert EXECUTE not in {one["name"] for one in described.structured_content["tools"]}
-    assert f"run one short Python program with {RUN}" in text(described)
+    # Its views come apart: an agent uses the app with the program's tool.
+    assert [one["name"] for one in described.structured_content["views"]] == [
+        "week",
+        "day",
+        "find_room",
+    ]
+    assert f"Use it with {RUN}: one short Python program over its functions" in text(described)
 
     # A member's program runs, in their own sandbox.
     assert value(run(office, "len(app.rooms())", "sam")) == 3
@@ -237,7 +235,7 @@ def test_a_program_calls_only_the_functions_of_its_role(office: Starlette) -> No
     assert said.startswith("The program was refused before it ran, with TypeError:\nline 1: ")
     assert "add_room" in said and said.endswith("Nothing ran: fix the program, then send it again.")
     # And through the wrong tool, it is pointed to the right one.
-    wrong = call(office, "sam", WRITE, {"app": "etienne/rooms", "tool": EXECUTE})
+    wrong = call(office, "sam", SHOW, {"app": "etienne/rooms", "view": EXECUTE})
     assert text(wrong) == f"{EXECUTE} runs a program: call {RUN}, giving the program as `code`."
 
 

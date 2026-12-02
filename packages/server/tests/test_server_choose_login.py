@@ -23,12 +23,10 @@ from cliquet_server.me import (
     DECLINE,
     DESCRIBE,
     LIST,
-    READ,
     RUN,
     SCREEN,
     SHOW,
     UPLOAD_FILE,
-    WRITE,
 )
 
 from .server_helpers import (
@@ -51,8 +49,6 @@ SUGGESTION = re.compile(r"^([a-z]+)(?:-([a-z]+))?-([a-z0-9]{3})$")
 PERSON_TOOLS = {
     LIST,
     DESCRIBE,
-    READ,
-    WRITE,
     RUN,
     SHOW,
     SCREEN,

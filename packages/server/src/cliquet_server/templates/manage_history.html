@@ -18,7 +18,7 @@
         <tr>
           <td class="nowrap">{{ entry.when }}</td>
           <td>{{ entry.caller }}{% if entry.role %} <span class="badge badge-ghost">{{ entry.role }}</span>{% endif %}{% if entry.agent %}<p class="text-base-content/60">with the token {{ entry.agent }}</p>{% endif %}</td>
-          <td><a class="link" href="/manage/{{ login }}/{{ name }}/history/{{ entry.commit }}">{% if entry.publish %}{{ entry.publish.title }}{% else %}<code>{{ entry.action }}</code>{% endif %}</a>{% if entry.publish %}<p class="text-base-content/60">{{ entry.publish.detail }}</p>{% endif %}{% if entry.remark %}<p class="text-base-content/60">{{ entry.remark }}</p>{% endif %}</td>
+          <td><a class="link" href="/manage/{{ login }}/{{ name }}/history/{{ entry.commit }}">{% if entry.publish %}{{ entry.publish.title }}{% else %}<code>{{ entry.action }}</code>{% endif %}</a>{% if entry.publish %}<p class="text-base-content/60">{{ entry.publish.detail }}</p>{% endif %}{% if entry.calls %}<p class="text-base-content/60">{% for call in entry.calls %}<code>{{ call.action }}</code>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}{% if entry.remark %}<p class="text-base-content/60">{{ entry.remark }}</p>{% endif %}</td>
           <td class="text-base-content/60">{{ entry.files }}</td>
         </tr>
         {% endfor %}

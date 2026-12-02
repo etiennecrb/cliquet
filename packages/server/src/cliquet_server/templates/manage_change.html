@@ -12,6 +12,16 @@
     {% if entry.publish %}<p>{{ entry.publish.detail }}</p>{% endif %}
     {% if entry.remark %}<p>{{ entry.remark }}</p>{% endif %}
     <p class="text-base-content/70">{{ entry.when }}{% if entry.caller %}, by {{ entry.caller }}{% endif %}{% if entry.role %} <span class="badge badge-ghost">{{ entry.role }}</span>{% endif %}{% if entry.agent %}, with the token {{ entry.agent }}{% endif %}</p>
+    {% if entry.calls %}
+    <p class="text-base-content/70">The program called, in order:</p>
+    <ol class="list">
+      {% for call in entry.calls %}
+      <li class="list-row">
+        <div class="list-col-grow row-text"><code>{{ call.action }}</code><small class="text-base-content/70"><code>{{ call.arguments }}</code></small></div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
     {% if entry.reverts %}<p class="text-base-content/70">It undoes <a class="link" href="{{ base }}/history/{{ entry.reverts }}">the change <code>{{ entry.reverts[:7] }}</code></a>.</p>{% endif %}
     <p class="text-base-content/70"><small>Commit <code>{{ entry.commit[:7] }}</code>. What it did to the data
       shows below, file by file. Only you, the owner, see this page.</small></p>

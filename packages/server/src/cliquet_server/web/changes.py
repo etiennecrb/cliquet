@@ -7,6 +7,7 @@ publish whose migration changed the data, and the first publish, which brought i
 that changed no data isn't one: the history of the data never holds it.
 """
 
+import json
 from typing import Any
 
 from cliquet.context import Caller
@@ -61,7 +62,8 @@ def change_page(live: Live, commit: str) -> dict[str, Any] | None:
 def _row(store: GitStore, entry: Entry) -> dict[str, Any]:
     """One change, as the console shows it. A publish is told by its trailer, never by its
     label, so an app's own action named `publish` reads as any other action. Its note is its
-    remark."""
+    remark. A program's change lists the actions it called, in order, each with its arguments
+    as compact JSON."""
     publish = None
     if is_publish(entry):
         if entry.restores is not None:
@@ -79,7 +81,14 @@ def _row(store: GitStore, entry: Entry) -> dict[str, Any]:
         "publish": publish,
         "remark": remark_of(entry) or "",
         "files": ", ".join(entry.files),
+        "calls": [_call(call) for call in entry.calls or []],
     }
+
+
+def _call(call: dict[str, Any]) -> dict[str, str]:
+    """One action a program called, as a change shows it: its name, and its arguments."""
+    arguments = json.dumps(call.get("arguments") or {}, ensure_ascii=False, separators=(", ", ": "))
+    return {"action": str(call.get("action", "")), "arguments": arguments}
 
 
 def versions(repo: AppRepo, limit: int) -> list[dict[str, Any]]:

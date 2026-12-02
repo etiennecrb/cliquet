@@ -70,7 +70,7 @@ class Console:
 
     def __init__(self, site: Site, builder_core: Builder | None, registry: Registry) -> None:
         self.site = site
-        # The apps' MCP servers, through which the owner undoes a change as `app_revert` does.
+        # The apps' MCP servers, through which the owner undoes a change as `app.app_revert` does.
         self.registry = registry
         # The builder's drafts, through which a version is restored.
         self.builder_core = builder_core
@@ -495,8 +495,8 @@ class Console:
         return response
 
     async def undo(self, request: Request) -> Response:
-        """Undo one change, as `app_revert` does over MCP: through the app's rules, kept as a
-        new change. For the owner only, and never a publish, which a restore undoes."""
+        """Undo one change, as `app.app_revert` does in a program: through the app's rules,
+        kept as a new change. For the owner only, and never a publish, which a restore undoes."""
         found = await self.site.owned(request)
         if isinstance(found, Response):
             return found

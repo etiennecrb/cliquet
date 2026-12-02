@@ -40,6 +40,7 @@ from .server_helpers import (
     act_as,
     app_client,
     app_token,
+    at_app,
     blocked_build,
     call,
     failing_build,
@@ -94,9 +95,10 @@ def test_tools_follow_the_role_in_the_token(server: Starlette, address: str) -> 
 
     staff = run(lambda: names("staff"))
     owner = run(lambda: names("owner"))
-    assert "record_sale" in staff
-    assert "set_price" not in staff
-    assert "set_price" in owner
+    # The views of the role, beside the program's tool.
+    assert {"till", "app_execute"} <= staff
+    assert "takings" not in staff
+    assert "takings" in owner
 
 
 def test_a_call_commits_as_the_person(server: Starlette, address: str) -> None:
@@ -104,14 +106,12 @@ def test_a_call_commits_as_the_person(server: Starlette, address: str) -> None:
         async with app_client(
             address, "/apps/etienne/shop/mcp", app_token(server, "staff")
         ) as client:
-            done = await client.call_tool(
-                "record_sale", {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0200"}
-            )
+            done = await at_app(client, SALE.format(receipt="R-0200"))
             assert not done.is_error
 
     run(scenario)
     folder = server.state.apps.repo("etienne", "shop").folder
-    assert git(folder, "log", "-1", "--format=%an %s").strip() == "etienne record_sale"
+    assert git(folder, "log", "-1", "--format=%an %s").strip() == "etienne app_execute"
     assert "App-Role: staff" in git(folder, "log", "-1", "--format=%B")
 
 
@@ -128,29 +128,25 @@ def test_a_change_names_its_token_to_its_person_and_the_owner_only(
 
     async def history(token: str) -> list[dict]:
         async with app_client(address, path, token) as client:
-            answer = await client.call_tool("app_history", {"limit": 5})
-            return answer.structured_content["changes"]
+            answer = await at_app(client, "app.app_history(limit=5)", read_only=True)
+            return answer.structured_content["result"]
 
     async def scenario() -> None:
         async with app_client(address, path, routine) as client:
-            done = await client.call_tool(
-                "record_sale", {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0210"}
-            )
+            done = await at_app(client, SALE.format(receipt="R-0210"))
             assert not done.is_error, text(done)
             # The token's person reads its name.
-            answer = await client.call_tool("app_history", {"limit": 1})
-            (own,) = answer.structured_content["changes"]
+            answer = await at_app(client, "app.app_history(limit=1)", read_only=True)
+            (own,) = answer.structured_content["result"]
             assert (own["caller"], own["role"], own["agent"]) == ("sam", "staff", "Stock routine")
         # The owner reads it too, and another member doesn't see the change at all.
         (latest, *_) = await history(app_token(server, "owner"))
         assert (latest["caller"], latest["agent"]) == ("sam", "Stock routine")
         async with app_client(address, path, app_token(server, "staff", person=pat)) as client:
-            done = await client.call_tool(
-                "record_sale", {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0211"}
-            )
+            done = await at_app(client, SALE.format(receipt="R-0211"))
             assert not done.is_error, text(done)
-            answer = await client.call_tool("app_history", {"limit": 5})
-            theirs = answer.structured_content["changes"]
+            answer = await at_app(client, "app.app_history(limit=5)", read_only=True)
+            theirs = answer.structured_content["result"]
         assert theirs and {change["caller"] for change in theirs} == {"pat"}
         assert "Stock routine" not in str(theirs)
 
@@ -177,29 +173,25 @@ def test_a_transaction_through_an_app_endpoint(server: Starlette, address: str) 
     folder = server.state.apps.repo("etienne", "shop").folder
     before = git(folder, "rev-parse", "HEAD").strip()
 
-    def level(answer) -> int:
-        rows = answer.structured_content["result"]
-        return next(row["quantity"] for row in rows if row["sku"] == "TEA-SEN")
+    def level(answer: types.CallToolResult) -> int:
+        assert answer.structured_content is not None, text(answer)
+        return answer.structured_content["result"]
 
     async def scenario() -> None:
         async with app_client(
             address, "/apps/etienne/shop/mcp", app_token(server, "staff")
         ) as client:
-            begun = await client.call_tool("app_begin_transaction")
+            begun = await at_app(client, "app.app_begin_transaction()")
             assert not begun.is_error
-            t = begun.structured_content["transaction"]
-            start = level(await client.call_tool("stock"))
-            sale = {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0300", "app_transaction": t}
-            done = await client.call_tool("record_sale", sale)
-            assert not done.is_error and text(done).startswith(f"In transaction {t}: ")
-            inside = await client.call_tool("stock", {"app_transaction": t})
-            # The app's result, then Cliquet's own words with the version of the data.
-            result_text, cliquet = texts(inside)
-            assert result_text.startswith(f"In transaction {t}: ")
+            t = begun.structured_content["result"]["transaction"]
+            start = level(await at_app(client, LEVEL, read_only=True))
+            done = await at_app(client, SALE.format(receipt="R-0300"), app_transaction=t)
+            assert not done.is_error and f"in transaction {t}" in texts(done)[1]
+            inside = await at_app(client, LEVEL, read_only=True, app_transaction=t)
             # A transaction's version is its branch's commit, not the live one.
-            assert cliquet.startswith("app_data_version: ") and before not in cliquet
-            assert level(inside) == start - 2
-            assert level(await client.call_tool("stock")) == start
+            assert inside.structured_content["app_data_version"] != before
+            assert level(inside) == start - 1
+            assert level(await at_app(client, LEVEL, read_only=True)) == start
             assert git(folder, "rev-parse", "HEAD").strip() == before
             runtime = server.state.apps.live("etienne", "shop").runtime
             screen = await anyio.to_thread.run_sync(
@@ -207,9 +199,9 @@ def test_a_transaction_through_an_app_endpoint(server: Starlette, address: str) 
             )
             # The screen's calls carry the transaction, so its clicks stay in it.
             assert screen["transaction"] == t
-            committed = await client.call_tool("app_commit_transaction", {"app_transaction": t})
+            committed = await at_app(client, f'app.app_commit_transaction(app_transaction="{t}")')
             assert not committed.is_error, committed.content
-            assert level(await client.call_tool("stock")) == start - 2
+            assert level(await at_app(client, LEVEL, read_only=True)) == start - 1
 
     run(scenario)
     # Kept by a commit of its own, whose second parent is the sale made in the transaction.
@@ -251,7 +243,7 @@ def test_an_app_without_roles_is_served_to_its_token(
         async with app_client(address, "/apps/etienne/list/mcp", token) as client:
             return {tool.name for tool in (await client.list_tools()).tools}
 
-    assert "add_item" in run(names)
+    assert "app_execute" in run(names)
     # A role the app doesn't have can't be given to a token, even by the owner: the tokens
     # page offers only the app's roles. Made by hand, it is refused.
     wrong = httpx.post(
@@ -280,14 +272,14 @@ def test_a_new_version_drops_the_endpoints(server: Starlette, address: str) -> N
         async with app_client(
             address, "/apps/etienne/shop/mcp", app_token(server, "staff")
         ) as client:
-            assert "record_sale" in {t.name for t in (await client.list_tools()).tools}
+            assert "till" in {t.name for t in (await client.list_tools()).tools}
             repo = server.state.apps.repo("etienne", "shop")
             code = repo.code()
             code["app.py"] += b"\n# another\n"
             await anyio.to_thread.run_sync(
                 lambda: server.state.apps.publish("etienne", "shop", code, note="More")
             )
-        assert "record_sale" in await names()
+        assert "till" in await names()
 
     run(scenario)
     managers = server.state.registry._managers
@@ -295,6 +287,9 @@ def test_a_new_version_drops_the_endpoints(server: Starlette, address: str) -> N
 
 
 SHOP = "/apps/etienne/shop/mcp"
+# A program that sells one sencha on a receipt, and one that reads how many are left.
+SALE = 'app.record_sale(sku="TEA-SEN", quantity=1, receipt="{receipt}")'
+LEVEL = '[line["quantity"] for line in app.stock() if line["sku"] == "TEA-SEN"][0]'
 ENDED = "This session ended before your request ran. Connect again."
 
 
@@ -382,11 +377,11 @@ def test_a_client_without_a_session_outlives_an_idle_drop(
 
     async def scenario() -> None:
         async with app_client(address, SHOP, app_token(server, "staff"), mode="2026-07-28") as c:
-            assert "record_sale" in await tool_names(c)
+            assert "till" in await tool_names(c)
             await anyio.to_thread.run_sync(wait)
             served = dict(registry._managers)
             now[0] += endpoints.IDLE_FOR
-            assert "record_sale" in await tool_names(c)
+            assert "till" in await tool_names(c)
             # Its lookup dropped the idle entry, and made it again.
             assert served.keys() == registry._managers.keys()
             assert all(registry._managers[key] is not served[key] for key in served)
@@ -490,8 +485,8 @@ def test_two_roles_are_served_at_once(server: Starlette, address: str) -> None:
             return staff_tools, owner_tools
 
     staff, owner = run(scenario)
-    assert "record_sale" in staff and "set_price" not in staff
-    assert "set_price" in owner
+    assert "till" in staff and "takings" not in staff
+    assert "takings" in owner
 
 
 def test_an_endpoint_answers_behind_a_proxy(server: Starlette) -> None:
@@ -558,11 +553,17 @@ def test_a_member_sees_their_own_history(
     folder = server.state.apps.repo("etienne", "shop").folder
 
     async def sale(client, receipt: str) -> str:
-        done = await client.call_tool(
-            "record_sale", {"sku": "TEA-SEN", "quantity": 1, "receipt": receipt}
-        )
+        done = await at_app(client, SALE.format(receipt=receipt))
         assert not done.is_error, done.content
         return done.structured_content["commit"]
+
+    async def read(client, code: str) -> types.CallToolResult:
+        return await at_app(client, code, read_only=True)
+
+    async def result(client, code: str) -> Any:
+        answer = await read(client, code)
+        assert not answer.is_error, answer.content
+        return answer.structured_content["result"]
 
     async def scenario() -> None:
         async with (
@@ -576,52 +577,54 @@ def test_a_member_sees_their_own_history(
             # The latest, so that the owner can undo it.
             mine = await sale(member, "R-0603")
 
-            own = (await member.call_tool("app_history")).structured_content["changes"]
+            own = await result(member, "app.app_history()")
             assert [change["commit"] for change in own] == [mine]
-            every = (await owner.call_tool("app_history")).structured_content["changes"]
+            every = await result(owner, "app.app_history()")
             assert [change["commit"] for change in every][:3] == [mine, later, theirs]
             assert {change["caller"] for change in every} >= {"etienne", "sam"}
 
             # Every change here is made at NOW, the first, the publish, too.
             earlier = (NOW - timedelta(days=1)).isoformat()
-            own_since = await member.call_tool("app_history", {"since": earlier})
-            assert [c["commit"] for c in own_since.structured_content["changes"]] == [mine]
+
+            def history(since: str) -> str:
+                return f'[one["commit"] for one in app.app_history(since="{since}")]'
+
+            assert await result(member, history(earlier)) == [mine]
             # A change made in the second of `since` counts as made since.
-            same = await member.call_tool("app_history", {"since": NOW.isoformat()})
-            assert [c["commit"] for c in same.structured_content["changes"]] == [mine]
+            assert await result(member, history(NOW.isoformat())) == [mine]
             later_on = (NOW + timedelta(seconds=1)).isoformat()
-            none_since = await member.call_tool("app_history", {"since": later_on})
-            assert none_since.structured_content["changes"] == []
+            assert await result(member, history(later_on)) == []
+
             # What changed, only through a query: here, nothing since the second after NOW.
-            asked = {"query": "stock", "since": later_on}
-            stock = (await member.call_tool("app_changes_since", asked)).structured_content
+            def changes(since: str) -> str:
+                return f'app.app_changes_since(query="stock", since="{since}")'
+
+            stock = await result(member, changes(later_on))
             assert (stock["added"], stock["removed"]) == ([], [])
             # A member is told the commits compared, as the owner is.
             assert (stock["then"], stock["now"]) == (mine, mine)
-            owned = (await owner.call_tool("app_changes_since", asked)).structured_content
+            owned = await result(owner, changes(later_on))
             assert (owned["then"], owned["now"]) == (mine, mine)
             # Before the first commit there is no data: every product is added.
-            empty = await member.call_tool("app_changes_since", {**asked, "since": earlier})
-            before = empty.structured_content
+            before = await result(member, changes(earlier))
             assert before["removed"] == []
             assert {"sku": "TEA-SEN", "name": "Sencha green tea 100 g", "quantity": 8} in (
                 before["added"]
             )
             # A version of the data is a commit's full id: anything else git reads is refused.
-            since_theirs = await member.call_tool("app_changes_since", {**asked, "since": theirs})
-            assert not since_theirs.is_error, since_theirs.content
+            assert not (await read(member, changes(theirs))).is_error
             for commit in (theirs[:7], "HEAD"):
-                refused = await member.call_tool("app_changes_since", {**asked, "since": commit})
-                assert refused.is_error and text(refused).startswith("since must be a time")
-            undone = await member.call_tool("app_revert", {"commit": theirs})
+                refused = await read(member, changes(commit))
+                assert refused.is_error and "since must be a time" in text(refused)
+            undone = await at_app(member, f'app.app_revert(commit="{theirs}")')
             assert undone.is_error
-            assert text(undone) == "Denied: You can only undo your own changes."
-            reverted = await owner.call_tool("app_revert", {"commit": mine})
+            assert "Denied: You can only undo your own changes." in text(undone)
+            reverted = await at_app(owner, f'app.app_revert(commit="{mine}")')
             assert not reverted.is_error, reverted.content
 
     run(scenario)
-    # Stored as Cliquet always stored an undo; its trailer makes it read as app_revert.
-    assert git(folder, "log", "-1", "--format=%an %s").strip() == "etienne revert"
+    # The undo is the program's change, which one more undo could take back.
+    assert git(folder, "log", "-1", "--format=%an %s").strip() == "etienne app_execute"
 
 
 def test_a_member_gets_no_error_text(
@@ -632,7 +635,7 @@ def test_a_member_gets_no_error_text(
 
     async def answer(token: str) -> str:
         async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
-            failed = await client.call_tool("secret")
+            failed = await at_app(client, "app.secret()")
             assert failed.is_error
             return text(failed)
 

@@ -48,10 +48,9 @@ The person may also build apps here, with build_app: one call writes a draft's f
 a program over the builder's functions, such as builder.check(), and the draft's own on its \
 preview. Nothing is live until builder.publish(remark). Start with docs(). The draft's \
 functions, builder.click, builder.screenshot and preview_app use the preview, which the first of \
-them starts; read_app_data, write_app_data and show_app use the live app's data. When the person \
-has data of their own, call ask_for_data_file; never retype it. Publish an app, delete one, or \
-discard a draft only once the person agreed: before a publish, show them what builder.check() \
-says it changes."""
+them starts; execute and show_app use the live app's data. When the person has data of their \
+own, call ask_for_data_file; never retype it. Publish an app, delete one, or discard a draft \
+only once the person agreed: before a publish, show them what builder.check() says it changes."""
 
 # One of build_app's edits, as its tool lists it: edit_file's arguments, path and new first.
 # Its call checks each one as edit_file does, in plain words.
@@ -456,7 +455,7 @@ def add_builder(
     async def try_call(
         app: App,
         tool: Annotated[
-            str, Field(description="An action, a query, or a built-in tool such as app_history.")
+            str, Field(description="An action, a query, or a built-in such as app_history.")
         ],
         role: Role = None,
         arguments: Arguments = None,

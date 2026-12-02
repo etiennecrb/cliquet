@@ -27,13 +27,6 @@ from .server_helpers import (
 )
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
-TRANSACTION_TOOLS = {
-    "app_begin_transaction",
-    "app_transaction_calls",
-    "app_commit_transaction",
-    "app_rollback_transaction",
-}
-
 STEPS = [
     {"fill": "Receipt", "with": "R-0900"},
     {"choose": "Product", "option": "Sencha green tea 100 g"},
@@ -159,7 +152,8 @@ def test_a_preview_rehearses_a_transaction(shop, builder: Builder) -> None:
     kept = builder.try_call("etienne", "shop", "stock", role="staff")
     assert stock_quantity(kept, "TEA-SEN") == 9
     with session.using("staff") as server:
-        assert {tool.name for tool in server.tools} >= TRANSACTION_TOOLS
+        # A role that writes may lay its views out in a transaction.
+        assert all("app_transaction" in tool.input_schema["properties"] for tool in server.views)
 
     # A change to the draft's code ends the transaction, as a publish would.
     clicked = builder.preview_call(
@@ -751,7 +745,7 @@ def test_a_new_version_runs_on_the_same_runtime(shop, builder: Builder, monkeypa
     # The role's server is made again, with the new version's tools.
     with session.using("staff") as fresh:
         assert fresh is not server
-        assert "movement_count" in {tool.name for tool in fresh.tools}
+        assert not fresh.call("movement_count", {}).is_error
 
     folder = session._folder.name
     with session.using("staff"):

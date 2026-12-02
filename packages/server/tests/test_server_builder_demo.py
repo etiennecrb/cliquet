@@ -6,6 +6,7 @@ from cliquet import screenshot
 from tests.server_helpers import (  # ty: ignore[import-not-found]
     app_client,
     app_token,
+    at_app,
     me_server,
     text,
 )
@@ -329,12 +330,10 @@ def test_an_assistant_builds_an_app(server, address) -> None:
             token = app_token(server, "-", app="reading")
             async with app_client(address, "/apps/etienne/reading/mcp", token) as app:
                 names = {tool.name for tool in (await app.list_tools()).tools}
-                assert "add_book" in names
-                answer = await app.call_tool("books", {})
-            assert answer.structured_content is not None
-            rows = answer.structured_content
-            if isinstance(rows, dict) and "result" in rows:
-                rows = rows["result"]
+                assert {"app_execute", "shelf"} <= names
+                answer = await at_app(app, "app.books()", read_only=True)
+            assert answer.structured_content is not None, answer.content
+            rows = answer.structured_content["result"]
             assert rows and "note" in rows[0]
 
     anyio.run(main)

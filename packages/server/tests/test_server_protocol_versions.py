@@ -14,7 +14,7 @@ from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
 from cliquet import views
-from cliquet_server.me import DESCRIBE, LIST, READ, SCREEN, SHOW, WRITE
+from cliquet_server.me import DESCRIBE, LIST, RUN, SCREEN, SHOW
 
 from .server_helpers import (
     app_client,
@@ -23,7 +23,6 @@ from .server_helpers import (
     open_session,
     publish_failing,
     session_gone,
-    stock_quantity,
     text,
     tool_names,
 )
@@ -38,7 +37,9 @@ VERSIONS = [
     pytest.param("legacy", "2025-11-25", id="session"),
     pytest.param("2026-07-28", "2026-07-28", id="2026-07-28"),
 ]
-SALE = {"sku": "TEA-SEN", "quantity": 2}
+# A program that sells two sencha on a receipt, then one that reads how many are left.
+SELL = 'app.record_sale(sku="TEA-SEN", quantity=2, receipt="{receipt}")'
+TEA = '[line["quantity"] for line in app.stock() if line["sku"] == "TEA-SEN"][0]'
 # What a session at an app's address is told once a publish ended it.
 PUBLISHED = (
     "etienne/shop was published again, so this session ended before your request ran. "
@@ -47,8 +48,10 @@ PUBLISHED = (
 
 
 def tea(answer: types.CallToolResult) -> int:
-    """The stock of the sencha in an answer of the `stock` query."""
-    return stock_quantity(answer.structured_content, "TEA-SEN")
+    """The stock of the sencha a program read, with `TEA`."""
+    assert not answer.is_error, text(answer)
+    assert answer.structured_content is not None
+    return answer.structured_content["result"]
 
 
 def shows_screen(answer: types.CallToolResult) -> bool:
@@ -72,21 +75,24 @@ def test_an_app_endpoint_for_each_version(
         async with app_client(address, SHOP, token, mode=mode, extensions=[DRAWS]) as client:
             assert client.protocol_version == version
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert {"record_sale", "stock", "till", "app_begin_transaction"} <= names
-            start = tea(await client.call_tool("stock"))
-            sold = await client.call_tool("record_sale", {**SALE, "receipt": f"R-{mode}"})
-            assert not sold.is_error, text(sold)
-            assert tea(await client.call_tool("stock")) == start - 2
+            assert names == {"app_execute", "till", "shelves", "delivery", "app_screen_call"}
+
+            async def run(code: str, **more: Any) -> types.CallToolResult:
+                answer = await client.call_tool("app_execute", {"code": code, **more})
+                assert not answer.is_error, text(answer)
+                return answer
+
+            start = tea(await run(TEA))
+            await run(SELL.format(receipt=f"R-{mode}"))
+            assert tea(await run(TEA)) == start - 2
             assert shows_screen(await client.call_tool("till"))
 
-            begun = await client.call_tool("app_begin_transaction")
-            t = begun.structured_content["transaction"]
-            inside = {**SALE, "receipt": f"R-{mode}-t", "app_transaction": t}
-            assert not (await client.call_tool("record_sale", inside)).is_error
-            assert tea(await client.call_tool("stock")) == start - 2
-            committed = await client.call_tool("app_commit_transaction", {"app_transaction": t})
-            assert not committed.is_error, text(committed)
-            assert tea(await client.call_tool("stock")) == start - 4
+            begun = await run("app.app_begin_transaction()")
+            t = begun.structured_content["result"]["transaction"]
+            await run(SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
+            assert tea(await run(TEA)) == start - 2
+            await run(f'app.app_commit_transaction(app_transaction="{t}")')
+            assert tea(await run(TEA)) == start - 4
 
         # A client that doesn't say it draws MCP Apps gets the view's words, not its screen.
         async with app_client(address, SHOP, token, mode=mode) as client:
@@ -111,26 +117,25 @@ def test_the_person_s_endpoint_for_each_version(
                 return answer
 
             names = [tool.name for tool in (await client.list_tools()).tools]
-            assert {LIST, DESCRIBE, READ, WRITE, SHOW} <= set(names)
+            assert {LIST, DESCRIBE, RUN, SHOW} <= set(names)
             listed = await client.call_tool(LIST)
             assert "etienne/shop" in text(listed)
-            assert "record_sale" in text(await use(DESCRIBE))
-            start = tea(await use(READ, tool="stock"))
-            await use(WRITE, tool="record_sale", arguments={**SALE, "receipt": f"R-{mode}"})
-            assert tea(await use(READ, tool="stock")) == start - 2
+            assert "app.record_sale(" in text(await use(DESCRIBE))
+            start = tea(await use(RUN, code=TEA))
+            await use(RUN, code=SELL.format(receipt=f"R-{mode}"))
+            assert tea(await use(RUN, code=TEA)) == start - 2
             assert shows_screen(await use(SHOW, view="till"))
             # The role's first view when none is named, and a screen's own call of a view.
             assert shows_screen(await use(SHOW))
             screens = await client.call_tool(SCREEN, {**shop, "kind": "view", "name": "till"})
             assert shows_screen(screens)
 
-            begun = await use(WRITE, tool="app_begin_transaction")
-            t = begun.structured_content["transaction"]
-            inside = {**SALE, "receipt": f"R-{mode}-t", "app_transaction": t}
-            await use(WRITE, tool="record_sale", arguments=inside)
-            assert tea(await use(READ, tool="stock")) == start - 2
-            await use(WRITE, tool="app_commit_transaction", arguments={"app_transaction": t})
-            assert tea(await use(READ, tool="stock")) == start - 4
+            begun = await use(RUN, code="app.app_begin_transaction()")
+            t = begun.structured_content["result"]["transaction"]
+            await use(RUN, code=SELL.format(receipt=f"R-{mode}-t"), app_transaction=t)
+            assert tea(await use(RUN, code=TEA)) == start - 2
+            await use(RUN, code=f'app.app_commit_transaction(app_transaction="{t}")')
+            assert tea(await use(RUN, code=TEA)) == start - 4
 
         async with app_client(address, ME, mode=mode) as client:
             plain = await client.call_tool(SHOW, {**shop, "view": "till"})
@@ -212,7 +217,7 @@ def test_a_publish_ends_a_session_and_says_why(server: Starlette, address: str) 
 
     async def scenario() -> None:
         async with app_client(address, SHOP, token, mode="legacy") as client:
-            assert "secret" not in await tool_names(client)
+            assert "broken" not in await tool_names(client)
             opened = open_session(address, SHOP, token)
             await anyio.to_thread.run_sync(publish_failing, server)
             # The request reached no app: the client reads why its session ended.
@@ -221,7 +226,7 @@ def test_a_publish_ends_a_session_and_says_why(server: Starlette, address: str) 
             assert str(raised.value) == PUBLISHED
             assert session_gone(in_session(address, SHOP, token, opened)) == PUBLISHED
         async with app_client(address, SHOP, token, mode="legacy") as client:
-            assert "secret" in await tool_names(client)
+            assert "broken" in await tool_names(client)
 
     anyio.run(scenario)
 
@@ -231,9 +236,9 @@ def test_a_client_without_a_session_lists_the_new_tools(server: Starlette, addre
 
     async def scenario() -> None:
         async with app_client(address, SHOP, token, mode="2026-07-28") as client:
-            assert "secret" not in await tool_names(client)
+            assert "broken" not in await tool_names(client)
             await anyio.to_thread.run_sync(publish_failing, server)
-            assert "secret" in await tool_names(client)
+            assert "broken" in await tool_names(client)
 
     anyio.run(scenario)
 

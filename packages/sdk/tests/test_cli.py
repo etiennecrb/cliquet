@@ -168,13 +168,13 @@ def test_new_from_the_template(tmp_path: Path) -> None:
 
 
 def test_a_new_app_s_name_is_one_an_app_may_have(tmp_path: Path) -> None:
-    # A long folder name is cut to the 33 characters that leave room for the built-in tools.
-    app = new_app(tmp_path / "my household budget and shopping tracker", lock=False)
-    assert 'App("my-household-budget-and-shopping"' in (app / "app.py").read_text()
+    # A long folder name is cut to the 41 characters that leave room for Cliquet's tools.
+    app = new_app(tmp_path / "my household budget and shopping tracker and more", lock=False)
+    assert 'App("my-household-budget-and-shopping-tracker"' in (app / "app.py").read_text()
     result = cliquet("manifest", str(app))
     assert result.returncode == 0, result.stdout + result.stderr
-    with pytest.raises(ScaffoldError, match="use at most 33 lower case letters and digits"):
-        new_app(tmp_path / "long", name="n" * 34, lock=False)
+    with pytest.raises(ScaffoldError, match="use at most 41 lower case letters and digits"):
+        new_app(tmp_path / "long", name="n" * 42, lock=False)
 
 
 def test_a_name_that_shadows_a_builtin_still_works(tmp_path: Path) -> None:
