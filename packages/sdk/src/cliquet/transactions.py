@@ -391,6 +391,18 @@ class Transactions:
         self.records.save(record)
         return True
 
+    def ended_at(self, transaction: str, now: datetime) -> datetime | None:
+        """When a transaction ended, or None while it is open, settled in memory: it takes no
+        lock and writes nothing. One whose record is gone ended long ago, and answers `now`."""
+        tip = self._tip(transaction)
+        record = self.records.load(transaction)
+        if record is None:
+            return now
+        self._settled(record, now, tip)
+        if record.ended is None:
+            return None
+        return datetime.fromisoformat(record.ended_at or record.began)
+
     def any_open(self) -> bool:
         """Whether a transaction is open, by its record. It takes no lock."""
         return any(r.ended is None for r in self.records.every())
@@ -448,8 +460,8 @@ class Transactions:
         still known.
 
         An open one whose commits HEAD holds (an advance whose record wasn't marked) is
-        committed, and one an hour after its last change expired. An ended one is forgotten
-        a day after it ended.
+        committed, and one an hour after its last change expired then. An ended one is
+        forgotten a day after it ended.
         """
         if record.ended is None:
             last = _own(record, tip)
@@ -458,8 +470,9 @@ class Transactions:
                 # one, by a fast-forward.
                 record.commit = self.store.kept_by(record.base, last.commit) or last.commit
                 record.end(COMMITTED, now)
-            elif self._changed(record, tip) + IDLE <= now:
-                record.end(EXPIRED, now)
+            elif (idle := self._changed(record, tip) + IDLE) <= now:
+                # Dropped an hour after its last change, whenever that is noticed.
+                record.end(EXPIRED, idle)
         return record.ended is None or now < record.ended_until()
 
     def _settle(self, record: Record, now: datetime, tip: Tip | None) -> bool:

@@ -21,6 +21,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from cliquet import claim_rules
+from cliquet import claims as cl
 from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
@@ -404,6 +406,7 @@ class Runtime:
         if self.transactions.stale():
             with self._locked() as now:
                 self.transactions.end_new_version(now)
+                self.claims.sweep(now)
 
     def _serve(self, engine: Engine) -> None:
         """Take the version of the app that `engine` runs: its manifest, and `app.py` as it
@@ -417,6 +420,10 @@ class Runtime:
         self._queries = {m["name"]: m for m in self.manifest["queries"]}
         self._views = {m["name"]: m for m in self.manifest["views"]}
         self.transactions = tx.Transactions(self.store, self._app_blob)
+        # The kinds of keys the app's agents may claim, by name, as the manifest declares them.
+        self._kinds = {m["name"]: m for m in self.manifest.get("claimables", [])}
+        # A claim taken in a transaction ends with it.
+        self.claims = cl.Claims(self.store.git_dir, self.transactions.ended_at)
 
     def new_version(self, engine: Engine) -> None:
         """Serve the version of the app that `engine` runs, on the same data, as the builder's
@@ -432,6 +439,7 @@ class Runtime:
         with self._locked() as now:
             self._serve(engine)
             self.transactions.end_new_version(now, every=True)
+            self.claims.sweep(now)
 
     def is_owner(self, caller: Caller) -> bool:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""
@@ -612,13 +620,17 @@ class Runtime:
         """
         self._authorize(caller, self._writer_roles(), "transactions")
         with self._locked() as now:
-            return self.transactions.commit(caller.id, transaction, now)
+            outcome = self.transactions.commit(caller.id, transaction, now)
+            # Its claims end with it.
+            self.claims.sweep(now)
+            return outcome
 
     def rollback(self, caller: Caller, transaction: str) -> None:
         """Drop a transaction: nothing it did is kept."""
         self._authorize(caller, self._writer_roles(), "transactions")
         with self._locked() as now:
             self.transactions.rollback(caller.id, transaction, now)
+            self.claims.sweep(now)
 
     def transaction_calls(self, caller: Caller, transaction: str) -> dict[str, Any]:
         """The calls of the caller's open transaction, oldest first: each one's action, its
@@ -662,6 +674,183 @@ class Runtime:
         """
         with self._locked() as now:
             self.transactions.end_new_version(now, every=published is None, published=published)
+            self.claims.sweep(now)
+
+    # Claims
+
+    def take_claim(
+        self,
+        caller: Caller,
+        keys: object,
+        minutes: object = None,
+        *,
+        token_name: str | None = None,
+        request_id: str | None = None,
+        transaction: str | None = None,
+    ) -> cl.Record | Refusal:
+        """Claim every key, each `<kind>:<value>` of a kind the caller's role may claim, for
+        `minutes`, by default the kinds' own length: all of them, or none. It reads no data.
+
+        A key another live claim holds refuses, saying until when, and naming the holder only
+        to the app's owner. So does a claim past the app's live claims. A program run again
+        with its `request_id` gets back the live claim it took on the same keys. With a
+        `transaction`, the caller's open one, the claim ends when the transaction does.
+        `token_name` is the name of the caller's token, which the owner and `live_claims`
+        show.
+
+        Raises `InvalidArguments` for keys or minutes of the wrong form, and `Denied` for a
+        kind the caller's role may not claim.
+        """
+        self._authorize(caller, None, "claims")
+        # The request id's form, checked as a write checks it.
+        _trailers(request_id, None, None)
+        wanted = self._claim_keys(caller, keys)
+        length = self._claim_length(wanted, minutes)
+        with self._locked() as now:
+            if transaction is not None:
+                transaction = self.transactions.open(caller.id, transaction, now).id
+            return self.claims.take(
+                wanted,
+                now + length,
+                now,
+                caller=caller.id,
+                token_id=caller.token_id,
+                token_name=token_name,
+                role=caller.role,
+                request_id=request_id,
+                transaction=transaction,
+                owner=self.is_owner(caller),
+            )
+
+    def renew_claim(
+        self, caller: Caller, claim: object, minutes: object = None
+    ) -> cl.Record | Refusal:
+        """Make a live claim the caller took, with the same token, end `minutes` from now, by
+        default its kinds' length: within the kinds' longest as the app declares them now.
+
+        One of a kind this version of the app no longer declares is refused, and ends on
+        time. Raises `NoSuchClaim` for anyone else's, `ClaimEnded` for one that ended, and as
+        `take_claim` for minutes or kinds the caller may not claim.
+        """
+        self._authorize(caller, None, "claims")
+        with self._locked() as now:
+            record = self.claims.open(caller.id, caller.token_id, claim, now)
+            dropped = sorted({key.partition(":")[0] for key in record.keys} - set(self._kinds))
+            if dropped:
+                until = cl.clock(record.until_time(), now)
+                return Refusal(
+                    message=f"Claim {record.id} can't be renewed: this version of the app no "
+                    f"longer declares {listed(dropped)}. It ends at {until}."
+                )
+            length = self._claim_length(self._claim_keys(caller, record.keys), minutes)
+            return self.claims.renew(record, now + length)
+
+    def release_claim(self, caller: Caller, claim: object = None, key: object = None) -> cl.Record:
+        """End a claim now: by its id, one the caller took with the same token, or, for the
+        app's owner, anyone's, by its id or by a `key` it holds.
+
+        The taker's release ends it `released`, the owner's of someone else's
+        `released_by_owner`. A claim that ended already answers as it ended, and changes
+        nothing. Raises `NoSuchClaim` for an id the caller can't release, `Denied` for a key
+        from anyone but the owner, and `InvalidArguments` for a key no live claim holds.
+        """
+        self._authorize(caller, None, "claims")
+        if (claim is None) == (key is None):
+            raise InvalidArguments("Give the claim's id, or for the app's owner a key it holds.")
+        owner = self.is_owner(caller)
+        if key is not None and not owner:
+            raise Denied("Only the app's owner may release a claim by its key: give its id.")
+        with self._locked() as now:
+            if key is not None:
+                record = self.claims.holder(str(key), now)
+                if record is None:
+                    raise InvalidArguments(f"No live claim holds {cl.shown(key)}.")
+            elif owner:
+                record = self.claims.find(claim, now)
+            else:
+                record = self.claims.mine(caller.id, caller.token_id, claim, now)
+            mine = record.taken_by(caller.id, caller.token_id)
+            return self.claims.release(record, cl.RELEASED if mine else cl.RELEASED_BY_OWNER, now)
+
+    def live_claims(self, caller: Caller, now: datetime | None = None) -> dict[str, cl.ClaimView]:
+        """Each live key at `now`, by default the clock's, with who holds it, until when,
+        and whether the caller took it, by the same person with the same token. It takes no
+        lock and writes nothing."""
+        at = now or self._now()
+        return {
+            key: cl.ClaimView(
+                key,
+                record.caller,
+                record.token_name,
+                record.until_time(),
+                record.taken_by(caller.id, caller.token_id),
+            )
+            for record in self.claims.live(at)
+            for key in record.keys
+        }
+
+    def holder(self, key: str, now: datetime) -> cl.Record | None:
+        """The live claim that holds `key` at `now`, if one does. It takes no lock."""
+        return self.claims.holder(key, now)
+
+    def claim_holds(self, claim: object, key: str, now: datetime) -> bool:
+        """Whether the claim of this id is live at `now` and holds `key`. It takes no lock."""
+        return self.claims.holds(claim, key, now)
+
+    def claims_of_request(self, caller: Caller, request_id: str) -> list[cl.Record]:
+        """The claims, live or ended, that the caller's program of this request id took,
+        oldest first: what a replayed answer gives back. It takes no lock."""
+        return self.claims.of_request(caller.id, request_id, self._now())
+
+    def _claim_keys(self, caller: Caller, keys: object) -> list[str]:
+        """The keys a caller asks to claim, once each, in their order. Raises
+        `InvalidArguments` for keys of the wrong form or a kind the app lacks, and `Denied` for
+        a kind the caller's role may not claim. To anyone but the owner, a kind the app lacks
+        is one they may not claim, so a member isn't told which kinds the app has."""
+        example = "such as request:r-12"
+        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+            raise InvalidArguments(f"keys must be a list of keys, each <kind>:<value>, {example}.")
+        wanted = list(dict.fromkeys(keys))
+        if len(wanted) > claim_rules.MAX_KEYS:
+            raise InvalidArguments(
+                f"A claim holds at most {claim_rules.MAX_KEYS} keys, and these are {len(wanted)}: "
+                "claim fewer at once."
+            )
+        roles = self.manifest["roles"]
+        yours = [
+            name for name, kind in self._kinds.items() if not roles or caller.role in kind["roles"]
+        ]
+        for key in wanted:
+            kind, colon, value = key.partition(":")
+            if not colon or not value or len(value) > cl.MAX_VALUE or not value.isprintable():
+                raise InvalidArguments(
+                    f"{cl.shown(key)} is not a key: write <kind>:<value>, {example}, with a "
+                    f"value of 1 to {cl.MAX_VALUE} characters on one line."
+                )
+            if kind in yours:
+                continue
+            if kind not in self._kinds and (self.is_owner(caller) or not roles):
+                known = listed(list(self._kinds)) if self._kinds else "none"
+                raise InvalidArguments(f"This app has no kind {cl.shown(kind)} to claim: {known}.")
+            raise Denied(
+                f"{cl.shown(kind)} is not a kind you may claim: {listed(yours) or 'none'}."
+            )
+        return wanted
+
+    def _claim_length(self, keys: list[str], minutes: object) -> timedelta:
+        """How long a claim on `keys` lasts: `minutes`, or by default the shortest of their
+        kinds' lengths, never more than the shortest of their longest. Raises
+        `InvalidArguments` for any other minutes."""
+        kinds = [self._kinds[key.partition(":")[0]] for key in keys]
+        longest = min(kind["max_minutes"] for kind in kinds)
+        if minutes is None:
+            return timedelta(minutes=min(kind["minutes"] for kind in kinds))
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= longest:
+            raise InvalidArguments(
+                f"minutes must be a whole number from 1 to {longest}, the longest these keys "
+                "may be claimed for."
+            )
+        return timedelta(minutes=minutes)
 
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
