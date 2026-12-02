@@ -35,7 +35,7 @@ tested = builder.test() if checked["ok"] else None
 The app:
 
 - `builder.create()` starts the app from a small template, with the name `build_app` was given.
-- `builder.overview()` describes the app: its web pages, addresses, tools, rules, members, versions, latest changes and errors.
+- `builder.overview()` describes the app: its web pages, addresses, functions and views, rules, members, versions, latest changes and errors.
 - `builder.read_change(commit)` reads what one change did to the live data.
 - `builder.read_error(error)` reads one error of the live app, with its traceback.
 - `builder.publish(remark)` makes the draft live if every check passes, the tests included.
@@ -56,7 +56,7 @@ Its checks:
 
 Its preview:
 
-- `builder.screenshot(view=None, role=None, theme='light')` takes pictures of each view, or of one, at two widths. `builder.click(view, steps, role=None, width=768, theme='light')` clicks through a view, then makes its actions again on the preview. Each answers the names of its pictures, which follow the program's answer. `builder.click` also answers the view's `calls`, each with its tool, arguments and error, and an action's or a query's result up to 2,000 bytes of JSON: a view's screen is its picture.
+- `builder.screenshot(view=None, role=None, theme='light')` takes pictures of each view, or of one, at two widths. `builder.click(view, steps, role=None, width=768, theme='light')` clicks through a view, then makes its actions again on the preview. Each answers the names of its pictures, which follow the program's answer. `builder.click` also answers the view's `calls`, each with its `tool`, the action or the view it called, its `arguments` and its `error`, and an action's or a query's result up to 2,000 bytes of JSON: a view's screen is its picture.
 - `builder.restart_preview()` starts the preview again from the current data, and `builder.stop_preview()` stops it.
 
 What a view may use:
@@ -98,7 +98,7 @@ Until the first publish, the draft may hold the app's first data, as `data/<file
 When the person has data of their own, such as a ledger or a spreadsheet, get it before you write the app:
 
 1. Call `ask_for_data_file(app, "data/<file>")`. When you show views in the conversation, the person uploads the file there, from a panel, which sends you a message with the file's path and size once it is in, or asks the person to tell you. Otherwise give them its link, which works either way: they upload the file from their browser. It goes straight into the draft. Never retype their data in `files`, `edits` or the program.
-2. When they say it is there, or the panel tells you, look at it in a program: `builder.list_files()`, and the file's first lines with `builder.read_file(path, limit=20)`. Let the program read the rest and answer only what you need, such as its columns and a few counts: the file doesn't pass through you.
+2. When they say it is there, or the panel tells you, look at it in a program: `builder.list_files()`, and the file's first lines with `builder.read_file(path=..., limit=20)`. Let the program read the rest and answer only what you need, such as its columns and a few counts: the file doesn't pass through you.
 3. Write the app to fit the data. Then let the app read it: `builder.check()` runs the rules on it, and the app's queries, `app.<query>()`, answer about it on the preview.
 
 ## Changing an app that is live

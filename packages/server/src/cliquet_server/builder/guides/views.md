@@ -1,6 +1,6 @@
 # Views: an app's screens
 
-Read this guide whole, `docs("views")`, before writing a view, and follow its `docs("views", "Design rules")`. A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `find_classes` lists.
+Read this guide whole, `docs("views")`, before writing a view, and follow its `docs("views", "Design rules")`. A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `builder.find_classes(text)` lists.
 
 Set the app's `language` to the language its screens are written in, as `docs("app")` says. Without it, a French app's data grids, numbers and dates are in English.
 
@@ -70,7 +70,7 @@ A long one scrolls both ways in one box, its header in sight too: `<div class="l
 
 ### The accent
 
-Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It fills main buttons and badges, colours links, focus rings and the current step, and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `check_app` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. Colours that mean something are tones, below, the same in every app. The app's `icon` shows on its tile: see the app guide.
+Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It fills main buttons and badges, colours links, focus rings and the current step, and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `builder.check()` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. Colours that mean something are tones, below, the same in every app. The app's `icon` shows on its tile: see the app guide.
 
 ## A complete view
 
@@ -216,7 +216,7 @@ The same holds for a chosen week (`week` in the meeting rooms), a year and a per
 
 ## Layout and components
 
-A screen is semantic HTML. Cliquet draws each element as it is: a `<button>` is a button, a `<table>` a table, a `<label>` names the field it holds, a `<details>` opens and closes. A few classes add Cliquet's patterns, such as `stats` and `list`, and Cliquet's layout classes, which start with `layout-`, lay the parts out. A tone is an attribute, `data-variant`. Any other class is refused, daisyUI's and Tailwind's included, with what to write instead. `find_classes("list")` lists the classes whose name holds `list`, with where each goes.
+A screen is semantic HTML. Cliquet draws each element as it is: a `<button>` is a button, a `<table>` a table, a `<label>` names the field it holds, a `<details>` opens and closes. A few classes add Cliquet's patterns, such as `stats` and `list`, and Cliquet's layout classes, which start with `layout-`, lay the parts out. A tone is an attribute, `data-variant`. Any other class is refused, daisyUI's and Tailwind's included, with what to write instead. `builder.find_classes(text="list")` lists the classes whose name holds `list`, with where each goes.
 
 **Cliquet's layout classes.** They lay a screen's parts out, and all start with `layout-`.
 
@@ -258,7 +258,7 @@ The layout classes take `sm:` (from 480 pixels wide) and `md:` (from 640): `layo
 - **Filter bar:** a labelled field and its button in one row, lined up at the bottom: `<form class="layout-row layout-bottom" data-view><label class="layout-grow">Search <input name="q"></label><button class="outline">Search</button></form>`. Without words above the field, join them in a `group`: `<form data-view><fieldset class="group"><input name="q" aria-label="Search"><button class="outline">Search</button></fieldset></form>`. A filter bar of pickers only needs no button: see below.
 - **Pickers that lay the view out:** a `<form data-view>` with no button, whose every field is a named picker, a `<select>` or an `<input type="date">`, lays the view out again as soon as the person picks, with all its fields and `data-args` added, as for any `data-view` form. One gesture makes the choice: `<form data-view><select name="year" aria-label="Year"><option selected>2026</option><option>2025</option></select></form>`, or the meeting rooms' day picker, `<form data-view><input type="date" name="day" value="2026-11-28" aria-label="Day" required></form>`. Put several in one form for a filter bar of a category and a day. A date picked in the calendar is laid out at once. Typing one makes a valid date at each digit, so a typed date is laid out once it has been still for half a second. An empty or invalid date, such as one outside `min` and `max`, lays nothing out. Each picker is as wide as its options or its date. Not `time`, `datetime-local`, `month` or `week`: give those a button. For a view's argument, such as a year, use link tabs for a few options and a select for more: tabs past four or five overflow a phone.
 - **Button:** a `<button>` is filled in the accent, as a form's main button. `class="outline"` or `class="ghost"` for the others, `small` in a row, and `icon` for one that shows only an icon. `data-variant="error"` fills it in a tone, such as for Delete. A link that looks like a button is `<a class="button" data-view="…">`, with the same classes.
-- **Icon:** an empty `<span data-icon="plus"></span>`, with the name of one of Lucide's icons, which `find_icons` finds by a word, such as `find_icons("plus")`. Cliquet draws it, 1em high in the colour of the text around it, so it fits a button, a list row, a tab or a heading: `<button><span data-icon="plus"></span> Add</button>`. A value may name it, `data-icon="{{ row.icon }}"`, and the name is checked when the view is laid out. A button that shows only an icon names itself for screen readers with `aria-label`: `<button class="ghost small icon" aria-label="Close"><span data-icon="x"></span></button>`. In an `icon` button, the icon is a quarter larger, so it reads alone.
+- **Icon:** an empty `<span data-icon="plus"></span>`, with the name of one of Lucide's icons, which `builder.find_icons(text)` finds by a word, such as `builder.find_icons(text="plus")`. Cliquet draws it, 1em high in the colour of the text around it, so it fits a button, a list row, a tab or a heading: `<button><span data-icon="plus"></span> Add</button>`. A value may name it, `data-icon="{{ row.icon }}"`, and the name is checked when the view is laid out. A button that shows only an icon names itself for screen readers with `aria-label`: `<button class="ghost small icon" aria-label="Close"><span data-icon="x"></span></button>`. In an `icon` button, the icon is a quarter larger, so it reads alone.
 - **Badge:** `<span class="badge">New</span>`, filled in the accent; `class="badge outline"`; or a tone's soft colours, `<span class="badge" data-variant="success">Paid</span>`, and a grey one with `data-variant="neutral"`.
 - **Alert:** `<div role="status" data-variant="warning"><span data-icon="calendar-off"></span><span>The office is closed.</span></div>`, a message in a tone's soft colours, or plain without one. `role="alert"` is for a problem a screen reader reads at once. A refusal shows in its form by itself.
 - **Status:** `<span class="status" data-variant="success"></span> Online`, a dot in a tone, beside the words it stands for.
@@ -486,7 +486,7 @@ grid = {
 
 ## What the check refuses
 
-`check_app`, the tests and the server lay out every view and check it. Each refusal says what to write instead. The ones agents meet most:
+`builder.check()`, the tests and the server lay out every view and check it. Each refusal says what to write instead. The ones agents meet most:
 
 - a daisyUI class (`btn btn-primary`, `card-body`, `stat-value`, `badge-success`, `tab-content`): write the element, and the class or the `data-variant` the refusal names;
 - a Tailwind class (`flex`, `gap-4`, `mt-2`, `w-full`, `text-sm`): use Cliquet's `layout-` classes, `muted`, or `<small>` and `<strong>`;
@@ -507,19 +507,19 @@ grid = {
 
 ## Testing
 
-Test each view as `docs("tests", "Testing views")` says. `check_app` lays out every view on the current data, once per role, and reports a view that fails or breaks a rule.
+Test each view as `docs("tests", "Testing views")` says. `builder.check()` lays out every view on the current data, once per role, and reports a view that fails or breaks a rule.
 
 ## Looking at it
 
 Tests show that a view lays out. They don't show how it looks: a table can pass every test and be cut off on a phone. So look at every view before you publish.
 
-Every tool below works on the preview, as step 7 of `docs("start", "The steps")` says. For a new app, write made-up first data first, so that its screen isn't empty: see `docs("start", "First data")`.
+Every function below works on the preview, as step 7 of `docs("start", "The steps")` says. For a new app, write made-up first data first, so that its screen isn't empty: see `docs("start", "First data")`.
 
-**Take screenshots.** `take_screenshots(app, role)` returns each view of that role, and needs `role` when the app has several, as two images: one as wide as a conversation, 768 pixels, and one as wide as a phone or a side panel, 390 pixels, drawn as `try_view` draws them. Look at both. A picture shows at most the top 1,600 pixels of a screen, and the answer says when it cut one. So does `try_view`'s. Check that nothing is cut off, that numbers and labels read well, and that an empty list says so. Fix the view and take them again. Take them for each role whose screen differs. `take_screenshots(app, role, view)` takes one view only.
+**Take screenshots.** `builder.screenshot(role=...)` takes each view of that role, and needs `role` when the app has several, as two pictures: one as wide as a conversation, 768 pixels, and one as wide as a phone or a side panel, 390 pixels, drawn as `builder.click` draws them. It answers their names, and the pictures follow the program's answer, each after its name. Look at both. A picture shows at most the top 1,600 pixels of a screen, and the line before it says when it was cut. So does `builder.click`'s. Check that nothing is cut off, that numbers and labels read well, and that an empty list says so. Fix the view and take them again. Take them for each role whose screen differs. `builder.screenshot(view=..., role=...)` takes one view only.
 
 The pictures are in the light theme. A person whose assistant is in dark mode sees the dark theme, so before you publish, take them once with `theme="dark"` and check that every text still reads.
 
-**Click through it.** `try_view(app, view, steps, role)` opens the view on a copy of the preview's data, runs your steps, and returns a picture, the calls the view made, and any error. Then it makes the view's actions again on the preview, in order, with the same arguments, and says for each whether the preview kept it. Each step is one of:
+**Click through it.** `builder.click(view, steps, role=...)` opens the view on a copy of the preview's data, runs your steps, and answers its picture's name, the calls the view made, and any error. Then it makes the view's actions again on the preview, in order, with the same arguments, and says for each whether the preview kept it. Each step is one of:
 
 | Step | Does |
 | --- | --- |
@@ -534,10 +534,10 @@ For the board above, as its owner:
 [{"fill": "New task", "with": "Order tea"}, {"click": "Add"}]
 ```
 
-The answer lists each call the screen made: the tool, its arguments, and its result or its refusal. The picture is the screen after the last step. A step that finds nothing stops there: the error says which step, and lists what is on the screen. An action the screen's copy refused changed nothing, so it isn't made again. An action made again runs at a new `ctx.now`, on the preview's data as it is then.
+Its `calls` lists each call the screen made: the action or the view, its arguments, and its result or its refusal. The picture is the screen after the last step. A step that finds nothing stops there: the error says which step, and lists what is on the screen. An action the screen's copy refused changed nothing, so it isn't made again. An action made again runs at a new `ctx.now`, on the preview's data as it is then.
 
-Try each form, including a case that must be refused: the refusal must show in its form. What the steps change is kept in the preview, so the next `try_view`, `try_call` or screenshot sees it. `width` is from 320 to 1280 pixels, 768 by default: `width=390` tries the view as wide as a phone. `theme="dark"` tries it in the dark theme.
+Try each form, including a case that must be refused: the refusal must show in its form. What the steps change is kept in the preview, so the next click, call of the draft's functions or screenshot sees it. `width` is from 320 to 1280 pixels, 768 by default: `width=390` tries the view as wide as a phone. `theme="dark"` tries it in the dark theme.
 
-**Show it to the person.** `preview_app(app, view, role)` draws the draft's view in the conversation, on the preview, and the person can click through it. Use it when they want to see the view before it is live. Give the view's `arguments` to open it in a given state. It needs a client that draws views, and says so when yours doesn't. After you edit app.py, show the view again: on a view shown before the edit, an action or a query is refused until the view is laid out again. The preview's link opens every view of the draft in the person's browser, as any role.
+**Show it to the person.** The tool `preview_app(app, view, role)` draws the draft's view in the conversation, on the preview, and the person can click through it. Use it when they want to see the view before it is live. Give the view's `arguments` to open it in a given state. It needs a client that draws views, and says so when yours doesn't. After you edit app.py, show the view again: on a view shown before the edit, an action or a query is refused until the view is laid out again. The preview's link opens every view of the draft in the person's browser, as any role.
 
 If you can't see images, call `preview_app` or give the person the preview's link, and ask them what they see. Don't say a view looks right unless someone, you included, looked.
