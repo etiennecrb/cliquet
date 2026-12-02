@@ -1,6 +1,6 @@
 # Writing the tests
 
-Tests are Python files in the draft, named `tests/test_<name>.py`. They use Cliquet's harness and pytest. `run_tests(app)` runs them.
+Tests are Python files in the draft, named `tests/test_<name>.py`. They use Cliquet's harness and pytest. `builder.test()` runs them.
 
 `docs("meeting-rooms", "tests/test_meeting_rooms.py")`, `docs("environments", "tests/test_environments.py")` and `docs("ledger", "tests/test_ledger.py")` are complete test files. A shortened version of the first:
 
@@ -78,7 +78,7 @@ def test_members_cannot_add_rooms() -> None:
 
 ## The harness
 
-- **Setup.** `given(app, files, now=...)` returns a `World`: the app on these files only, with the clock fixed. `now` has a time zone, and `ctx.now` is that instant in the app's `timezone`. Without `now`, the clock is the time the test starts. Files not given start absent: leave a file out to start with no data. A file a pattern declares is given by its name, such as `"2026/01.beancount"`, and a pattern that matches no file given starts with none. An empty string makes an empty file, with no header line. Tests never read the draft's `data/` files: they are the app's first data, gone from the draft after the first publish. `check_app` and `run_tests` refuse a test that names a path in `data/`.
+- **Setup.** `given(app, files, now=...)` returns a `World`: the app on these files only, with the clock fixed. `now` has a time zone, and `ctx.now` is that instant in the app's `timezone`. Without `now`, the clock is the time the test starts. Files not given start absent: leave a file out to start with no data. A file a pattern declares is given by its name, such as `"2026/01.beancount"`, and a pattern that matches no file given starts with none. An empty string makes an empty file, with no header line. Tests never read the draft's `data/` files: they are the app's first data, gone from the draft after the first publish. `builder.check()` and `builder.test()` refuse a test that names a path in `data/`.
 - **Callers.** `world.connect(role)` returns a `Connection`. Leave the role out when the app has one role or none. `world.connect(role, id="ana")` calls as the person whose login is `ana`, for a rule on `ctx.caller.id`: two ids are two people. Without it, `ctx.caller.id` is `"test"`. `world.connect(role, token_id="tok_a")` calls through an API token, for a rule on `ctx.caller.token_id`: two of them are two agents of one person. Without it, `token_id` is `None`, as on the web.
 - **Actions.** `call(action, **args)` returns an outcome:
   - `.expect_ok()` when the change was kept. It returns what the action returned, as its own type: `imported = owner.call(import_statement, ...).expect_ok()` gives an `Imported`.
@@ -97,7 +97,7 @@ Import the app's functions from `app`, and the harness from `cliquet.testing`. `
 
 ## Testing views
 
-`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default, and `str(screen)` holds every text it shows and every tool it calls:
+`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default, and `str(screen)` holds every text it shows and every action it calls:
 
 ```python
 def test_the_week_opens_on_this_week() -> None:
@@ -121,22 +121,29 @@ Test what a form does by calling its action, as for any other call.
 - **Every invariant must refuse at least once,** through an action or `world.change`. Otherwise the run fails, and its output names the invariant.
 - Each `Refused` an action raises, with its message.
 - A rule that follows a running state, such as a stock or who holds a tool: a sequence that goes there and back, such as lend, return, lend again.
-- With several roles: a role that may not use a tool, with `Denied`.
+- With several roles: a role that may not use an action, a query or a view, with `Denied`.
 - The app with no data yet: `given(app, {}, now=NOW)`.
 - Each view, for each role that sees something different, with no data, and in each state its arguments can put it in.
 
 ## Running them
 
-`run_tests(app)` checks the app's definition, then runs every test, in the app's own environment. It returns whether they passed, and the output. The output says which test failed and why. Fix the app or the test, and run them again until they pass.
+`builder.test()` checks the app's definition, then runs every test, in the app's own environment. It returns whether they passed, and the output. The output says which test failed and why. Fix the app or the test, and run them again until they pass.
 
-`run_tests(app, only="sale")` runs only the tests whose name holds `sale`.
+`builder.test(only="sale")` runs only the tests whose name holds `sale`.
 
 ## Trying a call by hand
 
-`try_call(app, tool, role, arguments)` runs one action or query as an agent would call it, on the preview: see step 7 of `docs("start", "The steps")`. It returns the result or the refusal, in the words an agent will get.
+In `build_app`'s program, `app.<name>(...)` calls one of the draft's actions or queries as an agent's program would, on the preview, as `build_app`'s `role`: see step 7 of `docs("start", "The steps")`. It answers the result, or raises `Refused` or `Denied` with the words an agent will get:
 
-To rehearse a transaction as an agent would, call `app_begin_transaction` with `try_call`, pass its id as `app_transaction` to the calls, check the result with a query in it, then call `app_commit_transaction` or `app_rollback_transaction`. The preview has one transaction at a time, shared by every role. A change to `app.py`, its tests or `instructions.md` ends it, as a publish would.
+```python
+try:
+    app.book(
+        date="2026-11-23", room="pine", start="09:00", end="10:00", attendees=9, title="Review"
+    )
+except Refused as refusal:
+    print(refusal)
+app.bookings(since="2026-11-23", room="pine")
+```
 
-To rehearse a write that depends on a read, call the query with `try_call`, then the action with the answer's `app_data_version` as `app_if_unchanged_since`. Make another change in between to see the refusal an agent gets.
+It shows how a call reads to an agent. It doesn't replace a test. It takes no transaction and none of Cliquet's `app_` arguments, and it can't give an action a file: the preview takes no upload. Rehearse a transaction, a write that depends on a read, and an action that takes a file in the tests.
 
-It shows how a call reads to an agent. It doesn't replace a test. It can't give an action a file, nor call `app_ask_for_file`: the preview takes no upload, so test an action that takes a file in the tests.

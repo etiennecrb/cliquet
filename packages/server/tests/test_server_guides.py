@@ -13,6 +13,7 @@ from cliquet.tools import MAX_APP_NAME, MAX_FULL_NAME, MAX_KEY
 from cliquet_server.builder import Builder, BuilderError, docs
 from cliquet_server.builder.docs import EXAMPLES as BUILDER_EXAMPLES
 from cliquet_server.builder.server import INSTRUCTIONS
+from cliquet_server.builder.steps import PROGRAM_STEPS, STEPS
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 
 from .server_helpers import EXAMPLES, SDK, draft_example, me_server, text
@@ -125,8 +126,11 @@ def test_every_tool_is_named_in_a_guide(builder: Builder) -> None:
 
     tools = anyio.run(names)
     guides = "\n".join(builder.docs(topic) for topic in TOPICS)
+    # A step's tool is named as its function, builder.<step>(...), which build_app runs, and
+    # try_call as a call of the draft's function, app.<name>(...).
+    steps = {step.tool.name for step in STEPS.values() if step.tool is not None}
     for name in tools:
-        if name in {"delete_app"} | APP_ONLY:
+        if name in {"delete_app", "try_call"} | APP_ONLY | steps:
             continue
         assert name in guides, name
 
@@ -254,14 +258,17 @@ def _prose(path: Path) -> list[str]:
     ]
 
 
-def test_no_answer_or_page_names_a_builder_tool_that_went() -> None:
+def test_no_guide_answer_or_page_names_a_builder_tool_that_went() -> None:
     for folder in SOURCES[:2]:
         for path in folder.rglob("*"):
-            if path.suffix not in {".py", ".js", ".html"} or "__pycache__" in path.parts:
+            if path.suffix not in {".py", ".md", ".js", ".html"} or "__pycache__" in path.parts:
                 continue
             for said in _prose(path):
                 found = [name for name in BUILDER_TOOLS if re.search(rf"\b{name}\b", said)]
                 assert found == [], (path, said)
+                # And each builder function it names is one of the table's.
+                named = set(re.findall(r"\bbuilder\.(\w+)\(", said))
+                assert named <= set(PROGRAM_STEPS), (path, named - set(PROGRAM_STEPS))
 
 
 def test_find_classes(builder: Builder) -> None:
