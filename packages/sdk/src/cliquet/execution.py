@@ -99,6 +99,8 @@ class Finished:
     value: Any
     """Its last expression as a JSON value: None when its last statement isn't one. A date is
     its ISO text, a decimal its text, and a tuple or a set a list."""
+    printed: str = ""
+    """What it printed, cut to `MAX_PRINTED` characters, saying so (`printed_text`)."""
 
 
 @dataclass(frozen=True)
@@ -116,9 +118,27 @@ class Failed:
     call: Call | None = None
     """The call whose answer raised the exception that stopped the program: None when the
     program's own code raised it, or a limit stopped it."""
+    printed: str = ""
+    """What it printed before it stopped, as `Finished.printed`."""
 
 
 type Ended = Finished | Failed
+
+MAX_PRINTED: Final = 10_000
+"""The first characters of what a program prints that its answer shows. The sandbox keeps no
+more, and the server cuts what it is sent to it again."""
+CUT_PRINTED: Final = (
+    f"\n[Cut here: an answer shows the first {MAX_PRINTED:,} characters a program prints. "
+    "Print less.]"
+)
+
+
+def printed_text(text: str) -> str:
+    """What a program printed, `text`, as its answer shows it: whole, or its first
+    characters and a line that says the rest was cut, `MAX_PRINTED` characters in all."""
+    if len(text) <= MAX_PRINTED:
+        return text
+    return text[: MAX_PRINTED - len(CUT_PRINTED)] + CUT_PRINTED
 
 
 class Lost(Exception):

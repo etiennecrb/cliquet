@@ -578,10 +578,12 @@ class AppServer:
         if isinstance(outcome, Refusal):
             return _outcome(outcome, has_result=False)
         said = programs.answer(outcome, bool(read_only))
+        # What it printed is text only: the structured answer keeps its shape.
+        texts = [types.TextContent(type="text", text=one) for one in said.texts()]
         if said.data is None:
-            return _error(said.text)
+            return types.CallToolResult(content=texts, is_error=True)
         return types.CallToolResult(
-            content=_text(compact(said.data)) + _text(said.text), structured_content=said.data
+            content=_text(compact(said.data)) + texts, structured_content=said.data
         )
 
     def _claims(self, action: str, arguments: dict[str, Any]) -> dict[str, Claim]:

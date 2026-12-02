@@ -8,7 +8,7 @@ say the same and answer the same.
 from dataclasses import dataclass
 from typing import Any, Final
 
-from cliquet.execution import ALIASES, Limits
+from cliquet.execution import ALIASES, MAX_PRINTED, Limits
 from cliquet.functions import NAME
 from cliquet.interpreter import NOTHING_RAN
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
@@ -68,17 +68,18 @@ ABOUT: Final = (
     f"A program calls the app's functions as `{NAME}.<name>(...)`: one call handles a whole "
     "job, such as moving a week of bookings and catching each refusal, and only its answer "
     "comes back. Its last expression is its answer, as JSON, at most "
-    f"{size_text(MAX_QUERY_ANSWER)}: return counts and short lists, not the data. Each action "
-    "it calls is checked against the app's rules as it runs. When it ends, what its actions "
-    f"changed is kept as one change, which one {REVERT} undoes; an exception it doesn't "
-    "catch keeps nothing. If someone changes the data while it runs, it runs again from the "
-    "start on the new data, so it must do the same on the same data. Python as Pydantic's "
-    "Monty runs it: functions, classes, comprehensions and try/except, with the standard "
-    "modules it has, such as json, re, math, datetime, decimal and collections. It has no "
-    "files, network, environment, clock or randomness: ask the app for the date. Limits: "
-    f"{LIMITS.seconds:g} seconds of its own time, {size_text(LIMITS.memory)} of memory, "
-    f"{LIMITS.calls:,} calls, and {size_text(MAX_QUERY_ANSWER)} for each call's answer. If the "
-    f"call times out or the connection drops, it may still have been kept: call "
+    f"{size_text(MAX_QUERY_ANSWER)}: return counts and short lists, not the data. What it "
+    f"prints comes back after it, up to {MAX_PRINTED:,} characters, also when it fails. Each "
+    "action it calls is checked against the app's rules as it runs. When it ends, what its "
+    f"actions changed is kept as one change, which one {REVERT} undoes; an exception it "
+    "doesn't catch keeps nothing. If someone changes the data while it runs, it runs again "
+    "from the start on the new data, so it must do the same on the same data. Python as "
+    "Pydantic's Monty runs it: functions, classes, comprehensions and try/except, with the "
+    "standard modules it has, such as json, re, math, datetime, decimal and collections. It "
+    "has no files, network, environment, clock or randomness: ask the app for the date. "
+    f"Limits: {LIMITS.seconds:g} seconds of its own time, {size_text(LIMITS.memory)} of "
+    f"memory, {LIMITS.calls:,} calls, and {size_text(MAX_QUERY_ANSWER)} for each call's "
+    "answer. If the call times out or the connection drops, it may still have been kept: call "
     f"`{NAME}.app_history()` in a program, or send it again with the same `{REQUEST_ID}`, "
     "before you run it again."
 )
@@ -107,17 +108,27 @@ def input_schema(writes: bool) -> dict[str, Any]:
 @dataclass(frozen=True)
 class Answered:
     """What a program answers: `data`, its value, the version of the data it left or read and
-    the commit it kept, then Cliquet's words on it, `text`. No `data` is an error, which
-    `text` says."""
+    the commit it kept, then Cliquet's words on it, `text`, and what it printed, `printed`.
+    No `data` is an error, which `text` says."""
 
     data: dict[str, Any] | None
     text: str
+    printed: str = ""
+
+    def texts(self) -> list[str]:
+        """Its text blocks after its data: Cliquet's words, then what it printed, if any."""
+        return [self.text, *([printed_block(self.printed)] if self.printed else [])]
+
+
+def printed_block(printed: str) -> str:
+    """The text block that shows what a program printed, after its answer."""
+    return f"Printed:\n{printed}"
 
 
 def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered:
     """What a program that ran, or was replayed, answers."""
     if isinstance(outcome, NotKept):
-        return Answered(None, not_kept(outcome))
+        return Answered(None, not_kept(outcome), outcome.failed.printed)
     if isinstance(outcome, Committed):
         text = (
             f"This {REQUEST_ID} was already kept as commit {outcome.commit}, changing "
@@ -146,15 +157,18 @@ def answer(outcome: Executed | NotKept | Committed, read_only: bool) -> Answered
         text = "The program changed nothing, so nothing was kept."
     if outcome.runs > 1:
         text += f" It ran {outcome.runs} times, as the data changed while it ran."
+        if outcome.printed:
+            text += " What it printed is its last run's."
+    printed = outcome.printed
     if json_length(outcome.value) <= MAX_QUERY_ANSWER:
-        return Answered(data, text)
+        return Answered(data, text, printed)
     too_large = (
         f"The program's answer is more than the {size_text(MAX_QUERY_ANSWER)} of JSON it may "
         "be, so it wasn't sent: return less, such as counts or the first few items."
     )
     if outcome.commit is None and outcome.transaction is None and not outcome.acted:
-        return Answered(None, f"{too_large} Nothing was kept.")
-    return Answered({**data, "result": None}, f"{text} {too_large}")
+        return Answered(None, f"{too_large} Nothing was kept.", printed)
+    return Answered({**data, "result": None}, f"{text} {too_large}", printed)
 
 
 def not_kept(outcome: NotKept) -> str:

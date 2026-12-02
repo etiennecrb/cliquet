@@ -525,9 +525,10 @@ BUILD_APP = (
     "Write the draft's files, then run a Python program over builder, the builder's functions, "
     "and app, the draft's actions and queries on its preview as role. files and edits are "
     "written first, all or nothing: put code there, never in the program's strings. The "
-    "program's last expression is the answer. A function that can't do what was asked raises "
-    f"ValueError saying what to call next. builder has {functions_text()}. docs() teaches "
-    "them. If the call timed out, call builder.overview() to see what it did."
+    "program's last expression is the answer, and what it prints follows it. A function that "
+    "can't do what was asked raises ValueError saying what to call next. builder has "
+    f"{functions_text()}. docs() teaches them. If the call timed out, call builder.overview() "
+    "to see what it did."
 )
 
 

@@ -192,6 +192,17 @@ def test_a_failed_program_says_its_calls_and_line_and_its_files_stay(
     assert draft_files(builder.drafts, "etienne", "shop")["instructions.md"] == b"kept"
 
 
+def test_what_a_program_prints_follows_its_answer_also_when_it_fails(shop, apps: Apps) -> None:
+    code = 'files = builder.list_files()\nprint("listed")\nlen(files["draft"]) > 0'
+    answer = build_app(apps, app="shop", code=code)
+    assert value(answer) is True and texts(answer)[1] == "Printed:\nlisted\n"
+
+    code = 'print("reading")\nbuilder.read_file(path="tests/missing.py")'
+    answer = build_app(apps, app="shop", code=code)
+    assert answer.is_error and texts(answer)[0].startswith("The program stopped at line 2")
+    assert texts(answer)[1] == "Printed:\nreading\n"
+
+
 def test_the_draft_s_code_failing_stops_the_program_and_says_why(
     shop, apps: Apps, builder: Builder
 ) -> None:

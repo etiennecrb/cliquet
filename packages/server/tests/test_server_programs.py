@@ -162,6 +162,19 @@ def test_an_uncaught_refusal_keeps_nothing_and_says_which_call_and_line(
     assert rooms_now(office) == before
 
 
+def test_what_a_program_prints_comes_back_after_its_answer(office: Starlette) -> None:
+    code = 'print("moving B-0003")\napp.move(booking="B-0003", room="oak")\nprint("moved")\n1'
+    done = run(office, code)
+    assert value(done) == 1
+    # The structured answer keeps its shape: what it printed is text only.
+    assert isinstance(done.structured_content, dict)
+    assert set(done.structured_content) == {"result", "app_data_version", "commit"}
+    assert texts(done)[2] == "Printed:\nmoving B-0003\nmoved\n"
+    failed = run(office, 'print("moving B-0002")\napp.move(booking="B-0002", room="oak")')
+    assert failed.is_error and texts(failed)[0].startswith("The program stopped with Refused")
+    assert texts(failed)[1] == "Printed:\nmoving B-0002\n"
+
+
 def test_a_read_only_program_reads_and_can_t_change_anything(office: Starlette) -> None:
     code = """\
 first = app.bookings(since="2026-11-23", days=1)[0]

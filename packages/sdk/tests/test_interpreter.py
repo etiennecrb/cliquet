@@ -12,7 +12,9 @@ import pydantic_monty as monty
 import pytest
 
 from cliquet.execution import (
+    CUT_PRINTED,
     DENIED,
+    MAX_PRINTED,
     REFUSED,
     WRONG_ARGUMENTS,
     Answer,
@@ -225,7 +227,25 @@ def test_the_program_s_value_is_json() -> None:
         '[datetime.date(2026, 11, 23), Decimal("12.50"), (1, 2), {"b", "a"}, float("inf")]'
     )
     assert run(code)[0] == Finished(["2026-11-23", "12.50", [1, 2], ["a", "b"], "inf"])
-    assert run('x = 1\nprint("printed goes nowhere")')[0] == Finished(None)
+
+
+def test_what_a_program_prints_comes_back_also_when_it_fails() -> None:
+    code = 'print("moving b1")\nmoved = app.move(booking="b1", room="pine")\nprint(moved)\n1'
+    printed = "moving b1\n{'id': 'b1', 'room': 'pine'}\n"
+    assert run(code)[0] == Finished(1, printed)
+    ended, _ = run('print("first")\napp.move(booking="b2", room="pine")')
+    assert isinstance(ended, Failed) and ended.kind == REFUSED and ended.printed == "first\n"
+    assert run("x = 1")[0] == Finished(None, "")
+
+
+def test_what_a_program_prints_is_cut_and_says_so() -> None:
+    ended, _ = run('for n in range(2000):\n    print("0123456789")\n"done"')
+    assert isinstance(ended, Finished) and ended.value == "done"
+    assert len(ended.printed) == MAX_PRINTED and ended.printed.endswith(CUT_PRINTED)
+    assert ended.printed.startswith("0123456789\n" * 100)
+    # A sandbox that sends more is cut again.
+    sent = {"finished": {"value": None, "printed": "x" * (MAX_PRINTED + 1)}}
+    assert ended_of(sent).printed.endswith(CUT_PRINTED)
 
 
 @pytest.mark.parametrize(
@@ -356,10 +376,13 @@ def test_programs_calls_and_answers_cross_as_json_and_back() -> None:
         assert answer_of(answer_json(answer)) == answer
     for ended in (
         Finished([1]),
-        Failed("AssertionError", "full", 3, "app.move()", call),
+        Finished(None, "printed\n"),
+        Failed("AssertionError", "full", 3, "app.move()", call, "printed\n"),
         Failed("TimeoutError", "long", None, None),
     ):
         assert ended_of(json.loads(json.dumps(ended_json(ended)))) == ended
+    # One that says nothing of what it printed, as before it was said, printed nothing.
+    assert ended_of({"finished": {"value": 1}}) == Finished(1)
     for wrong in ({"raised": {"kind": "OSError", "message": "x"}}, {}, None):
         with pytest.raises(ValueError):
             answer_of(wrong)
