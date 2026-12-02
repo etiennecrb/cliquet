@@ -424,6 +424,35 @@ def test_a_destructive_action_says_so_on_both_endpoints(server: Starlette, addre
     assert f"app.forget_receipts() -> None  {destroys}" in opened.structured_content["functions"]
 
 
+# A kind of claim added to the stock example, which staff may claim.
+CLAIMABLE = b"""
+
+DELIVERIES = shop.claimable("delivery", "A delivery, by its supplier's note", roles=["staff"])
+"""
+
+
+def test_describe_app_lists_the_kinds_a_role_may_claim(server: Starlette) -> None:
+    sam(server)
+    apps = server.state.apps
+    plain = call(server, "sam", DESCRIBE, {"app": "etienne/shop"}).structured_content
+    assert plain is not None and "claim" not in plain["functions"]
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += CLAIMABLE
+    apps.publish("etienne", "shop", code, note="Claims")
+    opened = call(server, "sam", DESCRIBE, {"app": "etienne/shop"})
+    assert opened.structured_content is not None
+    functions = opened.structured_content["functions"]
+    assert "of these kinds: delivery (A delivery, by its supplier's note)." in functions
+    assert "app.app_take_claim(keys: list[str], minutes: int | None = None)" in functions
+    assert functions in text(opened)
+    # The owner's role claims no kind, but the owner releases anyone's claim.
+    owner = call(server, "etienne", DESCRIBE, {"app": "etienne/shop", "role": "owner"})
+    assert owner.structured_content is not None
+    told = owner.structured_content["functions"]
+    assert "app.app_take_claim(keys" not in told and "app.app_release_claim(" in told
+    assert "As the app's owner, you may release anyone's claim" in told
+
+
 def test_a_listed_view_keeps_its_title() -> None:
     view = types.Tool(
         name="today",

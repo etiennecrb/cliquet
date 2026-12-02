@@ -83,11 +83,15 @@ from cliquet.tools import (
     EXECUTE,
     HISTORY_LIMIT,
     MAX_REMARK,
+    RELEASE_CLAIM,
+    RENEW_CLAIM,
     REQUEST_ID,
     REVERT,
     ROLLBACK_TRANSACTION,
+    TAKE_CLAIM,
     TRANSACTION_CALLS,
     UNCHANGED,
+    Access,
     access,
     listed,
     reserved,
@@ -269,6 +273,20 @@ PROGRAM_TRANSACTIONS = (
     COMMIT_TRANSACTION,
     ROLLBACK_TRANSACTION,
 )
+# The functions on claims, which a program reaches as functions of the app too: they act at
+# once, outside the program's change, and outlive it.
+PROGRAM_CLAIMS = (TAKE_CLAIM, RENEW_CLAIM, RELEASE_CLAIM)
+# What a call on claims answers in a read-only program, which takes no lock.
+READ_ONLY_CLAIMS = (
+    "This program runs read_only, so it takes no lock, and {name} wasn't called: claims change "
+    "under the app's lock. Run it without read_only."
+)
+# Why a program kept as one change can't release a claim its change relies on.
+RELIED_FIRST = (
+    "This program changed data under claim {claim}, which is kept only when it ends, so "
+    "{name} wasn't called: the change would be kept with no claim. Release it in a program of "
+    "its own, once this one is kept."
+)
 # Why a program can't mix a change of its own, kept when it ends, with what acts at once.
 CHANGED_FIRST = (
     "This program changed data, which is kept only when it ends, so {name} wasn't called: it "
@@ -343,6 +361,32 @@ class _ProgramUploads:
                 upload.release()
 
 
+class _ProgramClaims:
+    """The claims a program took, which outlive it, held while it runs, again and again: each
+    of its calls passes them, and a run again that takes the same keys gets the same claim
+    back. `agent`, the name of its caller's token, and `request_id`, its own, are kept with
+    each claim it takes."""
+
+    def __init__(self, agent: str | None = None, request_id: str | None = None) -> None:
+        self.agent, self.request_id = agent, request_id
+        self._taken: dict[frozenset[str], str] = {}
+
+    @property
+    def ids(self) -> frozenset[str]:
+        """The ids of the claims it took."""
+        return frozenset(self._taken.values())
+
+    def known(self, keys: object) -> str | None:
+        """The id of the claim it took on these `keys`, if it took one."""
+        if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+            return None
+        return self._taken.get(frozenset(keys))
+
+    def add(self, record: cl.Record) -> None:
+        """Remember a claim it took."""
+        self._taken[frozenset(record.keys)] = record.id
+
+
 @dataclass
 class _ProgramRun:
     """One run of a program: the commit it began from, `ref`, where its action calls commit
@@ -357,6 +401,7 @@ class _ProgramRun:
     base: str | None
     ref: str | None
     uploads: _ProgramUploads
+    claims: _ProgramClaims = field(default_factory=_ProgramClaims)
     calls: list[dict[str, Any]] = field(default_factory=list)
     commits: list[str] = field(default_factory=list)
     taken: set[_FileKey] = field(default_factory=set)
@@ -367,6 +412,20 @@ class _ProgramRun:
     acted: list[str] = field(default_factory=list)
     """The transaction functions it called that took effect at once: from the first, it reads
     the data as it is, makes no change and never runs again."""
+    relied: dict[str, list[str]] = field(default_factory=dict)
+    """The claims its calls that changed data relied on, each with the keys they relied on it
+    for: a run kept as one change keeps nothing unless each still holds them."""
+    unheld: list[str] = field(default_factory=list)
+    """The keys its calls that changed data named that nobody held: a run kept as one change
+    keeps nothing once another run holds one."""
+
+    def rely(self, relied: dict[str, list[str]], unheld: list[str]) -> None:
+        """Remember the claims a call that changed data relied on, and the keys it named that
+        nobody held."""
+        for claim, keys in relied.items():
+            kept = self.relied.setdefault(claim, [])
+            kept += [key for key in keys if key not in kept]
+        self.unheld += [key for key in unheld if key not in self.unheld]
 
     def act(self, name: str) -> None:
         """Remember a transaction function that took effect at once: from now on, the run
@@ -1100,11 +1159,18 @@ class Runtime:
         A file argument is the reference `app_ask_for_file` gave, which `files` takes for the
         caller the first time a call takes it. It is held while the program runs, again too,
         and used up only when the change of the call that took it is kept; else given back.
+
+        The claims it takes outlive it, with its `request_id` and `agent`. Each of its calls
+        passes them, and a run again that takes the same keys gets the same claim back. A run
+        kept as one change keeps nothing, and is refused, unless every claim its calls relied
+        on still holds their keys when it ends, and no claim it didn't take holds a key they
+        changed that nobody held.
         """
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
         uploads = _ProgramUploads(files, caller.id)
+        claims = _ProgramClaims(agent, request_id)
         try:
             if transaction is not None:
                 if request_id is not None:
@@ -1119,6 +1185,7 @@ class Runtime:
                     trailers,
                     version,
                     uploads,
+                    claims,
                 )
             return self._execute_alone(
                 caller,
@@ -1130,6 +1197,7 @@ class Runtime:
                 trailers,
                 version,
                 uploads,
+                claims,
             )
         finally:
             uploads.settle()
@@ -1145,6 +1213,7 @@ class Runtime:
         trailers: dict[str, str],
         version: str | None,
         uploads: _ProgramUploads,
+        claims: _ProgramClaims,
     ) -> Executed | NotKept | Outcome:
         """Run a program on a branch of its own, and keep its change as one commit: see
         `execute`."""
@@ -1158,7 +1227,7 @@ class Runtime:
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
-            run = _ProgramRun(base, branch, uploads)
+            run = _ProgramRun(base, branch, uploads, claims)
             try:
                 ended = interpreter.run(person, program, partial(self._answer, caller, run))
                 acted = tuple(run.acted)
@@ -1168,7 +1237,7 @@ class Runtime:
                     version = data_version(base)
                     return Executed(ended.value, None, [], [], version, runs, printed=ended.printed)
                 done = self._keep(caller, run, ended, trailers, runs)
-                if done.commit is not None:
+                if isinstance(done, Executed) and done.commit is not None:
                     uploads.keep(run.taken)
                 return done
             except Lost as error:
@@ -1196,6 +1265,7 @@ class Runtime:
         trailers: dict[str, str],
         version: str | None,
         uploads: _ProgramUploads,
+        claims: _ProgramClaims,
     ) -> Executed | NotKept | Outcome:
         """Run a program in the caller's open transaction: each action call commits on the
         transaction's branch, as a tool call in it does, with the program's remark and agent,
@@ -1211,7 +1281,7 @@ class Runtime:
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
         run = _ProgramRun(
-            start, branch, uploads, direct=True, transaction=transaction, trailers=trailers
+            start, branch, uploads, claims, direct=True, transaction=transaction, trailers=trailers
         )
         ended: Ended | None = None
         stayed = False
@@ -1245,7 +1315,8 @@ class Runtime:
         own, as a builder's program on a preview: its run is never one change, and never runs
         again. A refusal, a call the role may not make and wrong arguments are the `Raised`
         the program gets; anything else, such as the app's code failing, raises. It takes no
-        file: a preview has none."""
+        file: a preview has none. Each call is a run of its own, so a call passes no claim
+        an earlier one took: only the one given as `app_claim`."""
         run = _ProgramRun(None, "HEAD", _ProgramUploads(None, caller.id), direct=True)
         return self._answer(caller, run, call)
 
@@ -1257,8 +1328,11 @@ class Runtime:
             self._check_base(run)
         if call.namespace != "app":
             return Raised(WRONG_ARGUMENTS, f"There is no {call.namespace}: call app's functions.")
-        # A transaction's functions take the transaction as theirs.
+        # A transaction's functions take the transaction as theirs, and an action, renewing
+        # and releasing a claim take a claim as theirs.
         own = {TRANSACTION_ARGUMENT} if name in PROGRAM_TRANSACTIONS else set()
+        if name in self._actions or name in (RENEW_CLAIM, RELEASE_CLAIM):
+            own.add(CLAIM_ARGUMENT)
         theirs = [key for key in arguments if reserved(key) and key not in own]
         if theirs:
             names = listed(theirs)
@@ -1274,6 +1348,8 @@ class Runtime:
                 return self._program_built_in(caller, run, name, arguments)
             if name in PROGRAM_TRANSACTIONS:
                 return self._program_transaction(caller, run, name, arguments)
+            if name in PROGRAM_CLAIMS and BUILT_IN[name].gets(self._access(caller)):
+                return self._program_claim(caller, run, name, arguments)
         except Refused as error:
             return Raised(REFUSED, error.message)
         except Denied as error:
@@ -1292,9 +1368,12 @@ class Runtime:
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
-        reference `app_ask_for_file` gave, whose file the run's uploads take."""
+        reference `app_ask_for_file` gave, whose file the run's uploads take. It passes the
+        claims the program took, and the one given as `app_claim`."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
+        explicit = arguments.pop(CLAIM_ARGUMENT, None)
+        claiming = self._claiming(name, arguments, explicit, run.claims.ids)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: _FileKey | None = None
@@ -1302,8 +1381,6 @@ class Runtime:
             if not isinstance(reference, str) or not reference:
                 return Raised(WRONG_ARGUMENTS, A_REFERENCE.format(argument=argument))
             key = (name, argument, reference)
-
-        claiming = self._claiming(name, arguments, None)
 
         def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
@@ -1433,7 +1510,57 @@ class Runtime:
         if outcome.commit is not None:
             run.calls.append({"action": label, "arguments": arguments})
             run.commits.append(outcome.commit)
+            run.rely(outcome.relied, outcome.unheld)
         return outcome
+
+    def _program_claim(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """Take, renew or release a claim for a program, at once: claims outlive it. A take
+        in a transaction ends with it. A run kept as one change can't release a claim its
+        change relies on, as its change would then be kept with none."""
+        if run.ref is None:
+            return Raised(DENIED, READ_ONLY_CLAIMS.format(name=name))
+        problem = BUILT_IN[name].problem(self._access(caller), arguments)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem)
+        minutes, given = arguments.get("minutes"), arguments.get(CLAIM_ARGUMENT)
+        try:
+            if name == TAKE_CLAIM:
+                keys = arguments["keys"]
+                known = run.claims.known(keys)
+                record = None if known is None else self.claims.settled(known, self._now())
+                if record is None or record.ended is not None:
+                    record = self.take_claim(
+                        caller,
+                        keys,
+                        minutes,
+                        token_name=run.claims.agent,
+                        request_id=run.claims.request_id,
+                        transaction=run.transaction,
+                    )
+                if isinstance(record, cl.Record):
+                    run.claims.add(record)
+            elif name == RENEW_CLAIM:
+                record = self.renew_claim(caller, given, minutes)
+            else:
+                by_key = cl.is_key(given)
+                held = self.claims.holder(str(given), self._now()) if by_key else None
+                claim = held.id if held is not None else given
+                if run.one_change and claim in run.relied:
+                    return Raised(DENIED, RELIED_FIRST.format(claim=claim, name=name))
+                record = self.release_claim(
+                    caller, None if by_key else given, given if by_key else None
+                )
+        except cl.ClaimEnded as error:
+            return Raised(REFUSED, str(error))
+        if isinstance(record, Refusal):
+            return Raised(REFUSED, record.message or str(record))
+        return Returned(claim_answer(record))
+
+    def _access(self, caller: Caller) -> Access:
+        """What the caller may use of the app: as their role, and as its owner if they are."""
+        return access(self.manifest, caller.role, owner=self.is_owner(caller))
 
     def _keep(
         self,
@@ -1442,10 +1569,12 @@ class Runtime:
         ended: Finished,
         trailers: dict[str, str],
         runs: int,
-    ) -> Executed:
-        """Keep a finished run's change as one commit on the commit it began from. Raises
-        `_DataMoved` if someone committed since. A run that acted at once changed nothing of
-        its own: it leaves the data as it is now."""
+    ) -> Executed | Refusal:
+        """Keep a finished run's change as one commit on the commit it began from, under the
+        claims its calls relied on. Raises `_DataMoved` if someone committed since, and is
+        refused, keeping nothing, when a claim no longer holds the keys they relied on it for,
+        or a claim the program didn't take holds a key they changed that nobody held.
+        A run that acted at once changed nothing of its own: it leaves the data as it is now."""
         value, printed = ended.value, ended.printed
         acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
@@ -1458,7 +1587,22 @@ class Runtime:
         calls = _kept_calls(run.calls)
         with self._locked() as now:
             self._check_base(run)
+            lost = None
+            if run.relied or run.unheld:
+                lost = self._claims_lost(
+                    caller,
+                    run.relied,
+                    run.unheld,
+                    lambda claim: claim.id in run.claims.ids,
+                    now=now,
+                )
+            if lost is not None:
+                return Refusal(
+                    message=f"{lost} Nothing the program changed was kept: take a claim again, "
+                    "then run it again."
+                )
             self.store.check_clean()
+            trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
             message = _message(EXECUTE, caller, lines)
             commit = self.store.squash(run.base, tip, message, caller.id, now)
@@ -2096,6 +2240,17 @@ def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
     """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
     order: unchanged under none."""
     return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
+
+
+def claim_answer(record: cl.Record) -> dict[str, Any]:
+    """A claim as a program's call answers it: its id, its keys, and `until`, when it ends,
+    or when it ended once it did, to the second."""
+    until = record.ended_at if record.ended is not None and record.ended_at else record.until
+    return {
+        "claim": record.id,
+        "keys": list(record.keys),
+        "until": datetime.fromisoformat(until).isoformat(timespec="seconds"),
+    }
 
 
 def _remark(remark: object) -> str | None:

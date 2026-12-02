@@ -58,6 +58,12 @@ def is_id(claim: object) -> TypeIs[str]:
     return isinstance(claim, str) and _ID.fullmatch(claim) is not None
 
 
+def is_key(given: object) -> bool:
+    """Whether a caller's value names a claim by a key, such as `request:r-12`, rather than
+    by its id."""
+    return not is_id(given) and ":" in str(given)
+
+
 def shown(text: object) -> str:
     """A caller's id or key as an answer may repeat it: an id as given, else cut short."""
     value = str(text)

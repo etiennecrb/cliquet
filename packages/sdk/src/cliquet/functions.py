@@ -35,14 +35,18 @@ from cliquet.tools import (
     ASK_FOR_FILE,
     BEGIN_TRANSACTION,
     BUILT_IN,
+    CLAIM,
     COMMIT_SCHEMA,
     COMMIT_TRANSACTION,
     DATA_VERSION,
     FILES_SCHEMA,
+    RELEASE_CLAIM,
     REMARK,
+    RENEW_CLAIM,
     REQUEST_ID,
     REVERT,
     ROLLBACK_TRANSACTION,
+    TAKE_CLAIM,
     TRANSACTION,
     TRANSACTION_CALLS,
     Access,
@@ -165,6 +169,24 @@ _CALLS: dict[str, Any] = {
     },
     "required": ["transaction", "began", "calls"],
 }
+_CLAIM: dict[str, Any] = {
+    "title": "AppClaim",
+    "type": "object",
+    "properties": {
+        "claim": {**_STRING, "description": "Its id, to pass as app_claim"},
+        "keys": {"type": "array", "items": _STRING},
+        "until": {**_STRING, "description": "When it ends, or ended once released"},
+    },
+    "required": ["claim", "keys", "until"],
+}
+# What an action that claims arguments takes beside them, in a program: one claim's id.
+CLAIM_SCHEMA: dict[str, Any] = {
+    "type": "string",
+    "description": (
+        "Optional. The id of the claim, taken in an earlier program, that holds the keys this "
+        "call works on. Within one program, calls pass the claims it took by themselves."
+    ),
+}
 _COMMITTED: dict[str, Any] = {
     "title": "AppCommitted",
     "type": "object",
@@ -196,6 +218,9 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
         "keeping nothing, if someone else changed the data since it began.",
     ),
     ROLLBACK_TRANSACTION: (None, "Roll back a transaction: nothing its calls changed is kept."),
+    TAKE_CLAIM: (_CLAIM, None),
+    RENEW_CLAIM: (_CLAIM, None),
+    RELEASE_CLAIM: (_CLAIM, None),
 }
 # What `app_history` answers in an app that declares no kind of claim.
 _UNCLAIMED_HISTORY = {"type": "array", "items": _entry(claims=False)}
@@ -238,10 +263,13 @@ def _awkward(name: str) -> bool:
     return not python_name(name) or name == "self"
 
 
-def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
+def app_functions(
+    manifest: dict[str, Any], role: str | None, *, owner: bool = False
+) -> AppFunctions:
     """The functions of the app whose manifest this is, for a caller with `role`: None for an
-    app without roles. Only the actions, queries and built-ins the role may use."""
-    usable = access(manifest, role)
+    app without roles. Only the actions, queries and built-ins the role may use, and those
+    of the app's `owner`, who may release any claim."""
+    usable = access(manifest, role, owner=owner)
     built_in = [
         _Source.built_in(name, usable, claims=bool(manifest.get("claimables")))
         for name in _BUILT_INS
@@ -265,7 +293,13 @@ def app_functions(manifest: dict[str, Any], role: str | None) -> AppFunctions:
     namespace = Namespace(NAME, _stubs(types.records, methods))
     # The text gives the app's own types first.
     records = types.records[ours:] + types.records[:ours]
-    text = _text(records, methods, files=bool(file_actions(usable)), transactions=usable.writes)
+    text = _text(
+        records,
+        methods,
+        files=bool(file_actions(usable)),
+        transactions=usable.writes,
+        usable=usable,
+    )
     return AppFunctions(namespace, functions, text)
 
 
@@ -283,11 +317,16 @@ class _Source:
 
     @classmethod
     def of(cls, spec: dict[str, Any], kind: FunctionKind) -> _Source:
-        """An action's or a query's, from its manifest."""
+        """An action's or a query's, from its manifest. An action that claims arguments takes
+        `app_claim` too."""
+        arguments = spec["input_schema"]
+        if spec.get("claims") and isinstance(arguments, dict):
+            properties = {**arguments.get("properties", {}), CLAIM: CLAIM_SCHEMA}
+            arguments = {**arguments, "properties": properties}
         return cls(
             spec["name"],
             kind,
-            spec["input_schema"],
+            arguments,
             spec.get("output_schema"),
             spec.get("description") or "",
             bool(spec.get("destructive")),
@@ -433,6 +472,20 @@ _FILES = (
     f" A file argument takes the reference {ASK_FOR_FILE} gave, once the person uploaded the "
     "file: a program can't ask for it. It is used up only once the program's change is kept."
 )
+_CLAIMS = (
+    " Before you work on something another run may work on too, claim it with "
+    f"`{NAME}.{TAKE_CLAIM}(keys=[...])`, each key <kind>:<value>, of these kinds: {{kinds}}. A "
+    "call on a key another run claimed is refused, and one on a key nobody claimed runs; but "
+    "the program keeps nothing if another run claims that key before it ends. Within one "
+    "program, calls pass the claims it took by themselves; in a later program, give a call "
+    f"the claim's id as `{CLAIM}=`. Release a claim in a later program, once the change made "
+    "under it is kept."
+)
+_OWNER_RELEASES = (
+    f" As the app's owner, you may release anyone's claim with `{NAME}.{RELEASE_CLAIM}(...)`, "
+    "by its id or "
+    "by a key it holds, for a run that is stuck."
+)
 
 
 def _text(
@@ -441,10 +494,12 @@ def _text(
     *,
     files: bool = False,
     transactions: bool = False,
+    usable: Access | None = None,
 ) -> str:
     """The functions as an agent reads them: the guide, the types, then one block each. With
-    `files`, the guide says what a file argument takes, and with `transactions`, which of a
-    transaction's functions act at once."""
+    `files`, the guide says what a file argument takes, with `transactions`, which of a
+    transaction's functions act at once, and with `usable`, what the caller may use, the
+    kinds of claim it may take and how to claim them."""
     example = next((m for m in methods if m.kind != "builtin" and not m.spread), None)
     call = "app_history(limit=5)"
     if example is not None:
@@ -458,6 +513,11 @@ def _text(
         guide += _TRANSACTIONS
     if files:
         guide += _FILES
+    if usable is not None and usable.kinds:
+        shown = "; ".join(f"{name} ({kind['description']})" for name, kind in usable.kinds.items())
+        guide += _CLAIMS.format(kinds=shown)
+    if usable is not None and usable.claims and usable.owner:
+        guide += _OWNER_RELEASES
     parts = [guide]
     if records:
         parts.append(
