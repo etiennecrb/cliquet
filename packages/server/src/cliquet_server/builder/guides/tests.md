@@ -78,7 +78,7 @@ def test_members_cannot_add_rooms() -> None:
 
 ## The harness
 
-- **Setup.** `given(app, files, now=...)` returns a `World`: the app on these files only, with the clock fixed. `now` has a time zone, and `ctx.now` is that instant in the app's `timezone`. Without `now`, the clock is the time the test starts. Files not given start absent: leave a file out to start with no data. A file a pattern declares is given by its name, such as `"2026/01.beancount"`, and a pattern that matches no file given starts with none. An empty string makes an empty file, with no header line. Tests never read the draft's `data/` files: they are the app's first data, gone from the draft after the first publish. `builder.check()` and `builder.test()` refuse a test that names a path in `data/`.
+- **Setup.** `given(app, files, now=...)` returns a `World`: the app on these files only, with the clock stopped at `now` until `world.advance(minutes=...)` moves it. `now` has a time zone, and `ctx.now` is that instant in the app's `timezone`. Without `now`, the clock is the time the test starts. Files not given start absent: leave a file out to start with no data. A file a pattern declares is given by its name, such as `"2026/01.beancount"`, and a pattern that matches no file given starts with none. An empty string makes an empty file, with no header line. Tests never read the draft's `data/` files: they are the app's first data, gone from the draft after the first publish. `builder.check()` and `builder.test()` refuse a test that names a path in `data/`.
 - **Callers.** `world.connect(role)` returns a `Connection`. Leave the role out when the app has one role or none. `world.connect(role, id="ana")` calls as the person whose login is `ana`, for a rule on `ctx.caller.id`: two ids are two people. Without it, `ctx.caller.id` is `"test"`. `world.connect(role, token_id="tok_a")` calls through an API token, for a rule on `ctx.caller.token_id`: two of them are two agents of one person. Without it, `token_id` is `None`, as on the web.
 - **Actions.** `call(action, **args)` returns an outcome:
   - `.expect_ok()` when the change was kept. It returns what the action returned, as its own type: `imported = owner.call(import_statement, ...).expect_ok()` gives an `Imported`.
@@ -94,6 +94,17 @@ def test_members_cannot_add_rooms() -> None:
 - **Arguments by name.** Pass them by name, through small typed helpers like `staff()` above.
 
 Import the app's functions from `app`, and the harness from `cliquet.testing`. `pytest` is there for the tests: don't list it in the block at the top of `app.py`.
+
+## Testing claims
+
+When the app declares kinds of claim, show that a second run is refused. `given(app, files, now=NOW, owner="sam")` makes the person whose login is `sam` the app's owner: only they are told who holds a key, and the others "another run". Without `owner`, every caller is the owner. `world.connect(role, id="robin", token_id="tok_a", token_name="investigation agent")` is one run of a routine: connect twice with the same token for two runs.
+
+- **Take.** `connection.take_claim(["request:r-12"], minutes=30)` claims every key, or none, and returns a `Claimed`: the same caller, whose calls of actions that claim arguments pass the claim as `app_claim`, so a call on a key it doesn't hold is refused. It has `.id`, `.keys` and `.until`, then `renew(minutes)` and `release()`. A held key raises `Refused`, saying until when.
+- **Another run.** Call with a connection that didn't take the claim: `.expect_refused(message=...)` shows it is claimed by another run until when.
+- **Time.** `world.advance(minutes=30)` moves the clock, so a claim expires. Then another run takes the key, and the first run's call, with its `Claimed` or with `connection.with_claim(old_id)`, is refused.
+- **The owner.** `owner.release_claim("request:r-12")` ends whoever's claim holds that key, for a run that is stuck.
+- **Transactions.** `transaction.take_claim(keys)` takes a claim that ends with the transaction.
+- **Queries and views** see the live claims as `ctx.claims`, through `query` and `view` as usual.
 
 ## Testing views
 
@@ -124,6 +135,7 @@ Test what a form does by calling its action, as for any other call.
 - With several roles: a role that may not use an action, a query or a view, with `Denied`.
 - The app with no data yet: `given(app, {}, now=NOW)`.
 - Each view, for each role that sees something different, with no data, and in each state its arguments can put it in.
+- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key.
 
 ## Running them
 

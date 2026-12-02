@@ -7,6 +7,16 @@
 
 Tests never read the app's `data/` folder. Each `given` starts a new git
 repository holding only the files it is given.
+
+An app that declares kinds of claim can show a second run refused:
+
+    world = given(office, {}, now=NOW, owner="sam")
+    run = world.connect("investigator", id="robin", token_id="tok-1")
+    claimed = run.take_claim(["request:r-12"])
+    claimed.call(record_findings, request="r-12", findings="…").expect_ok()
+    with pytest.raises(Refused, match="claimed by another run"):
+        run.take_claim(["request:r-12"])
+    world.advance(minutes=30)  # the claim expires: another run may take it
 """
 
 import copy
@@ -16,14 +26,16 @@ import sys
 import tempfile
 import weakref
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Concatenate, Self, cast
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
+from cliquet import claims as cl
 from cliquet.app import App, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
 from cliquet.errors import Denied, Refused, shortened
@@ -37,6 +49,7 @@ if TYPE_CHECKING:
     from cliquet.screens import Screen
 
 __all__ = [
+    "Claimed",
     "Connection",
     "Denied",
     "InvalidArguments",
@@ -118,6 +131,8 @@ class Connection:
     _transaction: str | None = None
     # The version of the data its calls run on only, from `if_unchanged_since`.
     _unchanged: str | None = None
+    # The claim its calls of actions that claim arguments pass, as `app_claim`.
+    _claim: str | None = None
 
     def __init__(self, world: World, caller: Caller) -> None:
         self.world = world
@@ -133,7 +148,8 @@ class Connection:
         """Run an action through the runtime. Raises `Denied` if the role may not.
 
         A file argument takes the file's bytes, or a `Path` to a file the test wrote: the
-        action gets it as it gets a file the person uploads."""
+        action gets it as it gets a file the person uploads. A call of an action that claims
+        arguments passes the connection's claim, from `take_claim` or `with_claim`."""
         if self.world.app.find_action(action) is None:
             raise TypeError(f"{action!r} is not an action of {self.world.app.name}")
         arguments = _arguments(action, args, kwargs)
@@ -147,6 +163,7 @@ class Connection:
             transaction=self._transaction,
             if_unchanged_since=self._unchanged,
             inputs=inputs,
+            claim=self._claim if spec.get("claims") else None,
         )
         return self.world._record(outcome, _rebuilder(action, spec["output_schema"] is not None))
 
@@ -211,6 +228,98 @@ class Connection:
         """
         return Transaction(self.world, self.caller, self.world.runtime.begin(self.caller))
 
+    def take_claim(self, keys: list[str], minutes: int | None = None) -> Claimed:
+        """Claim every key, such as `request:r-12`, for `minutes`, by default its kind's
+        length, as an agent's `app_take_claim` does: all of them, or none. In a transaction,
+        the claim ends with it.
+
+        Returns this caller holding the claim: its calls pass it. Raises `Refused` when a key
+        is held, saying until when, and naming the holder only to the app's owner; `Denied`
+        for a kind the role may not claim; and `InvalidArguments` for keys or minutes of the
+        wrong form.
+        """
+        self._claimable()
+        taken = self.world.runtime.take_claim(
+            self.caller,
+            keys,
+            minutes,
+            token_name=self.world._token_names.get(self.caller.token_id or ""),
+            transaction=self._transaction,
+        )
+        if not isinstance(taken, cl.Record):
+            raise Refused(taken.message or str(taken))
+        return self._passing(Claimed(self.world, self.caller, taken))
+
+    def with_claim(self, claim: str) -> Connection:
+        """This caller, whose calls of actions that claim arguments pass the claim of this
+        id, as an agent passes `app_claim`: one taken earlier, maybe since ended, so a test
+        can show a run that comes back late refused."""
+        self._claimable()
+        claimed = self._passing(Connection(self.world, self.caller))
+        claimed._claim = claim
+        return claimed
+
+    def release_claim(self, key: str) -> None:
+        """End the live claim that holds `key`, whoever took it, as the app's owner may for
+        a run that is stuck. Raises `Denied` for anyone but the owner, and
+        `InvalidArguments` when no live claim holds `key`."""
+        self._claimable()
+        self.world.runtime.release_claim(self.caller, key=key)
+
+    def _passing[C: Connection](self, claimed: C) -> C:
+        """`claimed`, a connection of this caller, making its calls where this one does: in
+        its transaction, on its version of the data."""
+        claimed._transaction, claimed._unchanged = self._transaction, self._unchanged
+        return claimed
+
+    def _claimable(self) -> None:
+        """Raise `TypeError` when the app declares no kind of claim, so has none."""
+        if not self.world.app.claimables:
+            raise TypeError(
+                f"{self.world.app.name} declares no kind of claim, so it has no claims: "
+                "declare one with App.claimable, and name it in an action's claims."
+            )
+
+
+class Claimed(Connection):
+    """A caller holding a claim, from `take_claim`: its calls of actions that claim
+    arguments pass the claim, as an agent passes `app_claim`. So a call on a key the claim
+    doesn't hold is refused, though nobody holds that key."""
+
+    def __init__(self, world: World, caller: Caller, record: cl.Record) -> None:
+        super().__init__(world, caller)
+        self._claim = record.id
+        self._record = record
+
+    @property
+    def id(self) -> str:
+        """The claim's id, such as `c-…`, as an agent passes it as `app_claim`."""
+        return self._record.id
+
+    @property
+    def keys(self) -> list[str]:
+        """The keys it holds."""
+        return list(self._record.keys)
+
+    @property
+    def until(self) -> datetime:
+        """When it ends unless it is renewed or released first, in the app's zone."""
+        return self._record.until_time().astimezone(ZoneInfo(self.world.app.timezone))
+
+    def renew(self, minutes: int | None = None) -> None:
+        """Make the claim end `minutes` from now, by default its kind's length, as
+        `app_renew_claim` does. Raises `InvalidArguments` once it has ended, saying how, and
+        `Refused` when this version of the app no longer declares its kind."""
+        renewed = self.world.runtime.renew_claim(self.caller, self.id, minutes)
+        if not isinstance(renewed, cl.Record):
+            raise Refused(renewed.message or str(renewed))
+        self._record = renewed
+
+    def release(self) -> None:
+        """End the claim now, as `app_release_claim` does. One that ended stays as it
+        ended."""
+        self.world.runtime.release_claim(self.caller, self.id)
+
 
 class Transaction(Connection):
     """A transaction of one caller: `call`, `query` and `view` read and change its data."""
@@ -236,12 +345,22 @@ class Transaction(Connection):
 
 
 class World:
-    """An app running on test data, with a fixed clock."""
+    """An app running on test data, with a clock that moves only when the test says."""
 
     def __init__(
-        self, app: App, module: ModuleType, files: dict[str, str | bytes], now: datetime
+        self,
+        app: App,
+        module: ModuleType,
+        files: dict[str, str | bytes],
+        now: datetime,
+        *,
+        owner: str | None = None,
     ) -> None:
         self.app = app
+        # Held apart from the world, so that the runtime keeps no reference to it.
+        self._clock = clock = [now]
+        # The name of each token a caller connected through, by its id.
+        self._token_names: dict[str, str] = {}
         self._directory = tempfile.TemporaryDirectory(prefix="cliquet-test-")
         for name in files:
             if not declares(app.files, name):
@@ -252,25 +371,48 @@ class World:
         # Dated `now`, so that the history's times agree with the app's clock.
         data = scratch_repository(Path(self._directory.name), contents, when=now)
         module_file = str(Path(module.__file__ or "").resolve())
-        # A test reads every error in full and sees every change: each caller is the owner.
+        # Unless the test names the owner, it reads every error in full and sees every
+        # change: each caller is the owner.
         self.runtime: Runtime = Runtime(
             module_file,
             data_dir=data,
             module_name=module.__name__,
-            clock=lambda: now,
-            owner=EVERYONE,
+            clock=lambda: clock[0],
+            owner=EVERYONE if owner is None else owner,
         )
         self._key = module_file
         weakref.finalize(self, self.runtime.close)
         seen[module_file] = (app.name, [d["name"] for d in self.runtime.manifest["invariants"]])
         refused.setdefault(module_file, set())
 
+    @property
+    def now(self) -> datetime:
+        """The time on the world's clock."""
+        return self._clock[0]
+
+    def advance(self, *, days: float = 0, hours: float = 0, minutes: float = 0) -> datetime:
+        """Move the clock forward, so that a claim can end on time, and return the new time."""
+        step = timedelta(days=days, hours=hours, minutes=minutes)
+        if step < timedelta(0):
+            raise ValueError("The clock only moves forward: give a positive time.")
+        self._clock[0] += step
+        return self._clock[0]
+
     def connect(
-        self, role: str | None = None, /, *, id: str = TEST_ID, token_id: str | None = None
+        self,
+        role: str | None = None,
+        /,
+        *,
+        id: str = TEST_ID,
+        token_id: str | None = None,
+        token_name: str | None = None,
     ) -> Connection:
         """Connect as a caller acting with `role`, through the API token `token_id` if given.
 
-        `role` may be left out with one role or none."""
+        `role` may be left out with one role or none. `token_name` is the token's name, which
+        a claim it takes shows as `ctx.claims[key].token_name`."""
+        if token_name is not None and token_id is None:
+            raise TypeError("token_name names a token: give its token_id too")
         roles = self.app.roles
         if role is None and len(roles) > 1:
             raise TypeError(
@@ -281,6 +423,8 @@ class World:
         if role is not None and role not in roles:
             declared = ", ".join(roles) or "none"
             raise ValueError(f"{role!r} is not a role of {self.app.name} (roles: {declared})")
+        if token_id is not None and token_name is not None:
+            self._token_names[token_id] = token_name
         return Connection(self, Caller(id, role, token_id))
 
     def change(
@@ -310,17 +454,25 @@ class World:
         return Outcome(result, self.app, rebuild)
 
 
-def given(app: App, files: dict[str, str | bytes], *, now: datetime | None = None) -> World:
-    """Set up `app` on these files only, with the clock fixed at `now`.
+def given(
+    app: App,
+    files: dict[str, str | bytes],
+    *,
+    now: datetime | None = None,
+    owner: str | None = None,
+) -> World:
+    """Set up `app` on these files only, with the clock at `now` until `World.advance`.
 
     `ctx.now` is that instant in the app's time zone. Without `now`, it is the time at the
-    start of the test.
+    start of the test. `owner` is the login of the app's owner: only that caller then reads
+    every error in full, sees every change, and is told who holds a claim, and the others
+    "another run". Without it, every caller is the owner.
     """
     module = _module_of(app)
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("now must be timezone-aware, such as datetime(..., tzinfo=ZoneInfo(...))")
-    return World(app, module, files, moment)
+    return World(app, module, files, moment, owner=owner)
 
 
 def _rebuilder[R](fn: Callable[..., R], has_result: bool) -> Callable[[Any], R]:
