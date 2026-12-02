@@ -5,7 +5,7 @@ description: "Reference of the MCP tools Cliquet gives agents, the built-in func
 
 # MCP tools
 
-This reference lists the MCP tools an agent gets from Cliquet: the tools at your MCP server URL, the builder's tools, the tools at an app's own URL, the built-in functions of every app, and the arguments Cliquet adds to a program. You never call them yourself, but they explain what your assistant can do.
+This reference lists the MCP tools an agent gets from Cliquet: the tools at your MCP server URL, the builder's tools and functions, the tools at an app's own URL, the built-in functions of every app, and the arguments Cliquet adds to a program. You never call them yourself, but they explain what your assistant can do.
 
 An agent reads and changes an app's data with a [program](../agents.md#programs): a short Python program over the app's functions, such as `app.book(...)`. It shows you the app's screens with a tool of their own.
 
@@ -38,36 +38,43 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | Tool | What it does |
 | --- | --- |
 | `docs` | Reads the builder's guides, `start`, `app`, `tests`, `views`, `instructions` and `publishing`, and its example apps: a whole guide, one section by its heading, an example's files or one of them, or the parts that hold every word of a search |
-| `build_app` | Writes the draft's files, then runs a short Python program over the builder's functions, such as `builder.check()` and `builder.test()`, and over the draft's own actions and queries, on the preview. One call can change a file, check the draft and run its tests. The functions do what the tools below do |
-| `create_app` | Starts a new app from a small template |
-| `read_app_overview` | Describes an app: its web pages, MCP server URLs, tools, rules, members, latest changes and latest errors |
-| `list_files` | Lists the draft's files with their sizes, and the live data files |
-| `read_file` | Reads lines of a draft's file, or of a published app's data |
-| `write_file` | Creates or replaces a draft's file |
-| `edit_file` | Replaces exact text, or a range of lines, in a draft's file |
-| `delete_file` | Removes a file from the draft |
-| `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
-| `find_classes` | Lists the style classes a screen may use |
-| `find_icons` | Lists the icons an app or a screen may use |
-| `check_app` | Prepares the draft, checks its definition, data and screens, and says what publishing it would change |
-| `run_tests` | Runs the draft's tests |
-| `start_preview` | Runs the draft on a copy of the current data |
-| `stop_preview` | Stops the preview, and throws its copy of the data away |
-| `try_call` | Calls one of the app's actions or queries on the preview |
-| `try_view` | Clicks through a screen on the preview |
+| `build_app` | Writes the draft's files, then runs a short Python program over the [builder's functions](#the-builders-functions), such as `builder.check()` and `builder.test()`, and over the draft's own actions and queries, on the preview. One call can change a file, check the draft and run its tests |
 | `preview_app` | Shows you a screen of the draft, on the preview: its first, unless your agent names one |
-| `take_screenshots` | Takes pictures of the draft's screens on the preview, at two widths, in the light or the dark theme |
-| `publish_app` | Makes the draft live, if every check passes |
-| `discard_draft` | Throws away the draft's changes that aren't published |
-| `restore_version` | Puts an earlier version's code in the draft, to try and publish |
-| `read_change` | Reads what one change did to the published app's data: each data file's diff, for the owner only |
-| `read_error` | Reads one error of the published app, with its traceback |
+| `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
 | `delete_app` | Deletes an app and its data |
 | `share_app` | Shares a published app with an email, as one of its roles. Agents call it only when you ask |
 | `revoke_share` | Takes an app back from a member, by login, or cancels a share not yet accepted, by email: every role, or one. Agents call it only when you ask |
 | `create_token` | Makes an [API token](../agents.md#api-tokens) limited to apps, for an agent that runs on its own, for 7, 30, 90 or 365 days: 90 by default. Signed in, you make it yourself, in a panel in the conversation or from the link it gives, and your assistant never sees it |
 | `list_tokens` | Lists your API tokens: where each works, when it was made, last used and expires, and which token made it |
 | `revoke_token` | Revokes one of your API tokens, and the tokens it made, at once |
+
+### The builder's functions
+
+A program sent with `build_app` calls these as `builder.check()`, and the draft's own actions and queries as `app.book(...)`.
+
+| Function | What it does |
+| --- | --- |
+| `create()` | Starts a new app from a small template |
+| `overview()` | Describes an app: its web pages, MCP server URLs, functions and views, rules, members, versions, latest changes and latest errors |
+| `read_change(commit)` | Reads what one change did to the published app's data: each data file's diff, for the owner only |
+| `read_error(error)` | Reads one error of the published app, with its traceback |
+| `publish(remark)` | Makes the draft live, if every check passes. Your assistant calls it only once you agree to what `check()` says it changes |
+| `delete()` | Deletes an app that was never published |
+| `list_files()` | Lists the draft's files with their sizes, and the live data files |
+| `read_file(path)` | Reads lines of a draft's file, or of a published app's data |
+| `write_file(path, content)` | Creates or replaces a draft's file |
+| `edit_file(path, new, old)` | Replaces exact text, or a range of lines, in a draft's file |
+| `delete_file(path)` | Removes a file from the draft |
+| `restore(version)` | Puts an earlier version's code in the draft, to try and publish |
+| `discard()` | Throws away the draft's changes that aren't published |
+| `check()` | Prepares the draft, checks its definition, data and screens, and says what publishing it would change |
+| `test()` | Runs the draft's tests |
+| `screenshot()` | Takes pictures of the draft's screens on the preview, at two widths, in the light or the dark theme |
+| `click(view, steps)` | Clicks through a screen on the preview |
+| `restart_preview()` | Runs the draft on a new copy of the current data |
+| `stop_preview()` | Stops the preview, and throws its copy of the data away |
+| `find_icons(text)` | Lists the icons an app or a screen may use |
+| `find_classes(text)` | Lists the style classes a screen may use |
 
 ## Tools at an app's own URL
 

@@ -4,7 +4,7 @@ import pytest
 
 from cliquet import screenshot
 
-from .server_helpers import draft_example, draft_files, signed_in
+from .server_helpers import draft_example, draft_files, on_preview, signed_in
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow, pytest.mark.sandbox]
 
@@ -51,7 +51,7 @@ def test_an_uploaded_file_goes_all_the_way_to_publish(server) -> None:
         checked = builder.check_app("etienne", "store")
         assert checked["ok"] is True, checked["problems"]
         builder.start_preview("etienne", "store")
-        called = builder.try_call("etienne", "store", "stock", role="owner")
+        called = on_preview(builder, "store", "stock", role="owner")
         assert stock_of(called, "TEA-SEN") == 13_000
         tried = builder.try_view("etienne", "store", "till", STEPS, role="staff")
         assert tried.error is None

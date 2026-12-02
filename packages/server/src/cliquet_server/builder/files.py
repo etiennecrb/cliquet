@@ -25,11 +25,6 @@ TOO_BIG = (
     "This one is bigger, and nothing was written."
 )
 
-# What one read_file returns at most: lines, and characters.
-READ_LINES = 1_000
-MAX_READ_LINES = 2_000
-MAX_READ_CHARS = 40_000
-
 
 class LineRange(NamedTuple):
     """Lines `first` to `last` of a file, counted from 1, with the text read on those two.
@@ -78,15 +73,11 @@ class DraftFiles:
         app: str,
         path: str,
         offset: int = 1,
-        limit: int | None = READ_LINES,
-        most: int | None = MAX_READ_CHARS,
+        limit: int | None = None,
     ) -> dict[str, Any]:
-        """Read lines of a draft file, or of the live copy of a published app's data: `limit`
-        lines, up to MAX_READ_LINES, and MAX_READ_CHARS characters. With `most` None, as in a
-        program, every line to the end, or `limit` lines, whose text fits `MAX_QUERY_ANSWER`
-        as JSON."""
-        if most is not None and (limit is None or not 1 <= limit <= MAX_READ_LINES):
-            raise BuilderError(f"limit is a number of lines from 1 to {MAX_READ_LINES:,}.")
+        """Read lines of a draft file, or of the live copy of a published app's data: every
+        line to the end, or `limit` lines, whose text fits a call's answer in a program,
+        `MAX_QUERY_ANSWER`, as JSON."""
         if limit is not None and limit < 1:
             raise BuilderError("limit is a number of lines, from 1.")
         if offset < 1:
@@ -103,7 +94,7 @@ class DraftFiles:
             return {
                 "path": path,
                 "size": len(content),
-                **_lines(io.BytesIO(content), path, offset, limit, most),
+                **_lines(io.BytesIO(content), path, offset, limit),
             }
         target = self.drafts.folder(login, app) / path
         if not target.is_file():
@@ -112,7 +103,7 @@ class DraftFiles:
             )
         with target.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            return {"path": path, "size": size, **_lines(stream, path, offset, limit, most)}
+            return {"path": path, "size": size, **_lines(stream, path, offset, limit)}
 
     def ask_for_file(self, login: str, app: str, path: str) -> dict[str, Any]:
         """The link where the person uploads a data file into the draft, and what the upload
@@ -141,7 +132,9 @@ class DraftFiles:
             )
         _may_write(info, path, Kind.DATA)
         if not self.drafts.exists(info.login, info.name):
-            raise BuilderError(f"{info.name} has no draft. Call list_files to see its files.")
+            raise BuilderError(
+                f"{info.name} has no draft. Call builder.list_files() to see its files."
+            )
 
     def upload(self, info: AppInfo, path: str, source: BinaryIO, size: int) -> None:
         """Copy a data file the person sent from the upload page into the draft.
@@ -401,11 +394,9 @@ def _typed(how: str, path: str, kind: Kind, size: int) -> None:
     raise BuilderError(sentence)
 
 
-def _lines(
-    stream: BinaryIO, path: str, offset: int, limit: int | None, most: int | None
-) -> dict[str, Any]:
-    """Up to `limit` lines of the file from line `offset`, every one to its end when None, and
-    at most `most` characters, or with `most` None, what fits `MAX_QUERY_ANSWER` as JSON.
+def _lines(stream: BinaryIO, path: str, offset: int, limit: int | None) -> dict[str, Any]:
+    """Up to `limit` lines of the file from line `offset`, every one to its end when None, as
+    much as fits `MAX_QUERY_ANSWER` as JSON.
 
     Lines end at "\\n" only, and keep it, so that the parts put together give the file back.
     The lines are counted on the bytes, and only those returned are decoded.
@@ -421,11 +412,8 @@ def _lines(
     stream.seek(0)
     # A program's answer is JSON, where a line break or a quote takes two bytes: what is left
     # of its cap once the rest of the answer is in.
-    bound = _PROGRAM_TEXT if most is None else most
-    size = _json_size if most is None else len
     taken: list[str] = []
     used = 0
-    cut = False
     end = None if limit is None else offset - 1 + limit
     for raw in itertools.islice(stream, offset - 1, end):
         try:
@@ -435,11 +423,8 @@ def _lines(
                 f"{path} isn't UTF-8 text, so it can't be read as text. Ask the app's queries "
                 "about it on the preview instead, with app.<query>()."
             ) from None
-        length = size(line)
-        if used + length > bound:
-            if not taken and most is not None:
-                taken.append(line[:most])
-                cut = True
+        length = _json_size(line)
+        if used + length > _PROGRAM_TEXT:
             break
         taken.append(line)
         used += length
@@ -450,26 +435,17 @@ def _lines(
         "lines": count,
         "text": "".join(taken),
     }
-    notes = []
-    if cut:
-        notes.append(
-            f"Line {offset:,} is longer than {MAX_READ_CHARS:,} characters: only its start is "
-            "here, and the rest of that line can't be read. Ask the app's queries about it on "
-            "the preview instead, with app.<query>()."
-        )
     if not taken and last_read < count:
-        notes.append(
+        answer["next"] = (
             f"Line {offset:,} is longer than a program's answer may be, so it wasn't read. Ask "
-            "the app's queries about it instead."
+            "the app's queries about it on the preview instead, with app.<query>()."
         )
     elif last_read < count:
-        notes.append(
+        answer["next"] = (
             f"Lines {last_read + 1:,} to {count:,} weren't read. Read more with "
             f"offset={last_read + 1}, or ask the app's queries on the preview, with "
             "app.<query>()."
         )
-    if notes:
-        answer["next"] = " ".join(notes)
     return answer
 
 

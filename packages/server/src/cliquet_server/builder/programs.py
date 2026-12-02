@@ -43,7 +43,7 @@ from cliquet_server.sandbox_time import OverBudget
 from .core import Builder
 from .errors import BuilderError
 from .files import Edit
-from .steps import PROGRAM_STEPS, WrongArguments, admit, admit_try
+from .steps import STEPS, WrongArguments, admit, admit_try
 from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
 
 NAME: Final = "builder"
@@ -63,7 +63,7 @@ def stubs() -> str:
     """The stubs a builder's program is type-checked against: `_Builder`, with one method per
     step, then `builder`."""
     lines = ["from typing import Any, Literal", "", f"class {_CLASS}:"]
-    for step in PROGRAM_STEPS.values():
+    for step in STEPS.values():
         parameters = [
             f"{name}: {_type_text(one.annotation)}{'' if one.is_required() else ' = ...'}"
             for name, one in step.arguments.model_fields.items()
@@ -79,7 +79,7 @@ def stubs() -> str:
 def functions_text() -> str:
     """The builder's functions, by what they work on, as a tool's description lists them."""
     parts: dict[str, list[str]] = {}
-    for step in PROGRAM_STEPS.values():
+    for step in STEPS.values():
         required = [name for name, one in step.arguments.model_fields.items() if one.is_required()]
         more = len(required) < len(step.arguments.model_fields)
         shown = ", ".join([*required, *(["..."] if more else [])])
@@ -207,12 +207,11 @@ class BuildRun:
 
     def _step(self, call: Call) -> Answer:
         """Run a step as its tool runs it, with its own deadline for the starts it waits for."""
-        step = PROGRAM_STEPS.get(call.function)
+        step = STEPS.get(call.function)
         if step is None:
             return Raised(
                 WRONG_ARGUMENTS,
-                f"{NAME} has no function {call.function}. Its functions are "
-                f"{listed(list(PROGRAM_STEPS))}.",
+                f"{NAME} has no function {call.function}. Its functions are {listed(list(STEPS))}.",
             )
         try:
             given = step.given(call.arguments)
@@ -362,7 +361,7 @@ def _cant(name: str, error: Exception) -> Raised:
 def _edit(number: int, given: Mapping[str, Any]) -> Edit:
     """One of `build_app`'s edits, checked as edit_file checks its arguments."""
     try:
-        checked = PROGRAM_STEPS["edit_file"].given(dict(given))
+        checked = STEPS["edit_file"].given(dict(given))
     except WrongArguments as error:
         raise BuilderError(f"Edit {number} was refused, so nothing was written: {error}") from None
     return Edit(**checked)

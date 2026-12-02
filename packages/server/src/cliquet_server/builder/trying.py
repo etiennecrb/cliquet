@@ -41,18 +41,11 @@ OUT_OF_DATE = (
     "The draft changed since this view was shown, and this click wasn't made. "
     "Ask your assistant to show the view again."
 )
-# Why a click on a built-in tool that writes isn't made again on the preview.
-NOT_MADE_AGAIN = (
-    "It wasn't made again: the commits and transactions it names are those of the sandbox's "
-    "copy, not the preview's. Make it in a program, with app.<name>(...)."
-)
-# The built-in tools that change data: undo, and the transactions.
-_WRITES = frozenset(name for name, tool in BUILT_IN.items() if tool.writes)
 
 
 @dataclass(frozen=True)
 class ViewTried:
-    """What `try_view` gave: the sandbox's picture, calls and error, and, for each of its
+    """What `builder.click` gave: the sandbox's picture, calls and error, and, for each of its
     calls that change data, whether it was made again on the preview (`made`), whether that
     was kept (`ok`), and its answer or why it wasn't made (`text`)."""
 
@@ -67,7 +60,7 @@ class ViewTried:
 
 
 class Trying:
-    """The builder's tools that work on a draft's preview."""
+    """The builder's steps that work on a draft's preview."""
 
     def __init__(self, workshop: Workshop) -> None:
         self.workshop = workshop
@@ -275,38 +268,14 @@ class Trying:
             return result
         return relayed(result, PREVIEW_ROUTES, preview_fixed(session.id, build.app_py, chosen))
 
-    def try_call(
-        self,
-        login: str,
-        app: str,
-        tool: str,
-        arguments: dict[str, Any] | None = None,
-        role: str | None = None,
-    ) -> dict[str, Any]:
-        """Run one action or query, or a built-in tool, on the preview, which keeps what it
-        changes. The answer has the preview's notice, if it has one."""
-        session, build, notice = self._preview(login, app, "The call can't be tried")
-        chosen = acting_role(build.manifest, role)
-        _not_a_view(build.manifest, tool)
-        _no_file(build.manifest, tool, arguments or {})
-        with self._on(session):
-            result = session.call(chosen, tool, dict(arguments or {}))
-        answer = {
-            "ok": not result.is_error,
-            "text": _result_text(result),
-            "result": result.structured_content,
-            "note": "On the preview: nothing is live.",
-        }
-        return {**answer, "notice": notice} if notice is not None else answer
-
     def answer_call(
         self, login: str, app: str, role: str | None, call: Call
     ) -> tuple[Answer, str | None]:
         """Answer a builder's program's call of one of the draft's functions, `app.<name>`, as
-        `role` on the preview, which starts itself, as `try_call` runs one: what it changes is
-        kept there at once. With the preview's notice, if it has one. A refusal, a call the
-        role may not make and wrong arguments are answers the program gets; a preview that
-        can't run it is a `BuilderError`, and the draft's code failing raises."""
+        `role` on the preview, which starts itself: what it changes is kept there at once. With
+        the preview's notice, if it has one. A refusal, a call the role may not make and wrong
+        arguments are answers the program gets; a preview that can't run it is a
+        `BuilderError`, and the draft's code failing raises."""
         session, build, notice = self._preview(login, app, "The call can't be made")
         chosen = acting_role(build.manifest, role)
         problem = _not_a_function(build.manifest, call)
@@ -410,14 +379,12 @@ class Trying:
     def _replay(
         self, session: PreviewSession, build: Build, role: str | None, calls: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Make a script's action calls again on the preview, in order, as `try_call` makes
-        one: each is a write of its own, through the invariants.
+        """Make a script's action calls again on the preview, in order: each is a write of its
+        own, through the invariants.
 
-        Only the draft's actions, by its own manifest: a query changes nothing. A call the
-        sandbox refused changed nothing there, so it isn't made again. Each is made with the
-        arguments it had, at the time it is made again. A click on a built-in tool that writes,
-        an undo or a transaction's, is listed as not made again: the commits and transactions
-        it names are the sandbox copy's.
+        Only the draft's actions, by its own manifest: a query changes nothing, and a screen
+        calls no built-in. A call the sandbox refused changed nothing there, so it isn't made
+        again. Each is made with the arguments it had, at the time it is made again.
 
         When the preview ends, or a new version of the draft drops the role, the calls kept
         so far stay kept, that call says why it wasn't made, and the rest aren't made.
@@ -426,12 +393,9 @@ class Trying:
         kept: list[dict[str, Any]] = []
         for number, call in enumerate(calls, 1):
             tool = call["tool"]
-            if call["error"] is not None or tool not in actions | _WRITES:
+            if call["error"] is not None or tool not in actions:
                 continue
             answer = {"call": number, "tool": tool}
-            if tool in _WRITES:
-                kept.append({**answer, "made": False, "ok": False, "text": NOT_MADE_AGAIN})
-                continue
             try:
                 with self._on(session):
                     result = session.call(role, tool, dict(call["arguments"]))
@@ -495,7 +459,8 @@ def acting_role(manifest: dict[str, Any], role: str | None) -> str | None:
 
 
 def is_screen(result: Any) -> bool:
-    """Whether a call's result, in what `try_view` gives, is a screen: a view laid out again."""
+    """Whether a call's result, in what `builder.click` gives, is a screen: a view laid out
+    again."""
     return isinstance(result, dict) and result.get("screen") == FORMAT
 
 
@@ -508,28 +473,6 @@ def _result_text(result: Any) -> str:
 def _is_view(manifest: dict[str, Any], name: str) -> bool:
     """Whether `name` is one of the app's views."""
     return any(view["name"] == name for view in manifest["views"])
-
-
-def _not_a_view(manifest: dict[str, Any], name: str) -> None:
-    """Refuse a view's name: a call on the preview reaches the app's actions and queries, and
-    the built-in tools the role gets. A view is laid out with try_view or preview_app."""
-    if _is_view(manifest, name):
-        raise BuilderError(
-            f"{name} is a view, not an action or a query. Click through it with builder.click, "
-            "or show it with preview_app."
-        )
-
-
-def _no_file(manifest: dict[str, Any], name: str, arguments: dict[str, Any]) -> None:
-    """Refuse a call that gives an action a file, or asks for one: the preview takes no
-    upload, and the app's tests give an action its file."""
-    actions = {spec["name"]: spec for spec in manifest["actions"]}
-    argument = actions.get(name, {}).get("file_argument")
-    if name == ASK_FOR_FILE or (argument is not None and arguments.get(argument) is not None):
-        raise BuilderError(
-            "The preview takes no file, so the call wasn't made. Try it in the app's tests "
-            "instead, where `call` takes a file's bytes or a Path, with builder.test()."
-        )
 
 
 def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:

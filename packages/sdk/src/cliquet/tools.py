@@ -245,7 +245,6 @@ class BuiltIn:
     arguments: Callable[[Access], dict[str, Any]]
     required: tuple[str, ...] = ()
     gets: Callable[[Access], bool] = lambda access: True
-    writes: bool = False
     # Whether it takes `app_transaction`, as an action, a query or a view does: the call
     # then reads or changes that transaction's data.
     in_transaction: bool = False
@@ -564,7 +563,6 @@ BUILT_IN: dict[str, BuiltIn] = {
             ("commit",),
             # A role that only reads has made no change to undo.
             gets=_writes,
-            writes=True,
             in_transaction=True,
             instructions=lambda access: "Undo one of your changes with `app.app_revert(...)`.",
         ),
@@ -595,7 +593,6 @@ BUILT_IN: dict[str, BuiltIn] = {
             "changes.",
             lambda access: {},
             gets=_writes,
-            writes=True,
             instructions=_begin_instructions,
         ),
         BuiltIn(
@@ -617,7 +614,6 @@ BUILT_IN: dict[str, BuiltIn] = {
             lambda access: {TRANSACTION: _ID},
             (TRANSACTION,),
             gets=_writes,
-            writes=True,
         ),
         BuiltIn(
             ROLLBACK_TRANSACTION,
@@ -626,7 +622,6 @@ BUILT_IN: dict[str, BuiltIn] = {
             lambda access: {TRANSACTION: _ID},
             (TRANSACTION,),
             gets=_writes,
-            writes=True,
         ),
     )
 }

@@ -42,6 +42,8 @@ from starlette.testclient import TestClient
 
 from cliquet import screenshot
 from cliquet.context import Caller
+from cliquet.execution import Call, Returned
+from cliquet.functions import NAME as APP
 from cliquet.runtime import Runtime
 from cliquet.sandbox import bundle_of, version_id
 from cliquet.scaffold import sdk_code_hash, sdk_files, set_sdk_source, write_template
@@ -131,11 +133,30 @@ def example_data(app: Path = APPS / "stock") -> dict[str, bytes]:
 
 
 def stock_quantity(result: dict, sku: str) -> int:
-    """The quantity of `sku` in the stock example's `stock` answer, as `try_call` returns it."""
+    """The quantity of `sku` in the stock example's `stock` answer, as `on_preview` returns it."""
     data = result["result"]
     if isinstance(data, dict) and "result" in data:
         data = data["result"]
     return next(row["quantity"] for row in data if row["sku"] == sku)
+
+
+def on_preview(
+    builder: Builder,
+    app: str,
+    function: str,
+    arguments: dict[str, Any] | None = None,
+    role: str | None = None,
+) -> dict[str, Any]:
+    """What a builder's program gets from `app.<function>(...)` on etienne's preview of `app`,
+    as `role`: whether it returned, its value or the message it raised with, and the preview's
+    notice, if it has one."""
+    call = Call(APP, function, dict(arguments or {}), 1)
+    answer, notice = builder.trying.answer_call("etienne", app, role, call)
+    if isinstance(answer, Returned):
+        got: dict[str, Any] = {"ok": True, "result": answer.value}
+    else:
+        got = {"ok": False, "kind": answer.kind, "text": answer.message}
+    return got if notice is None else {**got, "notice": notice}
 
 
 def draft_files(drafts: Drafts, login: str, app: str) -> dict[str, bytes]:
@@ -410,6 +431,13 @@ def text(answer: types.CallToolResult) -> str:
     (content, *_) = answer.content
     assert isinstance(content, types.TextContent)
     return content.text
+
+
+def built(answer: types.CallToolResult) -> Any:
+    """The value of a builder's program that build_app ran to its end: its answer's first part,
+    as JSON."""
+    assert not answer.is_error, text(answer)
+    return json.loads(text(answer))
 
 
 def texts(answer: types.CallToolResult) -> list[str]:

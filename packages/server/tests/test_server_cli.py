@@ -694,7 +694,7 @@ def test_the_bridge_passes_an_agent_s_requests_on_to_the_server(
 
         instructions, names = anyio.run(connect)
     # The person's own tools, and the builder's, under the development login.
-    assert {"list_apps", "describe_app", "docs", "publish_app"} <= names
+    assert {"list_apps", "describe_app", "docs", "build_app"} <= names
     # The server's instructions, the builder's, then where the console is.
     assert instructions.startswith(ME_INSTRUCTIONS)
     assert BUILDER_INSTRUCTIONS in instructions

@@ -1,16 +1,18 @@
 import base64
+import itertools
+import json
 import re
 
-import anyio
 import pytest
-from fastmcp import Client as BuilderClient
+from mcp_types import CallToolResult, ImageContent, TextContent
 
 from cliquet import screenshot
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.trying import acting_role
 from cliquet_server.executor import CaptureFailed, Picture, SandboxClient, SandboxError, Scripted
 
-from .server_helpers import draft_example, me_server
+from .server_helpers import draft_example, on_preview, text
+from .test_server_build_app import build_app
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
 
@@ -77,19 +79,28 @@ def test_screenshots_of_an_app_without_views(builder: Builder) -> None:
         builder.take_screenshots("etienne", "tasks")
 
 
+def pictures(answer: CallToolResult) -> list[tuple[str, bytes]]:
+    """Each picture of a program's answer, with the line before it that names it."""
+    parts = answer.content
+    return [
+        (before.text, base64.b64decode(part.data))
+        for before, part in itertools.pairwise(parts)
+        if isinstance(part, ImageContent) and isinstance(before, TextContent)
+    ]
+
+
 @needs_browser
 def test_screenshots_over_mcp(builder: Builder) -> None:
     draft_example(builder, "shop")
+    builder.start_preview("etienne", "shop")
 
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
-            result = await client.call_tool("take_screenshots", {"app": "shop", "role": "staff"})
-        # A line before each picture, two pictures for each of the three views, and a last line.
-        assert [part.type for part in result.content] == ["text", "image"] * 6 + ["text"]
-        assert all(part.mime_type == "image/png" for part in result.content if part.type == "image")
+    answer = build_app(builder.apps, app="shop", code='builder.screenshot(role="staff")')
 
-    anyio.run(main)
+    # Two pictures for each of the three views, each after the line that names it.
+    taken = pictures(answer)
+    assert len(taken) == 6 and all(png.startswith(PNG[:8]) for _, png in taken)
+    assert json.loads(text(answer)) == [line.removesuffix(".") for line, _ in taken]
+    assert all(part.mime_type == "image/png" for part in answer.content if part.type == "image")
 
 
 def test_screenshots_in_the_dark_theme_over_mcp(
@@ -103,36 +114,23 @@ def test_screenshots_in_the_dark_theme_over_mcp(
 
     monkeypatch.setattr(SandboxClient, "pictures", drawn)
     draft_example(builder, "shop")
+    builder.start_preview("etienne", "shop")
 
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
-            arguments = {"app": "shop", "role": "staff", "view": "till"}
-            light = await client.call_tool("take_screenshots", arguments)
-            night = await client.call_tool("take_screenshots", {**arguments, "theme": "dark"})
-            wrong = await client.call_tool(
-                "take_screenshots", {**arguments, "theme": "blue"}, raise_on_error=False
-            )
-        assert themes == ["light", "dark"]
-        assert light.content[0].text == "till, as wide as a conversation (768 pixels):"
-        assert light.content[-1].text.endswith(
-            'Before you publish, take them once with theme="dark" too.'
-        )
-        assert night.content[0].text == (
-            "till, as wide as a conversation (768 pixels), in the dark theme:"
-        )
-        assert night.content[-1].text == (
-            "Look at each screenshot. If something looks wrong, fix the view and take them again."
-        )
-        assert wrong.is_error
-        assert wrong.content[0].text == (
-            "theme should be 'light' or 'dark'.\ntake_screenshots takes app, view, role and theme."
-        )
+    taken = 'builder.screenshot(view="till", role="staff", theme={!r})'
+    light = build_app(builder.apps, app="shop", code=taken.format("light"))
+    night = build_app(builder.apps, app="shop", code=taken.format("dark"))
+    wrong = build_app(builder.apps, app="shop", code=taken.format("blue"))
 
-    anyio.run(main)
+    assert themes == ["light", "dark"]
+    assert pictures(light)[0][0] == "Picture 1: till, as wide as a conversation (768 pixels)"
+    assert pictures(night)[0][0] == (
+        "Picture 1: till, as wide as a conversation (768 pixels), in the dark theme"
+    )
+    # The program is checked before it runs.
+    assert wrong.is_error and "blue" in text(wrong)
 
 
-def test_try_view_in_the_dark_theme_over_mcp(
+def test_a_click_in_the_dark_theme_over_mcp(
     builder: Builder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     themes: list[str] = []
@@ -145,19 +143,21 @@ def test_try_view_in_the_dark_theme_over_mcp(
 
     monkeypatch.setattr(SandboxClient, "script", script)
     draft_example(builder, "shop")
+    builder.start_preview("etienne", "shop")
 
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
-            arguments = {"app": "shop", "role": "staff", "view": "till", "steps": [], "width": 390}
-            tried = await client.call_tool("try_view", {**arguments, "theme": "dark"})
-        assert themes == ["dark"]
-        text = tried.content[0].text
-        assert text.startswith("till, as staff, at 390 pixels, in the dark theme, after 0 steps.")
-        # The call that shows the rest draws it in the same theme.
-        assert 'steps=[...], role="staff", width=390, theme="dark")' in text
+    answer = build_app(
+        builder.apps,
+        app="shop",
+        code='builder.click(view="till", steps=[], role="staff", width=390, theme="dark")',
+    )
 
-    anyio.run(main)
+    assert themes == ["dark"]
+    ((line, _),) = pictures(answer)
+    assert line.startswith(
+        "Picture 1: till, as staff, after 0 steps, at 390 pixels, in the dark theme. "
+    )
+    # The call that shows the rest draws it in the same theme.
+    assert 'steps=[...], role="staff", width=390, theme="dark")' in line
 
 
 # Enough products that the shelves are about 10,000 pixels tall on a phone.
@@ -170,33 +170,31 @@ LONG_SHELVES = "sku,name,price,reorder_at\n" + "".join(
 def test_a_long_screen_s_picture_is_cut_and_the_answer_says_so(builder: Builder) -> None:
     draft_example(builder, "shop")
     builder.write_file("etienne", "shop", "data/products.csv", LONG_SHELVES)
+    builder.start_preview("etienne", "shop")
 
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
-            arguments = {"app": "shop", "role": "staff", "view": "shelves"}
-            result = await client.call_tool("take_screenshots", arguments)
-            tried = await client.call_tool("try_view", {**arguments, "steps": [], "width": 390})
-        _, _, line, narrow, _ = result.content
-        assert line.type == "text" and narrow.type == "image"
-        png = base64.b64decode(narrow.data)
-        # As wide as try_view draws a phone, one pixel per CSS pixel, and no taller than the cap.
-        assert int.from_bytes(png[16:20]) == 390
-        assert int.from_bytes(png[20:24]) == screenshot.MAX_HEIGHT
-        found = re.search(r"the screen's ([\d,]+) pixels", line.text)
-        assert found is not None
-        tall = int(found[1].replace(",", ""))
-        assert 9000 < tall < 20000
-        assert line.text.startswith(
-            "shelves, as wide as a phone (390 pixels): The picture is cut: it shows the top 1,600"
-        )
-        assert 'builder.click(view="shelves", steps=[...], role="staff", width=390)' in line.text
-        # try_view draws the same picture, and says the same of it.
-        text, picture = tried.content
-        assert int.from_bytes(base64.b64decode(picture.data)[20:24]) == screenshot.MAX_HEIGHT
-        assert "The picture is cut: it shows the top 1,600" in text.text
+    answer = build_app(
+        builder.apps,
+        app="shop",
+        code='builder.screenshot(view="shelves", role="staff")\n'
+        'builder.click(view="shelves", steps=[], role="staff", width=390)',
+    )
 
-    anyio.run(main)
+    _, (line, png), (clicked, picture) = pictures(answer)
+    # As wide as a click draws a phone, one pixel per CSS pixel, and no taller than the cap.
+    assert int.from_bytes(png[16:20]) == 390
+    assert int.from_bytes(png[20:24]) == screenshot.MAX_HEIGHT
+    found = re.search(r"the screen's ([\d,]+) pixels", line)
+    assert found is not None
+    tall = int(found[1].replace(",", ""))
+    assert 9000 < tall < 20000
+    assert line.startswith(
+        "Picture 2: shelves, as wide as a phone (390 pixels). The picture is cut: it shows the "
+        "top 1,600"
+    )
+    assert 'builder.click(view="shelves", steps=[...], role="staff", width=390)' in line
+    # A click draws the same picture, and says the same of it.
+    assert int.from_bytes(picture[20:24]) == screenshot.MAX_HEIGHT
+    assert "The picture is cut: it shows the top 1,600" in clicked
 
 
 def test_a_failed_picture_says_what_to_call_next(
@@ -270,7 +268,7 @@ def test_screenshots_of_a_view_the_app_doesn_t_have(builder: Builder) -> None:
     with pytest.raises(BuilderError) as error:
         builder.take_screenshots("etienne", "shop", role="staff", view="shelf")
     assert "no view shelf. The views are: till, shelves, delivery." in str(error.value)
-    assert "try_view" not in str(error.value)
+    assert "builder.click" not in str(error.value)
 
 
 SALE = {"sku": "TEA-SEN", "quantity": 2, "receipt": "R-0900"}
@@ -302,7 +300,7 @@ def test_screenshots_show_the_preview(shop, builder: Builder, monkeypatch) -> No
     builder.start_preview("etienne", "shop")
     (before, _), _ = builder.take_screenshots("etienne", "shop", role="staff", view="shelves")
 
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
     (after, _), _ = builder.take_screenshots("etienne", "shop", role="staff", view="shelves")
 
     assert b"R-0900" not in sent[0]["movements.csv"]
@@ -317,7 +315,7 @@ def test_try_view_keeps_its_clicks(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
 
     tried = builder.try_view("etienne", "shop", "till", STEPS, role="staff")
-    after = builder.try_call("etienne", "shop", "stock", role="staff")
+    after = on_preview(builder, "shop", "stock", role="staff")
 
     assert tried.error is None
     # The sale the view recorded, made again on the preview.

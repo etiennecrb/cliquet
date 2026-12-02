@@ -42,6 +42,7 @@ from .server_helpers import (
     draft_files,
     git,
     member,
+    on_preview,
     one_unexpected,
     signed_in,
 )
@@ -549,7 +550,7 @@ def test_the_preview_rpc(server) -> None:
             headers={**own, "content-type": "text/plain"},
         )
         no_role = client.post("/build/shop/preview/boss/rpc", json=call("stock", {}), headers=own)
-        seen = builder.try_call("etienne", "shop", "stock", role="owner")
+        seen = on_preview(builder, "shop", "stock", role="owner")
     # The server closes its previews when it stops.
     assert builder.previews.find("etienne", "shop") is None
     with TestClient(server) as client:

@@ -25,13 +25,13 @@ from cliquet_server.builder.programs import (
     stubs,
 )
 from cliquet_server.builder.server import BUILD_APP
-from cliquet_server.builder.steps import PROGRAM_STEPS
+from cliquet_server.builder.steps import STEPS
 from cliquet_server.executor import SandboxError
 from cliquet_server.limiter import Limited, Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.settings import Settings
 
-from .server_helpers import draft_files, me_server
+from .server_helpers import built, draft_files, me_server
 from .test_server_trying import STEPS as TILL_STEPS
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.slow]
@@ -72,12 +72,6 @@ def texts(answer: CallToolResult) -> list[str]:
     return [part.text for part in answer.content if isinstance(part, TextContent)]
 
 
-def value(answer: CallToolResult) -> Any:
-    """The program's value, which the answer gives first, as JSON."""
-    assert not answer.is_error, texts(answer)
-    return json.loads(texts(answer)[0])
-
-
 def source(builder: Builder, app: str = "shop") -> str:
     return draft_files(builder.drafts, "etienne", app)["app.py"].decode()
 
@@ -98,7 +92,7 @@ def test_one_call_edits_a_file_checks_the_draft_and_runs_its_tests(
         apps, app="shop", edits=[{"path": "app.py", "old": old, "new": new}], code=code
     )
 
-    assert value(answer) == {"ok": True, "problems": [], "passed": True}
+    assert built(answer) == {"ok": True, "problems": [], "passed": True}
     assert "Edited app.py: 1 replaced, now " in texts(answer)[1]
     assert new in source(builder) and old not in source(builder)
 
@@ -135,9 +129,9 @@ def test_files_on_an_app_that_doesn_t_exist_name_builder_create(
     assert refused.is_error and 'code="builder.create()"' in texts(refused)[0]
 
     made = build_app(apps, app="books", code='builder.create()["files"]')
-    assert "app.py" in value(made)
+    assert "app.py" in built(made)
     written = build_app(apps, app="books", files={"data/a.csv": "a\n"})
-    assert value(written) is None and texts(written)[1] == "Wrote data/a.csv: 2 bytes."
+    assert built(written) is None and texts(written)[1] == "Wrote data/a.csv: 2 bytes."
     assert draft_files(builder.drafts, "etienne", "books")["data/a.csv"] == b"a\n"
     assert build_app(apps, app="books").is_error
 
@@ -160,7 +154,7 @@ def test_a_program_calls_a_function_it_just_added_on_the_preview(
 
     answer = build_app(apps, app="shop", code=code, role="staff")
 
-    got = value(answer)
+    got = built(answer)
     assert got["after"] == got["before"] + 1 and got["refused"]
     notices = texts(answer)[1]
     assert notices.startswith("A preview of shop started, on a copy of the current data")
@@ -202,7 +196,7 @@ def test_a_failed_program_says_its_calls_and_line_and_its_files_stay(
 def test_what_a_program_prints_follows_its_answer_also_when_it_fails(shop, apps: Apps) -> None:
     code = 'files = builder.list_files()\nprint("listed")\nlen(files["draft"]) > 0'
     answer = build_app(apps, app="shop", code=code)
-    assert value(answer) is True and texts(answer)[1] == "Printed:\nlisted\n"
+    assert built(answer) is True and texts(answer)[1] == "Printed:\nlisted\n"
 
     code = 'print("reading")\nbuilder.read_file(path="tests/missing.py")'
     answer = build_app(apps, app="shop", code=code)
@@ -267,7 +261,7 @@ def test_a_program_counts_as_the_owner_s_sandbox_time(
     monkeypatch.setattr(apps, "busy", counted)
     monkeypatch.setattr(Builder, "find_icons", finding)
 
-    assert value(build_app(apps, app="shop", code='builder.find_icons(text="film")[:6]'))
+    assert built(build_app(apps, app="shop", code='builder.find_icons(text="film")[:6]'))
     assert seen == [1] and busy == []
 
 
@@ -317,7 +311,7 @@ def test_a_program_catches_a_builder_function_s_refusal(shop, apps: Apps) -> Non
         "said"
     )
 
-    assert "isn't in the draft" in value(build_app(apps, app="shop", code=code))
+    assert "isn't in the draft" in built(build_app(apps, app="shop", code=code))
 
 
 def test_a_program_that_doesn_t_fit_the_builder_s_functions_runs_nothing(
@@ -339,14 +333,14 @@ def test_builder_publish_publishes_when_every_check_passes(
 
     answer = build_app(apps, app="shop", files={"app.py": text}, code=code)
 
-    assert value(answer) is True
+    assert built(answer) is True
     assert apps.repo("etienne", "shop").code()["app.py"].decode() == text
 
 
 def test_builder_delete_deletes_only_an_app_never_published(apps: Apps, shop) -> None:
     build_app(apps, app="books", code="builder.create()")
     deleted = build_app(apps, app="books", code='builder.delete()["deleted"]')
-    assert value(deleted) is True
+    assert built(deleted) is True
     assert apps.database.app("etienne", "books") is None
 
     refused = build_app(apps, app="shop", code="builder.delete()")
@@ -365,7 +359,7 @@ def test_the_pictures_come_with_the_answer(shop, apps: Apps) -> None:
 
     answer = build_app(apps, app="shop", code=code)
 
-    got = value(answer)
+    got = built(answer)
     assert (
         got["shots"]
         == [
@@ -388,7 +382,7 @@ def test_a_click_answers_each_call_without_its_screen(shop, apps: Apps) -> None:
 
     answer = build_app(apps, app="shop", code=f"steps = {steps}\n{code}")
 
-    calls = value(answer)
+    calls = built(answer)
     assert [call["tool"] for call in calls] == ["till", "till", "record_receipt", "till"]
     # A view is named, never laid out: its screen is the picture.
     assert all(
@@ -428,7 +422,7 @@ def test_each_step_in_the_sandbox_counts_as_a_run(shop, apps: Apps, settings: Se
         "refused"
     )
 
-    said = value(build_app(apps, limits=given, app="shop", code=code, role="staff"))
+    said = built(build_app(apps, limits=given, app="shop", code=code, role="staff"))
 
     assert "3 runs in your sandbox in the last hour" in said
     with pytest.raises(Limited):
@@ -437,19 +431,19 @@ def test_each_step_in_the_sandbox_counts_as_a_run(shop, apps: Apps, settings: Se
 
 def test_the_builder_s_functions_are_typed_from_the_table() -> None:
     text = stubs()
-    for step in PROGRAM_STEPS.values():
+    for step in STEPS.values():
         assert f"    def {step.name}(self" in text
     assert "def read_file(self, *, path: str, offset: int = ..., limit: int | None = ...)" in text
     assert 'theme: Literal["light", "dark"] = ...' in text
     assert text.endswith(f"{NAME}: _Builder\n")
-    assert all(f"{name}(" in BUILD_APP for name in PROGRAM_STEPS)
+    assert all(f"{name}(" in BUILD_APP for name in STEPS)
     assert "builder.overview()" in BUILD_APP
 
 
 def test_the_start_guide_names_only_the_builder_s_functions() -> None:
     guide = docs.read("start")
     named = set(re.findall(rf"\b{NAME}\.(\w+)\(", guide))
-    assert named and named <= set(PROGRAM_STEPS)
+    assert named and named <= set(STEPS)
     # It teaches every one, with what it takes.
-    for step in PROGRAM_STEPS.values():
+    for step in STEPS.values():
         assert f"`{NAME}.{step.signature()}`" in guide, step.name

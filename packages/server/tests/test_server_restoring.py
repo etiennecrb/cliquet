@@ -13,6 +13,7 @@ from .server_helpers import (
     csrf_for,
     git,
     names,
+    on_preview,
     published,
     signed_in,
 )
@@ -123,7 +124,7 @@ def test_restoring_a_version_without_a_migration(builder: Builder) -> None:
     preview = builder.start_preview("etienne", "tasks")
     assert "1 change was made to the data since" in preview["restore"]
     assert "may drop fields of the data it doesn't know" in preview["restore"]
-    tried = builder.try_call("etienne", "tasks", "items")
+    tried = on_preview(builder, "tasks", "items")
     assert "bread" in str(tried["result"])
 
     answer = builder.publish_app("etienne", "tasks", "Back to the first version")
@@ -165,7 +166,7 @@ def test_restoring_past_a_migration_puts_the_data_back_in_the_same_commit(
     assert checked["data"] == restored["data"]
     preview = builder.start_preview("etienne", "tasks")
     assert "0 changes were made to the data since" in preview["restore"]
-    assert "milk" in str(builder.try_call("etienne", "tasks", "items")["result"])
+    assert "milk" in str(on_preview(builder, "tasks", "items")["result"])
     assert names(builder) == ["MILK", "EGGS"]
 
     answer = builder.publish_app("etienne", "tasks", "Back to the first version")

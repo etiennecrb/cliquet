@@ -3,10 +3,7 @@ import copy
 import io
 import threading
 
-import anyio
 import pytest
-from fastmcp import Client as BuilderClient
-from fastmcp.exceptions import ToolError
 
 from cliquet.context import Caller
 from cliquet.runtime import Committed, InvalidArguments
@@ -22,7 +19,6 @@ from .server_helpers import (
     blocked_build,
     draft_files,
     failing_build,
-    me_server,
     published_before_manifests_were_kept,
 )
 
@@ -631,24 +627,6 @@ def test_a_remark_is_one_line(builder: Builder) -> None:
     for remark in ("", "one\ntwo", "x" * 201):
         with pytest.raises(BuilderError, match="The remark is one line"):
             builder.publish_app("etienne", "tasks", remark)
-
-
-def test_publish_over_mcp(builder: Builder) -> None:
-    builder.create_app("etienne", "tasks")
-
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            result = await client.call_tool(
-                "publish_app", {"app": "tasks", "remark": "First version"}
-            )
-            assert result.data["published"] is True
-            assert result.data["changes"]
-            with pytest.raises(ToolError):
-                await client.call_tool(
-                    "publish_app", {"app": "tasks", "remark": "Again", "confirm": "00000000"}
-                )
-
-    anyio.run(main)
 
 
 def test_the_live_manifest_is_kept_at_publish_and_start(builder: Builder) -> None:

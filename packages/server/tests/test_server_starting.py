@@ -10,7 +10,6 @@ import anyio
 import httpx
 import pytest
 from fastmcp import Client as BuilderClient
-from fastmcp.exceptions import ToolError
 from sqlalchemy.exc import OperationalError
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -19,6 +18,8 @@ from starlette.testclient import TestClient
 import cliquet_server.apps as apps_module
 from cliquet.screenshot import Browser, find_browser
 from cliquet_server.apps import Apps, AppStarting, Live, SandboxStarting, UnknownApp
+from cliquet_server.builder import Builder
+from cliquet_server.builder.steps import STEPS
 from cliquet_server.db import SandboxInfo
 from cliquet_server.executor import BuildProblems, SandboxError
 from cliquet_server.me import DESCRIBE, LIST
@@ -440,35 +441,45 @@ def builder_answer(apps: Apps, settings: Settings, tool: str, arguments: dict) -
 
     async def main() -> str:
         async with BuilderClient(me_server(apps)) as client:
-            try:
-                await client.call_tool(tool, arguments)
-            except ToolError as error:
-                return str(error)
-            return "done"
+            answer = await client.call_tool(tool, arguments, raise_on_error=False)
+            return text(answer) if answer.is_error else "done"
 
     return anyio.run(main)
 
 
-def test_a_builder_tool_doesn_t_wait_long_for_a_slow_start(
+def program_answer(apps: Apps, settings: Settings, code: str) -> str:
+    """What the assistant reads from a builder's program on the shop: why it stopped, or
+    "done"."""
+    return builder_answer(apps, settings, "build_app", {"app": "shop", "code": code})
+
+
+def test_a_builder_step_doesn_t_wait_long_for_a_slow_start(
     shop, apps: Apps, settings: Settings, monkeypatch
 ) -> None:
     apps.forget("etienne", "shop")
+    builder = Builder(apps, settings)
+
+    def overview() -> dict:
+        # As a builder's program calls it: within the step's own deadline.
+        with apps.builder_call():
+            return STEPS["overview"].run(builder, "etienne", "shop")
+
     # Below what an MCP client waits for a call: here, not at all.
     apps.builder_wait = 0
 
     with blocked_build(apps, "shop", monkeypatch) as blocked:
-        answer = builder_answer(apps, settings, "read_app_overview", {"app": "shop"})
+        answer = overview()
         assert blocked.building.wait(timeout=30)
         # The start goes on: a call meanwhile joins it.
         with pytest.raises(AppStarting):
             apps.live("etienne", "shop")
         blocked.release()
         apps.builder_wait = 60
-        again = builder_answer(apps, settings, "read_app_overview", {"app": "shop"})
+        again = overview()
 
     # It answered while the start was held, from what the app's last publish kept.
-    assert answer == "done"
-    assert again == "done"
+    assert answer["problem"] == "The live version is still starting."
+    assert "problem" not in again and again["version"] == answer["version"]
     assert blocked.builds == 1
 
 
@@ -495,18 +506,18 @@ def test_a_builder_tool_doesn_t_wait_long_for_a_slow_sandbox(
     apps.builder_wait = 0
     waited, ready = slow_sandbox(apps, monkeypatch)
     try:
-        answer = builder_answer(apps, settings, "run_tests", {"app": "shop"})
+        answer = program_answer(apps, settings, "builder.test()")
         # The sandbox's start goes on: a call meanwhile joins it.
         with pytest.raises(SandboxStarting), apps.sandbox("etienne"):
             pass
     finally:
         ready.set()
     apps.builder_wait = 60
-    again = builder_answer(apps, settings, "run_tests", {"app": "shop"})
+    again = program_answer(apps, settings, "builder.test()")
 
-    assert answer == (
-        "Your sandbox is still starting, which can take a few minutes after a deploy. "
-        "Call the same tool again in a minute: the start goes on meanwhile."
+    assert answer.startswith(
+        "Your sandbox is still starting, which can take a few minutes after a deploy, so the "
+        "program didn't run. Send it again in a minute.\n"
     )
     assert again == "done"
     assert waited == ["etienne"]
@@ -763,14 +774,13 @@ def test_a_start_during_a_delete_finds_no_app(shop, apps: Apps, monkeypatch) -> 
     assert apps.current("etienne", "shop") is None
 
 
-@pytest.mark.parametrize("tool", ["check_app", "publish_app"])
+@pytest.mark.parametrize("code", ["builder.check()", 'builder.publish(remark="Again")'])
 def test_a_builder_check_doesn_t_start_the_live_app(
-    shop, apps: Apps, settings: Settings, monkeypatch, tool: str
+    shop, apps: Apps, settings: Settings, monkeypatch, code: str
 ) -> None:
     apps.forget("etienne", "shop")
-    arguments = {"app": "shop"} | ({"remark": "Again"} if tool == "publish_app" else {})
     with blocked_build(apps, "shop", monkeypatch, only_starts=True) as blocked:
-        answer = builder_answer(apps, settings, tool, arguments)
+        answer = program_answer(apps, settings, code)
 
     # What the draft changes is read from the manifest kept at the live version's publish.
     assert answer == "done"

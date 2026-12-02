@@ -404,15 +404,13 @@ def test_past_an_owner_s_budget_their_calls_are_refused(capped: Starlette, clock
     # sam's program runs in sam's own sandbox: only its call into etienne's is refused.
     assert text(theirs).startswith(f"The program stopped with Denied: {OTHERS_WORDS}\n")
     assert mine.is_error and theirs.is_error and shown.is_error
-    built, program, written, guide = tools(
+    program, written, guide = tools(
         capped,
-        ("run_tests", {"app": "shop"}),
         ("build_app", {"app": "shop", "files": {"tests/x.py": "#"}, "code": "1"}),
         # Writing the draft needs no sandbox.
         ("build_app", {"app": "shop", "files": {"tests/y.py": "#"}}),
         ("docs", {}),
     )
-    assert built.is_error and text(built) == OWNER_WORDS
     # A program runs in the sandbox: refused before anything is written.
     assert program.is_error and text(program) == OWNER_WORDS
     assert not written.is_error and not guide.is_error
@@ -527,9 +525,9 @@ def test_past_an_owner_s_budget_their_apps_don_t_start(
     spend(meter_of(capped), clock, "etienne", 600)
     with caplog.at_level(logging.WARNING):
         refused = call(capped, "etienne", RUN, STOCK)
-        (overview,) = tools(capped, ("read_app_overview", {"app": "shop"}))
+        overview = capped.state.builder.read_app_overview("etienne", "shop")
     assert text(refused) == OWNER_WORDS
-    assert OWNER_WORDS in text(overview)
+    assert OWNER_WORDS in overview["problem"]
     # Neither kept as a failed start, nor logged as a fault or under an id.
     assert apps.failed("etienne", "shop") is None
     assert apps.current("etienne", "shop") is None
@@ -564,7 +562,7 @@ def test_past_the_server_s_ceiling_every_owner_is_refused(
     spend(meter_of(server), clock, "lou", 600)
     with caplog.at_level(logging.WARNING):
         mine = call(server, "etienne", RUN, STOCK)
-        (built,) = tools(server, ("check_app", {"app": "shop"}))
+        (built,) = tools(server, ("build_app", {"app": "shop", "code": "builder.check()"}))
     assert text(mine) == text(built) == SERVER_WORDS
     # Logged once by Cliquet: FastMCP logs each refusal of a tool too.
     ours = [one for one in caplog.records if one.name.startswith("cliquet")]
@@ -707,10 +705,15 @@ def test_every_call_into_a_sandbox_is_counted(
     assert meter.used("sam") > sam_s and meter.used("etienne") > owner_s
     answers = tools(
         capped,
-        ("check_app", {"app": "shop"}),
-        ("run_tests", {"app": "shop", "only": "sale"}),
-        ("start_preview", {"app": "shop"}),
-        ("try_call", {"app": "shop", "tool": "stock", "role": "owner"}),
+        (
+            "build_app",
+            {
+                "app": "shop",
+                "code": 'builder.check()\nbuilder.test(only="sale")\n'
+                "builder.restart_preview()\napp.stock()",
+                "role": "owner",
+            },
+        ),
         ("preview_app", {"app": "shop", "view": "till", "role": "owner"}),
     )
     assert not any(answer.is_error for answer in answers), [text(one) for one in answers]

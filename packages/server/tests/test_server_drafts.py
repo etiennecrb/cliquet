@@ -2,10 +2,7 @@ import io
 import threading
 from typing import Any
 
-import anyio
 import pytest
-from fastmcp import Client as BuilderClient
-from fastmcp.exceptions import ToolError
 
 from cliquet.files import data_name_problem
 from cliquet.limits import MAX_DATA
@@ -14,7 +11,7 @@ from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.drafts import MAX_DATA_FILE, MAX_DRAFT, MAX_FILE, Drafts, check_path
 from cliquet_server.builder.files import Edit, LineRange
 
-from .server_helpers import APPS, draft_files, me_server
+from .server_helpers import APPS, draft_files
 
 
 @pytest.mark.parametrize(
@@ -519,41 +516,6 @@ def test_the_delete_step_takes_only_an_app_never_published(shop, builder: Builde
 def test_an_owner_only_sees_their_own(shop, builder: Builder) -> None:
     with pytest.raises(BuilderError, match="no app named shop"):
         builder.read_file("sam", "shop", "app.py")
-
-
-def test_the_file_tools_over_mcp(builder: Builder) -> None:
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            made = await client.call_tool("create_app", {"app": "tasks"})
-            assert made.data["app"] == "tasks"
-
-            await client.call_tool(
-                "write_file",
-                {"app": "tasks", "path": "tests/test_more.py", "content": "def test_x(): pass\n"},
-            )
-            text = await client.call_tool(
-                "read_file", {"app": "tasks", "path": "tests/test_more.py"}
-            )
-            assert text.data["text"] == "def test_x(): pass\n"
-            assert text.data["from"] == 1
-            assert text.data["to"] == 1
-            listed = await client.call_tool("list_files", {"app": "tasks"})
-            assert listed.data["app"] == "tasks"
-
-            edit = {"app": "tasks", "path": "tests/test_more.py", "new": "def test_y(): pass"}
-            await client.call_tool(
-                "edit_file",
-                {**edit, "first_line": 1, "last_line": 1, "size": text.data["size"]}
-                | {"first_text": "def test_x(): pass", "last_text": "def test_x(): pass"},
-            )
-            text = await client.call_tool(
-                "read_file", {"app": "tasks", "path": "tests/test_more.py"}
-            )
-            assert text.data["text"] == "def test_y(): pass\n"
-            with pytest.raises(ToolError, match="first_text and last_text"):
-                await client.call_tool("edit_file", {**edit, "first_line": 1, "last_line": 1})
-
-    anyio.run(main)
 
 
 def test_a_removed_draft_is_not_made_again(builder: Builder) -> None:

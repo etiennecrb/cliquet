@@ -6,22 +6,21 @@ import pytest
 from fastmcp import Client as BuilderClient
 
 from cliquet import Caller, screenshot
+from cliquet.execution import DENIED, REFUSED, WRONG_ARGUMENTS
 from cliquet.tools import NoSuchRole
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.previews import PreviewEnded, Previews
 from cliquet_server.builder.publishing import PREVIEW_ENDED
-from cliquet_server.builder.server import _try_view_text
-from cliquet_server.builder.trying import NOT_MADE_AGAIN
 from cliquet_server.executor import SandboxError, Scripted
 
 from .server_helpers import (
     MIGRATION,
     STAFF,
-    draft_example,
     example_data,
     failing_build,
     me_server,
     names,
+    on_preview,
     published,
     stock_quantity,
 )
@@ -62,34 +61,30 @@ def count_movements(ctx: ActionContext) -> Counted:
 '''
 
 
-def test_try_call_shows_an_action_result(shop, builder: Builder) -> None:
+def test_a_program_gets_an_action_s_result_on_the_preview(shop, builder: Builder) -> None:
     source = builder.read_file("etienne", "shop", "app.py")["text"]
     builder.write_file("etienne", "shop", "app.py", source + COUNT_ACTION)
     builder.start_preview("etienne", "shop")
     movements = len(example_data()["movements.csv"].decode().strip().splitlines()) - 1
 
-    counted = builder.try_call("etienne", "shop", "count_movements", role="staff")
-    assert counted["ok"] is True, counted["text"]
-    assert counted["result"] == {"commit": None, "files": [], "result": {"movements": movements}}
-    assert counted["text"] == (
-        f'Done. Nothing needed to change. The action answered: {{"movements": {movements}}}'
-    )
+    counted = on_preview(builder, "shop", "count_movements", role="staff")
+    assert counted == {"ok": True, "result": {"movements": movements}}
 
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
-    again = builder.try_call("etienne", "shop", "count_movements", role="owner")
-    assert again["result"]["result"] == {"movements": movements + 1}
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
+    again = on_preview(builder, "shop", "count_movements", role="owner")
+    assert again["result"] == {"movements": movements + 1}
 
 
 def test_the_first_try_starts_the_preview(shop, builder: Builder) -> None:
     files = ", ".join(f"data/{name}" for name in sorted(example_data()))
     started = f"A preview of shop started, on a copy of the current data: {files}."
 
-    first = builder.try_call("etienne", "shop", "stock", role="staff")
+    first = on_preview(builder, "shop", "stock", role="staff")
     assert first["ok"] is True, first["text"]
     assert first["notice"] == started
     assert builder.previews.find("etienne", "shop") is not None
     # The next try runs on the same preview, and says nothing of it.
-    assert "notice" not in builder.try_call("etienne", "shop", "stock", role="staff")
+    assert "notice" not in on_preview(builder, "shop", "stock", role="staff")
 
     builder.stop_preview("etienne", "shop")
     _, notice = builder.show_preview("etienne", "shop", "till", role="staff")
@@ -112,61 +107,14 @@ def test_a_preview_keeps_its_data(shop, builder: Builder) -> None:
     head = builder.apps.repo("etienne", "shop").head()
     builder.start_preview("etienne", "shop")
 
-    sale = builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
-    after = builder.try_call("etienne", "shop", "stock", role="staff")
+    sale = on_preview(builder, "shop", "record_sale", SALE, role="staff")
+    after = on_preview(builder, "shop", "stock", role="staff")
 
-    assert sale["ok"] is True
-    assert "movements.csv" in sale["text"]
-    assert sale["note"] == "On the preview: nothing is live."
-    assert "notice" not in sale
+    assert sale == {"ok": True, "result": None}
     assert stock_quantity(after, "TEA-SEN") == 9
     assert builder.apps.repo("etienne", "shop").head() == head
     live = shop.runtime.query_json(STAFF, "stock", {})
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 11
-
-
-def test_a_preview_rehearses_a_transaction(shop, builder: Builder) -> None:
-    builder.start_preview("etienne", "shop")
-    session = builder.previews.find("etienne", "shop")
-    assert session is not None
-
-    begun = builder.try_call("etienne", "shop", "app_begin_transaction", role="staff")
-    assert begun["ok"] is True, begun["text"]
-    t = begun["result"]["transaction"]
-    sale = builder.try_call(
-        "etienne", "shop", "record_sale", {**SALE, "app_transaction": t}, "staff"
-    )
-    assert sale["ok"] is True and sale["text"].startswith(f"In transaction {t}: Done.")
-    inside = builder.try_call("etienne", "shop", "stock", {"app_transaction": t}, role="staff")
-    outside = builder.try_call("etienne", "shop", "stock", role="staff")
-    assert (stock_quantity(inside, "TEA-SEN"), stock_quantity(outside, "TEA-SEN")) == (9, 11)
-    # Every role and the preview's page call as "preview": one transaction for the preview.
-    again = builder.preview_call(
-        "etienne", session.id, session.build.app_py, "app_begin_transaction", {}, "owner"
-    )
-    assert again.is_error and t in again.content[0].text
-    committed = builder.try_call(
-        "etienne", "shop", "app_commit_transaction", {"app_transaction": t}, role="owner"
-    )
-    assert committed["ok"] is True, committed["text"]
-    kept = builder.try_call("etienne", "shop", "stock", role="staff")
-    assert stock_quantity(kept, "TEA-SEN") == 9
-    with session.using("staff") as server:
-        # A role that writes may lay its views out in a transaction.
-        assert all("app_transaction" in tool.input_schema["properties"] for tool in server.views)
-
-    # A change to the draft's code ends the transaction, as a publish would.
-    clicked = builder.preview_call(
-        "etienne", session.id, session.build.app_py, "app_begin_transaction", {}, "staff"
-    )
-    t2 = clicked.structured_content["transaction"]
-    source = builder.read_file("etienne", "shop", "app.py")["text"]
-    builder.write_file("etienne", "shop", "app.py", source + COUNT_QUERY)
-    ended = builder.try_call("etienne", "shop", "stock", {"app_transaction": t2}, role="staff")
-    assert ended["ok"] is False and "ended when a new version of the app" in ended["text"]
-    assert (
-        stock_quantity(builder.try_call("etienne", "shop", "stock", role="staff"), "TEA-SEN") == 9
-    )
 
 
 def test_the_preview_s_caller_is_the_owner(shop, builder: Builder) -> None:
@@ -177,7 +125,7 @@ def test_the_preview_s_caller_is_the_owner(shop, builder: Builder) -> None:
         assert session.runtime.is_owner(Caller("preview", role))
     # So the person building the app is told which commits were compared, in every role.
     asked = {"query": "stock", "since": "2020-01-01T00:00:00+00:00"}
-    changed = builder.try_call("etienne", "shop", "app_changes_since", asked, role="staff")
+    changed = on_preview(builder, "shop", "app_changes_since", asked, role="staff")
     assert changed["ok"] is True, changed["text"]
     assert changed["result"]["now"] == session.runtime.store.head()
 
@@ -185,24 +133,23 @@ def test_the_preview_s_caller_is_the_owner(shop, builder: Builder) -> None:
 def test_every_role_shares_the_preview(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
 
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
-    seen = builder.try_call("etienne", "shop", "stock", role="owner")
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
+    seen = on_preview(builder, "shop", "stock", role="owner")
 
     assert stock_quantity(seen, "TEA-SEN") == 9
 
 
 def test_a_code_change_keeps_the_preview_data(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
     movements = example_data()["movements.csv"].decode().strip().splitlines()
     source = builder.read_file("etienne", "shop", "app.py")["text"]
 
     builder.write_file("etienne", "shop", "app.py", source + COUNT_QUERY)
-    count = builder.try_call("etienne", "shop", "movement_count", role="staff")
-    stock = builder.try_call("etienne", "shop", "stock", role="staff")
+    count = on_preview(builder, "shop", "movement_count", role="staff")
+    stock = on_preview(builder, "shop", "stock", role="staff")
 
-    assert count["ok"] is True, count["text"]
-    assert count["result"]["result"] == len(movements)
+    assert count == {"ok": True, "result": len(movements)}
     assert stock_quantity(stock, "TEA-SEN") == 9
 
 
@@ -210,10 +157,10 @@ def test_a_preview_says_when_the_current_data_changed(builder: Builder) -> None:
     builder.create_app("etienne", "tasks")
     builder.write_file("etienne", "tasks", "data/items.csv", "name,note\nMilk,one\n")
     builder.start_preview("etienne", "tasks")
-    assert "notice" not in builder.try_call("etienne", "tasks", "items")
+    assert "notice" not in on_preview(builder, "tasks", "items")
 
     builder.write_file("etienne", "tasks", "data/items.csv", "name,note\nMilk,two\n")
-    after = builder.try_call("etienne", "tasks", "items")
+    after = on_preview(builder, "tasks", "items")
 
     # Each preview tool's answer says it, from the lookup the tool made.
     assert after["notice"] == (
@@ -222,15 +169,8 @@ def test_a_preview_says_when_the_current_data_changed(builder: Builder) -> None:
     )
     assert "one" in json.dumps(after["result"])
 
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps, builder)) as client:
-            tried = await client.call_tool("try_call", {"app": "tasks", "tool": "items"})
-        assert tried.structured_content is not None
-        assert tried.structured_content["notice"].startswith("The current data changed")
-
-    anyio.run(main)
     builder.start_preview("etienne", "tasks")
-    again = builder.try_call("etienne", "tasks", "items")
+    again = on_preview(builder, "tasks", "items")
     assert "notice" not in again
     assert "two" in json.dumps(again["result"])
 
@@ -244,12 +184,14 @@ def test_the_preview_tools_say_when_the_current_data_changed(shop, builder: Buil
             shown = await client.call_tool(
                 "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
-            started = await client.call_tool("start_preview", {"app": "shop"})
+            started = await client.call_tool(
+                "build_app", {"app": "shop", "code": "builder.restart_preview()"}
+            )
             again = await client.call_tool(
                 "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
         assert "The current data changed" in shown.content[-1].text
-        assert started.structured_content is not None and "notice" not in started.structured_content
+        assert not any("current data changed" in part.text for part in started.content)
         assert not any("current data changed" in part.text for part in again.content)
 
     anyio.run(main)
@@ -269,19 +211,19 @@ def test_an_unchanged_draft_is_not_read_again(shop, builder: Builder, monkeypatc
     monkeypatch.setattr(builder.drafts, "code", counted)
     # The preview's own build wrote the lock: no part of the code.
     for _ in range(2):
-        assert builder.try_call("etienne", "shop", "stock", role="staff")["ok"]
+        assert on_preview(builder, "shop", "stock", role="staff")["ok"]
     assert reads == []
     # The same code written again is read once, and not built again.
     version = session.version
     source = builder.read_file("etienne", "shop", "app.py")["text"]
     builder.write_file("etienne", "shop", "app.py", source)
     for _ in range(2):
-        assert builder.try_call("etienne", "shop", "stock", role="staff")["ok"]
+        assert on_preview(builder, "shop", "stock", role="staff")["ok"]
     assert reads == ["shop"] and session.version == version
     # New code is read once, and the preview runs it.
     builder.write_file("etienne", "shop", "app.py", source + COUNT_QUERY)
     for _ in range(2):
-        assert builder.try_call("etienne", "shop", "movement_count", role="staff")["ok"]
+        assert on_preview(builder, "shop", "movement_count", role="staff")["ok"]
     assert reads == ["shop", "shop"] and session.version != version
 
 
@@ -305,7 +247,7 @@ def test_a_draft_that_doesnt_build_is_built_once_until_written(
     def follow_twice() -> None:
         for _ in range(2):
             with pytest.raises(BuilderError, match="can't be prepared"):
-                builder.try_call("etienne", "shop", "stock", role="staff")
+                on_preview(builder, "shop", "stock", role="staff")
         # The draft's page says why from what the preview kept, and runs the last build.
         found = builder.draft_preview(info)
         assert found is not None and "can't be prepared" in (found[1] or "")
@@ -333,18 +275,18 @@ def test_a_sandbox_that_failed_a_build_is_asked_again(shop, builder: Builder, mo
     with failing_build(builder.apps, "shop", monkeypatch) as failed:
         for _ in range(2):
             with pytest.raises(BuilderError, match="the sandbox is away"):
-                builder.try_call("etienne", "shop", "movement_count", role="staff")
+                on_preview(builder, "shop", "movement_count", role="staff")
         # Not the draft's fault: each follow asks the sandbox again.
         assert len(failed) == 2
-    assert builder.try_call("etienne", "shop", "movement_count", role="staff")["ok"]
+    assert on_preview(builder, "shop", "movement_count", role="staff")["ok"]
 
 
 def test_start_preview_starts_again(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
 
     builder.start_preview("etienne", "shop")
-    fresh = builder.try_call("etienne", "shop", "stock", role="staff")
+    fresh = on_preview(builder, "shop", "stock", role="staff")
 
     assert stock_quantity(fresh, "TEA-SEN") == 11
 
@@ -380,27 +322,6 @@ def test_try_view_says_what_a_bad_step_found(shop, builder: Builder) -> None:
 def test_try_view_checks_its_width(shop, builder: Builder) -> None:
     with pytest.raises(BuilderError, match="320 to 1280"):
         builder.try_view("etienne", "shop", "till", STEPS, role="staff", width=100)
-
-
-@needs_browser
-def test_try_view_over_mcp(builder: Builder) -> None:
-    draft_example(builder, "shop")
-
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
-            # The steps sent as their JSON text, as models often send a list, are taken.
-            result = await client.call_tool(
-                "try_view",
-                {"app": "shop", "view": "till", "steps": json.dumps(STEPS), "role": "staff"},
-            )
-        assert len(result.content) == 2
-        assert result.content[0].type == "text"
-        assert "record_receipt" in result.content[0].text
-        assert "kept in the preview" in result.content[0].text
-        assert result.content[1].type == "image"
-
-    anyio.run(main)
 
 
 GRID_VIEW = """
@@ -480,7 +401,7 @@ def test_try_view_makes_its_actions_again_on_the_preview(
         ("record_sale", "preview", "staff"),
         ("record_sale", "preview", "staff"),
     ]
-    after = builder.try_call("etienne", "shop", "stock", role="staff")
+    after = on_preview(builder, "shop", "stock", role="staff")
     assert stock_quantity(after, "TEA-SEN") == 7
 
     # A click on the preview while the script ran is kept too: the calls run on the data now.
@@ -493,7 +414,7 @@ def test_try_view_makes_its_actions_again_on_the_preview(
     monkeypatch.setattr(type(builder.apps.executor.sandbox("etienne")), "script", script)
     raced = builder.try_view("etienne", "shop", "till", [], role="staff")
     assert [one["ok"] for one in raced.kept] == [True]
-    after = builder.try_call("etienne", "shop", "stock", role="staff")
+    after = on_preview(builder, "shop", "stock", role="staff")
     assert stock_quantity(after, "TEA-SEN") == 3
 
 
@@ -511,42 +432,8 @@ def test_try_view_says_when_its_clicks_were_not_kept(shop, builder: Builder, mon
     assert tried.png == b"png"
     assert [one["ok"] for one in tried.kept] == [False]
     assert tried.kept[0]["text"].startswith("Refused by: Stock never goes below zero")
-    after = builder.try_call("etienne", "shop", "stock", role="staff")
+    after = on_preview(builder, "shop", "stock", role="staff")
     assert stock_quantity(after, "TEA-SEN") == 11
-
-
-def test_try_view_says_it_made_no_built_in_write_again(shop, builder: Builder, monkeypatch) -> None:
-    builder.start_preview("etienne", "shop")
-    session = builder.previews.find("etienne", "shop")
-    assert session is not None
-    head = session.runtime.store.head()
-    # The commit and the transaction are the sandbox copy's: the preview has neither.
-    calls = scripted(
-        {"tool": "app_history", "arguments": {}},
-        {"tool": "app_revert", "arguments": {"commit": "0123456789abcdef"}},
-        {"tool": "app_begin_transaction", "arguments": {}},
-        {"tool": "app_commit_transaction", "arguments": {"app_transaction": "t-0"}, "error": "x"},
-        {"tool": "record_sale", "arguments": SALE},
-    )
-    answering(monkeypatch, builder, calls)
-
-    tried = builder.try_view("etienne", "shop", "till", [], role="staff")
-
-    # The query changes nothing, and the sandbox refused the commit: neither is listed.
-    assert [(one["call"], one["tool"], one["made"]) for one in tried.kept] == [
-        (2, "app_revert", False),
-        (3, "app_begin_transaction", False),
-        (5, "record_sale", True),
-    ]
-    assert tried.kept[0]["text"] == tried.kept[1]["text"] == NOT_MADE_AGAIN
-    # Only the action was made again; no transaction was begun on the preview.
-    changes = session.runtime.history(STAFF)
-    assert [one.action for one in changes if one.commit != head][:1] == ["record_sale"]
-    assert session.runtime.store.head() == changes[0].commit
-    assert session.runtime.store.tips("refs/app/transactions/") == {}
-    assert "app_revert: not made again: It wasn't made again" in _try_view_text(
-        "till", "staff", 768, "light", [], tried
-    )
 
 
 def test_try_view_says_which_clicks_were_kept_when_the_preview_ends(
@@ -597,8 +484,8 @@ def test_try_view_makes_only_the_draft_s_actions_again(shop, builder: Builder, m
 
     tried = builder.try_view("etienne", "shop", "till", [], role="owner")
 
-    # Nothing is made again: a built-in tool that writes is listed as not made.
-    assert [(one["tool"], one["made"]) for one in tried.kept] == [("app_begin_transaction", False)]
+    # Nothing is made again: neither an action the draft lacks, nor a view, nor a built-in.
+    assert tried.kept == []
     assert session.data() == before
 
 
@@ -616,41 +503,42 @@ def test_try_view_makes_its_actions_again_as_its_role(shop, builder: Builder, mo
     assert "set_price" in tried.kept[0]["text"]
 
 
-def test_try_call_shows_refusals_as_the_app_would(shop, builder: Builder) -> None:
+def test_a_program_gets_refusals_as_the_app_would(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
 
-    result = builder.try_call(
-        "etienne",
+    result = on_preview(
+        builder,
         "shop",
         "record_sale",
         {"sku": "POT-GLS", "quantity": 99, "receipt": "R-0900"},
         role="staff",
     )
 
-    assert result["ok"] is False
-    assert result["text"].startswith("Refused by: Stock never goes below zero")
+    assert (result["ok"], result["kind"]) == (False, REFUSED)
+    assert "Stock never goes below zero" in result["text"]
 
 
-def test_try_call_reaches_no_view_but_a_shown_view_lays_out_again(shop, builder: Builder) -> None:
+def test_a_program_calls_no_view_but_a_shown_view_lays_out_again(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
     session = builder.previews.find("etienne", "shop")
     assert session is not None
 
-    with pytest.raises(BuilderError, match="till is a view, not an action or a query"):
-        builder.try_call("etienne", "shop", "till", role="staff")
+    view = on_preview(builder, "shop", "till", role="staff")
+    assert (view["ok"], view["kind"]) == (False, WRONG_ARGUMENTS)
+    assert view["text"].startswith("till is a view, not a function.")
     # A shown view lays itself out again through preview_call, after each click.
     result = builder.preview_call("etienne", session.id, session.build.app_py, "till", {}, "staff")
     assert not result.is_error and result.structured_content["view"] == "till"
 
 
-def test_try_call_follows_roles(shop, builder: Builder) -> None:
+def test_a_program_s_calls_follow_roles(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
 
-    result = builder.try_call(
-        "etienne", "shop", "set_price", {"sku": "TEA-SEN", "price": "9.00"}, role="staff"
+    result = on_preview(
+        builder, "shop", "set_price", {"sku": "TEA-SEN", "price": "9.00"}, role="staff"
     )
 
-    assert result["ok"] is False
+    assert (result["ok"], result["kind"]) == (False, DENIED)
     assert "set_price" in result["text"]
 
 
@@ -701,12 +589,12 @@ def test_a_preview_ends_at_publish_and_delete(builder: Builder) -> None:
     assert not builder.previews.ended_by_publish("etienne", "tasks")
 
 
-def test_try_call_on_a_draft_never_published(builder: Builder) -> None:
+def test_a_program_calls_a_draft_never_published(builder: Builder) -> None:
     builder.create_app("etienne", "tasks")
     builder.write_file("etienne", "tasks", "data/items.csv", "name,note\nMilk,one\n")
     builder.start_preview("etienne", "tasks")
 
-    result = builder.try_call("etienne", "tasks", "items")
+    result = on_preview(builder, "tasks", "items")
 
     assert result["ok"] is True
     assert "Milk" in json.dumps(result["result"])
@@ -736,7 +624,7 @@ def test_a_new_version_runs_on_the_same_runtime(shop, builder: Builder, monkeypa
 
     with session.using("staff") as server:
         builder.write_file("etienne", "shop", "app.py", source + COUNT_QUERY)
-        count = builder.try_call("etienne", "shop", "movement_count", role="staff")
+        count = on_preview(builder, "shop", "movement_count", role="staff")
         assert count["ok"] is True, count["text"]
         # A call that holds the old version's server still runs, on the new version.
         assert session.runtime is runtime and server.runtime is runtime
@@ -768,7 +656,7 @@ def test_start_preview_says_when_it_ran_the_migration(builder: Builder) -> None:
         "rewrites: items.csv. The live data is unchanged: builder.publish(remark) runs the "
         "migration on it."
     )
-    assert "MILK" in json.dumps(builder.try_call("etienne", "tasks", "items")["result"])
+    assert "MILK" in json.dumps(on_preview(builder, "tasks", "items")["result"])
     assert names(builder) == ["milk", "eggs"]
 
 
@@ -779,10 +667,10 @@ def test_a_preview_says_when_the_migration_changed(builder: Builder) -> None:
     builder.write_file(
         "etienne", "tasks", "migrate.py", 'def migrate() -> None:\n    """Nothing."""\n'
     )
-    notice = builder.try_call("etienne", "tasks", "items")["notice"]
+    notice = on_preview(builder, "tasks", "items")["notice"]
 
     assert "migrate.py changed" in notice
-    assert "start_preview" in notice
+    assert "builder.restart_preview()" in notice
 
 
 def test_a_closed_preview_says_it_ended(shop, builder: Builder) -> None:

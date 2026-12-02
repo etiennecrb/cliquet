@@ -177,7 +177,7 @@ def test_a_user_can_t_build(server: Starlette, address: str) -> None:
                 with pytest.raises(MCPError):
                     await client.read_resource(panel)
             return [
-                await client.call_tool("create_app", {"app": "notes"}),
+                await client.call_tool("build_app", {"app": "notes", "code": "builder.create()"}),
                 # Nor make a token over MCP: the Tokens page makes one.
                 await client.call_tool("create_token", {"name": "Worker", "apps": []}),
                 # Nor share an app, even one of their own.
@@ -185,7 +185,7 @@ def test_a_user_can_t_build(server: Starlette, address: str) -> None:
                     "share_app", {"app": "sam/notes", "email": "ada@example.com"}
                 ),
                 await client.call_tool(
-                    "edit_file", {"app": "etienne/shop", "path": "app.py", "new": "#"}
+                    "build_app", {"app": "etienne/shop", "files": {"app.py": "#"}}
                 ),
                 # Even a tool that only reads.
                 await client.call_tool("docs", {}),
@@ -217,9 +217,12 @@ def test_after_build_is_withdrawn_the_owner_s_app_still_serves(
         async with app_client(address, "/me/mcp", owner) as client:
             return [
                 await client.call_tool(
-                    "edit_file", {"app": "shop", "path": "app.py", "new": "#", "old": "App("}
+                    "build_app",
+                    {"app": "shop", "edits": [{"path": "app.py", "new": "#", "old": "App("}]},
                 ),
-                await client.call_tool("publish_app", {"app": "shop", "remark": "Mine"}),
+                await client.call_tool(
+                    "build_app", {"app": "shop", "code": 'builder.publish(remark="Mine")'}
+                ),
                 await client.call_tool(LIST, {}),
             ]
 
@@ -239,7 +242,7 @@ def test_after_build_is_withdrawn_the_owner_s_app_still_serves(
     assert not stock.is_error, text(stock)
     # A grant holds at once, at the next request.
     database.grant("etienne", Right.BUILD)
-    assert "publish_app" in anyio.run(names)
+    assert "build_app" in anyio.run(names)
 
 
 def test_list_apps(server: Starlette) -> None:
@@ -594,9 +597,9 @@ def test_wrong_arguments_to_the_endpoint_s_tools_get_plain_words(shop, apps: App
                 "list_apps doesn't take app. It takes no arguments."
             )
             # The builder's tools answer the same way.
-            assert await wrong("read_file", {"app": "shop", "path": "app.py", "offset": 0}) == (
-                "offset should be greater than or equal to 1.\n"
-                "read_file takes app, path, offset and limit."
+            asked = {"app": "shop", "path": "data/a.csv", "paths": "data/a.csv"}
+            assert await wrong("ask_for_data_file", asked) == (
+                "ask_for_data_file doesn't take paths. It takes app and path."
             )
             # A view's arguments sent as their JSON text, as models often send them, are taken.
             till = {**shop, "view": "till", "arguments": '{"sku": "TEA-SEN", "quantity": 1}'}

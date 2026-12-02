@@ -28,7 +28,6 @@ from cliquet_server.manifest import label, rule_texts, title, tool_rows
 from cliquet_server.repos import Publish, changed, remark_of
 
 from .errors import BuilderError
-from .files import MAX_READ_CHARS
 from .workshop import Build, Workshop, migration_changes
 
 # How an agent shows the person where the app is: what they open, and what they copy.
@@ -36,6 +35,9 @@ SHOW_ADDRESSES = (
     "Present web pages as Markdown links, and the MCP addresses, assistant_url and agent_url, "
     "as code to copy, never as links."
 )
+
+# How many characters of diff read_change answers at most, its files' together.
+MAX_DIFF_CHARS = 40_000
 
 # What a publish answer adds when it ended the app's preview.
 PREVIEW_ENDED = "The preview ended: the next call of the draft's functions starts another."
@@ -528,7 +530,7 @@ class Publishing:
                 f"{app}'s history has no change {shortened(commit, 50)!r}. Pass a change's full "
                 "commit id, as builder.overview()'s latest_changes give it."
             )
-        files, left_out = _file_changes(read_diff(store, entry.commit, max_chars=MAX_READ_CHARS))
+        files, left_out = _file_changes(read_diff(store, entry.commit, max_chars=MAX_DIFF_CHARS))
         answer = {"app": f"{login}/{app}", **_change(entry), "files": files}
         if left_out:
             answer["cut"] = (
@@ -611,7 +613,7 @@ def _change(entry: Entry) -> dict[str, Any]:
 
 def _file_changes(files: list[FileDiff]) -> tuple[list[dict[str, Any]], int]:
     """What a change did to each data file, its diff as unified text with each line cut long
-    marked, and how many of its lines are left out: the diffs share `MAX_READ_CHARS`. A binary
+    marked, and how many of its lines are left out: the diffs share `MAX_DIFF_CHARS`. A binary
     file has its sizes."""
     rows: list[dict[str, Any]] = []
     for file in files:
