@@ -33,6 +33,7 @@ from cliquet.execution import (
 )
 from cliquet.functions import NAME as APP
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text, size_text
+from cliquet.programs import printed_block
 from cliquet.tools import listed
 from cliquet.worker import json_length
 from cliquet_server.apps import AppStarting, SandboxStarting
@@ -150,6 +151,8 @@ class Built:
     written: list[str] = field(default_factory=list)
     # Each picture with the line that names it.
     pictures: list[tuple[str, bytes]] = field(default_factory=list)
+    # What the program printed, also when it stopped.
+    printed: str = ""
 
     def note(self, notice: str | None) -> None:
         """Say `notice` once in the answer, after the value."""
@@ -217,6 +220,7 @@ class BuildRun:
                 f"{NAME}.list_files() show where the app is."
             )
             return
+        built.printed = ended.printed
         if isinstance(ended, Failed):
             built.stopped = _stopped(ended)
             if ended.call is not None:
@@ -420,8 +424,8 @@ def call_text(call: Call) -> str:
 
 def answer_texts(built: Built) -> list[str]:
     """What a builder's program answers in text, each its own block: its value as JSON, or
-    why it stopped, or that its value is too large, with its calls, then the notices, one a
-    line."""
+    why it stopped, or that its value is too large, with its calls, then what it printed,
+    then the notices, one a line."""
     if built.stopped is None and json_length(built.value) <= MAX_QUERY_ANSWER:
         parts = [json.dumps(built.value, indent=2, ensure_ascii=False)]
     else:
@@ -430,6 +434,8 @@ def answer_texts(built: Built) -> list[str]:
             "be, so it wasn't sent: return less, such as counts or the first few items."
         )
         parts = ["\n\n".join([why, _calls_text(built), _left_text(built)])]
+    if built.printed:
+        parts.append(printed_block(built.printed))
     if built.notices:
         parts.append("\n".join(built.notices))
     return parts

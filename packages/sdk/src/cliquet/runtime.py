@@ -184,6 +184,8 @@ class Executed:
     acted: tuple[str, ...] = ()
     """The transaction functions it called that took effect at once, such as
     `app_commit_transaction`, in order: a program that calls one changes no data of its own."""
+    printed: str = ""
+    """What its last run printed, as `Finished.printed`."""
 
 
 @dataclass(frozen=True)
@@ -793,8 +795,9 @@ class Runtime:
                 if isinstance(ended, Failed):
                     return NotKept(ended, run.calls, acted=acted)
                 if read_only:
-                    return Executed(ended.value, None, [], [], data_version(base), runs)
-                done = self._keep(caller, run, ended.value, trailers, runs)
+                    version = data_version(base)
+                    return Executed(ended.value, None, [], [], version, runs, printed=ended.printed)
+                done = self._keep(caller, run, ended, trailers, runs)
                 if done.commit is not None:
                     claims.keep(run.taken)
                 return done
@@ -862,7 +865,10 @@ class Runtime:
         tip = run.commits[-1] if run.commits else start
         files = self.store.changed(start, tip) if run.commits else []
         calls = _kept_calls(run.calls)
-        return Executed(ended.value, None, files, calls, data_version(tip), 1, transaction)
+        version = data_version(tip)
+        return Executed(
+            ended.value, None, files, calls, version, 1, transaction, printed=ended.printed
+        )
 
     def answer(self, caller: Caller, call: Call) -> Answer:
         """Answer one call of a program whose every change is kept at once, as a write of its
@@ -1056,20 +1062,22 @@ class Runtime:
         self,
         caller: Caller,
         run: _ProgramRun,
-        value: Any,
+        ended: Finished,
         trailers: dict[str, str],
         runs: int,
     ) -> Executed:
         """Keep a finished run's change as one commit on the commit it began from. Raises
         `_DataMoved` if someone committed since. A run that acted at once changed nothing of
         its own: it leaves the data as it is now."""
+        value, printed = ended.value, ended.printed
         acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
         tip = None if run.ref is None else self.store.head(run.ref)
         files = [] if tip is None else self.store.changed(run.base, tip)
         if tip is None or not files:
             now = self.store.head() if acted else run.base
-            return Executed(value, None, [], [], data_version(now), runs, acted=acted)
+            version = data_version(now)
+            return Executed(value, None, [], [], version, runs, acted=acted, printed=printed)
         calls = _kept_calls(run.calls)
         with self._locked() as now:
             self._check_base(run)
@@ -1078,7 +1086,7 @@ class Runtime:
             message = _message(EXECUTE, caller, lines)
             commit = self.store.squash(run.base, tip, message, caller.id, now)
             self.store.advance(commit, run.base)
-        return Executed(value, commit, files, calls, commit, runs)
+        return Executed(value, commit, files, calls, commit, runs, printed=printed)
 
     def _check_base(self, run: _ProgramRun) -> None:
         """Raise `_DataMoved` if someone committed since a program's run began: never for a

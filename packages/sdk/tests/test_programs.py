@@ -11,12 +11,14 @@ import pytest
 from test_file_arguments import CSV, FILES_APP, MARKER, Store
 from test_runtime import LOG_APP, OWNER, READER, make_app
 
+from cliquet import programs
 from cliquet.execution import Ended, Lost, Program
 from cliquet.function_interpreter import FunctionInterpreter
+from cliquet.interpreter import MontyInterpreter
 from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.mcp_server import AppServer
 from cliquet.programs import ABOUT, LIMITS
-from cliquet.runtime import EVERYONE, Runtime
+from cliquet.runtime import EVERYONE, Executed, Runtime
 from cliquet.tools import ASK_FOR_FILE, EXECUTE
 
 
@@ -118,6 +120,29 @@ def test_a_program_not_kept_says_what_raised_and_where(rt: Runtime) -> None:
         "send it again."
     )
     assert rt.store.head() == head
+
+
+def test_what_a_program_prints_follows_its_answer_in_text_only(rt: Runtime) -> None:
+    # A real program, which Monty runs in this process.
+    server = AppServer(rt, OWNER, interpreter=MontyInterpreter())
+    code = 'print("noting")\napp.note(text="one")\nprint(len(app.lines()), "line")\n1'
+    answer = server.call(EXECUTE, {"code": code})
+    assert not answer.is_error, text(answer)
+    head = rt.store.head()
+    assert answer.structured_content == {"result": 1, "app_data_version": head, "commit": head}
+    texts = [block.text for block in answer.content if isinstance(block, types.TextContent)]
+    assert len(texts) == 3 and texts[2] == "Printed:\nnoting\n1 line\n"
+    # Also when it fails, and keeps nothing.
+    answer = server.call(EXECUTE, {"code": 'print("appending")\napp.append(line="")'})
+    assert answer.is_error and answer.structured_content is None
+    (said, printed) = [
+        block.text for block in answer.content if isinstance(block, types.TextContent)
+    ]
+    assert said.startswith("The program stopped with Refused: Empty line.")
+    assert printed == "Printed:\nappending\n"
+    assert rt.store.head() == head
+    # A program that prints nothing has no such block.
+    assert len(server.call(EXECUTE, {"code": "1"}).content) == 2
 
 
 def test_an_answer_too_large_keeps_the_change_and_says_so(rt: Runtime) -> None:
@@ -281,3 +306,14 @@ def test_a_program_passes_the_reference_app_ask_for_file_gave(tmp_path: Path) ->
     again = server.call(EXECUTE, {"code": "the function"})
     assert again.is_error and "There is no file r-1 for you." in text(again)
     rows.close()
+
+
+def test_a_program_run_again_says_its_prints_are_its_last_run_s() -> None:
+    again = Executed(1, "c", ["log.txt"], [], "c", runs=2, printed="moved b1\n")
+    said = programs.answer(again, read_only=False)
+    assert said.text.endswith(
+        "It ran 2 times, as the data changed while it ran. What it printed is its last run's."
+    )
+    assert said.texts()[1] == "Printed:\nmoved b1\n"
+    once = programs.answer(Executed(1, "c", ["log.txt"], [], "c", runs=2), read_only=False)
+    assert "last run" not in once.text

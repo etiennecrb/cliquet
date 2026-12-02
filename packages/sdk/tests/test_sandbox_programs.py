@@ -102,6 +102,17 @@ def test_a_program_that_makes_no_call_ends_at_its_start(tmp_path: Path) -> None:
         assert running(client) == []
 
 
+def test_what_a_program_prints_comes_back_with_how_it_ended(tmp_path: Path) -> None:
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        code = 'print("moving b1")\nmoved = app.move(booking="b1", room="pine")\nprint(moved)'
+        said = client.post(STARTS, json={"program": program(code)}).json()
+        ended = client.post(f"{STARTS}/{said['id']}", json=returned("b1 in pine", 1)).json()
+        assert ended["ended"] == {"finished": {"value": None, "printed": "moving b1\nb1 in pine\n"}}
+        code = 'print("before")\n1 / 0'
+        failed = client.post(STARTS, json={"program": program(code)}).json()["ended"]["failed"]
+        assert (failed["kind"], failed["printed"]) == ("ZeroDivisionError", "before\n")
+
+
 def test_a_program_is_stopped_when_asked(tmp_path: Path) -> None:
     with TestClient(create_sandbox(tmp_path / "root")) as client:
         execution = client.post(STARTS, json={"program": program()}).json()["id"]

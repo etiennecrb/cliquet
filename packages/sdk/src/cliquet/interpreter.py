@@ -10,6 +10,7 @@ never in an app's environment: this module imports it only to run a program.
 """
 
 import builtins
+import dataclasses
 import datetime
 import decimal
 import json
@@ -21,6 +22,7 @@ from typing import IO, TYPE_CHECKING, Any, Final, cast, get_args
 
 from cliquet.execution import (
     ALIASES,
+    MAX_PRINTED,
     WRONG_ARGUMENTS,
     Answer,
     Call,
@@ -33,6 +35,7 @@ from cliquet.execution import (
     Program,
     Raised,
     Returned,
+    printed_text,
 )
 from cliquet.limits import size_text
 
@@ -80,6 +83,7 @@ class MontyInterpreter:
             for space in program.namespaces
         }
         run = _Run(program, {wrapped.id: name for name, wrapped in objects.items()}, answer)
+        printed = _Printed()
         inputs: dict[str, Any] = {**objects, **{alias: _builtin(k) for alias, k in ALIASES.items()}}
         pool = monty.Monty(
             binary_path=self.binary,
@@ -104,20 +108,20 @@ class MontyInterpreter:
             ) as session,
         ):
             try:
-                snapshot = session.feed_start(
-                    program.code, inputs=inputs, print_callback=_ignore_print
-                )
-                return run.drive(snapshot)
+                snapshot = session.feed_start(program.code, inputs=inputs, print_callback=printed)
+                ended = run.drive(snapshot)
             except monty.MontyTypingError as error:
-                return _not_fitting(error, program.code)
+                ended = _not_fitting(error, program.code)
             except (monty.MontyRuntimeError, monty.MontySyntaxError) as error:
-                return run.failed(error)
+                ended = run.failed(error)
             except monty.MontyCrashedError as error:
                 if error.timed_out:
-                    return Failed("TimeoutError", _too_long(limits), None, None)
-                return Failed(
-                    "RuntimeError", f"the program's interpreter stopped: {error}", None, None
-                )
+                    ended = Failed("TimeoutError", _too_long(limits), None, None)
+                else:
+                    stopped = f"the program's interpreter stopped: {error}"
+                    ended = Failed("RuntimeError", stopped, None, None)
+        # What it printed comes back after its answer, also when it stopped.
+        return dataclasses.replace(ended, printed=printed.text())
 
 
 class _Namespace:
@@ -310,8 +314,24 @@ def _builtin(kind: Kind) -> type[BaseException]:
     return cast(type[BaseException], getattr(builtins, kind))
 
 
-def _ignore_print(stream: str, text: str) -> None:
-    """What a program prints goes nowhere: its answer is its last expression."""
+class _Printed:
+    """What a program prints, as Monty hands it: kept up to `MAX_PRINTED` characters, and a
+    character more, to know the rest is cut."""
+
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.size = 0
+
+    def __call__(self, stream: str, text: str) -> None:
+        """Keep `text`, printed on `stream`, as far as there is room: both streams as one."""
+        room = MAX_PRINTED + 1 - self.size
+        if room > 0:
+            self.parts.append(text[:room])
+            self.size += min(len(text), room)
+
+    def text(self) -> str:
+        """What it printed, as the answer shows it."""
+        return printed_text("".join(self.parts))
 
 
 def to_json(value: Any, strict: bool = True) -> Any:
@@ -440,9 +460,10 @@ def answer_of(data: Any) -> Answer:
 
 
 def ended_json(ended: Ended) -> dict[str, Any]:
-    """How a program ended, as JSON."""
+    """How a program ended, as JSON, with what it printed when it printed anything."""
+    printed = {"printed": ended.printed} if ended.printed else {}
     if isinstance(ended, Finished):
-        return {"finished": {"value": ended.value}}
+        return {"finished": {"value": ended.value, **printed}}
     return {
         "failed": {
             "kind": ended.kind,
@@ -450,15 +471,17 @@ def ended_json(ended: Ended) -> dict[str, Any]:
             "line": ended.line,
             "source": ended.source,
             "call": None if ended.call is None else call_json(ended.call),
+            **printed,
         }
     }
 
 
 def ended_of(data: Any) -> Ended:
-    """How a program ended, as `ended_json` writes it. Raises `ValueError`."""
+    """How a program ended, as `ended_json` writes it, what it printed cut again. Raises
+    `ValueError`."""
     finished = data.get("finished") if isinstance(data, dict) else None
     if isinstance(finished, dict) and "value" in finished:
-        return Finished(finished["value"])
+        return Finished(finished["value"], _printed_of(finished))
     failed = data.get("failed") if isinstance(data, dict) else None
     if not isinstance(failed, dict):
         raise ValueError("a program ended finished or failed")
@@ -471,7 +494,16 @@ def ended_of(data: Any) -> Ended:
         and isinstance(source, str | None)
     ):
         raise ValueError("a failed program has its exception's kind, its message and its line")
-    return Failed(kind, message, line, source, None if call is None else call_of(call))
+    called = None if call is None else call_of(call)
+    return Failed(kind, message, line, source, called, _printed_of(failed))
+
+
+def _printed_of(ended: dict[str, Any]) -> str:
+    """What an ended program printed, as `ended_json` writes it: none when it says nothing."""
+    printed = ended.get("printed", "")
+    if not isinstance(printed, str):
+        raise ValueError("what a program printed is text")
+    return printed_text(printed)
 
 
 # The process the sandbox service starts for each program.
