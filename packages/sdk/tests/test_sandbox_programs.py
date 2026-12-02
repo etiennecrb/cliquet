@@ -126,6 +126,27 @@ def test_a_program_is_stopped_when_asked(tmp_path: Path) -> None:
             assert (again.status_code, again.json()) == (404, {"error": "unknown program"})
 
 
+def test_a_program_whose_process_dies_is_told_so_in_its_own_words(tmp_path: Path) -> None:
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        execution = client.post(STARTS, json={"program": program()}).json()["id"]
+        (held,) = running(client)
+        held.started.process.kill()
+        wait_until(lambda: not held.started.alive(), "the program's process outlived a kill")
+        died = client.post(f"{STARTS}/{execution}", json=returned("b1 in pine", 1))
+        assert died.status_code == 500
+        told = died.json()["error"]
+        assert told.startswith(
+            "the program's process failed: it stopped before the program ended, as it died of "
+            "SIGKILL, often because it used too much memory: "
+        )
+        assert (
+            "Make it work on less data at once. If it ran in a transaction, the calls it made "
+            "there stay in it: list them with `app.app_transaction_calls(app_transaction=...)` "
+            "before you send it again."
+        ) in told
+        assert "the worker died" not in told and running(client) == []
+
+
 def test_an_unknown_program_and_a_wrong_request_are_refused(tmp_path: Path) -> None:
     with TestClient(create_sandbox(tmp_path / "root")) as client:
         execution = client.post(STARTS, json={"program": program()}).json()["id"]
