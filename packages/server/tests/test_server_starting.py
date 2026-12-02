@@ -519,6 +519,9 @@ def test_a_builder_tool_doesn_t_wait_long_for_a_slow_sandbox(
         "Your sandbox is still starting, which can take a few minutes after a deploy, so the "
         "program didn't run. Send it again in a minute.\n"
     )
+    assert answer.endswith(
+        "Nothing was written: send the program again once your sandbox is ready."
+    )
     assert again == "done"
     assert waited == ["etienne"]
 

@@ -113,6 +113,8 @@ class Built:
     value: Any = None
     # Why the program stopped, when it didn't run to its end: None when it did.
     stopped: str | None = None
+    # False when it never started, as when the owner's sandbox is still starting.
+    ran: bool = True
     calls: list[Call] = field(default_factory=list)
     # The call that stopped it, by its place in `calls`.
     raised: int | None = None
@@ -174,6 +176,7 @@ class BuildRun:
             )
             return
         except SandboxStarting:
+            built.ran = False
             built.stopped = (
                 "Your sandbox is still starting, which can take a few minutes after a deploy, so "
                 "the program didn't run. Send it again in a minute."
@@ -449,7 +452,11 @@ def _left_text(built: Built) -> str:
             "What its calls wrote stays in the draft, and what they changed on the preview "
             "stays there: send only what is left to do."
         )
-    return " ".join(said) or "Nothing was written: fix the program, then send it again."
+    if said:
+        return " ".join(said)
+    if not built.ran:
+        return "Nothing was written: send the program again once your sandbox is ready."
+    return "Nothing was written: fix the program, then send it again."
 
 
 def _line(name: str, note: str) -> str:
