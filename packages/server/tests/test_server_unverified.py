@@ -273,8 +273,9 @@ def test_after_the_days_to_verify_cliquet_waits_for_the_email(
             async with Client(f"{address}/me/mcp", auth=token) as client:
                 # Their tools are still listed, the builder's too, and each refuses them.
                 names = {tool.name for tool in await client.list_tools()}
-                assert {LIST, "create_app"} <= names
-                for name, args in ((LIST, {}), ("create_app", {"app": "notes"})):
+                assert {LIST, "build_app"} <= names
+                created = {"app": "notes", "code": "builder.create()"}
+                for name, args in ((LIST, {}), ("build_app", created)):
                     refused = await client.call_tool(name, args, raise_on_error=False)
                     assert refused.is_error and text(refused) == refusal
 

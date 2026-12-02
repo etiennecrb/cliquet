@@ -52,6 +52,9 @@ SHAPES = {"auth0": auth0_provider, "realm": realm_provider}
 BOTH = pytest.mark.parametrize("provider", ["auth0", "realm"], indirect=True)
 REALM = pytest.mark.parametrize("provider", ["realm"], indirect=True)
 
+# A builder's program that starts a new app, as build_app runs it.
+CREATE = "builder.create()"
+
 
 @pytest.fixture
 def provider(request: pytest.FixtureRequest) -> FakeProvider:
@@ -139,8 +142,8 @@ def test_a_signed_in_person_builds(oidc_apps: Apps, provider: FakeProvider) -> N
     async def main() -> None:
         async with asgi_client(mcp, auth=provider.token("etienne")) as client:
             names = {tool.name for tool in await client.list_tools()}
-            assert "create_app" in names
-            await client.call_tool("create_app", {"app": "reading"})
+            assert "build_app" in names
+            await client.call_tool("build_app", {"app": "reading", "code": CREATE})
 
     anyio.run(main)
     assert oidc_apps.database.app("etienne", "reading") is not None
@@ -160,7 +163,7 @@ def test_a_token_without_email_finds_an_existing_person(
 
     async def main() -> None:
         async with asgi_client(mcp, auth=provider.token("email-less")) as client:
-            await client.call_tool("create_app", {"app": "reading"})
+            await client.call_tool("build_app", {"app": "reading", "code": CREATE})
             assert owned(await client.call_tool("list_apps", {})) == ["five/reading"]
 
     anyio.run(main)
@@ -216,11 +219,11 @@ def test_owners_are_kept_apart(oidc_apps: Apps, provider: FakeProvider) -> None:
 
     async def main() -> None:
         async with asgi_client(mcp, auth=provider.token("etienne")) as client:
-            await client.call_tool("create_app", {"app": "reading"})
+            await client.call_tool("build_app", {"app": "reading", "code": CREATE})
         async with asgi_client(mcp, auth=provider.token("sam")) as client:
             assert owned(await client.call_tool("list_apps", {})) == []
-            with pytest.raises(ToolError, match="reading"):
-                await client.call_tool("read_file", {"app": "reading", "path": "app.py"})
+            with pytest.raises(ToolError, match="no app named reading"):
+                await client.call_tool("build_app", {"app": "reading", "files": {"app.py": "#"}})
 
     anyio.run(main)
 
@@ -528,7 +531,7 @@ def test_a_provider_token_and_an_api_token_build(oidc_running, provider: FakePro
 
     async def create(token: str, app: str) -> None:
         async with app_client(address, "/me/mcp", token) as client:
-            made = await client.call_tool("create_app", {"app": app})
+            made = await client.call_tool("build_app", {"app": app, "code": CREATE})
             assert not made.is_error, made.content
 
     anyio.run(lambda: create(provider.token("etienne"), "reading"))
@@ -555,7 +558,7 @@ def test_an_api_token_is_its_person_under_the_development_login(
 
         async def owner(bearer: str) -> bool:
             async with app_client(address, "/me/mcp", bearer) as client:
-                made = await client.call_tool("create_app", {"app": "notes"})
+                made = await client.call_tool("build_app", {"app": "notes", "code": CREATE})
                 return not made.is_error
 
         assert anyio.run(lambda: owner(token)) is True

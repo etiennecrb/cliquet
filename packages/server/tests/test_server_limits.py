@@ -332,62 +332,26 @@ def test_the_builder_refuses_calls_over_its_limit(
     anyio.run(main)
 
 
-def test_the_builder_counts_runs_in_the_owner_s_sandbox(
-    apps: Apps, settings: Settings, clock: Clock
-) -> None:
-    given = limits(clock, per_minute=100, runs=1)
-    given.sandbox_runs.take("sandbox the builder etienne")
-
-    async def main() -> None:
-        async with BuilderClient(me_server(apps, limits=given)) as client:
-            with pytest.raises(ToolError, match="1 runs in your sandbox in the last hour"):
-                await client.call_tool("check_app", {"app": "shop"})
-            # What runs nothing in the sandbox still answers.
-            await client.call_tool("docs", {})
-
-    anyio.run(main)
-
-
-def test_each_step_counts_one_run_however_it_is_called(
-    shop, apps: Apps, settings: Settings, clock: Clock
-) -> None:
-    given = limits(clock, per_minute=100, runs=3)
-    stock = {"app": "shop", "tool": "stock", "role": "owner"}
-
-    async def main() -> None:
-        async with BuilderClient(me_server(apps, limits=given)) as client:
-            # A step that doesn't run in the sandbox counts none.
-            await client.call_tool("list_files", {"app": "shop"})
-            await client.call_tool("stop_preview", {"app": "shop"})
-            # A try that starts the preview is a run, as restart_preview is; the next isn't.
-            await client.call_tool("try_call", stock)
-            await client.call_tool("check_app", {"app": "shop"})
-            await client.call_tool("try_call", stock)
-
-    anyio.run(main)
-    # The first try and check_app were the runs: one more is left.
-    given.sandbox_runs.take("sandbox the builder etienne")
-    with pytest.raises(Limited):
-        given.sandbox_runs.take("sandbox the builder etienne")
-
-
-def test_a_try_that_would_start_the_preview_is_refused_over_the_hour_s_runs(
+def test_a_call_that_would_start_the_preview_is_refused_over_the_hour_s_runs(
     shop, apps: Apps, settings: Settings, clock: Clock
 ) -> None:
     given = limits(clock, per_minute=100, runs=1)
-    stock = {"app": "shop", "tool": "stock", "role": "owner"}
     till = {"app": "shop", "view": "till", "role": "owner"}
+    stop = {"app": "shop", "code": "builder.stop_preview()"}
 
     async def main() -> None:
         async with BuilderClient(me_server(apps, limits=given)) as client:
-            await client.call_tool("stop_preview", {"app": "shop"})
-            await client.call_tool("try_call", stock)
-            # Its preview runs: more tries on it start nothing.
-            await client.call_tool("try_call", stock)
-            await client.call_tool("stop_preview", {"app": "shop"})
-            for name, arguments in (("try_call", stock), ("preview_app", till)):
-                with pytest.raises(ToolError, match="1 runs in your sandbox in the last hour"):
-                    await client.call_tool(name, arguments)
+            await client.call_tool("preview_app", till)
+            # Its preview runs: showing it again starts nothing.
+            await client.call_tool("preview_app", till)
+            await client.call_tool("build_app", stop)
+            with pytest.raises(ToolError, match="1 runs in your sandbox in the last hour"):
+                await client.call_tool("preview_app", till)
+            # A program's own call of the draft is refused the same way.
+            tried = await client.call_tool(
+                "build_app", {"app": "shop", "code": "app.stock()"}, raise_on_error=False
+            )
+            assert tried.is_error and "1 runs in your sandbox in the last hour" in text(tried)
 
     anyio.run(main)
 

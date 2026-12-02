@@ -12,7 +12,7 @@ from cliquet import screenshot
 from cliquet.context import Caller
 from cliquet.store import GitStore, scratch_repository
 from cliquet_server import diffs
-from cliquet_server.builder.files import MAX_READ_CHARS
+from cliquet_server.builder.publishing import MAX_DIFF_CHARS
 from cliquet_server.db import Right
 from cliquet_server.diffs import Line, read_diff
 
@@ -22,6 +22,7 @@ from .server_helpers import (
     a_shop_member,
     act_as,
     app_client,
+    built,
     csrf_for,
     git,
     kept,
@@ -611,8 +612,10 @@ def test_a_csv_change_keeps_its_rows_as_they_are(tmp_path: Path) -> None:
 
 
 def read_change(server, commit: str, app: str = "shop") -> types.CallToolResult:
-    """Call read_change on the person's endpoint as etienne, the shop's owner, who builds."""
-    (answer,) = tools(server, ("read_change", {"app": app, "commit": commit}))
+    """Read a change with builder.read_change, in a program build_app runs on the person's
+    endpoint as etienne, the shop's owner, who builds."""
+    code = f"builder.read_change(commit={commit!r})"
+    (answer,) = tools(server, ("build_app", {"app": app, "code": code}))
     return answer
 
 
@@ -625,9 +628,7 @@ def test_the_owner_reads_a_change_with_the_builder(server) -> None:
 
     answer = read_change(server, latest["commit"])
 
-    assert not answer.is_error
-    read = answer.structured_content
-    assert read is not None
+    read = built(answer)
     assert {key: read[key] for key in ("app", "commit", "caller", "role", "action", "remark")} == {
         "app": "etienne/shop",
         "commit": sale.commit,
@@ -664,10 +665,10 @@ def test_read_change_takes_a_full_commit_of_the_app_s_history(server) -> None:
             "Pass a change's full commit id, as builder.overview()'s latest_changes give it."
             in (text(answer))
         )
-    assert text(answers[0]).startswith(f"shop's history has no change '{sale.commit[:7]}'.")
+    assert f"ValueError: shop's history has no change '{sale.commit[:7]}'." in text(answers[0])
     server.state.apps.database.create_app("etienne", "notes", NOW)
     draft = read_change(server, sale.commit, app="notes")
-    assert text(draft) == "notes isn't published yet, so its data has no history."
+    assert "ValueError: notes isn't published yet, so its data has no history." in text(draft)
 
 
 def test_only_the_owner_reads_a_change_over_mcp(server, address: str) -> None:
@@ -686,8 +687,9 @@ def test_only_the_owner_reads_a_change_over_mcp(server, address: str) -> None:
 
     async def as_member() -> types.CallToolResult:
         async with app_client(address, "/me/mcp", builder) as client:
-            arguments = {"app": "etienne/shop", "commit": sale.commit}
-            return await client.call_tool("read_change", arguments)
+            code = f"builder.read_change(commit={sale.commit!r})"
+            arguments = {"app": "etienne/shop", "code": code}
+            return await client.call_tool("build_app", arguments)
 
     async def as_user() -> set[str]:
         async with app_client(address, "/me/mcp", user) as client:
@@ -697,16 +699,15 @@ def test_only_the_owner_reads_a_change_over_mcp(server, address: str) -> None:
     assert refused.is_error
     assert text(refused).startswith("Only etienne builds etienne/shop.")
     assert "R-0300" not in text(refused)
-    assert "read_change" not in anyio.run(as_user)
+    assert "build_app" not in anyio.run(as_user)
 
 
 def test_read_change_marks_a_line_cut_long(server) -> None:
     long = "2026-11-11,TEA-SEN,1," + "x" * (diffs.MAX_LINE + 100)
     commit = kept(server, {"deliveries.csv": f"{long}\nshort\n".encode()})
 
-    read = read_change(server, commit).structured_content
+    read = built(read_change(server, commit))
 
-    assert read is not None
     (deliveries,) = read["files"]
     # The agent can't take the line's start for its whole value.
     lines = deliveries["diff"].splitlines()
@@ -720,10 +721,9 @@ def test_read_change_is_bounded_and_says_how_much_is_left_out(server) -> None:
 
     answer = read_change(server, commit)
 
-    read = answer.structured_content
-    assert read is not None
+    read = built(answer)
     deliveries, photo = read["files"]
-    assert len(deliveries["diff"]) <= MAX_READ_CHARS
+    assert len(deliveries["diff"]) <= MAX_DIFF_CHARS
     assert "D-0000" in deliveries["diff"] and "D-2499" not in deliveries["diff"]
     assert deliveries["added"] == 2500
     shown = len(deliveries["diff"].splitlines())

@@ -15,6 +15,7 @@ from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.docs import EXAMPLES, GUIDES
+from cliquet_server.builder.steps import STEPS, WrongArguments
 from cliquet_server.db import Right
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import (
@@ -165,35 +166,39 @@ def test_the_tools_are_served_over_mcp(shop, apps: Apps, settings: Settings) -> 
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
             names = {tool.name for tool in await client.list_tools()}
-            assert {"list_apps", "read_app_overview"} <= names
+            assert {"list_apps", "build_app"} <= names
             assert "docs()" in (client.instructions or "")
-            result = await client.call_tool("read_app_overview", {"app": "etienne/shop"})
-            assert result.structured_content["app"] == "shop"
+            note = {"instructions.md": "Notes."}
+            result = await client.call_tool("build_app", {"app": "etienne/shop", "files": note})
+            assert "Wrote instructions.md" in result.content[-1].text
             # An app is named alone or as the caller's own owner/name: never another's.
             with pytest.raises(ToolError, match="Only sam builds sam/shop"):
-                await client.call_tool("read_app_overview", {"app": "sam/shop"})
+                await client.call_tool("build_app", {"app": "sam/shop", "files": note})
 
     anyio.run(main)
 
 
 def test_the_tools_run_in_the_builder_s_own_threads(
-    shop, apps: Apps, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    apps: Apps, builder: Builder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     borrowed = []
-    described = Builder.read_app_overview
+    builder.create_app("etienne", "notes")
+    asked = Builder.ask_for_file
 
-    def counted(self: Builder, login: str, app: str) -> dict[str, object]:
+    def counted(self: Builder, login: str, app: str, path: str) -> dict[str, object]:
         # A builder's tool holds none of the default threads that pages and app calls need.
         default = anyio.to_thread.current_default_thread_limiter
         borrowed.append(anyio.from_thread.run_sync(lambda: default().borrowed_tokens))
-        return described(self, login, app)
+        return asked(self, login, app, path)
 
-    monkeypatch.setattr(Builder, "read_app_overview", counted)
+    monkeypatch.setattr(Builder, "ask_for_file", counted)
 
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
-            answer = await client.call_tool("read_app_overview", {"app": "shop"})
-            assert answer.structured_content["app"] == "shop"
+            answer = await client.call_tool(
+                "ask_for_data_file", {"app": "notes", "path": "data/notes.csv"}
+            )
+            assert answer.structured_content["app"] == "notes"
 
     anyio.run(main)
     assert borrowed == [0]
@@ -201,31 +206,10 @@ def test_the_tools_run_in_the_builder_s_own_threads(
 
 TOOLS = {
     "build_app",
-    "read_app_overview",
-    "read_change",
-    "read_error",
-    "create_app",
-    "list_files",
-    "read_file",
-    "write_file",
-    "ask_for_data_file",
-    "edit_file",
-    "delete_file",
-    "discard_draft",
-    "restore_version",
-    "delete_app",
     "docs",
-    "find_classes",
-    "find_icons",
-    "check_app",
-    "run_tests",
-    "start_preview",
-    "stop_preview",
-    "try_call",
-    "try_view",
     "preview_app",
-    "take_screenshots",
-    "publish_app",
+    "ask_for_data_file",
+    "delete_app",
     "preview_call",
     "upload_file",
     "share_app",
@@ -265,51 +249,27 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
                 assert tool.meta["ui"]["visibility"] == ["app"], name
             else:
                 assert "visibility" not in (tool.meta or {}).get("ui", {}), name
-        assert set(tools["create_app"].input_schema["properties"]) == {"app"}
-        assert set(tools["find_classes"].input_schema["properties"]) == {"text"}
-        assert set(tools["find_icons"].input_schema["properties"]) == {"text"}
-        # The app, the tool, the role, then its arguments.
-        assert list(tools["try_call"].input_schema["properties"]) == [
+        assert list(tools["build_app"].input_schema["properties"]) == [
             "app",
-            "tool",
+            "code",
+            "files",
+            "edits",
             "role",
-            "arguments",
         ]
-        assert set(tools["publish_app"].input_schema["properties"]) == {"app", "remark"}
-        assert set(tools["discard_draft"].input_schema["properties"]) == {"app"}
-        assert set(tools["read_file"].input_schema["properties"]) == {
-            "app",
-            "path",
-            "offset",
-            "limit",
-        }
         assert set(tools["ask_for_data_file"].input_schema["properties"]) == {"app", "path"}
         # Each of build_app's edits lists edit_file's arguments, so a model sees what it needs.
         edits = tools["build_app"].input_schema["properties"]["edits"]
         edit = next(one for one in edits["anyOf"] if one.get("type") == "array")["items"]
-        edit_file = tools["edit_file"].input_schema
+        assert edit == STEPS["edit_file"].schema()
         assert edit["required"] == ["path", "new"]
-        assert edit["properties"] == {
-            name: one for name, one in edit_file["properties"].items() if name != "app"
-        }
-        assert edit["properties"]["size"]["description"] == ("The file's size in bytes, as read.")
-        assert tools["discard_draft"].annotations.destructive_hint is True
+        assert edit["properties"]["size"]["description"] == "The file's size in bytes, as read."
+        assert tools["build_app"].annotations.destructive_hint is True
+        assert tools["build_app"].annotations.open_world_hint is False
         assert tools["delete_app"].annotations.destructive_hint is True
-        assert tools["publish_app"].annotations.read_only_hint is False
-        assert tools["publish_app"].annotations.open_world_hint is False
-        assert "only changes the app on this Cliquet server" in (
-            tools["publish_app"].description or ""
-        )
         # A model picks a guide or an example from the schema, not from a guess.
         topic = tools["docs"].input_schema["properties"]["topic"]
         assert topic["anyOf"][0]["enum"] == [*GUIDES, *EXAMPLES]
         assert list(tools["docs"].input_schema["properties"]) == ["topic", "part", "search"]
-        width = tools["try_view"].input_schema["properties"]["width"]
-        assert (width["minimum"], width["maximum"]) == (320, 1280)
-        remark = tools["publish_app"].input_schema["properties"]["remark"]
-        assert (remark["minLength"], remark["maxLength"]) == (1, 200)
-        steps = tools["try_view"].input_schema["properties"]["steps"]["description"]
-        assert all(form in steps for form in ('"click"', '"fill"', '"choose"', '"wait"'))
         # Each description is one paragraph, whatever the docstring's line breaks.
         assert all("\n" not in (tool.description or "") for tool in tools.values())
 
@@ -319,13 +279,12 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # What a model reads of each tool before its first call, in bytes: its name, title,
 # description and input schema, never the host's own `_meta`. Every conversation carries them
 # all, so details go in the guides and in the answers.
-# The person's tools are everyone's, a user's who never builds too: about 7.2 KB, of which
-# ask_for_app_file is 0.65 KB and execute 1.6 KB.
+# The person's tools are everyone's, a user's who never builds too: about 6.2 KB, of which
+# ask_for_app_file is 0.65 KB and execute 2.5 KB.
 MAX_ME_TOOLS_SIZE = 7_400
-# The builder's tools that a model calls, besides the person's: about 19.1 KB, of which
-# build_app is 2.6 KB with the arguments of each edit, until it replaces the tools of the steps
-# it runs.
-MAX_BUILDER_TOOLS_SIZE = 19_200
+# The builder's tools that a model calls, besides the person's: about 8.2 KB, of which
+# build_app is 2.6 KB with the arguments of each edit and the list of the builder's functions.
+MAX_BUILDER_TOOLS_SIZE = 8_400
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:
@@ -353,45 +312,22 @@ def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None
 # What each builder tool does, as its annotations tell the host: "reads", "writes", or
 # "destroys" what the person keeps. A new tool must say which.
 WHAT_TOOLS_DO = {
-    "read_app_overview": "reads",
-    "read_change": "reads",
-    "read_error": "reads",
-    "list_files": "reads",
-    "read_file": "reads",
     "ask_for_data_file": "reads",
     "docs": "reads",
-    "find_classes": "reads",
-    "find_icons": "reads",
     "list_tokens": "reads",
-    "create_app": "writes",
-    # These build the draft, which writes its app.py.lock.
-    "check_app": "writes",
-    "run_tests": "writes",
-    "take_screenshots": "writes",
+    # This lays out the draft's view, which prepares the draft and writes its app.py.lock.
     "preview_app": "writes",
-    # These change only the preview, a throwaway copy.
-    "start_preview": "writes",
-    "stop_preview": "writes",
-    "try_view": "writes",
-    "try_call": "writes",
+    # This changes only the preview, a throwaway copy.
     "preview_call": "writes",
     # This puts the file the person chose in the panel into the draft, as the upload page does.
     "upload_file": "writes",
-    # This replaces a draft that has no change of its own, so it loses nothing.
-    "restore_version": "writes",
     # These hand out access, which revoke_share and revoke_token take back.
     "share_app": "writes",
     "create_token": "writes",
     "issue_token": "writes",
-    # These may remove a draft's file, its changes, the live version and its data, or the app,
-    # for good: a publish replaces the live version, and its migration may rewrite the data.
-    "publish_app": "destroys",
-    # This writes the draft's files, then runs a program that may call any of the above.
+    # This writes the draft's files, then runs a program that may publish the draft, whose
+    # migration may rewrite the live data, or delete an app never published.
     "build_app": "destroys",
-    "write_file": "destroys",
-    "edit_file": "destroys",
-    "delete_file": "destroys",
-    "discard_draft": "destroys",
     "delete_app": "destroys",
     # These take back access the person gave.
     "revoke_share": "destroys",
@@ -402,54 +338,17 @@ WHAT_TOOLS_DO = {
 # The tools that change something whose call, made again with the same arguments, changes
 # nothing more: it does the same again, or is refused, as a second delete is. A host may make
 # such a call again, such as after a timeout.
-IDEMPOTENT = {
-    "create_app",
-    "write_file",
-    "delete_file",
-    "discard_draft",
-    "restore_version",
-    "delete_app",
-    "check_app",
-    "run_tests",
-    "take_screenshots",
-    "preview_app",
-    "start_preview",
-    "stop_preview",
-    "share_app",
-    "revoke_share",
-    "revoke_token",
-}
+IDEMPOTENT = {"delete_app", "preview_app", "share_app", "revoke_share", "revoke_token"}
 
 # What a host shows the person for each tool, such as in the prompt that asks them to allow it.
 TITLES = {
     "build_app": "Build an app",
-    "read_app_overview": "Read an app's overview",
-    "read_change": "Read a change",
-    "read_error": "Read an app's error",
-    "create_app": "Create an app",
-    "list_files": "List an app's files",
-    "read_file": "Read an app's file",
-    "write_file": "Write a draft's file",
     "ask_for_data_file": "Ask for a data file",
     "upload_file": "Upload a data file",
-    "edit_file": "Edit a draft's file",
-    "delete_file": "Delete a draft's file",
-    "discard_draft": "Discard a draft",
-    "restore_version": "Restore an earlier version",
     "delete_app": "Delete an app",
     "docs": "Read the docs on building",
-    "find_classes": "Find classes for a view",
-    "find_icons": "Find icons",
-    "publish_app": "Publish an app",
-    "check_app": "Check a draft",
-    "start_preview": "Start a preview",
-    "stop_preview": "Stop a preview",
-    "take_screenshots": "Take screenshots of views",
-    "try_view": "Try a view on the preview",
-    "try_call": "Try a call on the preview",
     "preview_app": "Show a view of the preview",
     "preview_call": "Call the preview from a view",
-    "run_tests": "Run a draft's tests",
     "share_app": "Share an app",
     "revoke_share": "Revoke a share",
     "create_token": "Create a token",
@@ -486,7 +385,7 @@ def test_each_tool_s_annotations_say_what_it_does(apps: Apps, settings: Settings
     anyio.run(main)
 
 
-def test_create_app_takes_no_example(apps: Apps, settings: Settings, builder: Builder) -> None:
+def test_create_takes_no_example(builder: Builder) -> None:
     made = builder.create_app("etienne", "tasks")
 
     assert {"app.py", "instructions.md", "tests/test_app.py"} <= set(made["files"])
@@ -494,22 +393,15 @@ def test_create_app_takes_no_example(apps: Apps, settings: Settings, builder: Bu
         path.startswith("data/") for path in draft_files(builder.drafts, "etienne", "tasks")
     )
 
-    async def main() -> None:
-        async with BuilderClient(me_server(apps)) as client:
-            with pytest.raises(ToolError):
-                await client.call_tool("create_app", {"app": "shop", "example": "stock"})
-            answer = await client.call_tool("create_app", {"app": "notes"})
-            assert answer.data["app"] == "notes"
-
-    anyio.run(main)
-    assert apps.database.app("etienne", "shop") is None
+    with pytest.raises(WrongArguments, match="create doesn't take example"):
+        STEPS["create"].given({"example": "stock"})
 
 
 def test_an_error_reaches_the_assistant_as_text(shop, apps: Apps, settings: Settings) -> None:
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
             with pytest.raises(ToolError, match=r"builder\.create\(\)"):
-                await client.call_tool("read_app_overview", {"app": "nope"})
+                await client.call_tool("build_app", {"app": "nope", "files": {"app.py": ""}})
 
     anyio.run(main)
 
@@ -520,7 +412,7 @@ def test_a_tool_s_refusal_is_not_unexpected(
     async def main() -> None:
         async with BuilderClient(me_server(apps)) as client:
             with pytest.raises(ToolError, match=r"builder\.create\(\)"):
-                await client.call_tool("read_app_overview", {"app": "nope"})
+                await client.call_tool("build_app", {"app": "nope", "files": {"app.py": ""}})
 
     anyio.run(main)
     assert not unexpected(caplog)
@@ -541,7 +433,7 @@ def test_a_tool_that_crashes_is_logged_once_as_unexpected(
     async def main() -> str:
         async with BuilderClient(me_server(apps)) as client:
             with pytest.raises(ToolError) as error:
-                await client.call_tool("read_app_overview", {"app": "shop"})
+                await client.call_tool("build_app", {"app": "shop", "files": {"app.py": ""}})
             return str(error.value)
 
     said = anyio.run(main)
@@ -556,7 +448,7 @@ def test_a_tool_that_crashes_is_logged_once_as_unexpected(
     assert told is not None, said
     record = one_unexpected(caplog, RuntimeError)
     assert record.getMessage() == (
-        f"unexpected: error {told.group(1)}: the builder's tool read_app_overview failed: "
+        f"unexpected: error {told.group(1)}: the builder's tool build_app failed: "
         "RuntimeError: the database went away"
     )
 
@@ -567,9 +459,9 @@ def test_without_a_login_the_builder_refuses(apps: Apps, settings: Settings) -> 
 
     async def main() -> None:
         async with BuilderClient(me_server(unsigned)) as client:
-            assert "read_app_overview" not in {tool.name for tool in await client.list_tools()}
+            assert "build_app" not in {tool.name for tool in await client.list_tools()}
             with pytest.raises(ToolError, match="Sign in"):
-                await client.call_tool("read_app_overview", {"app": "shop"})
+                await client.call_tool("build_app", {"app": "shop", "code": "builder.check()"})
 
     anyio.run(main)
     unsigned.close()
@@ -583,7 +475,7 @@ def test_me_serves_the_builder_next_to_the_apps(server, address: str) -> None:
         # A token, as on an app's endpoint: under the development login, any value.
         async with app_client(address, "/me/mcp", "dev") as me:
             names = {tool.name for tool in (await me.list_tools()).tools}
-            assert {"create_app", "read_app_overview", LIST} <= names
+            assert {"build_app", "docs", LIST} <= names
         token = app_token(server, "staff")
         async with app_client(address, "/apps/etienne/shop/mcp", token) as app:
             names = {tool.name for tool in (await app.list_tools()).tools}
@@ -743,16 +635,15 @@ def test_read_file_in_parts(builder: Builder) -> None:
     last = builder.read_file("etienne", "books", "data/notes.txt", offset=2_401, limit=2_000)
 
     assert first["path"] == "data/notes.txt"
-    assert (first["from"], first["to"], first["lines"]) == (1, 1_000, 2_500)
+    assert (first["from"], first["to"], first["lines"]) == (1, 2_500, 2_500)
     assert first["size"] == len(text)
-    assert first["text"] == numbered(1_000)
-    assert first["next"] == (
-        "Lines 1,001 to 2,500 weren't read. Read more with offset=1001, "
-        "or ask the app's queries on the preview, with app.<query>()."
-    )
+    assert first["text"] == text and "next" not in first
     assert (middle["from"], middle["to"]) == (1_001, 1_010)
     assert middle["text"] == "".join(f"line {n}\n" for n in range(1_001, 1_011))
-    assert "offset=1011" in middle["next"]
+    assert middle["next"] == (
+        "Lines 1,011 to 2,500 weren't read. Read more with offset=1011, "
+        "or ask the app's queries on the preview, with app.<query>()."
+    )
     assert (last["from"], last["to"], last["lines"]) == (2_401, 2_500, 2_500)
     assert last["text"].startswith("line 2401\n")
     assert "next" not in last
@@ -765,7 +656,7 @@ def test_read_file_in_parts(builder: Builder) -> None:
     assert (empty["from"], empty["to"], empty["lines"], empty["text"]) == (1, 0, 0, "")
     unended = builder.read_file("etienne", "books", "data/open.txt", offset=2)
     assert (unended["to"], unended["lines"], unended["text"]) == (2, 2, "b")
-    for offset, limit in ((0, 10), (2_501, 10), (1, 0), (1, 2_001)):
+    for offset, limit in ((0, 10), (2_501, 10), (1, 0)):
         with pytest.raises(BuilderError):
             builder.read_file("etienne", "books", "data/notes.txt", offset=offset, limit=limit)
 
@@ -781,27 +672,6 @@ def test_read_file_reads_a_code_file_whole(builder: Builder) -> None:
     assert read["from"] == 1
     assert read["to"] == read["lines"] == source.count("\n")
     assert "next" not in read
-
-
-def test_read_file_stops_at_40000_characters(builder: Builder) -> None:
-    builder.create_app("etienne", "books")
-    wide = numbered(10_000, width=59)
-    assert len(wide) == 600_000
-    builder.drafts.write("etienne", "books", "data/wide.txt", wide.encode())
-    builder.drafts.write("etienne", "books", "data/one.txt", b"x" * 600_000)
-
-    part = builder.read_file("etienne", "books", "data/wide.txt")
-    one = builder.read_file("etienne", "books", "data/one.txt")
-
-    assert len(part["text"]) <= 40_000
-    assert part["text"].endswith("\n")
-    assert part["to"] == 40_000 // 60
-    assert part["text"] == wide[: part["to"] * 60]
-    assert f"offset={part['to'] + 1}" in part["next"]
-    assert one["text"] == "x" * 40_000
-    assert (one["from"], one["to"], one["lines"]) == (1, 1, 1)
-    assert "the rest of that line can't be read" in one["next"]
-    assert "app.<query>()" in one["next"]
 
 
 def test_read_file_in_parts_on_live_data(shop, builder: Builder) -> None:
@@ -821,16 +691,11 @@ def test_read_file_counts_characters_not_bytes(builder: Builder) -> None:
     builder.create_app("etienne", "books")
     accented = "".join(f"café {number} é\n" for number in range(1, 101))
     builder.drafts.write("etienne", "books", "data/cafe.txt", accented.encode())
-    builder.drafts.write("etienne", "books", "data/long.txt", ("é" * 50_000).encode())
 
     part = builder.read_file("etienne", "books", "data/cafe.txt", offset=10, limit=2)
-    long = builder.read_file("etienne", "books", "data/long.txt")
 
     assert part["text"] == "café 10 é\ncafé 11 é\n"
     assert part["size"] == len(accented.encode())
-    assert long["text"] == "é" * 40_000
-    assert (long["to"], long["lines"]) == (1, 1)
-    assert "the rest of that line can't be read" in long["next"]
 
 
 def test_a_program_reads_a_file_by_its_size_not_its_lines(builder: Builder) -> None:
@@ -840,15 +705,20 @@ def test_a_program_reads_a_file_by_its_size_not_its_lines(builder: Builder) -> N
     # A line break and a quote each take two bytes of JSON.
     quoted = '"\n' * 400_000
     builder.drafts.write("etienne", "books", "data/quoted.txt", quoted.encode())
+    builder.drafts.write("etienne", "books", "data/one.txt", b"x" * (MAX_QUERY_ANSWER + 1))
 
-    whole = builder.read_file("etienne", "books", "data/notes.txt", limit=None, most=None)
-    some = builder.read_file("etienne", "books", "data/notes.txt", 4_000, 2_500, most=None)
-    part = builder.read_file("etienne", "books", "data/quoted.txt", limit=None, most=None)
+    whole = builder.read_file("etienne", "books", "data/notes.txt")
+    some = builder.read_file("etienne", "books", "data/notes.txt", 4_000, 2_500)
+    part = builder.read_file("etienne", "books", "data/quoted.txt")
+    one = builder.read_file("etienne", "books", "data/one.txt")
 
     assert whole["text"] == text and "next" not in whole
     assert (some["from"], some["to"]) == (4_000, 5_000)
     # As much as fits a call's answer in a program, as JSON.
     assert json_length(part) <= MAX_QUERY_ANSWER < len(quoted) * 2
     assert part["to"] > 200_000 and f"offset={part['to'] + 1}" in part["next"]
+    # A line longer than that isn't read: a query reads it.
+    assert (one["to"], one["text"]) == (0, "")
+    assert one["next"].startswith("Line 1 is longer than a program's answer may be")
     with pytest.raises(BuilderError):
-        builder.read_file("etienne", "books", "data/notes.txt", limit=0, most=None)
+        builder.read_file("etienne", "books", "data/notes.txt", limit=0)

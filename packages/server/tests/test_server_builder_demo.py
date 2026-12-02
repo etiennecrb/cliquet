@@ -7,6 +7,7 @@ from tests.server_helpers import (  # ty: ignore[import-not-found]
     app_client,
     app_token,
     at_app,
+    built,
     me_server,
     text,
 )
@@ -213,6 +214,44 @@ def migrate() -> None:
 '''
 
 
+FIRST = """
+builder.delete_file(path="tests/test_app.py")
+checked = builder.check()
+tested = builder.test()
+started = builder.restart_preview()
+shots = builder.screenshot()
+clicked = builder.click(
+    view="shelf", steps=[{"fill": "A book", "with": "Emma"}, {"click": "Add book"}]
+)
+# The click is kept in the preview: Emma is on the shelf already.
+try:
+    app.add_book(title="Emma")
+    again = None
+except Refused as refusal:
+    again = str(refusal)
+published = builder.publish(remark="First version")
+{
+    "ok": checked["ok"],
+    "tools": [one["name"] for one in checked["definition"]["tools"]],
+    "passed": tested["passed"],
+    "files": started["files"],
+    "shots": len(shots),
+    "clicked": [call["tool"] for call in clicked["calls"]],
+    "error": clicked["error"],
+    "again": again,
+    "published": published["published"],
+    "data": published["data"],
+}
+"""
+
+AGAIN = """
+checked = builder.check()
+report = builder.publish(remark="Add notes")
+latest = builder.overview()["latest_changes"][0]
+[checked["migration"], report["published"], report["data"], latest["action"]]
+"""
+
+
 @needs_browser
 def test_an_assistant_builds_an_app(server, address) -> None:
     async def main() -> None:
@@ -220,90 +259,45 @@ def test_an_assistant_builds_an_app(server, address) -> None:
             start = await client.session.call_tool("docs", {"topic": "start"})
             assert "builder.create()" in text(start)
 
-            await client.call_tool("create_app", {"app": "reading"})
-            await client.call_tool(
-                "write_file", {"app": "reading", "path": "app.py", "content": APP}
+            made = await client.call_tool(
+                "build_app", {"app": "reading", "code": "builder.create()"}
             )
-            await client.call_tool(
-                "write_file", {"app": "reading", "path": "tests/test_reading.py", "content": TESTS}
+            assert built(made)["app"] == "reading"
+            files = {
+                "app.py": APP,
+                "tests/test_reading.py": TESTS,
+                "instructions.md": (
+                    "# Reading list\n\nAdd a book with `app.add_book(title=...)`; read them "
+                    "with `app.books()`."
+                ),
+                "data/books.csv": "title,status\nDune,reading\n",
+            }
+            first = await client.call_tool(
+                "build_app", {"app": "reading", "files": files, "code": FIRST}
             )
-            await client.call_tool(
-                "write_file",
+            # Each picture follows the program's answer, after the line that names it.
+            assert [part.type for part in first.content].count("image") == 3
+            done = built(first)
+            assert done.pop("again").startswith("Refused by: A title is listed once")
+            assert "add_book" in done.pop("tools")
+            assert done == {
+                "ok": True,
+                "passed": True,
+                "files": [{"path": "data/books.csv", "size": 26}],
+                "shots": 2,
+                "clicked": ["shelf", "add_book", "shelf"],
+                "error": None,
+                "published": True,
+                "data": "First data: books.csv.",
+            }
+
+            edits = [
                 {
-                    "app": "reading",
-                    "path": "instructions.md",
-                    "content": (
-                        "# Reading list\n\nAdd a book with `add_book`; read them with `books`."
-                    ),
-                },
-            )
-            await client.call_tool(
-                "write_file",
-                {
-                    "app": "reading",
-                    "path": "data/books.csv",
-                    "content": "title,status\nDune,reading\n",
-                },
-            )
-            await client.call_tool("delete_file", {"app": "reading", "path": "tests/test_app.py"})
-
-            checked = await client.call_tool("check_app", {"app": "reading"})
-            assert checked.data["ok"] is True
-            assert "add_book" in {tool["name"] for tool in checked.data["definition"]["tools"]}
-            tested = await client.call_tool("run_tests", {"app": "reading"})
-            assert tested.data["passed"] is True
-
-            started = await client.call_tool("start_preview", {"app": "reading"})
-            assert started.data["files"] == [{"path": "data/books.csv", "size": 26}]
-            pictures = await client.call_tool("take_screenshots", {"app": "reading"})
-            assert [part.type for part in pictures.content] == [
-                "text",
-                "image",
-                "text",
-                "image",
-                "text",
-            ]
-
-            screen = await client.call_tool(
-                "try_view",
-                {
-                    "app": "reading",
-                    "view": "shelf",
-                    "steps": [
-                        {"fill": "A book", "with": "Emma"},
-                        {"click": "Add book"},
-                    ],
-                },
-            )
-            assert "add_book" in screen.content[0].text
-            assert "No error." in screen.content[0].text
-
-            # The script's click is kept in the preview: Emma is on the shelf already.
-            again = await client.call_tool(
-                "try_call", {"app": "reading", "tool": "add_book", "arguments": {"title": "Emma"}}
-            )
-            assert again.data["ok"] is False
-            assert "A title is listed once" in again.data["text"]
-
-            published = await client.call_tool(
-                "publish_app", {"app": "reading", "remark": "First version"}
-            )
-            assert published.data["published"] is True
-            assert published.data["data"] == "First data: books.csv."
-
-            await client.call_tool(
-                "edit_file",
-                {
-                    "app": "reading",
                     "path": "app.py",
                     "old": 'COLUMNS = {BOOKS: ["title", "status"]}',
                     "new": 'COLUMNS = {BOOKS: ["title", "status", "note"]}',
                 },
-            )
-            await client.call_tool(
-                "edit_file",
                 {
-                    "app": "reading",
                     "path": "app.py",
                     "old": "class Book(BaseModel):\n    title: str\n    status: str",
                     "new": (
@@ -311,21 +305,18 @@ def test_an_assistant_builds_an_app(server, address) -> None:
                         '    note: str = ""'
                     ),
                 },
+            ]
+            again = await client.call_tool(
+                "build_app",
+                {
+                    "app": "reading",
+                    "files": {"migrate.py": MIGRATION},
+                    "edits": edits,
+                    "code": AGAIN,
+                },
             )
-            await client.call_tool(
-                "write_file", {"app": "reading", "path": "migrate.py", "content": MIGRATION}
-            )
-            checked = await client.call_tool("check_app", {"app": "reading"})
-            assert checked.data["migration"] == "The migration rewrites: books.csv."
-            assert checked.data["data"] == "The migration rewrites: books.csv."
-            report = await client.call_tool(
-                "publish_app", {"app": "reading", "remark": "Add notes"}
-            )
-            assert report.data["published"] is True
-            assert report.data["data"] == "The migration rewrites: books.csv."
-
-            info = await client.call_tool("read_app_overview", {"app": "reading"})
-            assert info.data["latest_changes"][0]["action"] == "app_publish"
+            rewrites = "The migration rewrites: books.csv."
+            assert built(again) == [rewrites, True, rewrites, "app_publish"]
 
             token = app_token(server, "-", app="reading")
             async with app_client(address, "/apps/etienne/reading/mcp", token) as app:

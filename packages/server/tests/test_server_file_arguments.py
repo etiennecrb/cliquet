@@ -17,13 +17,14 @@ from starlette.applications import Starlette
 
 from cliquet import screenshot
 from cliquet.errors import Refused
+from cliquet.execution import Call
+from cliquet.functions import NAME as APP
 from cliquet.inputs import Asked, Input
 from cliquet.limits import MAX_FILE_ARGUMENT
 from cliquet.tools import ASK_FOR_FILE
 from cliquet_server import me as me_module
-from cliquet_server.builder import BuilderError
 from cliquet_server.builder.panel import file_panel_html
-from cliquet_server.builder.trying import _no_file
+from cliquet_server.builder.trying import _not_a_function
 from cliquet_server.endpoints import Registry
 from cliquet_server.inputs import LIFETIME, OPEN_REFERENCES, TOO_BIG, Pending, References
 from cliquet_server.me import (
@@ -364,12 +365,16 @@ def test_the_app_s_own_address_always_answers_a_link(rows: Starlette) -> None:
     assert tool.meta is None
 
 
-def test_try_call_gives_an_action_no_file() -> None:
-    manifest = {"actions": [{"name": "import_rows", "file_argument": "statement"}]}
+def test_a_builder_s_program_gives_an_action_no_file() -> None:
+    manifest = {
+        "actions": [{"name": "import_rows", "file_argument": "statement"}],
+        "queries": [],
+        "views": [],
+    }
     for name, arguments in ((ASK_FOR_FILE, {}), ("import_rows", {"statement": "r"})):
-        with pytest.raises(BuilderError, match="in the app's tests instead"):
-            _no_file(manifest, name, arguments)
-    _no_file(manifest, "import_rows", {})
+        problem = _not_a_function(manifest, Call(APP, name, arguments, 1))
+        assert problem is not None and "Try it in the app's tests" in problem
+    assert _not_a_function(manifest, Call(APP, "import_rows", {}, 1)) is None
 
 
 # ---------------------------------------------------------------- The upload page

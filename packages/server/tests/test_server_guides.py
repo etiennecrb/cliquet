@@ -13,7 +13,7 @@ from cliquet.tools import MAX_APP_NAME, MAX_FULL_NAME, MAX_KEY
 from cliquet_server.builder import Builder, BuilderError, docs
 from cliquet_server.builder.docs import EXAMPLES as BUILDER_EXAMPLES
 from cliquet_server.builder.server import INSTRUCTIONS
-from cliquet_server.builder.steps import PROGRAM_STEPS, STEPS
+from cliquet_server.builder.steps import STEPS
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 
 from .server_helpers import EXAMPLES, SDK, draft_example, me_server, text
@@ -126,11 +126,8 @@ def test_every_tool_is_named_in_a_guide(builder: Builder) -> None:
 
     tools = anyio.run(names)
     guides = "\n".join(builder.docs(topic) for topic in TOPICS)
-    # A step's tool is named as its function, builder.<step>(...), which build_app runs, and
-    # try_call as a call of the draft's function, app.<name>(...).
-    steps = {step.tool.name for step in STEPS.values() if step.tool is not None}
     for name in tools:
-        if name in {"delete_app", "try_call"} | APP_ONLY | steps:
+        if name in {"delete_app"} | APP_ONLY:
             continue
         assert name in guides, name
 
@@ -248,7 +245,7 @@ def _prose(path: Path) -> list[str]:
         and isinstance(node.body[0], ast.Expr)
         and isinstance(node.body[0].value, ast.Constant)
     }
-    return [
+    said = [
         node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
@@ -256,23 +253,74 @@ def _prose(path: Path) -> list[str]:
         and " " in node.value
         and id(node) not in docstrings
     ]
+    # An f-string whole, each value in it written as `x`.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            parts = [one.value if isinstance(one, ast.Constant) else "x" for one in node.values]
+            said.append("".join(map(str, parts)))
+    return said
+
+
+def _placeholder(node: ast.expr) -> bool:
+    """Whether an argument's value is written `...`, a placeholder."""
+    return isinstance(node, ast.Constant) and node.value is Ellipsis
+
+
+def _positional(said: str) -> list[str]:
+    """Each builder call in `said` written with a positional argument, which a program can't
+    make. A list of what one takes, `builder.read_file(path, offset=1, limit=None)`, names its
+    arguments in their order, each optional one with its default: it isn't a call."""
+    wrong = []
+    for found in re.finditer(r"\bbuilder\.(\w+)\(([^()]*)\)", said):
+        step = STEPS.get(found[1])
+        try:
+            call = ast.parse(found[0].replace("<", "_").replace(">", "_"), mode="eval").body
+        except SyntaxError:
+            continue
+        if step is None or not isinstance(call, ast.Call) or not call.args:
+            continue
+        fields = step.arguments.model_fields
+        names = [one.id if isinstance(one, ast.Name) else None for one in call.args]
+        # A keyword given as `...` names the argument, whatever its value.
+        given = [one for one in call.keywords if not _placeholder(one.value)]
+        defaults = {
+            one.arg: one.value.value
+            for one in given
+            if one.arg in fields and isinstance(one.value, ast.Constant)
+        }
+        listed = names == list(fields)[: len(names)] and len(defaults) == len(given)
+        if not listed or any(fields[name].default != value for name, value in defaults.items()):
+            wrong.append(found[0])
+    return wrong
 
 
 def test_no_guide_answer_or_page_names_a_builder_tool_that_went() -> None:
-    for folder in SOURCES[:2]:
-        for path in folder.rglob("*"):
-            if path.suffix not in {".py", ".md", ".js", ".html"} or "__pycache__" in path.parts:
-                continue
-            for said in _prose(path):
-                found = [name for name in BUILDER_TOOLS if re.search(rf"\b{name}\b", said)]
-                assert found == [], (path, said)
-                # And each builder function it names is one of the table's.
-                named = set(re.findall(r"\bbuilder\.(\w+)\(", said))
-                assert named <= set(PROGRAM_STEPS), (path, named - set(PROGRAM_STEPS))
+    # The website's home page too, never its built docs, which website/docs makes.
+    home = Path(__file__).parents[3] / "website" / "public" / "index.html"
+    for path in [home, *(one for folder in SOURCES for one in folder.rglob("*"))]:
+        if path.suffix not in {".py", ".md", ".js", ".html"} or "__pycache__" in path.parts:
+            continue
+        for said in _prose(path):
+            found = [name for name in BUILDER_TOOLS if re.search(rf"\b{name}\b", said)]
+            assert found == [], (path, said)
+            # And each builder function it names is one of the table's.
+            named = set(re.findall(r"\bbuilder\.(\w+)\(", said))
+            assert named <= set(STEPS), (path, named - set(STEPS))
+            # With its arguments by name, as a program must call it.
+            assert _positional(said) == [], path
+
+
+def test_a_builder_call_with_a_positional_argument_is_found() -> None:
+    assert _positional("builder.read_error('e-1a2b3c4d5e6f') and builder.read_error(x)") == [
+        "builder.read_error('e-1a2b3c4d5e6f')",
+        "builder.read_error(x)",
+    ]
+    assert _positional("builder.read_file(path, limit=20)") == ["builder.read_file(path, limit=20)"]
+    listed = "builder.read_file(path, offset=1, limit=None), builder.click(view, steps, role=...)"
+    assert _positional(f"{listed}, builder.read_file(path=..., limit=20), builder.check()") == []
 
 
 def test_find_classes(builder: Builder) -> None:
-
     stats = builder.find_classes("stat")
     assert stats.startswith("Cliquet's classes")
     assert "stats, on <dl>: numbers side by side" in stats and "status, on <span>" in stats
@@ -400,17 +448,12 @@ def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
             assert text(start).startswith("# Building a Cliquet app")
             # Once, as text: never again as structured content, nor with a schema saying so.
             assert len(start.content) == 1 and start.structured_content is None
-            classes = await client.session.call_tool("find_classes", {"text": "badge"})
-            assert "badge, on <" in text(classes)
-            found = await client.session.call_tool("find_icons", {"text": "film"})
-            assert "clapperboard" in text(found)
             example = await client.session.call_tool("docs", {"topic": "meeting-rooms"})
             assert "app.py" in text(example)
             found = await client.session.call_tool("docs", {"search": "data grid"})
             assert 'docs("views", "Data grids")' in text(found)
             listed = (await client.session.list_tools()).tools
-            texts = {"docs", "find_classes", "find_icons"}
-            assert all(tool.output_schema is None for tool in listed if tool.name in texts)
+            assert next(tool for tool in listed if tool.name == "docs").output_schema is None
 
     anyio.run(main)
 

@@ -1,12 +1,10 @@
 import re
 
-import anyio
 import pytest
-from fastmcp import Client as BuilderClient
 
 from cliquet_server.builder import Builder, BuilderError
 
-from .server_helpers import draft_example, draft_files, me_server
+from .server_helpers import draft_example, draft_files
 
 TEMPLATE_DOCSTRING = '"""Tasks: a list of items, kept by an agent."""'
 
@@ -258,14 +256,3 @@ def test_run_tests_when_the_app_can_t_be_built(builder: Builder) -> None:
     assert result["passed"] is False
     assert result["output"].startswith("The app can't be prepared")
     assert result["next"] == "Call builder.check(), fix app.py, then run the tests again."
-
-
-def test_the_tools_over_mcp(builder: Builder) -> None:
-    builder.create_app("etienne", "tasks")
-
-    async def main() -> None:
-        async with BuilderClient(me_server(builder.apps)) as client:
-            checked = await client.call_tool("check_app", {"app": "tasks"})
-            assert checked.data["ok"] is True
-
-    anyio.run(main)

@@ -306,13 +306,15 @@ def test_the_first_newcomer_sees_the_builder_s_tools_and_builds(
         async def main() -> None:
             async with Client(f"{address}/me/mcp", auth=newcomer_token(server, "ann")) as client:
                 tools = await described(client)
-                assert CHOOSE_LOGIN in tools and "create_app" in tools
+                assert CHOOSE_LOGIN in tools and "build_app" in tools
                 assert f"its privacy notice, {privacy}." in tools[CHOOSE_LOGIN]
-                refused = await client.call_tool("create_app", {"app": "x"}, raise_on_error=False)
+                refused = await client.call_tool(
+                    "build_app", {"app": "x", "code": "builder.create()"}, raise_on_error=False
+                )
                 assert refused.is_error and text(refused) == CHOOSE_FIRST
                 await client.call_tool(CHOOSE_LOGIN, {"login": "ann"})
                 tools = await described(client)
-                assert CHOOSE_LOGIN not in tools and "create_app" in tools
+                assert CHOOSE_LOGIN not in tools and "build_app" in tools
 
         anyio.run(main)
     ann = server.state.apps.database.person_by_login("ann")
@@ -333,9 +335,9 @@ def test_a_server_may_grant_build_to_everyone_at_sign_up(
         async def main() -> None:
             async with Client(f"{address}/me/mcp", auth=newcomer_token(server, "ann")) as client:
                 # A host that never lists its tools again has the builder's already.
-                assert ("create_app" in await described(client)) is grants
+                assert ("build_app" in await described(client)) is grants
                 await client.call_tool(CHOOSE_LOGIN, {"login": "ann"})
-                assert ("create_app" in await described(client)) is grants
+                assert ("build_app" in await described(client)) is grants
 
         anyio.run(main)
     with TestClient(server) as client:

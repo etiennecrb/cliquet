@@ -14,7 +14,7 @@ from cliquet_server.builder.trying import OUT_OF_DATE
 from cliquet_server.engine import UnknownName
 from cliquet_server.executor import SandboxAway, SandboxError, SandboxFault
 
-from .server_helpers import STAFF, draft_example, me_server, stock_quantity
+from .server_helpers import STAFF, draft_example, me_server, on_preview, stock_quantity
 
 SCREEN: dict[str, Any] = {
     "screen": 1,
@@ -108,7 +108,7 @@ def test_show_preview_returns_the_rewritten_view(shop, builder: Builder) -> None
 
 def test_show_preview_keeps_the_preview(shop, builder: Builder) -> None:
     builder.start_preview("etienne", "shop")
-    builder.try_call("etienne", "shop", "record_sale", SALE, role="staff")
+    on_preview(builder, "shop", "record_sale", SALE, role="staff")
 
     shelves, _ = builder.show_preview("etienne", "shop", "shelves", role="staff")
     assert in_stock(shelves)[SENCHA] == 9
@@ -116,7 +116,7 @@ def test_show_preview_keeps_the_preview(shop, builder: Builder) -> None:
     screen, _ = builder.show_preview("etienne", "shop", "till", role="staff")
     sale = click(builder, screen, "record_sale", {**SALE, "receipt": "R-0901"})
     assert sale.is_error is False
-    after = builder.try_call("etienne", "shop", "stock", role="owner")
+    after = on_preview(builder, "shop", "stock", role="owner")
     assert next(row["quantity"] for row in rows_of(after["result"]) if row["sku"] == "TEA-SEN") == 7
     live = shop.runtime.query_json(STAFF, "stock", {})
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 11
@@ -157,8 +157,6 @@ def test_a_sandbox_that_cant_be_reached_is_an_error_answer(
 
     monkeypatch.setattr(type(builder.apps.executor.sandbox("etienne")), "run", run)
 
-    tried = builder.try_call("etienne", "shop", "stock", role="staff")
-    assert (tried["ok"], tried["text"], tried["result"]) == (False, answer, None)
     with pytest.raises(BuilderError) as shown:
         builder.show_preview("etienne", "shop", "till", role="staff")
     assert str(shown.value) == answer
@@ -280,10 +278,10 @@ def test_the_tools_are_an_mcp_app(builder: Builder) -> None:
 
 def test_a_client_that_can_t_draw_gets_text(builder: Builder) -> None:
     draft_example(builder, "shop")
+    builder.start_preview("etienne", "shop")
 
     async def main() -> None:
         async with BuilderClient(me_server(builder.apps)) as client:
-            await client.call_tool("start_preview", {"app": "shop"})
             result = await client.call_tool(
                 "preview_app", {"app": "shop", "view": "till", "role": "staff"}
             )
@@ -316,7 +314,7 @@ DOUBLE_SALE = (
 
 def sencha_left(builder: Builder) -> int:
     """How many units of sencha the preview holds."""
-    return stock_quantity(builder.try_call("etienne", "shop", "stock", role="owner"), "TEA-SEN")
+    return stock_quantity(on_preview(builder, "shop", "stock", role="owner"), "TEA-SEN")
 
 
 def test_a_click_after_an_edit_runs_the_draft_as_it_is_now(shop, builder: Builder) -> None:

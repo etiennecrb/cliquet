@@ -1,8 +1,8 @@
 """The builder's tools, thin over `Builder`, served on the person's endpoint to the people
-who may build: `add_builder` adds them to a FastMCP server, and `BuildersOnly` keeps them to
-those people."""
+who may build: `build_app`, which runs a program over the builder's steps, and the few tools a
+program can't replace. `add_builder` adds them to a FastMCP server, and `BuildersOnly` keeps
+them to those people."""
 
-import inspect
 import json
 from collections.abc import Callable, Collection, Sequence
 from functools import partial, wraps
@@ -20,14 +20,12 @@ from mcp_types import CallToolRequestParams, CallToolResult, TextContent
 from pydantic import Field, WithJsonSchema
 
 from cliquet import views
-from cliquet.errors import described, report_unexpected, shortened
+from cliquet.errors import described, report_unexpected
 from cliquet.execution import Interpreter
-from cliquet.screenshot import Theme
 from cliquet_server.apps import Apps, AppStarting, SandboxStarting
 from cliquet_server.arguments import App, Arguments, Role
 from cliquet_server.callers import caller, draws_screens, token_newcomer
 from cliquet_server.db import Right, may
-from cliquet_server.executor import Picture, png_height
 from cliquet_server.limiter import Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
@@ -39,8 +37,7 @@ from .docs import Topic
 from .errors import BuilderError
 from .panel import panel_html, panel_uri, panel_uris
 from .programs import answer_texts, build, functions_text
-from .steps import STEPS, Step, admit, admit_try
-from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
+from .steps import STEPS, admit, admit_try
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
@@ -229,8 +226,6 @@ def builder_tool(
             except Exception as error:
                 raise crashed(name, error) from None
 
-        # A made function's own, which `wraps` leaves behind: see `add_builder`'s steps.
-        answered.__annotations__ = dict(function.__annotations__)
         described = " ".join((options.get("description") or function.__doc__ or "").split())
         made = Tool.from_function(
             answered, output_schema=output_schema, **{**options, "description": described}
@@ -264,90 +259,9 @@ def add_builder(
         call = partial(action, *args, **kwargs)
         return await anyio.to_thread.run_sync(call, limiter=apps.builder_calls)
 
-    def noticed(content: list[Any], notice: str | None) -> list[Any]:
-        """A preview tool's content, then what to say about the preview, if anything."""
-        return [*content, notice] if notice is not None else content
-
-    def in_sandbox(login: str, app: str | None = None) -> None:
-        """Let a call that isn't a step of its own into the owner's sandbox: a try on `app`'s
-        preview is a run when it starts the preview, and a screen's call never is."""
-        if app is None:
-            admit(apps, limits, login, runs=False)
-        else:
-            admit_try(core, limits, login, app)
-
-    def shown_pictures(app: str, given: dict[str, Any], made: Any) -> ToolResult:
-        """What take_screenshots answers: each picture after the line that names it."""
-        shots: list[Picture] = made[0]
-        role, theme = given["role"], given["theme"]
-        content: list[Any] = []
-        dark = in_theme(theme)
-        for picture in shots:
-            note = cut_note(picture.view, role, picture.width, theme, picture.height, picture.shown)
-            line = f"{picture_name(picture, theme)}: {note}"
-            content.append(line.rstrip())
-            content.append(Image(data=picture.png, format="png"))
-        content.append(
-            "Look at each screenshot. If something looks wrong, fix the view and take them again."
-            + ("" if dark else ' Before you publish, take them once with theme="dark" too.')
-        )
-        return ToolResult(content=blocks(noticed(content, made[1])))
-
-    def shown_click(app: str, given: dict[str, Any], tried: ViewTried) -> ToolResult:
-        """What try_view answers: what the clicks did, then the view's picture."""
-        view, role, width, theme = (given[key] for key in ("view", "role", "width", "theme"))
-        text = [_try_view_text(view, role, width, theme, given["steps"], tried)]
-        text += [cut_note(view, role, width, theme, tried.height, png_height(tried.png))]
-        text = noticed([line for line in text if line], tried.notice)
-        return ToolResult(content=blocks(["\n".join(text), Image(data=tried.png, format="png")]))
-
-    # How a step's tool answers what it made, when not as it is.
-    shown: dict[str, Callable[[str, dict[str, Any], Any], Any]] = {
-        "screenshot": shown_pictures,
-        "click": shown_click,
-    }
-
-    def step_tool(step: Step) -> None:
-        """Add the tool that makes `step`: it takes the app, unless the step needs none, then
-        the step's own arguments."""
-        assert step.tool is not None
-
-        async def made(**given: Any) -> Any:
-            if step.on_app:
-                login, app = owned(given.pop("app"))
-            else:
-                # Only the steps that act on an app reach the sandbox.
-                assert not step.sandbox
-                login, app = "", ""
-            if step.sandbox:
-                admit(apps, limits, login, runs=True)
-            result = await run(step.run, core, login, app, **given)
-            answer = shown.get(step.name)
-            return result if answer is None else answer(app, given, result)
-
-        app = inspect.Parameter("app", inspect.Parameter.KEYWORD_ONLY, annotation=App)
-        parameters = [app] if step.on_app else []
-        signature = inspect.signature(step.run)
-        for one in list(signature.parameters.values())[3:]:
-            parameters.append(one.replace(kind=inspect.Parameter.KEYWORD_ONLY))
-        returns = signature.return_annotation
-        made.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
-            parameters, return_annotation=returns
-        )
-        made.__annotations__ = {one.name: one.annotation for one in parameters} | {
-            "return": returns
-        }
-        made.__name__ = step.tool.name
-        tool(
-            name=step.tool.name,
-            title=step.tool.title,
-            annotations=step.tool.annotations,
-            description=step.does,
-        )(made)
-
-    for step in STEPS.values():
-        if step.tool is not None:
-            step_tool(step)
+    def noticed(text: str, notice: str | None) -> str:
+        """A preview tool's text, then what to say about the preview, if anything."""
+        return text if notice is None else f"{text}\n\n{notice}"
 
     @mcp.resource(
         panel_uri(),
@@ -449,20 +363,6 @@ def add_builder(
             content += [line, Image(data=png, format="png")]
         return ToolResult(content=blocks(content), is_error=built.stopped is not None)
 
-    @tool(title="Try a call on the preview", annotations=WRITES)
-    async def try_call(
-        app: App,
-        tool: Annotated[
-            str, Field(description="An action, a query, or a built-in such as app_history.")
-        ],
-        role: Role = None,
-        arguments: Arguments = None,
-    ) -> dict[str, Any]:
-        """Call one of the app's actions or queries on the preview, which keeps what it changes."""
-        login, app = owned(app)
-        in_sandbox(login, app)
-        return await run(core.try_call, login, app, tool, arguments, role)
-
     @tool(
         title="Show a view of the preview",
         annotations=idempotent(WRITES),
@@ -473,7 +373,8 @@ def add_builder(
     ) -> CallToolResult:
         """Show a draft's view to the person in the conversation, on the preview."""
         login, app = owned(app)
-        in_sandbox(login, app)
+        # Showing a view starts the preview when none runs: a run of its own.
+        admit_try(core, limits, login, app)
         shown, notice = await run(core.show_preview, login, app, view, role, arguments)
         if not draws_screens():
             link = core.workshop.build_url(app, "preview")
@@ -482,14 +383,14 @@ def add_builder(
                 "builder.screenshot, and click through it with builder.click. The person can "
                 f"also open the preview in their browser: {link}"
             )
-            return answer("\n\n".join(noticed([text], notice)))
+            return answer(noticed(text, notice))
         text = (
             f"The person now sees the view {shown['view']} of the draft, on the preview. They "
             "can click "
             "through it: what they change is kept in the preview, not in the live app. "
             "Don't repeat what it shows."
         )
-        return answer("\n\n".join(noticed([text], notice)), shown)
+        return answer(noticed(text, notice), shown)
 
     @tool(
         title="Call the preview from a view",
@@ -509,7 +410,8 @@ def add_builder(
         # One call from the view, on the preview it was shown on, as the role it was shown
         # as: `tool` is the app tool it calls, or the view it lays out again.
         login = caller(apps).login
-        in_sandbox(login)
+        # A screen's call into the sandbox is never a run of its own.
+        admit(apps, limits, login, runs=False)
         result = await run(core.preview_call, login, preview, app_py, tool, arguments, role)
         text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
         if result.is_error:
@@ -561,45 +463,3 @@ def crashed(name: str, error: Exception) -> ToolError:
         f"give the person error {error_id} for the server's operator: builder.read_error can't "
         "read it."
     )
-
-
-def _try_view_text(
-    view: str, role: str | None, width: int, theme: Theme, steps: list[Any], tried: Any
-) -> str:
-    lines = [
-        f"{view}, as {role or 'everyone'}, at {width} pixels{in_theme(theme)}, "
-        f"after {len(steps)} steps.",
-        "",
-    ]
-    if tried.calls:
-        lines.append("The view made these calls, on a copy of the preview's data:")
-        for number, call in enumerate(tried.calls, 1):
-            result = call["result"]
-            if call["error"] is not None:
-                outcome = f"refused or failed: {call['error']}"
-            elif is_screen(result):
-                # A view laid out again: its screen is the picture, not text.
-                outcome = f"laid out again with {_short(result.get('arguments') or {})}"
-            else:
-                outcome = f"done {_short(result)}"
-            lines.append(f"{number}. {call['tool']} {_short(call['arguments'])}: {outcome}")
-    else:
-        lines.append("The view made no call.")
-    lines += ["", f"Error: {tried.error}" if tried.error else "No error.", ""]
-    if tried.kept:
-        lines.append("Its calls that change data, on the preview:")
-        for one in tried.kept:
-            if not one["made"]:
-                outcome = "not made again"
-            else:
-                kept = "kept in the preview" if one["ok"] else "not kept"
-                outcome = f"made again with the same arguments, {kept}"
-            text = shortened(one["text"], 400)
-            lines.append(f"{one['call']}. {one['tool']}: {outcome}: {text}")
-    else:
-        lines.append("The view called no action that changed data. The preview is as it was.")
-    return "\n".join(lines)
-
-
-def _short(value: Any) -> str:
-    return shortened(json.dumps(value, ensure_ascii=False), 400)

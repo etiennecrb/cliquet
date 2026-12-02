@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet.context import Caller
+from cliquet.errors import AppFailed
 from cliquet_server.app_errors import keeper, summary
 from cliquet_server.apps import Apps, Live
 from cliquet_server.builder import Builder, BuilderError
@@ -34,6 +35,7 @@ from .server_helpers import (
     a_shop_member,
     act_as,
     failing_build,
+    on_preview,
     one_unexpected,
     program,
     publish_failing,
@@ -168,8 +170,9 @@ def test_only_an_error_of_the_published_app_s_code_is_kept(
     assert refused.is_error and "Refused by: Stock never" in text(refused)
     # A call on the draft's preview: the owner's agent reads its error in full already.
     builder.start_preview("etienne", "shop")
-    tried = builder.try_call("etienne", "shop", "secret", role="staff")
-    assert "Sencha costs 4.20" in str(tried)
+    # A builder's program stops there, and says why.
+    with pytest.raises(AppFailed, match=r"Sencha costs 4\.20"):
+        on_preview(builder, "shop", "secret", role="staff")
     builder.stop_preview("etienne", "shop")
 
     client = apps.executor.sandbox("etienne")
