@@ -121,3 +121,5 @@ To change a member's role, share the new role with their email. Once they accept
 ## Access for routines
 
 Sharing is for people. To let a task that runs on its own use the app, such as a weekly booking for the team's planning, make an [API token](agents.md#api-tokens) limited to the app and one of your roles in it.
+
+Every run of a routine uses the same token. When runs, or a routine and a person's assistant, may work on the same thing at once, the app can let them [claim](agents.md#claims) it first.

@@ -17,6 +17,7 @@ Each change records:
 - who made it, and with which role;
 - the action, such as `book`, and the files it changed;
 - the [API token](agents.md#api-tokens) it was made with, if any;
+- the [claims](agents.md#claims) it was made under, if any;
 - its remark: one line on why it was made, such as "asked for a room for the design review".
 
 The history is never rewritten. An undo, a publish and a restore each add an entry of their own.
