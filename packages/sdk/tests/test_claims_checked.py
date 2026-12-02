@@ -172,7 +172,7 @@ def test_a_call_on_a_key_another_run_claimed_is_refused_before_it_runs(office: O
 
 def test_a_call_with_its_claim_runs_and_its_commit_says_so(office: Office) -> None:
     taken = office.take(RUN, "request:r-12")
-    done = findings(office, RUN, "r-12", claim=taken.id)
+    done = findings(office, RUN, "r-12", claims=[taken.id])
     assert isinstance(done, Committed)
     assert done.relied == {taken.id: ["request:r-12"]}
     assert f"App-Claim: {taken.id}" in trailers(office, done.commit)
@@ -184,19 +184,19 @@ def test_a_call_claims_each_of_its_keys(office: Office) -> None:
     both = office.take(INTAKE, "request:r-12", "request:r-19")
     office.take(RUN, "request:r-20")
     done = office.rt.call(
-        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-19"}, claim=both.id
+        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-19"}, claims=[both.id]
     )
     assert isinstance(done, Committed)
     assert done.relied == {both.id: ["request:r-12", "request:r-19"]}
     # One key held by another run refuses the call, though its claim holds the other.
     refused = office.rt.call(
-        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-20"}, claim=both.id
+        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-20"}, claims=[both.id]
     )
     assert isinstance(refused, Refusal)
     assert refused.message is not None and refused.message.startswith("request:r-20 is claimed")
     # A key nobody holds runs beside one its claim holds.
     one = office.rt.call(
-        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-30"}, claim=both.id
+        INTAKE, "merge_requests", {"into": "r-12", "duplicate": "r-30"}, claims=[both.id]
     )
     assert isinstance(one, Committed) and one.relied == {both.id: ["request:r-12"]}
 
@@ -208,7 +208,7 @@ def test_a_claim_that_expired_is_refused_though_its_token_claimed_the_key_again(
     office.at(30)
     second = office.take(RUN, "request:r-12")
     office.at(40)
-    refused = findings(office, RUN, "r-12", claim=first.id)
+    refused = findings(office, RUN, "r-12", claims=[first.id])
     assert isinstance(refused, Refusal)
     assert refused.message == (
         f"Claim {first.id} expired at 2026-11-10T19:00:00+01:00, and request:r-12 is claimed "
@@ -216,7 +216,7 @@ def test_a_claim_that_expired_is_refused_though_its_token_claimed_the_key_again(
         "else, or call again once it is free."
     )
     assert actions(office) == 0
-    done = findings(office, RUN, "r-12", claim=second.id)
+    done = findings(office, RUN, "r-12", claims=[second.id])
     assert isinstance(done, Committed) and done.relied == {second.id: ["request:r-12"]}
 
 
@@ -224,11 +224,11 @@ def test_a_claim_that_ended_is_refused_though_its_key_is_free(office: Office) ->
     taken = office.take(RUN, "request:r-12")
     office.at(5)
     office.rt.release_claim(RUN, taken.id)
-    refused = findings(office, RUN, "r-12", claim=taken.id)
+    refused = findings(office, RUN, "r-12", claims=[taken.id])
     assert isinstance(refused, Refusal)
     assert refused.message == (
         f"Claim {taken.id} was released at 2026-11-10T18:35:00+01:00. Nothing was changed: take "
-        "a new claim, then call again with its id."
+        "a new claim, then call again with its id in claims."
     )
     # Without it, the call runs on the free key.
     assert isinstance(findings(office, RUN, "r-12"), Committed)
@@ -237,28 +237,29 @@ def test_a_claim_that_ended_is_refused_though_its_key_is_free(office: Office) ->
 def test_a_claim_is_used_only_by_whoever_took_it_for_its_keys(office: Office) -> None:
     taken = office.take(RUN, "request:r-12")
     for caller in (OTHER_TOKEN, OWNER):
-        refused = findings(office, caller, "r-12", claim=taken.id)
+        refused = findings(office, caller, "r-12", claims=[taken.id])
         assert isinstance(refused, Refusal)
         assert (refused.message or "").startswith(f"You have no claim {taken.id}, and request:r-12")
     office.rt.release_claim(RUN, taken.id)
     # How someone else's claim ended isn't theirs to know.
-    refused = findings(office, OTHER_TOKEN, "r-12", claim=taken.id)
+    refused = findings(office, OTHER_TOKEN, "r-12", claims=[taken.id])
     assert isinstance(refused, Refusal)
     assert refused.message == (
         f"You have no claim {taken.id}. Nothing was changed: take a new claim, then call again "
-        "with its id."
+        "with its id in claims."
     )
-    other = office.take(RUN, "request:r-1")
-    refused = findings(office, RUN, "r-2", claim=other.id)
-    assert isinstance(refused, Refusal)
-    assert (refused.message or "").startswith(
-        f"Claim {other.id} holds request:r-1, not request:r-2: pass the claim that holds"
-    )
-    with pytest.raises(InvalidArguments, match="note claims nothing, so it takes no app_claim"):
-        office.rt.call(RUN, "note", {"line": "x"}, claim=other.id)
-    with pytest.raises(InvalidArguments, match="app_claim must be the id"):
-        office.rt.call(RUN, "record_findings", {"request": "r-1", "findings": "x"}, claim=7)  # ty: ignore[invalid-argument-type]
     assert actions(office) == 0
+    # A claim given that holds none of the call's keys is passed all the same: a program
+    # gives its claims to every call. So is one given to a call that claims nothing.
+    other = office.take(RUN, "request:r-1")
+    assert isinstance(findings(office, RUN, "r-2", claims=[other.id]), Committed)
+    assert isinstance(office.rt.call(RUN, "note", {"line": "x"}, claims=[other.id]), Committed)
+    # Each claim given must be the caller's own and live, wherever the call's keys are.
+    refused = findings(office, RUN, "r-3", claims=[other.id, taken.id])
+    assert isinstance(refused, Refusal)
+    assert (refused.message or "").startswith(f"Claim {taken.id} was released at ")
+    with pytest.raises(InvalidArguments, match="claims must be a list of the ids"):
+        office.rt.call(RUN, "record_findings", {"request": "r-1", "findings": "x"}, claims=7)  # ty: ignore[invalid-argument-type]
 
 
 def test_a_value_the_action_validates_can_t_slip_past_a_claim(office: Office) -> None:
@@ -301,11 +302,11 @@ def test_a_claimed_argument_left_out_makes_no_key(office: Office) -> None:
 
 def test_a_retried_request_is_answered_though_its_claim_ended_since(office: Office) -> None:
     taken = office.take(RUN, "request:r-12")
-    done = findings(office, RUN, "r-12", claim=taken.id, request_id="run-7")
+    done = findings(office, RUN, "r-12", claims=[taken.id], request_id="run-7")
     assert isinstance(done, Committed)
     office.at(30)
     office.take(OTHER_TOKEN, "request:r-12")
-    again = findings(office, RUN, "r-12", claim=taken.id, request_id="run-7")
+    again = findings(office, RUN, "r-12", claims=[taken.id], request_id="run-7")
     assert isinstance(again, Committed) and again.replayed
     assert again.commit == done.commit
     assert actions(office) == 1
@@ -316,7 +317,7 @@ def test_a_transaction_keeps_nothing_once_a_claim_its_calls_relied_on_ended(
 ) -> None:
     taken = office.take(RUN, "request:r-12")
     transaction = office.rt.begin(RUN)
-    done = findings(office, RUN, "r-12", claim=taken.id, transaction=transaction)
+    done = findings(office, RUN, "r-12", claims=[taken.id], transaction=transaction)
     assert isinstance(done, Committed)
     assert f"App-Claim: {taken.id}" in trailers(office, done.commit)
     office.at(30)
@@ -369,7 +370,7 @@ def test_a_claim_an_open_transaction_relied_on_is_released_once_it_ends(
     taken = office.take(RUN, "request:r-12")
     transaction = office.rt.begin(RUN)
     assert isinstance(
-        findings(office, RUN, "r-12", claim=taken.id, transaction=transaction), Committed
+        findings(office, RUN, "r-12", claims=[taken.id], transaction=transaction), Committed
     )
     with pytest.raises(Denied) as refused:
         office.rt.release_claim(RUN, taken.id)
@@ -389,7 +390,7 @@ def test_a_transaction_under_its_own_claim_is_committed_and_the_claim_ends(
 ) -> None:
     transaction = office.rt.begin(RUN)
     taken = office.take(RUN, "request:r-12", transaction=transaction)
-    done = findings(office, RUN, "r-12", claim=taken.id, transaction=transaction)
+    done = findings(office, RUN, "r-12", claims=[taken.id], transaction=transaction)
     assert isinstance(done, Committed)
     kept = office.rt.commit_transaction(RUN, transaction)
     assert isinstance(kept, Committed) and kept.commits == [done.commit]
@@ -401,8 +402,9 @@ def test_an_app_without_kinds_of_claim_takes_no_claim(tmp_path: Path) -> None:
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner="sam")
     assert "claimables" not in rt.manifest
     assert isinstance(rt.call(OWNER, "append", {"line": "hello"}), Committed)
-    with pytest.raises(InvalidArguments, match="append claims nothing"):
-        rt.call(OWNER, "append", {"line": "hello"}, claim="c-0123456789abcdef")
+    # A claim given to its call is never looked at: the app claims nothing.
+    passed = rt.call(OWNER, "append", {"line": "hello"}, claims=["c-0123456789abcdef"])
+    assert isinstance(passed, Committed)
     assert not (rt.store.git_dir / "app" / "claims").exists()
     rt.close()
 

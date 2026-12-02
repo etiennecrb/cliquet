@@ -14,6 +14,8 @@ from cliquet.interpreter import NOTHING_RAN
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
 from cliquet.runtime import LOST, Committed, Executed, NotKept
 from cliquet.tools import (
+    CLAIMS,
+    CLAIMS_SCHEMA,
     CLIQUET,
     DATA_VERSION,
     HISTORY,
@@ -96,9 +98,10 @@ def description(functions: str) -> str:
     return f"Run a short Python program over this app's functions. {ABOUT}\n\n{functions}"
 
 
-def input_schema(writes: bool) -> dict[str, Any]:
+def input_schema(writes: bool, claims: bool = False) -> dict[str, Any]:
     """What `app_execute` takes: the program, `read_only`, and Cliquet's arguments for a
-    change, with the transaction to make it in, for a role that `writes`."""
+    change, with the transaction to make it in, for a role that `writes`, and the claims
+    taken earlier, for one that `claims`."""
     properties: dict[str, Any] = {CODE: CODE_SCHEMA, READ_ONLY: READ_ONLY_SCHEMA}
     if writes:
         properties |= {
@@ -107,6 +110,8 @@ def input_schema(writes: bool) -> dict[str, Any]:
             UNCHANGED: UNCHANGED_SCHEMA,
             TRANSACTION: TRANSACTION_SCHEMA_FOR_PROGRAMS,
         }
+    if writes and claims:
+        properties[CLAIMS] = CLAIMS_SCHEMA
     return {"type": "object", "properties": properties, "required": [CODE]}
 
 

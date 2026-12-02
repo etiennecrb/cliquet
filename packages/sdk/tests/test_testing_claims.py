@@ -55,14 +55,11 @@ def test_two_runs_with_one_token_one_holds_and_the_other_learns_until_when(
         "Nothing was changed: work on something else, or call again once it is free."
     )
     claimed.call(m.record_findings, request="r-12", findings="x").expect_ok()
-    # It passes its claim as `app_claim`: a call on a key it doesn't hold is refused.
-    claimed.call(m.record_findings, request="r-15", findings="x").expect_refused(
-        message=f"Claim {claimed.id} holds request:r-12, not request:r-15: pass the claim that "
-        "holds what the call works on. Nothing was changed: take a new claim, then call again "
-        "with its id."
-    )
     sam = world.connect("owner", id="sam")
     assert world.runtime.history(sam.caller)[0].claim == claimed.id
+    # It passes its claim to every call, as a program passes its claims: a call on a key
+    # nobody holds runs.
+    claimed.call(m.record_findings, request="r-15", findings="x").expect_ok()
     # A call that claims nothing runs, and takes no claim.
     claimed.call(m.note, line="r-12").expect_ok()
     # Only the owner is told who holds it.
@@ -107,7 +104,7 @@ def test_an_expired_claim_is_taken_over_and_its_id_refused(write_app: WriteApp) 
     b.release()
     b.call(m.record_findings, request="r-12", findings="after").expect_refused(
         message=f"Claim {b.id} was released at 2026-11-10T07:40:00+01:00. Nothing was changed: "
-        "take a new claim, then call again with its id."
+        "take a new claim, then call again with its id in claims."
     )
     # Released, the key is free again.
     run(world).take_claim(["request:r-12"]).release()
@@ -164,7 +161,7 @@ def test_the_owner_releases_a_stuck_run_s_claim_by_its_key(write_app: WriteApp) 
     sam.release_claim("request:r-12")
     stuck.call(m.record_findings, request="r-12", findings="x").expect_refused(
         message=f"Claim {stuck.id} was released by the app's owner at 2026-11-10T07:00:00+01:00. "
-        "Nothing was changed: take a new claim, then call again with its id."
+        "Nothing was changed: take a new claim, then call again with its id in claims."
     )
     with pytest.raises(InvalidArguments, match="No live claim holds"):
         sam.release_claim("request:r-12")

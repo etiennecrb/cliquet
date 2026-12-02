@@ -89,11 +89,11 @@ def test_two_runs_with_one_token_claim_one_request(office: Office) -> None:
         "Nothing was claimed: claim again after that."
     )
 
-    # Its next program passes the claim it took, by its id; without it, it is another run.
+    # Its next program is given the claim it took, by its id; without it, it is another run.
     def later(app: Any) -> None:
-        app.record_findings(request="r-12", findings="found", app_claim=claim)
+        app.record_findings(request="r-12", findings="found")
 
-    done = execute(office.rt, later)
+    done = execute(office.rt, later, claims=[claim])
     assert isinstance(done, Executed) and f"App-Claim: {claim}" in trailers(office, done.commit)
 
     def without(app: Any) -> None:
@@ -311,9 +311,9 @@ def test_a_transaction_s_program_releases_no_claim_its_calls_relied_on(office: O
     transaction = office.rt.begin(RUN)
 
     def work(app: Any) -> None:
-        app.record_findings(request="r-12", findings="found", app_claim=claim)
+        app.record_findings(request="r-12", findings="found")
 
-    assert isinstance(execute(office.rt, work, transaction=transaction), Executed)
+    assert isinstance(execute(office.rt, work, transaction=transaction, claims=[claim]), Executed)
 
     def release(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
@@ -344,14 +344,11 @@ def test_a_claim_taken_in_a_transaction_s_program_ends_with_it(office: Office) -
     assert f"App-Claim: {claim}" in trailers(office, kept.commits[0])
 
 
-def test_a_call_takes_one_claim_of_its_own_and_only_an_action_that_claims(
-    office: Office,
-) -> None:
+def test_a_call_takes_no_claim_of_its_own(office: Office) -> None:
     def program(app: Any, cliquet: Any) -> Any:
         told = []
         for call in (
             lambda: app.note(line="x", app_claim="c-0123456789abcdef"),
-            lambda: app.record_findings(request="r-1", findings="x", app_claim=7),
             lambda: cliquet.take_claim(keys="request:r-1"),
             lambda: cliquet.take_claim(keys=[1]),
         ):
@@ -362,8 +359,8 @@ def test_a_call_takes_one_claim_of_its_own_and_only_an_action_that_claims(
         return told
 
     assert value(execute(office.rt, program)) == [
-        "note claims nothing, so it takes no app_claim: call it without one.",
-        "app_claim must be the id cliquet.take_claim gave a claim, such as c-…",
+        "note doesn't take app_claim: give the ids of the claims you took in earlier programs "
+        "to the whole program, as the program's claims, and call note without it.",
         "keys must be a list.",
         "keys must be a list of strings.",
     ]
@@ -419,11 +416,12 @@ def test_describe_lists_the_kinds_a_role_may_claim(office: Office) -> None:
     manifest = office.rt.manifest
     investigator = app_functions(manifest, "investigator")
     assert "of these kinds: request (A customer request, by its id)." in investigator.text
-    assert "app_claim=" in investigator.text
+    assert "give a later program the claim's id in its `claims`" in investigator.text
     stubs = str(investigator.stubs)
     assert "def take_claim(self, *, keys: list[str], minutes: int | None = ...)" in stubs
     assert "def release_claim(self, *, claim: str)" in stubs
-    assert "app_claim: str | None = ..." in stubs
+    # An action takes only its own arguments.
+    assert "app_claim" not in stubs and "app_claim" not in investigator.text
     assert "A customer request, by its id" in str(investigator.built_ins["take_claim"])
     owner = app_functions(manifest, "owner", owner=True)
     assert "report (An account's monthly report)" in owner.text
@@ -448,8 +446,8 @@ def test_a_real_program_claims_against_the_stubs(office: Office) -> None:
     first = server.call("app_execute", {"code": code})
     assert not first.is_error, first.content
     claim = (first.structured_content or {})["result"]
-    later = f'app.close(ticket="r-12", app_claim="{claim}")'
-    second = server.call("app_execute", {"code": later})
+    later = 'app.close(ticket="r-12")'
+    second = server.call("app_execute", {"code": later, "claims": [claim]})
     assert not second.is_error, second.content
     assert log(office) == "r-12: found\nclosed r-12\n"
     release = f'cliquet.release_claim(claim="{claim}")["claim"]'
@@ -458,6 +456,51 @@ def test_a_real_program_claims_against_the_stubs(office: Office) -> None:
     # A call that doesn't fit the stubs is refused before any call.
     wrong = server.call("app_execute", {"code": 'cliquet.take_claim(keys="request:r-1")'})
     assert wrong.is_error and office.rt.live_claims(RUN) == {}
+    # The claims given to a program are a list of ids.
+    one = server.call("app_execute", {"code": "1", "claims": claim})
+    assert one.is_error and "claims must be a list of the ids" in str(one.content)
+    # A role that may claim nothing takes no claims.
+    reader = AppServer(office.rt, READER, interpreter=MontyInterpreter())
+    (program,) = [tool for tool in reader.tools if tool.name == "app_execute"]
+    assert "claims" not in program.input_schema["properties"]
+    refused = reader.call("app_execute", {"code": "1", "claims": [claim]})
+    assert refused.is_error and "app_execute doesn't take claims." in str(refused.content)
+
+
+def test_a_program_works_under_every_claim_it_is_given(office: Office) -> None:
+    first = office.take(RUN, "request:r-12").id
+    second = office.take(RUN, "request:r-19").id
+
+    def both(app: Any) -> None:
+        app.record_findings(request="r-12", findings="one")
+        app.record_findings(request="r-19", findings="two")
+
+    given: dict[str, Any] = {"claims": [first, second], "request_id": "run-1"}
+    done = execute(office.rt, both, **given)
+    assert isinstance(done, Executed)
+    assert f"App-Claim: {first}, {second}" in trailers(office, done.commit)
+    # Another run can't pass them, though its person is the same.
+    stolen = execute(office.rt, both, OTHER_TOKEN, claims=[first])
+    assert isinstance(stolen, NotKept)
+    assert stolen.failed.message.startswith(f"You have no claim {first}, and request:r-12")
+    # A program may release one it was given before its calls: they pass it no more.
+    third = office.take(RUN, "request:r-20").id
+
+    def releases_then_works(app: Any, cliquet: Any) -> None:
+        cliquet.release_claim(claim=third)
+        app.record_findings(request="r-12", findings="three")
+
+    released = execute(office.rt, releases_then_works, claims=[first, third])
+    assert isinstance(released, Executed), released
+    assert office.record(third).ended == cl.RELEASED
+    # One that ended refuses each call that works on keys, though the other still holds.
+    office.rt.release_claim(RUN, second)
+    ended = execute(office.rt, both, claims=[first, second])
+    assert isinstance(ended, NotKept)
+    assert ended.failed.message.startswith(f"Claim {second} was released at ")
+    # A program sent again with its request id answers as it did, though a claim ended.
+    again = execute(office.rt, both, **given)
+    assert isinstance(again, Committed) and again.replayed and again.commit == done.commit
 
 
 def test_an_app_without_kinds_of_claim_has_no_claim_function(tmp_path: Path) -> None:

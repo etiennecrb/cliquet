@@ -87,7 +87,7 @@ Leave it out for a write that is right whatever the others did, such as recordin
 
 In an app that declares a kind of claim (see `docs("app", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it:
 
-- **Work that takes several programs,** such as a routine that frees a room: "Before you move a booking out of Pine, claim it with `cliquet.take_claim(keys=["booking:B-0007"])`, and pass the claim's id as `app_claim` to `app.move(...)` in each later program. Release it in a later program, once the move is kept."
+- **Work that takes several programs,** such as a routine that frees a room: "Before you move a booking out of Pine, claim it with `cliquet.take_claim(keys=["booking:B-0007"])`, and send each later program that calls `app.move(...)` with the claim's id in `claims`. Release it in a later program, once the move is kept."
 - **Work several runs may pick up,** such as the bookings left to move: "Take only the bookings `to_move` lists as unclaimed, and claim them before you start." The app's query reads `ctx.claims` for that.
 - **Work no action names,** an advisory lock, such as a weekly report: "Claim `report:2026-W48` before you write the week's report, and send nothing if the claim is refused."
 
@@ -112,7 +112,7 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - what `app_remark` is, and its limits;
 - how to pass a query's `app_data_version` as `app_if_unchanged_since`, and what a refusal for changed data means;
 - how to use a transaction: `cliquet.begin_transaction()`, the `app_transaction` argument, `cliquet.transaction_calls(...)`, `cliquet.commit_transaction(...)` and `cliquet.rollback_transaction(...)`;
-- how to claim: `cliquet.take_claim(...)`, `cliquet.renew_claim(...)` and `cliquet.release_claim(...)`, the `app_claim` argument, the kinds the agent's role may claim, and what a refusal for a claimed key means;
+- how to claim: `cliquet.take_claim(...)`, `cliquet.renew_claim(...)` and `cliquet.release_claim(...)`, the `claims` argument of `execute`, the kinds the agent's role may claim, and what a refusal for a claimed key means;
 - how a program runs: `execute` and `app_execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
 
 Don't describe each function's arguments either: the agent has their descriptions, from `app.py`.
