@@ -941,8 +941,10 @@ class Runtime:
     def _program_built_in(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
-        """Answer a program's call of a built-in tool, on its branch. The versions
-        `app_changes_since` answers are versions that outlive the run (`_kept_version`)."""
+        """Answer a program's call of a built-in tool, on its branch. What it answers outlives
+        the run: the versions `app_changes_since` answers are kept ones (`_kept_version`), and
+        in a run kept as one change, `app_revert` answers no commit, since the program's own
+        commit keeps the undo."""
         tool = BUILT_IN[name]
         problem = tool.problem(access(self.manifest, caller.role), arguments)
         if problem is not None:
@@ -972,7 +974,9 @@ class Runtime:
         outcome = self._program_write(caller, run, REVERT, write, trailers, kept)
         if isinstance(outcome, Raised):
             return outcome
-        return Returned({"commit": outcome.commit, "files": outcome.files})
+        # The run's own commits are squashed into one when it ends, and never kept.
+        commit = None if run.one_change else outcome.commit
+        return Returned({"commit": commit, "files": outcome.files})
 
     def _program_transaction(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
