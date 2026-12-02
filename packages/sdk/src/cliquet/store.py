@@ -850,11 +850,13 @@ def _ere_escape(text: str) -> str:
     return re.sub(r"([\\.\[\]()*+?{}|^$])", r"\\\1", text)
 
 
-def write_atomically(path: Path, data: bytes) -> None:
-    """Write a file in one step, flushed to disk: a crash leaves the old one or the new one."""
+def write_atomically(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Write a file in one step, flushed to disk: a crash leaves the old one or the new one.
+    The file gets `mode`: by default only its owner may read it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, partial = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
+        os.fchmod(handle, mode)
         with os.fdopen(handle, "wb") as file:
             file.write(data)
             file.flush()
