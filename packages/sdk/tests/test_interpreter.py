@@ -54,11 +54,21 @@ class Booking(TypedDict):
     id: str
     room: str
 
+class Day(TypedDict):
+    day: str
+    bookings: list[Booking]
+
 class _App:
     def bookings(self, *, room: str) -> list[Booking]:
         """The bookings of a room."""
     def move(self, *, booking: str, room: str) -> Booking:
         """Move a booking to another room."""
+    def book(self, *, bookings: list[Booking]) -> int:
+        """Book each of them."""
+    def keep(self, *, booking: Booking) -> int:
+        """Keep one booking."""
+    def plan(self, *, day: Day) -> int:
+        """Book a day's bookings."""
 
 app: _App
 '''
@@ -74,6 +84,12 @@ def office(call: Call) -> Answer:
         return Raised(REFUSED, "Pine is booked from 10:00 to 11:00.")
     if call.function == "move":
         return Returned({"id": call.arguments["booking"], "room": call.arguments["room"]})
+    if call.function == "book":
+        return Returned(len(call.arguments["bookings"]))
+    if call.function == "keep":
+        return Returned(1)
+    if call.function == "plan":
+        return Returned(len(call.arguments["day"]["bookings"]))
     return Raised(DENIED, f"{call.function} isn't yours to call.")
 
 
@@ -172,6 +188,46 @@ def test_a_call_that_doesn_t_fit_the_stubs_is_refused_before_any_call() -> None:
     assert isinstance(unknown, Failed) and "has no attribute `cancel`" in unknown.message
     broken, _ = run("moved = (\n")
     assert isinstance(broken, Failed) and broken.kind == "SyntaxError"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'bookings = [{"id": "b1", "room": "oak"}, {"id": "b2", "room": "pine"}]\n'
+        "app.book(bookings=bookings)",
+        'one = {"id": "b1", "room": "oak"}\napp.book(bookings=[one, {"id": "b2", "room": "pine"}])',
+        "bookings = []\nfor n in (1, 2):\n    bookings.append({'id': f'b{n}', 'room': 'oak'})\n"
+        "app.book(bookings=bookings)",
+        "app.book(bookings=[{'id': f'b{n}', 'room': 'oak'} for n in (1, 2)])",
+        'booking = {"id": "b1", "room": "oak"}\napp.keep(booking=booking) + 1',
+        'day = {"day": "mon", "bookings": [{"id": "b1", "room": "oak"}, {"id": "b2", '
+        '"room": "oak"}]}\napp.plan(day=day)',
+    ],
+    ids=["variable", "mixed", "loop", "comprehension", "one", "nested"],
+)
+def test_records_built_as_plain_dicts_reach_the_call(code: str) -> None:
+    ended, calls = run(code)
+    assert ended == Finished(2)
+    assert len(calls) == 1
+
+
+def test_a_record_still_has_to_fit_where_the_check_can_tell() -> None:
+    wrong_key, calls = run('app.book(bookings=[{"id": "b1", "rooms": "oak"}])')
+    assert calls == [] and isinstance(wrong_key, Failed) and wrong_key.kind == "TypeError"
+    assert 'Unknown key "rooms"' in wrong_key.message
+    not_a_record, calls = run('app.book(bookings=["b1"])')
+    assert calls == [] and isinstance(not_a_record, Failed) and not_a_record.kind == "TypeError"
+    # Beside another error, plain dicts given for records aren't named: the call takes them.
+    mixed, calls = run(
+        'rows = [{"id": "b1", "room": "oak"}]\napp.book(bookings=rows)\n'
+        'app.move(booking="b1", rooms="pine")'
+    )
+    assert calls == [] and isinstance(mixed, Failed) and mixed.line == 3
+    assert "line 2" not in mixed.message and "rooms" in mixed.message
+    # Plain dicts are let through only where a record goes.
+    for code in ('room = {"name": "oak"}\napp.bookings(room=room)', 'd = {"a": 1}\nint(d)'):
+        ended, calls = run(code)
+        assert calls == [] and isinstance(ended, Failed) and "Nothing ran" in ended.message
 
 
 def test_a_namespace_without_stubs_is_looked_up_at_each_call() -> None:

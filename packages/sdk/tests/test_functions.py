@@ -14,8 +14,9 @@ import pytest
 from conftest import APPS, EXAMPLES, WriteApp, module_name
 from pydantic_monty import Monty, MontyTypingError
 
-from cliquet.execution import ALIASES
+from cliquet.execution import ALIASES, Call, Finished, Limits, Program, Returned
 from cliquet.functions import NAME, app_functions
+from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
 from cliquet.scaffold import local_sdk, set_sdk_source
 from cliquet.tools import BUILT_IN, access
@@ -391,3 +392,18 @@ def test_an_app_without_roles_and_queries_gets_no_changes_since(write_app: Write
         "app_rollback_transaction",
     ]
     assert "app.note(text: str) -> None  # action" in functions.text
+
+
+def test_a_list_of_records_built_before_the_call_runs() -> None:
+    functions = app_functions(manifest("stock"), "staff")
+    lines = '[{"sku": "TEA-SEN", "quantity": 2}, {"sku": "TEA-OOL", "quantity": 1}]'
+    code = f'lines = {lines}\napp.record_receipt(receipt="R-1", lines=lines)'
+    calls: list[Call] = []
+
+    def answer(call: Call) -> Returned:
+        calls.append(call)
+        return Returned(None)
+
+    program = Program(code, (functions.namespace,), Limits(seconds=5, memory=64 << 20, calls=10))
+    assert MontyInterpreter().run("sam", program, answer) == Finished(None)
+    assert [call.arguments["lines"] for call in calls] == [json.loads(lines)]
