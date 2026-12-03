@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
@@ -33,6 +33,7 @@ from cliquet.context import (
     ActionContext,
     Caller,
     Claim,
+    EffectItem,
     InvariantContext,
     NeedsYou,
     NeedsYouItem,
@@ -182,9 +183,11 @@ class Engine(Protocol):
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> Any:
         """Run a query read-only, and return its result as JSON data. `claims` are the live
-        claims it sees as `ctx.claims`, and `needs_you` what it sees as `ctx.needs_you`."""
+        claims it sees as `ctx.claims`, `needs_you` what it sees as `ctx.needs_you`, and
+        `effects` what it sees as `ctx.effects`."""
         ...
 
     def view(
@@ -197,10 +200,11 @@ class Engine(Protocol):
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. `claims` and `needs_you` are as a
-        query's."""
+        it again, and its tree, which the runtime checks. `claims`, `needs_you` and `effects`
+        are as a query's."""
         ...
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
@@ -249,6 +253,7 @@ class Worker:
         now: datetime,
         claims: Mapping[str, Claim] | None,
         needs_you: NeedsYou | None,
+        effects: Sequence[EffectItem] | None,
     ) -> QueryContext:
         """A query's or a view's `ctx`, its times in the app's own zone."""
         shown = {
@@ -260,7 +265,16 @@ class Worker:
             listed.more,
             listed.not_kept,
         )
-        return QueryContext(caller, self._local(now), shown, needed)
+        seen = tuple(
+            replace(
+                one,
+                asked=self._local(one.asked),
+                since=self._local(one.since),
+                until=None if one.until is None else self._local(one.until),
+            )
+            for one in effects or ()
+        )
+        return QueryContext(caller, self._local(now), shown, needed, seen)
 
     def close(self) -> None:
         """Remove the kept snapshot of the data."""
@@ -359,15 +373,17 @@ class Worker:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> Any:
         """Run a query read-only, and return its result as JSON data, as its output schema
-        describes it. It sees `claims` as `ctx.claims`, and `needs_you` as `ctx.needs_you`.
+        describes it. It sees `claims` as `ctx.claims`, `needs_you` as `ctx.needs_you`, and
+        `effects` as `ctx.effects`.
 
         Raises `AppError` when what it returns doesn't match its return annotation.
         """
         fn = self._functions[query]
         kwargs = self._validate(query, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims, needs_you)
+        ctx = self._context(caller, now, claims, needs_you, effects)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot), _app_code():
             result = fn(ctx, **kwargs)
         return result_json(fn, result, f"query {query}", bounded=False)
@@ -382,17 +398,18 @@ class Worker:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`, and
-        `needs_you` as `ctx.needs_you`.
+        it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`,
+        `needs_you` as `ctx.needs_you`, and `effects` as `ctx.effects`.
 
         Raises `WrongArguments` for arguments the view doesn't take, and `AppError` for a
         screen that can't be laid out, such as a template that uses a value it isn't given.
         """
         fn = self._functions[view]
         kwargs = self._validate(view, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims, needs_you)
+        ctx = self._context(caller, now, claims, needs_you, effects)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot):
             with _app_code():
                 screen = fn(ctx, **kwargs)
@@ -844,6 +861,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request.get("state"),
             _claims(request),
             needs_you_of(request.get("needs_you")),
+            effects_of(request.get("effects")),
         )
         return {"result": result}
     if op == "view":
@@ -856,6 +874,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request.get("state"),
             _claims(request),
             needs_you_of(request.get("needs_you")),
+            effects_of(request.get("effects")),
         )
         return {"result": screen}
     if op == "check":
@@ -943,6 +962,46 @@ def needs_you_json(needs_you: NeedsYou | None) -> dict[str, Any] | None:
         "more": needs_you.more,
         "not_kept": needs_you.not_kept,
     }
+
+
+def effects_of(sent: Sequence[Mapping[str, Any]] | None) -> tuple[EffectItem, ...]:
+    """The effects the caller may see, from what `Runtime.effects_for_view` gives, as a request
+    to the worker carries them too: none for None, as for an app with no effect."""
+    return tuple(
+        EffectItem(
+            one["effect"],
+            one["key"],
+            dict(one["arguments"]),
+            one["status"],
+            datetime.fromisoformat(one["asked"]),
+            datetime.fromisoformat(one["since"]),
+            None if one.get("until") is None else datetime.fromisoformat(one["until"]),
+            one.get("result"),
+            one.get("reason"),
+        )
+        for one in sent or []
+    )
+
+
+def effects_json(effects: Sequence[EffectItem] | None) -> list[dict[str, Any]] | None:
+    """The effects the caller may see as a request to the worker carries them, each time as
+    ISO text: None when there are none, so the request carries nothing."""
+    if not effects:
+        return None
+    return [
+        {
+            "effect": one.effect,
+            "key": one.key,
+            "arguments": dict(one.arguments),
+            "status": one.status,
+            "asked": one.asked.isoformat(),
+            "since": one.since.isoformat(),
+            "until": None if one.until is None else one.until.isoformat(),
+            "result": one.result,
+            "reason": one.reason,
+        }
+        for one in effects
+    ]
 
 
 def _decode(files: dict[str, str]) -> dict[str, bytes]:

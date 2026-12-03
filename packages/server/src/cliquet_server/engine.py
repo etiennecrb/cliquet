@@ -2,14 +2,14 @@
 
 import base64
 import contextlib
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from cliquet.claim_rules import key_arguments, validated_values_cover
-from cliquet.context import Caller, Claim, NeedsYou
+from cliquet.context import Caller, Claim, EffectItem, NeedsYou
 from cliquet.errors import (
     AppError,
     AppFailed,
@@ -31,6 +31,7 @@ from cliquet.worker import (
     Refusal,
     WrongArguments,
     claims_json,
+    effects_json,
     json_length,
     needs_you_json,
 )
@@ -147,6 +148,7 @@ class SandboxEngine:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> Any:
         answer = self._ask(
             {
@@ -157,7 +159,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                **_shown(claims, needs_you),
+                **_shown(claims, needs_you, effects),
             }
         )
         return answer["result"]
@@ -172,6 +174,7 @@ class SandboxEngine:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> dict[str, Any]:
         """The sandbox's screen, as it answered: the runtime checks it, and reads nothing else
         of it than its arguments and its tree."""
@@ -184,7 +187,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                **_shown(claims, needs_you),
+                **_shown(claims, needs_you, effects),
             }
         )
         return answer["result"]
@@ -306,16 +309,24 @@ def _keyed(answer: dict[str, Any], names: list[str], sent: dict[str, Any]) -> di
     return keyed
 
 
-def _shown(claims: Mapping[str, Claim] | None, needs_you: NeedsYou | None) -> dict[str, Any]:
+def _shown(
+    claims: Mapping[str, Claim] | None,
+    needs_you: NeedsYou | None,
+    effects: Sequence[EffectItem] | None,
+) -> dict[str, Any]:
     """What a query or a view sees of Cliquet's own, as its request carries it: only an app
-    that declares kinds of claim has claims to send, and only one whose actions complete
-    something has what needs the caller."""
+    that declares kinds of claim has claims to send, only one whose actions complete something
+    or that has an effect has what needs the caller, and only one with effects asked has
+    effects."""
     shown: dict[str, Any] = {}
     if claims:
         shown["claims"] = claims_json(claims)
     needed = needs_you_json(needs_you)
     if needed is not None:
         shown["needs_you"] = needed
+    seen = effects_json(effects)
+    if seen is not None:
+        shown["effects"] = seen
     return shown
 
 

@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 
 @dataclass(frozen=True)
@@ -80,17 +80,40 @@ class NeedsYou(tuple[NeedsYouItem, ...]):
 
 
 @dataclass(frozen=True)
+class EffectItem:
+    """An effect, as a query or a view sees it: the `effect` that asked for it, its `key`, such
+    as `tell_customer:d-7`, the `arguments` it was asked with, its `status`, one of waiting,
+    claimed, done, failed or ambiguous, `asked` when, `since` when its status began, such as
+    when it was reported done, and while it is claimed, `until` when, all in the app's zone,
+    and what its report said: a done one's `result`, or a failed one's `reason`."""
+
+    effect: str
+    key: str
+    arguments: Mapping[str, Any]
+    status: str
+    asked: datetime
+    since: datetime
+    until: datetime | None = None
+    result: Any = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
 class QueryContext:
     """Given to a query, and to a view. It runs on the current state, read-only.
 
     `claims` maps each live key of the app's claims to its `Claim`: empty in an app that
     declares no kind of claim. The app decides, by role, what to show of them. `needs_you` holds
-    what needs the caller (`NeedsYou`): empty in an app whose actions complete nothing."""
+    what needs the caller (`NeedsYou`): empty in an app whose actions complete nothing and that
+    has no effect. `effects` holds the effects the caller may see (`EffectItem`): the oldest 100
+    not done, oldest first, then the latest 100 done, newest first; empty in an app with no
+    effect."""
 
     caller: Caller
     now: datetime
     claims: Mapping[str, Claim] = field(default_factory=dict)
     needs_you: NeedsYou = field(default_factory=NeedsYou)
+    effects: tuple[EffectItem, ...] = ()
 
     def __post_init__(self) -> None:
         _require_aware(self.now)

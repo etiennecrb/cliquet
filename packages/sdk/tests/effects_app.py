@@ -33,7 +33,7 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from cliquet import ActionContext, App, InvariantContext, QueryContext, Refused
+from cliquet import ActionContext, App, InvariantContext, QueryContext, Refused, Screen
 
 ROLES = ["owner", "communication", "account_owner", "reader"]
 commitments = App(
@@ -128,6 +128,29 @@ def approved(ctx: InvariantContext) -> list[str]:
 def told(ctx: QueryContext) -> dict[str, str]:
     \"\"\"Each decision told, with the draft that went out.\"\"\"
     return {name: one["told"] for name, one in _load("decisions.json").items() if "told" in one}
+
+
+@commitments.query(roles=ROLES)
+def sent(ctx: QueryContext) -> list[str]:
+    \"\"\"Each effect the caller may see: its key, its status since when, and its report.\"\"\"
+    return [
+        f"{one.key} {one.status} {one.since.isoformat()} {one.result or one.reason}"
+        for one in ctx.effects
+    ]
+
+
+OUTBOX = (
+    "<ul>{% for one in effects %}<li>{{ one.arguments.decision }}: {{ one.status }}"
+    "{% if one.until %} until {{ one.until.strftime('%H:%M') }}{% endif %}"
+    "{% if one.status == 'done' %} {{ one.since.strftime('%H:%M') }}{% endif %}"
+    "{% if one.reason %}: {{ one.reason }}{% endif %}</li>{% endfor %}</ul>"
+)
+
+
+@commitments.view(roles=ROLES)
+def outbox(ctx: QueryContext) -> Screen:
+    \"\"\"What was told of each decision, as a ticket's screen shows it.\"\"\"
+    return Screen(OUTBOX, effects=ctx.effects)
 """
 )
 

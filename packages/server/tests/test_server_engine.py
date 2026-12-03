@@ -11,14 +11,14 @@ import httpx
 import pytest
 from mcp_types import TextContent
 
-from cliquet.context import Caller, Claim, NeedsYou, NeedsYouItem
+from cliquet.context import Caller, Claim, EffectItem, NeedsYou, NeedsYouItem
 from cliquet.errors import AppError, Denied, Problem, Refused, from_app
 from cliquet.icons import drawings
 from cliquet.limits import MAX_DATA
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import Committed, InvalidArguments, Refusal, Runtime
 from cliquet.scaffold import new_app
-from cliquet.worker import MAX_TRACEBACK, Changes, Checked, needs_you_of
+from cliquet.worker import MAX_TRACEBACK, Changes, Checked, effects_of, needs_you_of
 from cliquet_server.engine import MAX_RESULT, AppFailed, SandboxEngine, UnknownName
 from cliquet_server.executor import (
     MAX_ERROR,
@@ -416,6 +416,34 @@ def test_the_engine_sends_what_needs_the_caller_only_when_there_is_some() -> Non
     # The worker reads it back as it was.
     read = needs_you_of(sent["needs_you"])
     assert list(read) == [item] and (read.more, read.not_kept) == (2, 0)
+
+
+def test_the_engine_sends_the_effects_only_when_there_are_some() -> None:
+    asked = datetime(2026, 11, 10, 18, 30, tzinfo=UTC)
+    sent = datetime(2026, 11, 10, 18, 32, tzinfo=UTC)
+    done = EffectItem(
+        "tell", "tell:d-7", {"decision": "d-7"}, "done", asked, sent, result={"id": "m-91"}
+    )
+    engine, fake = made([{"result": []}, {"result": []}, {"result": {}}])
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, effects=(done,))
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, effects=())
+    engine.view(OWNER, NOW, "overview", {}, {}, None, effects=(done,))
+    query, empty, view = fake.requests
+    expected = {
+        "effect": "tell",
+        "key": "tell:d-7",
+        "arguments": {"decision": "d-7"},
+        "status": "done",
+        "asked": "2026-11-10T18:30:00+00:00",
+        "since": "2026-11-10T18:32:00+00:00",
+        "until": None,
+        "result": {"id": "m-91"},
+        "reason": None,
+    }
+    assert query["effects"] == view["effects"] == [expected]
+    assert "effects" not in empty
+    # The worker reads them back as they were.
+    assert effects_of(query["effects"]) == (done,)
 
 
 def test_a_migration_may_remove_a_file_the_repository_has() -> None:
