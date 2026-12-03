@@ -95,6 +95,11 @@
       <li>The work a claim left unfinished, in an app whose actions say when work is finished:
         its key, which quotes the app's data, the kind of work, how the claim ended, and when.
         It keeps no login and no token name. This is so someone can pick the work up.</li>
+      <li>The effects an app's agents ask for, such as an email to send, in an app that declares
+        them: each one's key and arguments, which quote the app's data, its status, the result
+        or reason the agent reported, and when it was asked and last changed. The change that
+        asked for it names its key and arguments in the app's history. This is so each is sent
+        once, and so you can see what went out.</li>
       <li>The emails you invite to an app, so the person invited can accept.</li>
       <li>When you last used your apps, so your sandbox can start ahead of time.</li>
       <li>How long your apps' code ran each month, so that each account, and the whole
@@ -133,6 +138,8 @@
         or changes version.</li>
       <li>Work a claim left unfinished, until any work on its key is finished, or the app's
         owner dismisses it.</li>
+      <li>An effect, for as long as the app exists, since its key is kept for good so it is
+        never sent twice.</li>
       <li>How long your apps' code ran, for the current month and the one before. It stays
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
@@ -147,6 +154,7 @@
       <li>The people the owner shares an app with see only what their role shows them, through
         the app's own screens and tools. They see their own changes in its history, not each
         other's.</li>
+      <li>An effect is seen by the app's owner and by the roles that may perform it.</li>
       <li>A token limited to one app and one role reaches only that.</li>
     </ul>
     <p>The operator of the server can technically read every app on it. He looks only to fix a
