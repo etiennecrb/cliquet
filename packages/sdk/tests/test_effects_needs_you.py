@@ -132,3 +132,37 @@ def test_needs_you_is_a_function_of_an_app_with_an_effect(office: Office) -> Non
 
     assert names("communication") == ["needs_you"]
     assert names("owner", owner=True) == ["needs_you", "dismiss"]
+
+
+class Uneffecting:
+    """The app's engine, as a version that no longer has its effect."""
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+        self.manifest = {
+            **engine.manifest,
+            "actions": [
+                {key: value for key, value in action.items() if key not in ("effect", "completes")}
+                for action in engine.manifest["actions"]
+            ],
+        }
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.engine, name)
+
+
+def test_a_version_without_the_effect_hides_its_effects(office: Office) -> None:
+    claim = office.claimed()
+    office.rt.report(RUN_A, fx.FAILED, claim, reason="mailbox full")
+    assert len(items(office)) == 1
+    engine = office.rt.engine
+    office.rt.new_version(Uneffecting(engine))  # ty: ignore[invalid-argument-type]
+    assert office.rt.needs_you(OWNER)["items"] == []
+    assert office.rt.needs_you_count(OWNER) == 0
+    assert office.rt.effects_for_view(OWNER) == []
+    assert not office.rt.dismiss(OWNER, KEY)
+    with pytest.raises(Denied):
+        office.rt.report(OWNER, fx.DONE, key=KEY, result=None)
+    # Hidden, never deleted: the version that has it again shows it.
+    office.rt.new_version(engine)
+    assert [item["key"] for item in items(office)] == [KEY]

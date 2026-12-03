@@ -3,10 +3,12 @@
 
 Git's history is what was asked: the commit that asked for an effect carries an `App-Effect`
 trailer, and an undo that freed its key an `App-Effect-Freed` one. The state of each, its
-claim, its status and its report, is a file of its own, `.git/app/effects/<effect>/<sha256 of
-its key>.json`, beside the claims, outside the app's data and its history. Like claims, states
-are never committed, and a publish leaves them alone. Only the runtime writes them, under its
-write lock. A read writes nothing.
+claim, its status and its report, is a file of its own, beside the claims, outside the app's
+data and its history: `.git/app/effects/<effect>/open/<sha256 of its key>.json` while it may
+still need someone, and `closed/` once it is done or freed. `<effect>/done.json` lists the
+keys of the latest `RECENT` done, newest first, so what reads the outbox opens the open states
+and those, never every state kept. Like claims, states are never committed, and a publish
+leaves them alone. Only the runtime writes them, under its write lock. A read writes nothing.
 
 A kept change writes its commit, then the claim on each effect it asked for, then the effect's
 state, then answers. So an effect whose state is missing was never told to anyone: it is
@@ -19,7 +21,7 @@ effect still marked claimed whose claim has ended without a report (`status`).
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +43,11 @@ UNDOABLE = (WAITING, FAILED)
 """The statuses of an effect whose change may be undone: nothing of it went out."""
 NEEDING = (WAITING, FAILED, AMBIGUOUS)
 """The statuses of an effect that needs someone: what needs you lists it."""
+
+RECENT = 100
+"""How many of an effect's latest done keys its index lists."""
+# The statuses whose state is closed: it never needs anyone again.
+CLOSED = (DONE, FREED)
 
 MAX_RESULT = 10_000
 """The longest a reported result may be, as compact JSON, in bytes."""
@@ -98,40 +105,74 @@ def effect_of(key: str) -> str | None:
 
 class Outbox:
     """The effects of one repository. `save`, `settle` and `asked` write, under the runtime's
-    lock; `load` and `every` only read."""
+    lock; `load`, `open` and `done` only read."""
 
     def __init__(self, git_dir: Path) -> None:
         self.folder = git_dir / "app" / "effects"
+        # The keys `asked` found never asked, since `forget`: each is read from the history
+        # once per write, however often a write asks.
+        self._unasked: set[str] = set()
 
-    def path(self, key: str) -> Path | None:
-        """Where the state of `key` is, whether or not there is one: None for a key no effect
+    def forget(self) -> None:
+        """Forget what the history said of keys never asked: a write calls it as it begins,
+        since a commit outside Cliquet may have asked for one since."""
+        self._unasked.clear()
+
+    def _paths(self, key: str) -> tuple[Path, Path] | None:
+        """Where the state of `key` is while open, and once closed: None for a key no effect
         can have."""
         effect = effect_of(key)
         if effect is None:
             return None
-        return self.folder / effect / f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+        name = f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+        return self.folder / effect / "open" / name, self.folder / effect / "closed" / name
+
+    def path(self, key: str) -> Path | None:
+        """Where the state of `key` is, open or closed: where it would be written open when
+        there is none. None for a key no effect can have."""
+        paths = self._paths(key)
+        if paths is None:
+            return None
+        return paths[1] if paths[1].is_file() and not paths[0].is_file() else paths[0]
 
     def load(self, key: str) -> State | None:
-        """The state of `key`, or None when there is none."""
-        path = self.path(key)
-        return None if path is None else _read(path)
+        """The state of `key`, or None when there is none. Of an open and a closed one, as a
+        stop between writing one and removing the other leaves them, the latest changed."""
+        paths = self._paths(key)
+        found = [] if paths is None else [_read(path) for path in paths]
+        states = [state for state in found if state is not None]
+        return max(states, key=lambda state: datetime.fromisoformat(state.changed), default=None)
 
     def save(self, state: State) -> None:
-        """Write a state in one step, so a crash leaves the old one or the new one."""
-        path = self.path(state.key)
-        if path is None:
+        """Write a state in one step, so a crash leaves the old one or the new one: open or
+        closed as its status says, then remove the other. A done one heads its index."""
+        paths = self._paths(state.key)
+        if paths is None:
             raise ValueError(f"{state.key!r} can't be an effect's key")
-        write_atomically(path, json.dumps(asdict(state), ensure_ascii=False).encode())
+        closed = state.status in CLOSED
+        kept, other = (paths[1], paths[0]) if closed else paths
+        write_atomically(kept, json.dumps(asdict(state), ensure_ascii=False).encode())
+        other.unlink(missing_ok=True)
+        self._unasked.discard(state.key)
+        if state.status == DONE:
+            index = self.folder / state.effect / "done.json"
+            keys = [state.key, *(key for key in _keys(index) if key != state.key)]
+            write_atomically(index, json.dumps(keys[:RECENT], ensure_ascii=False).encode())
 
-    def every(self) -> list[State]:
-        """Every state, of every effect, in no order."""
-        if not self.folder.is_dir():
-            return []
-        paths = (
-            path for folder in self.folder.iterdir() if folder.is_dir() for path in folder.iterdir()
-        )
-        found = (_read(path) for path in paths if path.suffix == ".json")
-        return [state for state in found if state is not None]
+    def open(self, effects: Collection[str]) -> list[State]:
+        """The open states of `effects`: waiting, claimed, failed or ambiguous, in no order."""
+        return [
+            state
+            for effect in effects
+            for state in _every(self.folder / effect / "open")
+            if state.effect == effect
+        ]
+
+    def done(self, effects: Collection[str]) -> list[State]:
+        """The latest `RECENT` done states of each of `effects`, as their index lists them."""
+        indexes = (self.folder / effect / "done.json" for effect in effects)
+        found = (self.load(key) for index in indexes for key in _keys(index))
+        return [state for state in found if state is not None and state.status == DONE]
 
     def asked(self, store: GitStore, key: str) -> State | None:
         """The state of `key` if it was asked and not freed since, settled from the history of
@@ -140,12 +181,16 @@ class Outbox:
         state = self.load(key)
         if state is not None and state.status != FREED:
             return state
+        if key in self._unasked:
+            return None
         for entry in store.log(grep=key_mention(key)):
-            if key in (entry.freed or []):
-                return None
+            # In one commit, as a program kept as one change, an undo comes before an ask.
             asked = next((one for one in entry.effects or [] if one["key"] == key), None)
             if asked is not None:
                 return self._settled(entry, asked)
+            if key in (entry.freed or []):
+                break
+        self._unasked.add(key)
         return None
 
     def settle(self, store: GitStore) -> None:
@@ -154,12 +199,13 @@ class Outbox:
         last: dict[str, tuple[Entry, dict[str, Any] | None]] = {}
         freed: dict[str, str] = {}
         for entry in reversed(store.log(grep=EFFECT)):
-            for asked in entry.effects or []:
-                last[asked["key"]] = (entry, asked)
+            # In one commit, an undo comes before an ask.
             for key in entry.freed or []:
                 if key in last and last[key][1] is not None:
                     freed[key] = last[key][0].commit
                 last[key] = (entry, None)
+            for asked in entry.effects or []:
+                last[asked["key"]] = (entry, asked)
         for key, (entry, asked) in last.items():
             state = self.load(key)
             if asked is not None:
@@ -200,6 +246,23 @@ def asked_state(
     """The state of an effect a change kept now asked for, before it is claimed."""
     when = now.isoformat()
     return State(key, effect, arguments, commit, WAITING, when, when)
+
+
+def _keys(index: Path) -> list[str]:
+    """The keys an effect's index of its latest done lists, newest first."""
+    try:
+        keys = json.loads(index.read_text())
+    except FileNotFoundError:
+        return []
+    return [key for key in keys if isinstance(key, str)]
+
+
+def _every(folder: Path) -> list[State]:
+    """Every state in `folder`, in no order."""
+    if not folder.is_dir():
+        return []
+    found = (_read(path) for path in folder.iterdir() if path.suffix == ".json")
+    return [state for state in found if state is not None]
 
 
 def _read(path: Path) -> State | None:
