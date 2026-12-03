@@ -212,14 +212,14 @@ _NEEDS_YOU: dict[str, Any] = {
                 "title": "AppNeedsYouItem",
                 "type": "object",
                 "properties": {
-                    "source": {**_STRING, "description": "What it comes from: claim"},
+                    "source": {**_STRING, "description": "What it comes from: claim, or effect"},
                     "key": {**_STRING, "description": "Such as investigation:r-12"},
                     "roles": {
                         "type": "array",
                         "items": _STRING,
                         "description": "The roles it is for",
                     },
-                    "since": {**_STRING, "description": "When it was dropped"},
+                    "since": {**_STRING, "description": "Since when it needs you"},
                     "what": {**_STRING, "description": "What to do"},
                 },
                 "required": ["source", "key", "roles", "since", "what"],

@@ -137,8 +137,8 @@ def test_a_released_effect_claim_is_ambiguous_too(office: Office, by: str) -> No
     assert status(office) == fx.AMBIGUOUS
     refused = office.rt.take_claim(RUN_B, [KEY])
     assert isinstance(refused, Refusal) and "is ambiguous" in str(refused)
-    # An effect's claimable is claimed once: its release drops nothing to complete.
-    assert office.rt.needs_you(OWNER)["items"] == []
+    # An effect's claimable is claimed once: its release drops nothing, the effect needs you.
+    assert [item["source"] for item in office.rt.needs_you(OWNER)["items"]] == ["effect"]
     failed = office.rt.report(OWNER, fx.FAILED, key=KEY, reason="stopped before sending")
     assert failed["status"] == "failed"
     assert isinstance(office.rt.take_claim(RUN_B, [KEY]), cl.Record)

@@ -640,14 +640,15 @@ NEEDS_YOU_LIMIT = 20
 
 
 def _completes(access: Access) -> bool:
-    """Whether the caller gets `needs_you`: an action of the app completes a claimable."""
-    return access.completes
+    """Whether the caller gets `needs_you`: an action of the app completes a claimable, or
+    the app has an effect."""
+    return access.completes or access.effects
 
 
 def _dismisses(access: Access) -> bool:
     """Whether the caller gets `dismiss`: the app's owner, in an app that lists what needs
     them."""
-    return access.completes and access.owner
+    return _completes(access) and access.owner
 
 
 # The most effects `effects` lists, and how many when the caller doesn't say.
@@ -845,7 +846,8 @@ BUILT_IN: dict[str, BuiltIn] = {
             "_needs_you",
             "What needs you in this app, oldest first: each key a run claimed, then dropped "
             "before it was completed, for the roles that can act on it, with `what` to do. "
-            "Claim it again and complete it, or complete it. `more` counts the items past "
+            "Claim it again and complete it, or complete it. In an app with effects, each "
+            "effect waiting, failed or ambiguous too. `more` counts the items past "
             f"`limit`, and `not_kept` those dropped past the {claim_rules.MAX_DROPPED:,} the "
             "app keeps. It reads no data.",
             lambda access: {
@@ -861,6 +863,8 @@ BUILT_IN: dict[str, BuiltIn] = {
                 "Complete what you claim, done or set aside, and never release what you didn't "
                 f"finish: see what was dropped before it was completed with "
                 f"`{CLIQUET}.{NEEDS_YOU}()`."
+                if access.completes
+                else f"See the effects that need someone with `{CLIQUET}.{NEEDS_YOU}()`."
             ),
         ),
         BuiltIn(
