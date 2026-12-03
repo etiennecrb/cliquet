@@ -3,6 +3,7 @@ from conftest import WriteApp, module_name
 
 import cliquet
 from cliquet import ActionContext, App, Claimable
+from cliquet.app import Effect
 from cliquet.claim_rules import is_text_schema
 from cliquet.errors import AppError
 from cliquet.manifest import build_manifest
@@ -399,3 +400,118 @@ def test_a_completed_argument_is_named_once_and_is_plain_text(write_app: WriteAp
 def test_a_kind_named_badly_is_said_once_by_the_kind(write_app: WriteApp) -> None:
     source = COMPLETING.replace('desk.claimable("report",', "desk.claimable(7,")
     assert "isn't a plain word" in problems(write_app, source)
+
+
+# The desk once it tells a request's customer what was decided: an effect, keyed by the request,
+# which completes its decision.
+TELLING = (
+    DESK
+    + """
+
+@desk.effect(roles=["intake", "owner"], key="request", minutes=20, completes={"request": REPORT})
+def tell_customer(ctx: ActionContext, request: RequestId, text: str) -> None:
+    \"\"\"Email a request's customer what was decided.
+
+    Send exactly `text`.\"\"\"
+"""
+)
+EFFECT = 'key="request", minutes=20, completes={"request": REPORT})'
+
+
+def test_an_effect_is_an_action_with_a_key() -> None:
+    app = App("desk", files=["requests.csv"])
+    request = app.claimable("request", "A request, by its id")
+
+    @app.effect(key="request", claims={"request": request})
+    def tell(ctx: ActionContext, request: str) -> None:
+        """Tell a request's customer."""
+
+    spec = app.find_action(tell)
+    assert spec is not None and spec.effect == Effect("request", 15)
+    assert spec.claims == {"request": request} and not spec.destructive
+    assert app.claimables == [request]
+
+
+def test_the_manifest_lists_an_effect_and_its_claimable(write_app: WriteApp) -> None:
+    m = manifest(write_app, TELLING)
+    told = m["actions"][-1]
+    assert told["effect"] == {"key": "request"}
+    assert told["completes"] == {"request": ["report"]}
+    assert (told["roles"], told["destructive"]) == (["intake", "owner"], False)
+    assert m["claimables"][-1] == {
+        "name": "tell_customer",
+        "description": "Email a request's customer what was decided.",
+        "roles": ["intake", "owner"],
+        "minutes": 20,
+        "max_minutes": 120,
+        "once": True,
+    }
+    # Only an effect says it is one, and only its claimable is claimed once.
+    assert all("effect" not in action for action in m["actions"][:-1])
+    assert all("once" not in kind for kind in m["claimables"][:-1])
+    # Otherwise it is the action it would be.
+    as_action = TELLING.replace("@desk.effect(", "@desk.action(").replace(
+        EFFECT, 'completes={"request": REPORT})'
+    )
+    del told["effect"]
+    m["claimables"].pop()
+    assert m == manifest(write_app, as_action)
+
+
+def test_an_app_with_only_effects_lists_their_claimables(write_app: WriteApp) -> None:
+    source = """
+    \"\"\"Notes.\"\"\"
+
+    from cliquet import ActionContext, App
+
+    notes = App("notes", files=["notes.md"])
+
+
+    @notes.effect(key="note")
+    def publish(ctx: ActionContext, note: str) -> None:
+        \"\"\"Publish a note on the team's channel.\"\"\"
+    """
+    (kind,) = manifest(write_app, source)["claimables"]
+    assert kind["roles"] is None  # an app without roles lets anyone perform it
+    assert (kind["minutes"], kind["max_minutes"]) == (15, 120)
+
+
+def test_an_effect_s_key_may_be_an_alias_or_an_enum(write_app: WriteApp) -> None:
+    source = TELLING.replace(EFFECT, 'key="duplicate_")').replace(
+        "request: RequestId, text: str) -> None:",
+        'duplicate_: Annotated[Decision, Field(alias="duplicate")]) -> None:',
+    )
+    assert manifest(write_app, source)["actions"][-1]["effect"] == {"key": "duplicate"}
+
+
+@pytest.mark.parametrize(
+    ("new", "message"),
+    [
+        ('key="req")', "key='req' names no argument of it"),
+        ('key="ctx")', "key='ctx' names no argument of it"),
+        ("key=7)", "key=7 names no argument of it"),
+        ('key="request", minutes=0)', "minutes=0 isn't a whole number of minutes from 1 to 1440"),
+        ('key="request", minutes=1441)', "minutes=1441 isn't a whole number of minutes"),
+        ('key="request", minutes=True)', "minutes=True isn't a whole number"),
+        ('key="request", minutes=None)', "minutes=None isn't a whole number of minutes"),
+    ],
+)
+def test_a_bad_effect_is_refused(write_app: WriteApp, new: str, message: str) -> None:
+    assert message in problems(write_app, TELLING.replace(EFFECT, new))
+
+
+def test_an_effect_s_key_is_plain_text(write_app: WriteApp) -> None:
+    source = TELLING.replace("request: RequestId, text: str)", "request: int, text: str)")
+    assert "its key, `request`, isn't plain text" in problems(write_app, source)
+
+
+def test_an_effect_is_named_as_a_kind_of_claim(write_app: WriteApp) -> None:
+    clash = TELLING.replace("def tell_customer(", "def report(")
+    assert "a kind of claim is named 'report' too. Rename one" in problems(write_app, clash)
+    loud = TELLING.replace("def tell_customer(", "def tellCustomer(")
+    assert "an effect's name makes its keys" in problems(write_app, loud)
+    # Its roles are an action's, said once.
+    text = problems(
+        write_app, TELLING.replace('roles=["intake", "owner"], key', 'roles=["boss"], key')
+    )
+    assert text.count("role 'boss' is not declared in App") == 1
