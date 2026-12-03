@@ -344,13 +344,16 @@ def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
     assert not any(runs_app_code(name) for name in never)
     assert all(runs_app_code(name) for name in ("till", "screen_call"))
 
-    # A program's own calls are checked, but for the history and its transactions.
+    # A program's own calls are checked, but for the built-ins that run no app code.
     def call(namespace: str, function: str) -> Call:
         return Call(namespace, function, {}, 1)
 
     inside = [call("cliquet", "changes_since"), call("cliquet", "revert"), call("app", "stock")]
     assert all(call_runs_app_code(one) for one in inside)
-    outside = ("history", "begin_transaction", "commit_transaction", "needs_you", "dismiss")
+    outside = (
+        *("history", "begin_transaction", "commit_transaction", "needs_you", "dismiss"),
+        *("take_claim", "renew_claim", "release_claim", "effect_done", "effects"),
+    )
     assert not any(call_runs_app_code(call("cliquet", name)) for name in outside)
     # An app's own query named like a built-in runs its code.
     assert call_runs_app_code(call("app", "history"))
@@ -553,6 +556,38 @@ def test_past_their_budget_an_owner_s_program_still_ends_a_transaction(
     spend(meter, clock, "etienne", PROGRAM_GRACE)
     refused = run("cliquet.history(limit=1)")
     assert refused.is_error and text(refused) == OWNER_WORDS
+
+
+# A kind of claim added to the stock example, which the owner and staff may claim.
+CLAIMABLE = b"""
+
+DELIVERIES = shop.claimable("delivery", "A delivery", roles=["owner", "staff"])
+"""
+# A program that takes a claim, renews it, then releases it.
+CLAIMED = (
+    'taken = cliquet.take_claim(keys=["delivery:n-7"])\n'
+    'renewed = cliquet.renew_claim(claim=taken["claim"], minutes=30)\n'
+    'released = cliquet.release_claim(claim=taken["claim"])\n'
+    '[taken["keys"], renewed["claim"] == released["claim"] == taken["claim"]]'
+)
+
+
+def test_past_an_owner_s_budget_a_program_still_takes_renews_and_releases_a_claim(
+    capped: Starlette, clock: Clock
+) -> None:
+    a_shop_member(capped, "staff")
+    apps = capped.state.apps
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += CLAIMABLE
+    apps.publish("etienne", "shop", code, note="Claims")
+    spend(meter_of(capped), clock, "etienne", 600)
+    # Claims run no app code: a member's program and the owner's, on its grace, still answer.
+    for who, role in (("sam", "staff"), ("etienne", "owner")):
+        shop = {"app": "etienne/shop", "role": role, "remark": "A claim"}
+        answer = call(capped, who, RUN, {**shop, "code": CLAIMED})
+        assert not answer.is_error, text(answer)
+        assert answer.structured_content is not None
+        assert answer.structured_content["result"] == [["delivery:n-7"], True]
 
 
 def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(

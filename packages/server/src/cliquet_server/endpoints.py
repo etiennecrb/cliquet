@@ -560,7 +560,8 @@ def _admit(
             return
         if tool == tools.EXECUTE:
             # A program runs in its caller's own sandbox, on their own month's time, and a
-            # little past it, to end a transaction: `OwnerBudget` refuses its other calls.
+            # little past it, to end a transaction or a claim: `OwnerBudget` refuses its
+            # other calls.
             own = apps.over_budget(caller.id, PROGRAM_GRACE)
             if own is not None:
                 yield own.told(True)
@@ -611,7 +612,8 @@ class OwnerBudget:
     """Runs an app's programs, and refuses each call one makes into the app's owner's sandbox
     once the month's sandbox time that holds it is used, as the call's tool was refused. A
     program admitted on the grace past its sender's own time has every such call refused.
-    The program goes on, so it may still read the history, and end a transaction."""
+    The program goes on, so it may still read the history, end a transaction and release
+    a claim."""
 
     def __init__(
         self, programs: Interpreter, apps: Apps, login: str, told: Callable[[OverBudget], None]

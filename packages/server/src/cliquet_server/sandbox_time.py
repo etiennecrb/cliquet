@@ -40,7 +40,10 @@ from cliquet.tools import (
     EXECUTE,
     HISTORY,
     NEEDS_YOU,
+    RELEASE_CLAIM,
+    RENEW_CLAIM,
     ROLLBACK_TRANSACTION,
+    TAKE_CLAIM,
     TRANSACTION_CALLS,
 )
 from cliquet_server.db import Database, Right
@@ -58,18 +61,21 @@ LOGGED_EVERY = 3600.0
 _SERVER = "the server"
 # The sandbox time, in seconds, a person's programs may still use in a month once their
 # budget is used, each call they make that runs an app's code refused: enough for an agent
-# to read the history and end its transactions, and bounded, so the budget still holds.
+# to read the history, end its transactions, release its claims and report its effects, and
+# bounded, so the budget still holds.
 PROGRAM_GRACE = 300.0
 # What a program on that grace is told of each call it makes that runs an app's code.
 GRACE_TOLD = (
-    "Your sandbox time for this month is used: this program may only read the history and "
-    "commit or roll back a transaction."
+    "Your sandbox time for this month is used: this program may only read the history and what "
+    "needs you, commit or roll back a transaction, take, renew or release a claim, and report "
+    "an effect."
 )
 
 
 # The functions a program calls that never run the app's code: the history, and its
-# transactions, which an agent must still end once the month's sandbox time is used, what
-# needs you, and the effects, whose reports an agent must still make.
+# transactions, which an agent must still end once the month's sandbox time is used, its
+# claims, which it must still release, what needs you, and the effects, whose reports an
+# agent must still make.
 _OUTSIDE = frozenset(
     {
         HISTORY,
@@ -77,6 +83,9 @@ _OUTSIDE = frozenset(
         TRANSACTION_CALLS,
         COMMIT_TRANSACTION,
         ROLLBACK_TRANSACTION,
+        TAKE_CLAIM,
+        RENEW_CLAIM,
+        RELEASE_CLAIM,
         NEEDS_YOU,
         DISMISS,
         EFFECT_DONE,
@@ -95,8 +104,7 @@ def runs_app_code(tool: str) -> bool:
 
 def call_runs_app_code(call: Call) -> bool:
     """Whether a program's call may run in its owner's sandbox: of every action and query on
-    `app`, and the built-ins on `cliquet` that run one, but not reading the history or a
-    transaction's own functions."""
+    `app`, and the built-ins on `cliquet` that run one, but not those `_OUTSIDE` lists."""
     return call.namespace != CLIQUET or call.function not in _OUTSIDE
 
 
