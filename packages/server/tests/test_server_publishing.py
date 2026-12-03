@@ -36,6 +36,7 @@ def manifest(
     roles=(),
     files=(),
     claimables=(),
+    inbox=(),
 ) -> dict:
     made = {
         "actions": list(actions),
@@ -48,6 +49,9 @@ def manifest(
     # As a real manifest, only an app that declares a kind of claim says so.
     if claimables:
         made["claimables"] = list(claimables)
+    # Nor an inbox, but in an app that declares a kind of item.
+    if inbox:
+        made["inbox"] = list(inbox)
     return made
 
 
@@ -212,6 +216,46 @@ def test_the_arguments_an_action_claims() -> None:
         "Action assign now claims nothing. It claimed request as request.",
         "Removed kind of claim request. Its live claims end on time, and can't be renewed.",
     ]
+
+
+def inbox_kind(name: str, handler=None) -> tuple[dict, dict]:
+    """A kind of item, and its own kind of claim, marked `inbox`."""
+    kind = {
+        "name": name,
+        "description": name,
+        "add": ["collector"],
+        "roles": ["staff"],
+        "wait_minutes": 1440,
+        "handler": handler,
+    }
+    return kind, {**claimable(name, ["staff"], 30, 120), "inbox": True}
+
+
+def test_inbox_kinds_added_removed_and_changed() -> None:
+    ticket, claimed = inbox_kind("ticket")
+    with_ticket = manifest(claimables=[claimed], inbox=[ticket])
+    # A kind of item is said once, as itself, and never as its kind of claim.
+    assert manifest_changes(manifest(), with_ticket) == [
+        "New inbox kind ticket, added by collector, for staff."
+    ]
+    assert manifest_changes(with_ticket, manifest()) == ["Removed inbox kind ticket."]
+    status, status_claimed = inbox_kind("status", handler="copy_status")
+    assert manifest_changes(None, manifest(claimables=[status_claimed], inbox=[status])) == [
+        "This is the app's first version.",
+        "New inbox kind status, added by collector, for staff, handled by copy_status.",
+    ]
+    changed = {
+        **ticket,
+        "add": ["collector", "staff"],
+        "wait_minutes": 60,
+        "handler": "copy_status",
+        "description": "A helpdesk ticket",
+    }
+    assert manifest_changes(with_ticket, manifest(claimables=[claimed], inbox=[changed])) == [
+        "Inbox kind ticket changed: added by collector, staff (was collector), waits 60 "
+        "minutes (was 1440 minutes), handled by copy_status (was no action), its description."
+    ]
+    assert manifest_changes(with_ticket, with_ticket) == [NO_CHANGE]
 
 
 def effect_of(tool: dict, key: str, roles=None, minutes=15) -> tuple[dict, dict]:
