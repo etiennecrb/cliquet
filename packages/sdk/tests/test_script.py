@@ -451,6 +451,9 @@ def test_the_page_around_a_screen_is_told_while_a_click_works(tmp_path: Path) ->
         )
         host = "document.getElementById('page').contentWindow"
         wait_for(browser, f"{host}.cliquetDrawn")
+        # The screen lays its view out once when it opens. `cliquetDrawn` can come first, from
+        # the size of the page before it, and that layout would then be held with the click's.
+        wait_for(browser, f"{host}.cliquetCalls.length === 1")
 
         # The screen's calls wait until the test answers them.
         browser.evaluate(
