@@ -27,7 +27,7 @@ from cliquet import claims as cl
 from cliquet import dropped as dr
 from cliquet import effects as fx
 from cliquet import transactions as tx
-from cliquet.context import Caller, Claim, NeedsYou
+from cliquet.context import Caller, Claim, EffectItem, NeedsYou
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
 from cliquet.execution import (
     DENIED,
@@ -132,6 +132,7 @@ from cliquet.worker import (
     Outcome,
     Refusal,
     Worker,
+    effects_of,
     json_length,
     needs_you_of,
     undo_files,
@@ -882,12 +883,19 @@ class Runtime:
         the live claims."""
         files = self.store.read_declared(state, self._files)
         now = self._now()
-        claims = self._shown_claims(caller, now)
-        needs_you = self._shown_needs_you(caller, now)
         data = self.engine.query_json(
-            caller, now, query, arguments, files, state, claims=claims, needs_you=needs_you
+            caller, now, query, arguments, files, state, **self._shown(caller, now)
         )
         return _bounded(query, data)
+
+    def _shown(self, caller: Caller, now: datetime) -> dict[str, Any]:
+        """What a query or a view of the caller's sees of Cliquet's own at `now`, as the
+        engine takes it: `ctx.claims`, `ctx.needs_you` and `ctx.effects`."""
+        return {
+            "claims": self._shown_claims(caller, now),
+            "needs_you": self._shown_needs_you(caller, now),
+            "effects": self._seen_effects(caller, now),
+        }
 
     def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
         """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
@@ -901,6 +909,13 @@ class Runtime:
         if not self._completes and not self._effects:
             return None
         return needs_you_of(self.needs_you(caller, now, NEEDS_YOU_MOST))
+
+    def _seen_effects(self, caller: Caller, now: datetime) -> tuple[EffectItem, ...] | None:
+        """The effects a query or a view of the caller's sees as `ctx.effects`
+        (`effects_for_view`). None in an app with no effect, which reads none."""
+        if not self._effects:
+            return None
+        return effects_of(self.effects_for_view(caller, now))
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
@@ -936,18 +951,8 @@ class Runtime:
         self._authorize(caller, spec["roles"], f"the view {view!r}")
         state, files = self._data(caller, transaction)
         now = self._now()
-        claims = self._shown_claims(caller, now)
-        needs_you = self._shown_needs_you(caller, now)
-        raw = self.engine.view(
-            caller,
-            now,
-            view,
-            dict(arguments or {}),
-            files,
-            state,
-            claims=claims,
-            needs_you=needs_you,
-        )
+        shown = self._shown(caller, now)
+        raw = self.engine.view(caller, now, view, dict(arguments or {}), files, state, **shown)
         screen = finish(raw, self.manifest, caller.role, view)
         if transaction is None:
             return screen
@@ -1689,11 +1694,16 @@ class Runtime:
         return [one for one in found if status is None or one["status"] == status][:limit]
 
     def effects_for_view(self, caller: Caller, now: datetime | None = None) -> list[dict[str, Any]]:
-        """The effects a query or a view of the caller's sees, as `effect_listed` gives them:
-        the oldest `EFFECTS_MOST` not done, oldest first, then the latest `EFFECTS_MOST`
-        done, newest first. It takes no lock and writes nothing."""
+        """The effects a query or a view of the caller's sees, as `effect_listed` gives them,
+        with `since` when their status began, such as when one was reported done: the oldest
+        `EFFECTS_MOST` not done, oldest first, then the latest `EFFECTS_MOST` done, newest
+        first. It takes no lock, writes nothing and runs no app code."""
         at = now or self._now()
-        listed = [self.effect_listed(state, at) for state in self._shown_effects(caller)]
+        listed = []
+        for state in self._shown_effects(caller):
+            one = self.effect_listed(state, at)
+            one["since"] = _effect_began(state, one["status"], self.claims)
+            listed.append(one)
         done = [one for one in listed if one["status"] == fx.DONE]
         waiting = [one for one in listed if one["status"] != fx.DONE]
         waiting.sort(key=lambda one: (one["asked"], one["key"]))
@@ -2808,9 +2818,9 @@ class Runtime:
         """What changed in a query's answer since `since`, in `head`'s history, as
         `changes_since` says, once `_check_changes` let the call through."""
         now = self._now()
-        # The same claims, and what needs the caller, on both sides: what changed is the data's.
-        claims = self._shown_claims(caller, now)
-        needs_you = self._shown_needs_you(caller, now)
+        # The same claims, what needs the caller and effects on both sides: what changed is
+        # the data's.
+        seen = self._shown(caller, now)
         then, shown = self._then(since, head)
         current = self.store.read_declared(head, self._files)
         old = current if then == head else self.store.read_declared(then, self._files)
@@ -2820,21 +2830,15 @@ class Runtime:
             # The old data first, so a failure there throws no work away. No state: the
             # worker keeps one snapshot of the data, which stays the current one.
             try:
-                before = self.engine.query_json(
-                    caller, now, query, arguments, old, None, claims=claims, needs_you=needs_you
-                )
+                before = self.engine.query_json(caller, now, query, arguments, old, None, **seen)
             except (AppFailed, AppError, Refused) as error:
                 told = f"{query} can't run on the data of {shown}."
                 raise OldData(f"{told} Ask about a later time or version.") from error
-            answer = self.engine.query_json(
-                caller, now, query, arguments, current, head, claims=claims, needs_you=needs_you
-            )
+            answer = self.engine.query_json(caller, now, query, arguments, current, head, **seen)
             added, removed = _difference(before, answer)
         else:
             # The same data: the same answer. Run once, so bad arguments are still told.
-            self.engine.query_json(
-                caller, now, query, arguments, current, head, claims=claims, needs_you=needs_you
-            )
+            self.engine.query_json(caller, now, query, arguments, current, head, **seen)
         changes = {
             "query": query,
             "since": shown,
@@ -3575,6 +3579,14 @@ def _effect_since(state: fx.State, status: str, claims: cl.Claims) -> datetime:
     record = None if state.claim is None else claims.records.load(state.claim)
     ended = None if record is None else record.ended_at or record.until
     return datetime.fromisoformat(ended or state.until or state.changed)
+
+
+def _effect_began(state: fx.State, status: str, claims: cl.Claims) -> str:
+    """When an effect's `status` began, to the second: for one that needs someone, as what
+    needs you says it (`_effect_since`), else when it was claimed or reported done."""
+    if status in fx.NEEDING:
+        return _effect_since(state, status, claims).isoformat(timespec="seconds")
+    return _second(state.changed)
 
 
 def _branch_effects(

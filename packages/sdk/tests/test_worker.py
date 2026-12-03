@@ -1,6 +1,6 @@
 import itertools
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -10,7 +10,7 @@ from pydantic import AfterValidator, ConfigDict, Field, ValidationError, create_
 from pydantic_core import PydanticCustomError
 from test_runtime import LOG_APP, NOW, OWNER, TALLY, skip_as_root
 
-from cliquet.context import Caller, Claim, NeedsYou
+from cliquet.context import Caller, Claim, EffectItem, NeedsYou
 from cliquet.errors import AppError, AppFailed, Refused
 from cliquet.inputs import Input
 from cliquet.runtime import Committed, Runtime
@@ -248,6 +248,7 @@ class FakeEngine:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> Any:
         raise NotImplementedError
 
@@ -261,6 +262,7 @@ class FakeEngine:
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
+        effects: Sequence[EffectItem] | None = None,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
