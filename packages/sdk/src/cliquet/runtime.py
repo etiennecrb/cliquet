@@ -1071,11 +1071,8 @@ class Runtime:
         found = []
         for commit, one in asked:
             state = self.outbox.asked(self.store, one["key"])
-            if state is None or state.commit != commit:
-                continue
-            claim = None if state.claim is None else self.claims.records.load(state.claim)
-            mine = claim is not None and claim.taken_by(caller.id, caller.token_id)
-            found.append(self.effect_answer(state, now, state.claim if mine else None))
+            if state is not None and state.commit == commit:
+                found.append(self._effect_now(caller, state, now))
         return found
 
     def _complete_transaction(
@@ -1833,16 +1830,22 @@ class Runtime:
         found = []
         for one in [] if entry is None else entry.effects or []:
             state = self.outbox.load(one["key"])
-            if state is None or state.commit != commit:
-                continue
-            record = None if state.claim is None else self.claims.records.load(state.claim)
-            mine = (
-                record is not None
-                and record.request_id == request_id
-                and record.taken_by(caller.id, caller.token_id)
-            )
-            found.append(self.effect_answer(state, now, state.claim if mine else None))
+            if state is not None and state.commit == commit:
+                found.append(self._effect_now(caller, state, now, request_id))
         return found
+
+    def _effect_now(
+        self, caller: Caller, state: fx.State, now: datetime, request_id: str | None = None
+    ) -> dict[str, Any]:
+        """An effect as a replayed answer gives it, as `effect_answer` does, with its claim if
+        the caller took it with the same token: with `request_id`, in that program."""
+        record = None if state.claim is None else self.claims.records.load(state.claim)
+        mine = (
+            record is not None
+            and record.taken_by(caller.id, caller.token_id)
+            and (request_id is None or record.request_id == request_id)
+        )
+        return self.effect_answer(state, now, state.claim if mine else None)
 
     def _is_asked(self, asking: _Asking, key: str) -> bool:
         """Whether `key` was asked already: by the change the call is part of, or kept and not
