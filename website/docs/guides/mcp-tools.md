@@ -15,7 +15,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../agents.md#effects), it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you), effects included |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../agents.md#effects) or an [inbox](../agents.md#inbox), it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you), effects and inbox items included |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
@@ -92,7 +92,7 @@ An app's screens never take these names: a screen may not be named `execute`, `a
 ask_for_file(action, argument)
 ```
 
-Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB.
+Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB. An [inbox](../agents.md#inbox) item's file needs no reference: a program passes it as `"inbox:<key>/<file name>"`, such as `"inbox:request:i-41/floor-plan.pdf"`.
 
 | Argument | Description |
 | --- | --- |
@@ -105,13 +105,15 @@ At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows
 
 Every app has the same built-in functions, which a program calls on `cliquet`, such as `cliquet.history()`. The app's own functions are on `app`, such as `app.book(...)`, so the two never clash: an app may have a query named `history` too.
 
-A role that can change data gets every built-in function but those on claims, on what needs you and on effects. A role that only reads gets `history`, and `changes_since` if the app has queries.
+A role that can change data gets every built-in function but those on claims, on what needs you, on effects and on the inbox. A role that only reads gets `history`, and `changes_since` if the app has queries.
 
-The functions on claims come only with an app that declares a kind of claim, or an effect, which is one: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
+The functions on claims come only with an app that declares a kind of claim, or an effect or a kind of item, each of which is one: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
 
-The functions on what needs you come only with an app whose actions complete a kind of claim, or that has an effect: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
+The functions on what needs you come only with an app whose actions complete a kind of claim, or that has an effect or an inbox: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
 
 The functions on effects come only with an app that has an effect: see [Effects](../agents.md#effects). A role that may claim an effect gets `effect_done`, `effect_failed` and `effects`, and so does the app's owner.
+
+The functions on the inbox come only with an app that declares a kind of item: see [Inbox](../agents.md#inbox). A role a kind lets add items gets `inbox_add`, and a role a kind lets handle them gets `inbox` and `inbox_item`, whether or not it can change data. The app's owner gets all three.
 
 ### `history`
 
@@ -192,7 +194,7 @@ Beginning, committing and rolling back a transaction act at once, outside the pr
 cliquet.take_claim(keys, minutes)
 ```
 
-Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it. An [effect](../agents.md#effects)'s key is claimed alone, never in a transaction, and only while the effect is waiting or failed.
+Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it. An [effect](../agents.md#effects)'s key is claimed alone, never in a transaction, and only while the effect is waiting or failed. An [inbox](../agents.md#inbox) item's key, such as `request:i-41`, is claimed only while the item waits.
 
 | Argument | Description |
 | --- | --- |
@@ -232,7 +234,7 @@ Taking, renewing and releasing a claim act at once, outside the program's own ch
 cliquet.needs_you(limit)
 ```
 
-Lists what needs you: the work claims dropped, and the effects waiting, failed or ambiguous, oldest first. The owner gets every item, and anyone else the items for their roles. It answers `items`, `more` and `not_kept`. Each item gives its `source`, `claim` for work a claim dropped or `effect` for an effect, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped or its effect's status began, in the app's time zone, and `what`, one sentence on what to do. `more` counts the items past `limit`. `not_kept` counts the work dropped once the app already kept 1,000 items, which isn't listed. Reading it runs none of the app's code.
+Lists what needs you: the work claims dropped, the effects waiting, failed or ambiguous, and the inbox items nobody claimed that waited past their kind's wait, oldest first. The owner gets every item, and anyone else the items for their roles. It answers `items`, `more` and `not_kept`. Each item gives its `source`, `claim` for work a claim dropped, `effect` for an effect or `inbox` for an inbox item, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, its effect's status began or its item was added, in the app's time zone, and `what`, one sentence on what to do, or an item's subject. `more` counts the items past `limit`. `not_kept` counts the work dropped once the app already kept 1,000 items, which isn't listed. Reading it runs none of the app's code.
 
 | Argument | Description |
 | --- | --- |
@@ -244,7 +246,7 @@ Lists what needs you: the work claims dropped, and the effects waiting, failed o
 cliquet.dismiss(key)
 ```
 
-Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number, and clears the count of its kind's work not kept too. It answers whether there was either. An effect's item is hidden only until the effect's status changes. Only the app's owner may. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number, and clears the count of its kind's work not kept too. It answers whether there was either. An effect's item is hidden only until the effect's status changes, and an inbox item's until it is claimed or its status changes. Only the app's owner may. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
 
 | Argument | Description |
 | --- | --- |
@@ -290,6 +292,53 @@ Lists the effects you may see, newest first, those not done and the latest 100 d
 | --- | --- |
 | `status` | Optional. Only the effects in this status: `waiting`, `claimed`, `done`, `failed` or `ambiguous` |
 | `limit` | How many effects to list, from 1 to 100. Default: 20 |
+
+### `inbox_add`
+
+```text
+cliquet.inbox_add(kind, source, id, subject, text, fields, files)
+```
+
+Adds an item to the app's [inbox](../agents.md#inbox) as it arrived, once per kind, source and id. Adding it again adds nothing, and answers only its key and status, never its content. Nothing in the app decides whether it lands: only the limits refuse it. It answers the item's `key`, such as `request:i-41`, its `status`, whether it is `new`, and `handler`: for a new item of a kind with a handler, whether the handler's change was `kept`, its `commit`, or its `refusal`, else `null`. An item its handler refused or failed on waits for an agent, and its `refusal` says why. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+
+| Argument | Description |
+| --- | --- |
+| `kind` | The kind of item, of those your role may add |
+| `source` | Where it comes from, such as `frontdesk`: 1 to 200 printable characters |
+| `id` | Its id there, such as an email's id: 1 to 200 printable characters |
+| `subject` | Optional. Its subject, as it came |
+| `text` | Optional. Its text, as it came. Its subject, text and fields hold at most 100 KB together |
+| `fields` | Optional. Its other fields, as a JSON object |
+| `files` | Optional. Its files, each name with its bytes in base64: at most 5 files, and 2.5 MB in all |
+
+A kind holds at most 10,000 items waiting.
+
+### `inbox`
+
+```text
+cliquet.inbox(kind, status, subject, limit)
+```
+
+Lists the items of the inbox you may handle: of every kind for the owner, and for anyone else of the kinds their role handles. Waiting and claimed items come the longest waiting first, and done items the latest done first, of the latest 100 of each kind. Each gives its `key`, `kind`, `source`, `id`, `subject`, its `files`' names, `added`, its `status`, and `refusal`, why its kind's handler refused it, if it did. Reading it runs none of the app's code.
+
+| Argument | Description |
+| --- | --- |
+| `kind` | Optional. Only the items of this kind |
+| `status` | `waiting`, nobody claims them, `claimed` or `done`. Default: `waiting` |
+| `subject` | Optional. Only the items of this subject, exactly |
+| `limit` | How many items to list, from 1 to 100. Default: 20 |
+
+### `inbox_item`
+
+```text
+cliquet.inbox_item(key)
+```
+
+Reads one item whole, as `inbox` lists it, with its `text`, its `fields`, its `files`' names and sizes, and once done, `done_at` and the `commit` that completed it. A program passes one of its files to an action's file argument as `"inbox:<key>/<file name>"`, if its role handles the item's kind. Reading it runs none of the app's code.
+
+| Argument | Description |
+| --- | --- |
+| `key` | The item's key, such as `request:i-41` |
 
 ## Added arguments
 
