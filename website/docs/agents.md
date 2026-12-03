@@ -187,11 +187,11 @@ When an action takes a file, your assistant asks you for it with `ask_for_app_fi
 
 A program has a minute of its own time, 512 MB of memory and 1,000 calls, and answers at most 1 MB. Your assistant sends it with `execute` at your MCP server URL, and a routine with `execute` at an app's own URL. `describe_app` gives it the app's functions for your role.
 
-Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's. Once the owner's time is used, each such call is refused, but the program can still read the history, end a transaction, take, renew or release a claim and report an effect. Once yours is used, your programs get 5 more minutes for just that.
+Whoever you are, owner or member, your programs run in your own sandbox, never in the app owner's. The first time you send one, Cliquet sets your sandbox up, which can take a minute: your assistant is told to send the program again then. On a server that caps [sandbox time](guides/account.md#the-account-tab), a program's run counts as yours, and each action or query it calls as the app owner's. Once the owner's time is used, each such call is refused, but the program can still read the history, end a transaction, take, renew or release a claim, report an effect, and read and add to the inbox: an item's handler doesn't run then, and the item waits for an agent. Once yours is used, your programs get 5 more minutes for just that.
 
 ## Claims
 
-An app can let agents *claim* what they work on, so two agents never work on the same thing at once. Claims are opt-in: only an app that declares a kind of claim, or an [effect](#effects), has them, and its author chooses which roles may claim what.
+An app can let agents *claim* what they work on, so two agents never work on the same thing at once. Claims are opt-in: only an app that declares a kind of claim, an [effect](#effects) or an [inbox](#inbox), has them, and its author chooses which roles may claim what.
 
 Say the meeting rooms let admins claim bookings, by keys such as `booking:B-0007`. A routine that frees Pine for its repainting claims the bookings it will move, then moves them:
 
@@ -211,7 +211,7 @@ A claim isn't a change to the data: Cliquet keeps it beside the data, and the ap
 
 ## What needs you
 
-An app can also say when claimed work is finished, so a run that stops halfway never loses it. Its author says which actions *complete* which kind of claim. A claim that ends while it holds work nothing completed leaves that work *dropped*, and Cliquet lists it until someone finishes it. Only an app whose actions complete something, or that has an [effect](#effects), has this list.
+An app can also say when claimed work is finished, so a run that stops halfway never loses it. Its author says which actions *complete* which kind of claim. A claim that ends while it holds work nothing completed leaves that work *dropped*, and Cliquet lists it until someone finishes it. Only an app whose actions complete something, or that has an [effect](#effects) or an [inbox](#inbox), has this list.
 
 Say the meeting rooms' `move` completes the bookings a routine claims to free Pine. The routine claims B-0007 and B-0012, moves B-0007, then crashes. Its claim ends at its time, and `booking:B-0012` is dropped. Your assistant reads the list:
 
@@ -219,7 +219,7 @@ Say the meeting rooms' `move` completes the bookings a routine claims to free Pi
 cliquet.needs_you()
 ```
 
-It answers 20 `items` at most, the oldest first, and `more`, how many more there are. Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped, or `effect` for an [effect](#effects). Ask for up to 100 with `cliquet.needs_you(limit=100)`.
+It answers 20 `items` at most, the oldest first, and `more`, how many more there are. Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped, `effect` for an [effect](#effects), or `inbox` for an [inbox](#inbox) item. Ask for up to 100 with `cliquet.needs_you(limit=100)`.
 
 - **Finishing takes it off.** Once a change that completes the key is kept, by any run or from a screen, claimed or not, the item leaves the list. A completion also takes its key out of the claim that holds it, and a claim with nothing left ends.
 - **Done or set aside.** Both are completions, each an action of the app, such as `move` for a booking moved and one that leaves a booking where it is, with the reason. So agents claim before they work, complete what they finish, and never release what they didn't finish: released unfinished, it is dropped.
@@ -249,6 +249,36 @@ app.email_organiser(booking="B-0007")
 - **Undo.** What went out can't be taken back. An [undo](history.md#undo-a-change) of a change that asked for an effect is refused, unless each of its effects failed or is still waiting. Such an undo frees their keys, so a later call asks for them anew, even in the same program, and is never undone itself. A program is kept as one change, so one effect blocks undoing its other calls too: agents ask for one effect per program.
 
 The app's rules decide what may be sent. Its author writes them over what the effect's body records, such as "at most one email per organiser per day", and they refuse a send whoever asks. A message that must wait for someone is a draft that a role approves first. The owner sees every effect, the effect's roles their effects, and no one else, since an effect's arguments quote the app's data. Cliquet keeps each effect for as long as the app exists.
+
+## Inbox
+
+An agent that runs on its own often does two jobs: it fetches what arrived, such as emails, and decides what to do with each. When a run skips an email, nothing records that it ever arrived. An app can keep an *inbox* instead: items wait there, as they arrived, until one of the app's actions gives each an outcome. It is the mirror of the [outbox](#effects): what has yet to enter the app, rather than what leaves it. The inbox is opt-in: only an app whose author declares a *kind* of item has one, with the roles that may add items and those that handle them.
+
+Say visitors email the front desk for a meeting room, and the meeting rooms take each email as an item of the kind `request`. A *collector*, a short script with no model that runs every 10 minutes, adds each new email as it is:
+
+```python
+cliquet.inbox_add(
+    kind="request",
+    source="frontdesk",
+    id="msg-5521",
+    subject="A room for 8 on Friday",
+    text="Hello, could we have...",
+)
+```
+
+- **Added once.** A kind, a source and an id make one item, with a key such as `request:i-41`. Adding it again adds nothing, and answers only its key and status, never its content. Nothing in the app decides whether an item lands: only the limits refuse one. Adding acts at once, so it comes in a program that changes no data, and never with `read_only`.
+- **Fetch with no model, decide with one.** The collector reads nothing and decides nothing. Its token, on a role that only adds, reaches none of the app's data and no item. An agent with the kind's roles decides, such as an admin's routine.
+- **Applied by the app, with no agent.** The author may give a kind a *handler*: an action of the app that applies each item as it arrives, as the caller that added it, such as a room closure copied from the building's calendar. The rules check it as any change. Kept, it completes the item. Refused, or failed, the item waits for an agent, with the refusal on it.
+- **Claimed, then completed.** The agent lists the items with `cliquet.inbox()`, reads one whole with `cliquet.inbox_item(key="request:i-41")`, and claims it with `cliquet.take_claim(keys=["request:i-41"])`. It then calls the app's action that completes it, such as `book`, with the item's number: `item="i-41"`. An email that leads to no booking is completed by an action too, with the reason, so nothing waits forever.
+- **Files.** An item keeps the files it came with. The agent passes one to an action's file argument as `"inbox:request:i-41/floor-plan.pdf"`, and the item keeps it.
+- **What needs you.** An item nobody claimed that waited longer than its kind's wait, a day unless the author says otherwise, is on [what needs you](#what-needs-you), with `source` `inbox`, for the kind's roles and the owner. A claim that ends without completing an item drops it, as for any claim. The owner may dismiss an item until it is claimed.
+- **Undo.** An [undo](history.md#undo-a-change) of the change that completed an item puts the item back to waiting.
+
+An item keeps its subject, its text, its fields, at most 5 files, and who added it and when. It is never the app's data: the app's queries, screens and rules never see it, and it enters the data only through an action. The owner and the kind's roles read it. Cliquet keeps each item for as long as the app exists, beside the data, so a [download](guides/account.md#download-an-app) doesn't hold it.
+
+### Add an item yourself
+
+When your role may add items of a kind, the app's screens, which **Open the app** opens, show **Add to the inbox**. Choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The panel then says which.
 
 ## API tokens
 

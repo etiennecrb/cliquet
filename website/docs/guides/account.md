@@ -12,7 +12,7 @@ Your apps' data is yours. You can download any app you own, with its whole histo
 In the console, click your login at the bottom of the menu, or **Settings** then **Account**. The tab lists:
 
 - **Your apps**: the apps you own, each with a **Download** button;
-- **Sandbox time**, when the server sets a monthly budget: how many minutes your apps' code and your [programs](../agents.md#programs) ran this month, of your budget, and when it resets. Past it, every call that runs your apps' code is refused until then, yours and those of the people you share them with. Your programs get 5 more minutes, to read the history, end a transaction, take, renew or release a claim and report an effect, and then they are refused too. An app that isn't running can't start then, so even its history waits for the reset;
+- **Sandbox time**, when the server sets a monthly budget: how many minutes your apps' code and your [programs](../agents.md#programs) ran this month, of your budget, and when it resets. Past it, every call that runs your apps' code is refused until then, yours and those of the people you share them with. Your programs get 5 more minutes, to read the history, end a transaction, take, renew or release a claim, report an effect, and read the inbox and add items to it, which wait for an agent as their handlers don't run, and then they are refused too. An app that isn't running can't start then, so even its history waits for the reset;
 - **What you use**: the apps shared with you, the shares waiting for you, and your API tokens;
 - **Delete your account**.
 

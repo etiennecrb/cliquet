@@ -84,6 +84,8 @@ Each app has its own git repository, and each kept change is a commit in it, wit
 
 An app's [effects](../agents.md#effects), the sends its agents perform outside, such as emails, are an outbox Cliquet keeps beside the claims. The commit that asks for one names it in an `App-Effect` trailer, so it is never asked twice, even after a crash. Its claim, status and report are kept beside the data, for as long as the app exists. Cliquet performs nothing itself: each agent sends with its own tools, then reports.
 
+An app's [inbox](../agents.md#inbox) is the outbox's mirror: what arrived, such as emails, waits there before it enters the app. Each item is kept as it came, beside the claims, never in the data, and the app's rules never see it. It enters the data only through an action, its kind's handler or one an agent calls, whose commit names the item in an `App-Completed` trailer. Items are kept for as long as the app exists.
+
 Once an app is published, its data changes only through its actions, or through a *migration*: a short script that comes with a new version and updates the data to its new shape.
 
 ## The sandbox
