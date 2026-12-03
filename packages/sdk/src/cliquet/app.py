@@ -2,7 +2,7 @@
 
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Concatenate, Protocol, overload
@@ -73,6 +73,9 @@ class ActionSpec:
     destructive: bool
     # The arguments whose values are keys, by the name the app gave each, and their kinds.
     claims: Mapping[str, Claimable] | None = None
+    # The arguments whose keys a kept call completes, by the name the app gave each, and the
+    # kinds it completes for each: one, or a list.
+    completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +170,7 @@ class App:
         roles: list[str] | None = None,
         destructive: bool = False,
         claims: Mapping[str, Claimable] | None = None,
+        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
     ) -> ActionDecorator: ...
     def action(
         self,
@@ -176,6 +180,7 @@ class App:
         roles: list[str] | None = None,
         destructive: bool = False,
         claims: Mapping[str, Claimable] | None = None,
+        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
     ) -> Any:
         """Register a change to the data, which the given roles may make.
 
@@ -184,10 +189,15 @@ class App:
         `claims` maps arguments, by name, to the kinds `claimable` declared, such as
         `{"request": REQUEST}`: each argument's value is a key of its kind, such as
         `request:r-12`, and a call on a key another run claimed is refused.
+        `completes` maps arguments, by name, to the kinds whose work it finishes, one or a
+        list, such as `{"request": [DECISION, INVESTIGATION]}`: once a call's change is kept,
+        the key each makes, such as `investigation:r-12`, is completed, claimed or not.
         """
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
-            spec = ActionSpec(f, None if roles is None else tuple(roles), destructive, claims)
+            spec = ActionSpec(
+                f, None if roles is None else tuple(roles), destructive, claims, completes
+            )
             self.actions.append(spec)
             return f
 
