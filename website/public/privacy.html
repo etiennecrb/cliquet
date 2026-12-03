@@ -100,6 +100,12 @@
         or reason the agent reported, and when it was asked and last changed. The change that
         asked for it names its key and arguments in the app's history. This is so each is sent
         once, and so you can see what went out.</li>
+      <li>The items an app's inbox takes, in an app that declares it, such as a helpdesk's
+        tickets a script adds, or a note and files a person adds on the app's page: each one
+        as its source sent it, with its subject, text, other fields and files, the login, role
+        and token id of whoever added it, and when. It keeps its status, the commit that
+        completed it, and why the app refused it, if it did. This is so nothing that arrived
+        is lost, and so each item's outcome can be traced.</li>
       <li>The emails you invite to an app, so the person invited can accept.</li>
       <li>When you last used your apps, so your sandbox can start ahead of time.</li>
       <li>How long your apps' code ran each month, so that each account, and the whole
@@ -140,6 +146,8 @@
         owner dismisses it.</li>
       <li>An effect, for as long as the app exists, since its key is kept for good so it is
         never sent twice.</li>
+      <li>An inbox item, with its files, for as long as the app exists, done or not, so the
+        same item is never taken twice.</li>
       <li>How long your apps' code ran, for the current month and the one before. It stays
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
@@ -155,6 +163,8 @@
         the app's own screens and tools. They see their own changes in its history, not each
         other's.</li>
       <li>An effect is seen by the app's owner and by the roles that may perform it.</li>
+      <li>An inbox item is seen by the app's owner and by the roles that handle its kind. Whoever
+        adds one sees only its key and status after that.</li>
       <li>A token limited to one app and one role reaches only that.</li>
     </ul>
     <p>The operator of the server can technically read every app on it. He looks only to fix a
