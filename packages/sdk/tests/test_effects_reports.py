@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from effects_app import (
     ACCOUNT_OWNER,
+    COMMITMENTS,
     KEY,
     OTHER,
     OWNER,
@@ -17,6 +18,7 @@ from effects_app import (
     UNTIL,
     Office,
     office_at,
+    serve,
 )
 from test_runtime import LOG_APP, NOW, make_app
 
@@ -25,7 +27,7 @@ from cliquet import effects as fx
 from cliquet import tools
 from cliquet.errors import Denied, Refused
 from cliquet.mcp_server import AppServer
-from cliquet.runtime import Executed, NotKept, Refusal
+from cliquet.runtime import Committed, Executed, NotKept, Refusal
 from cliquet.worker import InvalidArguments
 
 
@@ -207,6 +209,48 @@ def test_an_action_completing_the_key_marks_the_effect_done(office: Office) -> N
     assert status(office) == fx.DONE
     # Not passed to the call: the claim holds on, its key completed, as for any claim.
     assert office.record(claim).completed == [KEY]
+
+
+RETRACT = """
+
+@commitments.effect(
+    roles=["communication"], key="decision", completes={"decision": tell_customer}
+)
+def retract(ctx: ActionContext, decision: DecisionId) -> None:
+    \"\"\"Tell a decision's customer it is withdrawn: whatever was to be told of it is moot.\"\"\"
+    decisions = _load("decisions.json")
+    decisions[decision]["withdrawn"] = True
+    _save("decisions.json", decisions)
+"""
+
+
+@pytest.fixture
+def retracting(tmp_path: Path) -> Iterator[Office]:
+    """The app with `retract`, an effect that completes `tell_customer`'s key."""
+    clock = [NOW]
+    folder = tmp_path / "commitments"
+    rt = serve(folder, lambda: clock[0], COMMITMENTS + RETRACT)
+    yield Office(rt, clock, folder)
+    rt.close()
+
+
+def test_a_call_that_asks_and_completes_asks_first_as_a_program_does(
+    retracting: Office,
+) -> None:
+    office = retracting
+    office.rt.call(RUN_A, "tell_customer", {"decision": "d-7", "draft": "m-12"})
+    assert office.state().status == fx.WAITING
+    office.at(1)
+    retracted = office.rt.call(RUN_A, "retract", {"decision": "d-7"}, claim_effects=True)
+    assert isinstance(retracted, Committed)
+    # Its own effect is asked and claimed, then the key it completes is done.
+    assert [(one["key"], one["status"]) for one in retracted.effects or []] == [
+        ("retract:d-7", "claimed")
+    ]
+    assert retracted.completed == [KEY]
+    assert office.state().status == fx.DONE
+    (claim,) = office.rt.claims.live(office.clock[0])
+    assert claim.keys == ["retract:d-7"]
 
 
 def test_effects_lists_newest_first_for_those_who_may_see_them(office: Office) -> None:

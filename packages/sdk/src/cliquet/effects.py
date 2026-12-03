@@ -6,9 +6,10 @@ trailer, and an undo that freed its key an `App-Effect-Freed` one. The state of 
 claim, its status and its report, is a file of its own, beside the claims, outside the app's
 data and its history: `.git/app/effects/<effect>/open/<sha256 of its key>.json` while it may
 still need someone, and `closed/` once it is done or freed. `<effect>/done.json` lists the
-keys of the latest `RECENT` done, newest first, so what reads the outbox opens the open states
-and those, never every state kept. Like claims, states are never committed, and a publish
-leaves them alone. Only the runtime writes them, under its write lock. A read writes nothing.
+keys of the latest `RECENT` done, newest first, rebuilt from `closed/` as the outbox is settled,
+so what reads the outbox opens the open states and those, never every state kept. Like
+claims, states are never committed, and a publish leaves them alone. Only the runtime writes
+them, under its write lock. A read writes nothing.
 
 A kept change writes its commit, then the claim on each effect it asked for, then the effect's
 state, then answers. So an effect whose state is missing was never told to anyone: it is
@@ -137,11 +138,12 @@ class Outbox:
 
     def load(self, key: str) -> State | None:
         """The state of `key`, or None when there is none. Of an open and a closed one, as a
-        stop between writing one and removing the other leaves them, the latest changed."""
+        stop between writing one and removing the other leaves them, the latest (`_latest`)."""
         paths = self._paths(key)
-        found = [] if paths is None else [_read(path) for path in paths]
-        states = [state for state in found if state is not None]
-        return max(states, key=lambda state: datetime.fromisoformat(state.changed), default=None)
+        if paths is None:
+            return None
+        found = [state for state in map(_read, paths) if state is not None]
+        return max(found, key=_latest, default=None)
 
     def save(self, state: State) -> None:
         """Write a state in one step, so a crash leaves the old one or the new one: open or
@@ -154,19 +156,36 @@ class Outbox:
         write_atomically(kept, json.dumps(asdict(state), ensure_ascii=False).encode())
         other.unlink(missing_ok=True)
         self._unasked.discard(state.key)
+        index = self.folder / state.effect / "done.json"
+        listed = _keys(index)
         if state.status == DONE:
-            index = self.folder / state.effect / "done.json"
-            keys = [state.key, *(key for key in _keys(index) if key != state.key)]
-            write_atomically(index, json.dumps(keys[:RECENT], ensure_ascii=False).encode())
+            keys = [state.key, *(key for key in listed if key != state.key)]
+        elif state.key in listed:
+            # No longer done, as an effect asked again after an undo: its slot goes to another.
+            keys = [key for key in listed if key != state.key]
+        else:
+            return
+        write_atomically(index, json.dumps(keys[:RECENT], ensure_ascii=False).encode())
+
+    def _index(self, effect: str) -> None:
+        """Write the index of an effect anew from its closed states: the latest `RECENT` done.
+        A stop between writing a state and its index leaves a done effect out of it."""
+        found = [state for state in _every(self.folder / effect / "closed") if state.status == DONE]
+        found.sort(key=_latest, reverse=True)
+        keys = [state.key for state in found[:RECENT]]
+        index = self.folder / effect / "done.json"
+        if keys != _keys(index):
+            write_atomically(index, json.dumps(keys, ensure_ascii=False).encode())
 
     def open(self, effects: Collection[str]) -> list[State]:
-        """The open states of `effects`: waiting, claimed, failed or ambiguous, in no order."""
-        return [
-            state
-            for effect in effects
-            for state in _every(self.folder / effect / "open")
-            if state.effect == effect
-        ]
+        """The open states of `effects`: waiting, claimed, failed or ambiguous, in no order.
+        One whose key has a later closed state too, as a stop in `save` leaves it, is not."""
+        found = []
+        for effect in effects:
+            for state in _every(self.folder / effect / "open"):
+                if state.effect == effect and self.load(state.key) == state:
+                    found.append(state)
+        return found
 
     def done(self, effects: Collection[str]) -> list[State]:
         """The latest `RECENT` done states of each of `effects`, as their index lists them."""
@@ -214,6 +233,10 @@ class Outbox:
             elif state is not None and state.status != FREED and state.commit == freed.get(key):
                 state.set(FREED, datetime.fromisoformat(entry.time))
                 self.save(state)
+        if self.folder.is_dir():
+            for folder in self.folder.iterdir():
+                if folder.is_dir() and claim_rules.KIND_NAME.fullmatch(folder.name):
+                    self._index(folder.name)
 
     def free(self, freed: Mapping[str, str], now: datetime) -> None:
         """Mark freed the effects a kept undo freed, each key with the commit that asked for
@@ -255,6 +278,14 @@ def _keys(index: Path) -> list[str]:
     except FileNotFoundError:
         return []
     return [key for key in keys if isinstance(key, str)]
+
+
+def _latest(state: State) -> tuple[datetime, int]:
+    """How late a state is, of an open and a closed one of the same key: the latest changed.
+    Of two changed at once, a freed one comes first, since only an ask in the same change as
+    its undo follows it at once, and a done one last, since nothing follows it."""
+    rank = 0 if state.status == FREED else 2 if state.status == DONE else 1
+    return datetime.fromisoformat(state.changed), rank
 
 
 def _every(folder: Path) -> list[State]:

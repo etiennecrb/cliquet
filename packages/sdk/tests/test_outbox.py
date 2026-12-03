@@ -171,3 +171,54 @@ def test_a_key_never_asked_is_read_from_the_history_once_per_write(
     outbox.forget()
     state = outbox.asked(store, "tell_customer:d-8")
     assert state is not None and state.status == fx.WAITING
+
+
+def test_an_open_state_with_a_later_closed_twin_is_not_listed(store: GitStore) -> None:
+    made = commit(store, "told", asked("tell_customer:d-7"))
+    outbox = fx.Outbox(store.git_dir)
+    outbox.settle(store)
+    path = outbox.path("tell_customer:d-7")
+    assert path is not None and path.parent.name == "open"
+    waiting = path.read_text()
+    state = outbox.load("tell_customer:d-7")
+    assert state is not None
+    state.set(fx.DONE, NOW + timedelta(minutes=1), result={"message_id": "m-91"})
+    outbox.save(state)
+    # A stop between writing the closed state and removing the open one leaves both.
+    path.write_text(waiting)
+    assert outbox.open(["tell_customer"]) == []
+    assert [one.key for one in outbox.done(["tell_customer"])] == ["tell_customer:d-7"]
+    # A stop the other way, asked again after an undo at the same moment: the ask wins.
+    freed_state = fx.asked_state("tell_customer:d-8", "tell_customer", TOLD, made, NOW)
+    freed_state.set(fx.FREED, NOW)
+    outbox.save(freed_state)
+    again = fx.asked_state("tell_customer:d-8", "tell_customer", TOLD, "1" * 40, NOW)
+    closed = outbox.path("tell_customer:d-8")
+    assert closed is not None and closed.parent.name == "closed"
+    held = closed.read_text()
+    outbox.save(again)
+    closed.write_text(held)
+    loaded = outbox.load("tell_customer:d-8")
+    assert loaded is not None and (loaded.status, loaded.commit) == (fx.WAITING, "1" * 40)
+    assert [one.key for one in outbox.open(["tell_customer"])] == ["tell_customer:d-8"]
+
+
+def test_settling_heals_the_index_of_the_latest_done(store: GitStore) -> None:
+    outbox = fx.Outbox(store.git_dir)
+    for number in range(3):
+        state = fx.asked_state(f"tell_customer:d-{number}", "tell_customer", TOLD, "0" * 40, NOW)
+        state.set(fx.DONE, NOW + timedelta(minutes=number))
+        outbox.save(state)
+    index = store.git_dir / "app" / "effects" / "tell_customer" / "done.json"
+    # A stop between writing a done state and its index leaves it out.
+    index.write_text(json.dumps(["tell_customer:d-1", "tell_customer:d-0"]))
+    assert len(outbox.done(["tell_customer"])) == 2
+    outbox.settle(store)
+    keys = [one.key for one in outbox.done(["tell_customer"])]
+    assert keys == ["tell_customer:d-2", "tell_customer:d-1", "tell_customer:d-0"]
+    # A key no longer done gives up its place in the index.
+    state = outbox.load("tell_customer:d-2")
+    assert state is not None
+    state.set(fx.WAITING, NOW + timedelta(minutes=5))
+    outbox.save(state)
+    assert json.loads(index.read_text()) == ["tell_customer:d-1", "tell_customer:d-0"]
