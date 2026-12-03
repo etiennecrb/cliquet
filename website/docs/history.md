@@ -18,6 +18,7 @@ Each change records:
 - the action, such as `book`, and the files it changed;
 - the [API token](agents.md#api-tokens) it was made with, if any;
 - the [claims](agents.md#claims) it was made under, if any;
+- the claimed work it [completed](agents.md#what-needs-you), if any, such as `booking:B-0012`: its commit names each in an `App-Completed` trailer;
 - its remark: one line on why it was made, such as "asked for a room for the design review".
 
 The history is never rewritten. An undo, a publish and a restore each add an entry of their own.
@@ -34,7 +35,7 @@ The owner reads every change on the app's **History** tab, and opens one to see 
 
 ## Undo a change
 
-Undoing a change adds a new change that reverses it. The changes made since stay, and the undo is checked against the rules like any other change.
+Undoing a change adds a new change that reverses it. The changes made since stay, and the undo is checked against the rules like any other change. Claimed work the change [completed](agents.md#what-needs-you) stays completed: an undo doesn't bring it back to what needs you.
 
 === "With your assistant"
 
