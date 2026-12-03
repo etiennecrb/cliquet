@@ -214,6 +214,51 @@ def test_the_arguments_an_action_claims() -> None:
     ]
 
 
+def effect_of(tool: dict, key: str, roles=None, minutes=15) -> tuple[dict, dict]:
+    """An effect, as an action keyed by `key`, and its own kind of claim, claimed once."""
+    kind = {**claimable(tool["name"], roles, minutes, max(120, minutes)), "once": True}
+    return {**tool, "effect": {"key": key}}, kind
+
+
+def test_an_effect_added_removed_and_changed() -> None:
+    plain = tool("tell", roles=["staff"], arguments={"properties": {"decision": {}, "to": {}}})
+    told, kind = effect_of(plain, "decision", ["staff"])
+    assert manifest_changes(manifest(), manifest(actions=[told], claimables=[kind])) == [
+        "New effect tell, keyed by decision, for staff."
+    ]
+    assert manifest_changes(manifest(actions=[told], claimables=[kind]), manifest()) == [
+        "Removed effect tell."
+    ]
+    assert manifest_changes(
+        manifest(actions=[plain]), manifest(actions=[told], claimables=[kind])
+    ) == ["Action tell is now an effect, keyed by decision."]
+    assert manifest_changes(
+        manifest(actions=[told], claimables=[kind]), manifest(actions=[plain])
+    ) == ["Action tell is no longer an effect: a call asks for nothing outside."]
+    to, _ = effect_of(plain, "to", ["staff"])
+    assert manifest_changes(
+        manifest(actions=[told], claimables=[kind]), manifest(actions=[to], claimables=[kind])
+    ) == ["Effect tell is now keyed by to. It was keyed by decision."]
+    # What changes in an effect is said of it, its claim's length too.
+    longer, slower = effect_of({**plain, "roles": None}, "decision", minutes=200)
+    assert manifest_changes(
+        manifest(actions=[told], claimables=[kind]), manifest(actions=[longer], claimables=[slower])
+    ) == [
+        "Effect tell is now for everyone. It was for staff.",
+        "A claim on effect tell now lasts 200 minutes, 200 at most. "
+        "It lasted 15 minutes, 120 at most.",
+    ]
+
+
+def test_a_first_version_lists_its_effects() -> None:
+    told, kind = effect_of(tool("tell", arguments={"properties": {"decision": {}}}), "decision")
+    changes = manifest_changes(None, manifest(actions=[told], claimables=[kind]))
+    assert changes == [
+        "This is the app's first version.",
+        "New effect tell, keyed by decision, for everyone.",
+    ]
+
+
 def test_the_kinds_an_action_completes() -> None:
     kinds = [claimable("request"), claimable("decision")]
     plain = tool("decide", arguments={"properties": {"request": {}, "into": {}}})
