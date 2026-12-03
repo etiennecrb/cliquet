@@ -57,6 +57,9 @@ CALLS = "App-Calls"
 # The claims a change was made under, by their ids, joined by ", ": a commit holds one value per
 # trailer.
 CLAIM = "App-Claim"
+# A key a kept change completed, such as `investigation:r-12`: one trailer per key, so a value
+# is never split.
+COMPLETED = "App-Completed"
 # Each trailer's name before Sundry was renamed Cliquet. History written then still reads:
 # every trailer is read under both names.
 _FORMERLY = {CODE: "Sundry-App"}
@@ -106,7 +109,11 @@ _TRAILERS = (
     AGENT,
     CALLS,
     CLAIM,
+    COMPLETED,
 )
+# The trailers a commit may hold more than once, each value on a line of its own: a key may
+# hold a comma, never a line break (`trailer_value`).
+_REPEATED = frozenset({COMPLETED})
 # Where a folder's record lives: the commit its files and their index entries last matched,
 # so a write cut off after its commit is finished even once HEAD moved on. One ref per folder
 # a store writes, the repository's own at `RECORDS/root`. A ref, written with `git
@@ -160,6 +167,8 @@ class Entry:
     calls: list[dict[str, Any]] | None = None
     # The ids of the claims it was made under, joined by ", ", if any.
     claim: str | None = None
+    # The keys it completed, such as `investigation:r-12`, if any.
+    completed: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -720,7 +729,10 @@ class GitStore:
         may be a commit's full id, as HEAD read once by the caller: git then reads no ref."""
         if not FULL_ID.fullmatch(ref) and self.head(ref) is None:
             return []
-        trailers = [trailer_format(key, separator=True) for key in _TRAILERS]
+        trailers = [
+            trailer_format(key, separator="%x0A" if key in _REPEATED else "%x2C")
+            for key in _TRAILERS
+        ]
         # The committer date: the one `at` reads.
         fmt = "%x1e%H%x1f%cI%x1f%s%x1f" + "%x1f".join(trailers) + "%x1f"
         # The first commit's files too, whatever `log.showRoot` says. Each call of a kept
@@ -745,7 +757,8 @@ class GitStore:
         for record in out.split(_RECORD)[1:]:
             fields = record.split(_FIELD)
             commit, time, subject, action, caller, role, reverts, app, request = fields[:9]
-            transaction, remark, version, restores, agent, calls, claim, names = fields[9:17]
+            transaction, remark, version, restores, agent, calls, claim = fields[9:16]
+            completed, names = fields[16:18]
             entries.append(
                 Entry(
                     commit=commit,
@@ -766,6 +779,7 @@ class GitStore:
                     agent=agent.strip() or None,
                     calls=_calls(calls),
                     claim=claim.strip() or None,
+                    completed=[key for key in completed.split("\n") if key.strip()] or None,
                 )
             )
         if whose is not None:
@@ -841,9 +855,10 @@ def _names(key: str) -> tuple[str, str]:
     return key, _FORMERLY.get(key, "Sundry-" + key.removeprefix("App-"))
 
 
-def trailer_format(key: str, separator: bool = False) -> str:
-    """The `git log` format of the trailer `key`'s values, under either name."""
-    spec = "valueonly,separator=%x2C" if separator else "valueonly"
+def trailer_format(key: str, separator: str | None = None) -> str:
+    """The `git log` format of the trailer `key`'s values, under either name: several joined
+    by `separator`, a `git log` format such as `%x2C`."""
+    spec = "valueonly" if separator is None else f"valueonly,separator={separator}"
     return "".join(f"%(trailers:key={name},{spec})" for name in _names(key))
 
 

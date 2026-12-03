@@ -216,7 +216,8 @@ def reserved(name: str) -> bool:
 class Access:
     """What a caller's role may use of the app's actions, queries and views, by name, with
     their manifest, and the kinds of claim it may take. `claims` says whether the app declares
-    any kind, and `owner` whether the caller is the app's owner, who may release any claim."""
+    any kind, `completes` whether any of its actions completes one, so that it lists what was
+    dropped, and `owner` whether the caller is the app's owner, who may release any claim."""
 
     actions: dict[str, dict[str, Any]]
     queries: dict[str, dict[str, Any]]
@@ -224,6 +225,7 @@ class Access:
     kinds: dict[str, dict[str, Any]] = field(default_factory=dict)
     claims: bool = False
     owner: bool = False
+    completes: bool = False
 
     @property
     def writes(self) -> bool:
@@ -250,7 +252,11 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
 
     kinds = usable("claimables")
     claims = bool(manifest.get("claimables"))
-    return Access(usable("actions"), usable("queries"), usable("views"), kinds, claims, owner)
+    # Of every action, not only the role's: a role that only reads may act on what was dropped.
+    completes = any(spec.get("completes") for spec in manifest.get("actions", []))
+    return Access(
+        usable("actions"), usable("queries"), usable("views"), kinds, claims, owner, completes
+    )
 
 
 class NoSuchRole(ValueError):
@@ -611,6 +617,11 @@ def _release_claim(access: Access) -> dict[str, Any]:
         "key the claim holds, such as request:r-12: you may release anyone's."
     )
     return {CLAIM_ID: {"type": "string", "description": described}}
+
+
+# The most items `needs_you` lists, and how many when the caller doesn't say.
+NEEDS_YOU_MOST = 100
+NEEDS_YOU_LIMIT = 20
 
 
 def _begin_instructions(access: Access) -> str:
