@@ -276,10 +276,11 @@ class Connection:
 
     def needs_you(self, limit: int = NEEDS_YOU_LIMIT) -> dict[str, Any]:
         """What needs this caller, as `cliquet.needs_you(limit)` answers it in a program:
-        `items`, each key a run claimed then dropped before it was completed, oldest first, at
-        most `limit`, itself at most 100, each with `source`, `key`, `roles`, `since` and
-        `what`; `more`, how many more there are; and `not_kept`, how many were dropped past the
-        most an app keeps. The owner sees every item, and anyone else those of their roles.
+        `items`, each key a run claimed then dropped before it was completed, or effect waiting,
+        failed or ambiguous, oldest first, at most `limit`, itself at most 100, each with
+        `source`, `key`, `roles`, `since` and `what`; `more`, how many more there are; and
+        `not_kept`, how many were dropped past the most an app keeps. The owner sees every
+        item, and anyone else those of their roles.
         Raises `InvalidArguments` for a limit out of range."""
         self._completing()
         whole = isinstance(limit, int) and not isinstance(limit, bool)
@@ -290,8 +291,8 @@ class Connection:
     def dismiss(self, key: str) -> bool:
         """Take the item of `key`, such as `investigation:r-12`, off what needs you, for work
         nothing can complete, as the owner's `cliquet.dismiss(key)` does, with the count of its
-        kind's items not kept, and answer whether there was either. Raises `Denied` for anyone
-        but the app's owner."""
+        kind's items not kept, and answer whether there was either: an effect's, until its
+        status changes. Raises `Denied` for anyone but the app's owner."""
         self._completing()
         return self.world.runtime.dismiss(self.caller, key)
 
@@ -302,17 +303,20 @@ class Connection:
         return claimed
 
     def _claimable(self) -> None:
-        """Raise `TypeError` when the app declares no kind of claim, so has none."""
-        if not self.world.app.claimables:
+        """Raise `TypeError` when the app declares no kind of claim and no effect, each of
+        which is one, so has no claims."""
+        app = self.world.app
+        if not app.claimables and not _has_effect(app):
             raise TypeError(
-                f"{self.world.app.name} declares no kind of claim, so it has no claims: "
-                "declare one with App.claimable, and name it in an action's claims."
+                f"{app.name} declares no kind of claim, so it has no claims: declare one with "
+                "App.claimable, and name it in an action's claims."
             )
 
     def _completing(self) -> None:
-        """Raise `TypeError` when no action of the app completes anything, so nothing needs
-        anyone."""
-        if not any(action.completes for action in self.world.app.actions):
+        """Raise `TypeError` when no action of the app completes anything and it has no
+        effect, so nothing needs anyone."""
+        app = self.world.app
+        if not _has_effect(app) and not any(action.completes for action in app.actions):
             raise TypeError(
                 f"No action of {self.world.app.name} completes anything, so nothing needs you: "
                 "name the kinds an action finishes in its completes."
@@ -531,6 +535,11 @@ def _rebuilder[R](fn: Callable[..., R], has_result: bool) -> Callable[[Any], R]:
             ) from None
 
     return rebuild
+
+
+def _has_effect(app: App) -> bool:
+    """Whether the app declares an effect, each a kind of claim, which lists what needs you."""
+    return any(action.effect for action in app.actions)
 
 
 def _module_of(app: App) -> ModuleType:
