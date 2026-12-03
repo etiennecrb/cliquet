@@ -24,6 +24,16 @@ act on it, until a completion takes it off:
     claimed = run.take_claim(["investigation:r-12"])
     world.advance(minutes=30)  # the run crashed: its claim expires
     assert [item["key"] for item in owner.needs_you()["items"]] == ["investigation:r-12"]
+
+An app with an effect shows what a call asked for, that a repeat sends nothing new, and that an
+effect unreported turns ambiguous:
+
+    (effect,) = run.call(tell_customer, decision="d-7", draft="m-12").effects
+    again = run.call(tell_customer, decision="d-7", draft="m-12")  # its body doesn't run
+    assert again.commit is None and again.effects[0]["claim"] is None
+    world.advance(minutes=15)  # the run crashed: its claim ends unreported
+    assert run.effects()[0]["status"] == "ambiguous"
+    run.effect_done(key=effect["key"], result={"checked": "the sent mail"})
 """
 
 import copy
@@ -45,13 +55,14 @@ from pydantic import ValidationError
 from cliquet import claims as cl
 from cliquet.app import App, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
+from cliquet.effects import DONE, FAILED
 from cliquet.errors import Denied, Refused, shortened
 from cliquet.files import declares
 from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
 from cliquet.store import scratch_repository
-from cliquet.tools import NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
+from cliquet.tools import EFFECTS_LIMIT, NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
 
 if TYPE_CHECKING:
     from cliquet.screens import Screen
@@ -99,6 +110,17 @@ class Outcome[R]:
     @property
     def commit(self) -> str | None:
         return self._outcome.commit if isinstance(self._outcome, Committed) else None
+
+    @property
+    def effects(self) -> list[dict[str, Any]]:
+        """The effects the change asked for, as a program's answer lists them under
+        `"effects"`: each with its `effect`, `key`, `arguments` and `status`, and its `claim`
+        and `until` while the caller holds it, to perform it, then report it. A call whose key
+        was asked already answers that effect as it is, with no claim. Empty after a refusal,
+        inside a transaction until its commit, and in an app with no effect."""
+        if not isinstance(self._outcome, Committed):
+            return []
+        return list(self._outcome.effects or [])
 
     def expect_ok(self) -> R:
         """Assert the change was committed, and return what the action returned."""
@@ -296,6 +318,39 @@ class Connection:
         self._completing()
         return self.world.runtime.dismiss(self.caller, key)
 
+    def effect_done(
+        self, claim: str | None = None, *, key: str | None = None, result: Any = None
+    ) -> dict[str, Any]:
+        """Report an effect performed, with its `result`, plain JSON, as
+        `cliquet.effect_done(claim, key, result)` does: by the `claim` its call gave this
+        caller, or once it is ambiguous, by its `key`. It completes the effect, ends its claim,
+        and answers it as `effects` lists it. Raises `Refused` for an effect whose status can't
+        take the report, `Denied` for one this caller may not see, and `InvalidArguments` for
+        a claim that holds no effect, or a result past 10 KB."""
+        self._effecting()
+        return self.world.runtime.report(self.caller, DONE, claim, key, result=result)
+
+    def effect_failed(
+        self, claim: str | None = None, *, key: str | None = None, reason: str
+    ) -> dict[str, Any]:
+        """Report an effect that failed, with nothing sent, and why, as
+        `cliquet.effect_failed(claim, key, reason)` does: it ends its claim, and anyone its
+        roles may claim it again with `take_claim`. It answers it, and raises, as
+        `effect_done`."""
+        self._effecting()
+        return self.world.runtime.report(self.caller, FAILED, claim, key, reason=reason)
+
+    def effects(
+        self, status: str | None = None, limit: int = EFFECTS_LIMIT
+    ) -> list[dict[str, Any]]:
+        """The effects this caller may see, newest first, as `cliquet.effects(status, limit)`
+        answers them: each with its `effect`, `key`, `arguments`, `status`, `until` while it is
+        claimed, `asked` when, and once reported, its `result` or `reason`. With `status`,
+        only those in it now, at most `limit`, itself at most 100. The owner sees every one,
+        and anyone else those their role may claim."""
+        self._effecting()
+        return self.world.runtime.effects(self.caller, status, limit)
+
     def _passing[C: Connection](self, claimed: C) -> C:
         """`claimed`, a connection of this caller, making its calls where this one does: in
         its transaction, on its version of the data."""
@@ -310,6 +365,14 @@ class Connection:
             raise TypeError(
                 f"{app.name} declares no kind of claim, so it has no claims: declare one with "
                 "App.claimable, and name it in an action's claims."
+            )
+
+    def _effecting(self) -> None:
+        """Raise `TypeError` when the app has no effect, so no outbox."""
+        if not _has_effect(self.world.app):
+            raise TypeError(
+                f"{self.world.app.name} has no effect, so nothing to report or list: declare "
+                "one with App.effect."
             )
 
     def _completing(self) -> None:
