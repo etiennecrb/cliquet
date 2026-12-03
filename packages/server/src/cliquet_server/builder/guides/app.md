@@ -213,7 +213,7 @@ def availability(
 
 ### Claims
 
-A *claim* says "I'm working on this". An agent takes one on keys, such as `booking:B-0007`, until a time, and meanwhile any other run's call on those keys is refused. Claims are opt-in: an app that declares no kind of claim has none, and its agents get no claim function.
+A *claim* says "I'm working on this". An agent takes one on keys, such as `booking:B-0007`, until a time, and meanwhile any other run's call on those keys is refused. Claims are opt-in: an app that declares no kind of claim, and no effect, has none, and its agents get no claim function.
 
 Declare a kind when agents that run on their own, or several runs of one routine, may work on the same record at once, and the second one's work would clash with the first's or do it again. Such as a routine that frees a room by moving its bookings, while a member's assistant moves one of them. Leave claims out when each change stands on its own: the rules, and `if_unchanged_since`, already guard those.
 
@@ -287,10 +287,64 @@ def decide(ctx: ActionContext, request: RequestId, decision: Decision, reason: s
 - **Done and set aside are both completions.** Write an action for each way a piece of work ends, such as `record_findings` and `set_aside`. Each is checked by the invariants like any write, and which one it was is the app's data. An action that deletes or merges a record, and so ends its work, declares `completes` too.
 - **A completion counts once its change is kept.** A key the caller's own claim holds then leaves that claim, and a claim with no key left ends. A key another run's live claim holds stays in that claim, still guarded, and isn't dropped when it ends. A program or a transaction that keeps nothing completes nothing. In a transaction, completions count at its commit.
 - **Dropped.** When a claim ends, however it ends (expired, released, released by the owner, or with its transaction), each key it still holds that nothing completed is dropped, unless its kind is a plain lock. A dropped item stays until a completion on its key is kept, by anyone, claimed or not, or until the owner dismisses it with `cliquet.dismiss(key="investigation:r-12")`, for work nothing can complete, such as a request since deleted. Only the owner may dismiss.
-- **What needs you.** An app whose actions complete something has one list of what Cliquet saw dropped, oldest first. Each item has a `source`, `claim` for a dropped key, the `key`, the `roles` it is for, those of its kind, `since`, when it was dropped, and `what`, one sentence on what to do. The owner sees every item, and anyone else the items for their roles. A program reads it with `cliquet.needs_you(limit=20)`, at most 100, which answers `items`, `more`, the items past `limit`, and `not_kept`. A person's `list_apps` gives each app's count, as `needs_you`. Queries and views read the oldest 100 as `ctx.needs_you`: see `docs("views", "Rules")`.
+- **What needs you.** An app whose actions complete something, or that has an effect (see `docs("app", "Effects")`), has one list of what Cliquet saw dropped and of the effects that need someone, oldest first. Each item has a `source`, `claim` for a dropped key or `effect` for an effect, the `key`, the `roles` it is for, those of its kind, `since`, when it was dropped or its effect's status began, and `what`, one sentence on what to do. The owner sees every item, and anyone else the items for their roles. A program reads it with `cliquet.needs_you(limit=20)`, at most 100, which answers `items`, `more`, the items past `limit`, and `not_kept`. A person's `list_apps` gives each app's count, as `needs_you`. Queries and views read the oldest 100 as `ctx.needs_you`: see `docs("views", "Rules")`.
 - **Completions are in the history.** The commit of a kept call that completes keys has an `App-Completed: investigation:r-12` trailer, one per key. Reverting that commit leaves its keys completed: the work doesn't come back to what needs you. Dropped items, like claims, live beside the app's files, never in them. An app keeps at most 1,000, and the list's `not_kept` counts those dropped past them, which aren't kept. A version that no longer completes a kind hides its dropped items while it runs, and never deletes them.
 
 So agents claim before they work, and complete what they finish, done or set aside. They never release what they didn't finish: a completion takes its key out of their claim by itself, and a key released unfinished is dropped. The app's `instructions.md` says which action finishes which work: see `docs("instructions", "When to tell agents to claim")`.
+
+### Effects
+
+An *effect* is an action that also asks for something to happen outside the app, such as an email sent to a customer. Cliquet keeps an outbox: it asks for each effect once per key, gives the agent that asked a claim on it, and lists it when it goes wrong. Cliquet performs nothing itself: the agent performs the effect with its own tools, such as its mail connector, then reports it. Effects are opt-in: an app with no effect has no outbox.
+
+Declare one when an agent's work sends something a restarted run must never send twice. The customer commitments of an e-signature company tell each decision's customer about it, once:
+
+```python
+@commitments.action(roles=["communication"])
+def draft_message(ctx: ActionContext, decision: DecisionId, text: str) -> DraftId:
+    """Draft what to tell a decision's customer about it."""
+
+
+@commitments.action(roles=["account_owner"])
+def approve_message(ctx: ActionContext, draft: DraftId) -> None:
+    """Approve a drafted message, exactly as written."""
+
+
+@commitments.effect(roles=["communication"], key="decision")
+def tell_customer(ctx: ActionContext, decision: DecisionId, draft: DraftId) -> None:
+    """Email a decision's customer the drafted message about it."""
+    account = accounts.get(decisions.get(decision).customer)
+    account.last_told = ctx.now
+    accounts.save(account)
+
+
+@commitments.action(roles=["communication"], completes={"decision": tell_customer})
+def withdraw(ctx: ActionContext, decision: DecisionId) -> None:
+    """Withdraw a decision: whatever was to be told of it is moot."""
+
+
+@commitments.invariant("At most one message per account per week")
+def one_a_week(ctx: InvariantContext) -> list[str]: ...
+
+
+@commitments.invariant("A key account's message goes out only once its account owner approved it")
+def approved(ctx: InvariantContext) -> list[str]: ...
+```
+
+- **`commitments.effect(roles=..., key=..., minutes=15, claims=None, completes=None)`** declares one, on a function written as an action's: typed arguments, a docstring and a body, with `claims` and `completes` as an action's. A program calls it on `app`, as an action: `app.tell_customer(decision="d-7", draft="m-12")`. Its name is a plain word, as a kind of claim's, and no kind of claim may share it.
+- **The body records what the send means for the business,** such as when the account was last told, in the app's data, in the same change. Every invariant checks it. A call whose body changes no data is refused: nothing could record what it asked for.
+- **A rule over sends is an invariant over that record.** "At most one message per account per week" reads `last_told`, and refuses a second message whichever agent asks.
+- **A message that waits for approval is a draft a role approves.** `draft_message` writes it, `approve_message` is the action of the role that approves, and an invariant lets the effect send only an approved draft, with exactly its text. Cliquet has no approval of its own: who may approve is a role, as for any action. The app's own query, such as the drafts awaiting approval, shows them on the approver's screen.
+- **The key names the event, never the content.** `key` names one plain-text argument, as a claim's key does, whose value is an id the app already has, such as the decision's. A restarted agent rephrases its text, so a key made from the text would never match. The effect's key is its name, a colon and that value: `tell_customer:d-7`. `builder.check()` refuses a key that names no argument or one that isn't plain text.
+- **Asked once.** The first call with a key runs the body. A later call with the same key, from any run, doesn't run it: it answers `None`, changes nothing, and the program's answer lists the effect as it is, with no claim. The same key twice in one program is asked once.
+- **Claimed once kept.** Once the change is kept, Cliquet claims the key for the caller, for `minutes`, from 1 minute to a day. The program's answer lists it under `"effects"`, with its claim and its `until`: the agent performs it, then reports it with `cliquet.effect_done(claim=..., result=...)`, or `cliquet.effect_failed(claim=..., reason=...)` when nothing went out. A refused program asks for nothing. In a transaction, effects are asked at its commit, and a rollback asks for nothing.
+- **Claimed alone, and once.** An effect's key is never claimed with other keys, nor in a transaction, and `claims` never names an effect. A key whose claim ended without a report, expired or released, is *ambiguous*: it may have gone out, so it is never claimed again. A waiting or failed one may be claimed again, with `cliquet.take_claim(keys=["tell_customer:d-7"])`, by anyone with its roles, and performed without running the body again. `cliquet.renew_claim` makes a claim on an effect last longer, as any claim.
+- **Statuses:** waiting, claimed, done, failed and ambiguous. An effect is *waiting* when its change was kept but nobody was told to perform it. Once an effect is ambiguous, someone with its roles, or the owner, checks what happened, then reports it by its key: `cliquet.effect_done(key="tell_customer:d-7", result=...)`. A result is plain JSON of at most 10 KB, such as the message's id. A reason is one printable line of at most 500 characters.
+- **A withdrawn event completes its effect.** Another action may name the effect in its `completes`, by its function, such as `withdraw` above: its kept call marks the effect done, so nobody performs it. An effect never completes itself: it is done once its agent reports it.
+- **Undo.** What went out can't be taken back, so an undo of a change that asked for an effect is refused, naming it, unless each of its effects failed or is still waiting. Such an undo frees their keys, which may then be asked again, and is never undone itself. A program is kept as one change, so an effect blocks undoing its other calls too: an agent asks for one effect per program.
+- **Where effects show.** Waiting, failed and ambiguous effects are on what needs you, with `source` `effect`, for the effect's roles and the owner: an app with an effect has `cliquet.needs_you` and the owner's `cliquet.dismiss`, even if no action completes anything. A program lists the effects with `cliquet.effects(status=..., limit=20)`, newest first, so a restarted run finds what it already asked for. Queries and views read them as `ctx.effects`: see `docs("views", "Rules")`.
+- **The record.** The commit that asked for an effect has an `App-Effect` trailer with its key, its name and its arguments, and an undo that freed keys an `App-Effect-Freed` trailer. Each effect's claim, status and report live beside the app's files, never in them, and are kept for good, as its key is.
+
+An agent reports every effect it performs, done or failed, before its claim ends. The app's `instructions.md` says which effects the agent performs and with which of its tools: see `docs("instructions", "When to tell agents to claim")`.
 
 ## Where each rule goes
 
@@ -301,6 +355,8 @@ So agents claim before they work, and complete what they finish, done or set asi
 | What the data must always look like | An invariant | bookings of a room never overlap; what a statement confirmed never changes |
 | Who works on a record now | A kind of claim, named in the actions' `claims` | a routine moving B-0007 holds `booking:B-0007` until it is done |
 | When a piece of work is finished | The actions' `completes` | `record_findings` completes `investigation:r-12` |
+| Something sent outside, once | An effect, whose body records what the send means | `tell_customer` asks for `tell_customer:d-7` and writes `last_told` |
+| What may be sent, and when | An invariant over that record | at most one message per account per week |
 
 A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
 
@@ -336,12 +392,13 @@ The reason: an agent sees each view as a tool, named after its function, with a 
 
 ## Who reads what
 
-Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own, except the key of a dropped item, as below. Each thing the app writes has its own readers:
+Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own, except the key of a dropped item and an effect's key and arguments, as below. Each thing the app writes has its own readers:
 
 - an action's result goes to the caller;
 - a refusal's message, from an action or an invariant, goes to any role that may call the action;
 - a claim shown from `ctx.claims` goes to whoever reads the query or the view that shows it: `by` is a person's login, and `token_name` their token's name. Cliquet's own refusal of a claimed key names who holds it only to the app's owner: anyone else reads "another run";
 - a dropped item's key, made of an argument's value, goes to the app's owner and to the roles of its kind, through `cliquet.needs_you` and `ctx.needs_you`. It names no person and no token;
+- an effect's key and arguments, which quote the data, and its agent's report go to the app's owner and to the effect's roles, through the program's answer, `cliquet.effects`, `cliquet.needs_you` and `ctx.effects`;
 - `instructions.md` goes to every role.
 
 So each says only what those readers' roles may read through their queries. An invariant may name a place as `<file>:<line>: <message>`, such as `ledger.beancount:412: the entry doesn't balance`, and quote the entry it is about when every role that may write may also read it.
@@ -393,7 +450,7 @@ See `import_statement` and `status` in the ledger example, and `upsert_environme
 
 See `import_statement`, `fix_entry`, `find_entries`, `valid` and `reconciled` in the ledger example: `docs("ledger", "app.py")`.
 
-**Sending to another system.** Use an outbox file, declared like any data file:
+**Sending to another system.** Declare an effect: see `docs("app", "Effects")`. Cliquet then asks for each send once, claims it for the agent that performs it, and lists what went wrong. For a send an effect doesn't fit, such as one made of several calls, use an outbox file, declared like any data file:
 
 1. An action queues an item with a stable key, in the same change as its own. Queuing it again changes nothing.
 2. A query lists the items not sent yet.

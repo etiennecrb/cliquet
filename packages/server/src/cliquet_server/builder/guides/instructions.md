@@ -98,6 +98,15 @@ In an app whose actions complete what they finish (see `docs("app", "Completing 
 - **Never release what you didn't finish:** a key released unfinished is dropped, and listed for someone else to pick up.
 - **Read what needs you:** "Start each run with `cliquet.needs_you()`, and take up the dropped investigations first."
 
+In an app with effects (see `docs("app", "Effects")`), say which effects the agent performs, with which of its tools, and teach the habits:
+
+- **Perform only what is claimed for you:** "When a program's `effects` lists `tell_customer:d-7` with a claim, send the draft's text with your mail connector. When it lists one with no claim, send nothing: another run has it, or it was asked already."
+- **Report every effect you perform:** "Report it with `cliquet.effect_done(claim=..., result={"message_id": ...})` once it is sent, or `cliquet.effect_failed(claim=..., reason=...)` when nothing went out, before its claim ends." An effect left unreported turns ambiguous, and someone must check by hand.
+- **One effect per program:** "Call `app.tell_customer(...)` in a program of its own." An effect blocks undoing the program's other calls.
+- **Never release an effect's claim:** report it instead. A claim on an effect that ends unreported, released or expired, leaves it ambiguous.
+- **Retry a waiting or failed effect, never an ambiguous one:** "Claim a waiting or failed effect with `cliquet.take_claim(keys=["tell_customer:d-7"])`, then send it. For an ambiguous one, look for the message in the sent mail, then report it by its key."
+- **Find what you asked before:** "Start each run with `cliquet.effects(status="waiting")` and `cliquet.needs_you()`."
+
 Say how long the work takes when it is longer than the kind's `minutes`, so the agent asks for more or renews its claim. Leave claims out of work done in one program, such as moving one booking a person asked for: it runs again on the new data if someone changes the data meanwhile. Its call on a claimed key is refused, and says until when.
 
 ## Name the app's functions as a program calls them

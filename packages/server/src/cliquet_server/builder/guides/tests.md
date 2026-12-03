@@ -106,6 +106,18 @@ When the app declares kinds of claim, show that a second run is refused. `given(
 - **Transactions.** `transaction.take_claim(keys)` takes a claim that ends with the transaction.
 - **Queries and views** see the live claims as `ctx.claims`, through `query` and `view` as usual.
 - **What needs you.** When actions complete kinds, `connection.needs_you()` reads that connection's own list, as `cliquet.needs_you()` answers it in a program: `[item["key"] for item in connection.needs_you()["items"]]`. The owner's `connection.dismiss(key)` takes an item off. Show that a run whose claim expires before it completes `request:r-12` leaves the key there for the kind's roles, and not for another role, and that a later completion, by a run or by an action that doesn't claim, takes it off. A kind no action completes, a plain lock, is never listed. Views see the list as `ctx.needs_you`.
+- **Effects.** An outcome's `.effects` lists what the call asked for, as a program's answer does: each with its `effect`, `key`, `arguments`, `status`, its `until` while it is claimed, and its `claim` only for the caller that took it. `connection.effect_done(claim, result=...)` and `connection.effect_failed(claim, reason=...)` report it, as the built-ins do, by its claim, or by `key=` once it is ambiguous, and `connection.effects(status, limit)` lists the effects that connection may see. Show that a repeat sends nothing new, and that an effect left unreported turns ambiguous:
+
+  ```python
+  (effect,) = run.call(tell_customer, decision="d-7", draft="m-12").effects
+  again = run.call(tell_customer, decision="d-7", draft="m-12")  # its body doesn't run
+  assert again.commit is None and again.effects[0]["claim"] is None
+  world.advance(minutes=15)  # the run crashed: its claim ends unreported
+  assert run.effects()[0]["status"] == "ambiguous"
+  run.effect_done(key=effect["key"], result={"checked": "the sent mail"})
+  ```
+
+  Show too that a failed effect is claimed again with `connection.take_claim([key])`, that the app's invariants refuse a send they forbid, and that an undo of a change whose effect went out is refused. Views see the effects as `ctx.effects`.
 
 ## Testing views
 
@@ -136,7 +148,7 @@ Test what a form does by calling its action, as for any other call.
 - With several roles: a role that may not use an action, a query or a view, with `Denied`.
 - The app with no data yet: `given(app, {}, now=NOW)`.
 - Each view, for each role that sees something different, with no data, and in each state its arguments can put it in.
-- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key. With actions that complete kinds: a claim that ends unfinished leaves its key in `connection.needs_you()`, and each completing action takes it off.
+- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key. With actions that complete kinds: a claim that ends unfinished leaves its key in `connection.needs_you()`, and each completing action takes it off. With effects: a repeat asks for nothing new, an unreported effect turns ambiguous, a failed one is claimed again, and each rule over sends refuses.
 
 ## Running them
 

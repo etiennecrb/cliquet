@@ -17,6 +17,8 @@ A publish leaves the app's claims alone (see `docs("app", "Claims")`), except th
 
 A publish leaves dropped items alone too. A version that no longer completes a kind hides that kind's dropped items while it runs, and never deletes them: going back to a version that completes it shows them again. `changes` names each action whose `completes` changed. When an item can never be completed, such as a request since deleted, the owner's assistant dismisses it in a program: `cliquet.dismiss(key="investigation:r-12")`.
 
+A publish leaves the outbox alone too (see `docs("app", "Effects")`): each effect's status, and its key, asked once for good. `changes` names an effect added or removed, an action that becomes an effect or stops being one, an effect's new key, and a new length for its claims. A new key changes which calls count as the same event: the keys asked before stay asked, but a call may make a new key for an event already sent. Change a key only when the person agrees.
+
 ## Who can use the app
 
 An app is private. Only its owner, and the people they share it with, can open it. Each of them signs in, and the owner gives each person a role. The owner holds every role.

@@ -190,6 +190,9 @@ BUILT_INS = (
     "rollback_transaction",
     "needs_you",
     "dismiss",
+    "effect_done",
+    "effect_failed",
+    "effects",
 )
 # Where Cliquet's words are: its code, its guides and examples, its pages and its docs.
 SOURCES = (
