@@ -78,7 +78,7 @@ class SandboxEngine:
         inputs: Mapping[str, Input] | None = None,
     ) -> Changes | Refusal:
         """Run an action in the sandbox: its file, in `inputs`, travels with the call, as the
-        data does. The validated values of the arguments it claims or completes come back with
+        data does. The validated values of the arguments its keys are made of come back with
         its changes."""
         answer = self._ask(
             {
@@ -291,7 +291,7 @@ def _change(
 
 
 def _keyed(answer: dict[str, Any], names: list[str], sent: dict[str, Any]) -> dict[str, str]:
-    """The validated values of the arguments `names` an action claims or completes, as the
+    """The validated values of the arguments `names` an action makes keys of, as the
     sandbox answered them: text, for each of those arguments the call `sent` a value for, and
     no other. Anything else is the sandbox's fault, so the call keeps nothing rather than miss
     a key."""

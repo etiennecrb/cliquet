@@ -103,8 +103,10 @@ def is_key_value(value: object) -> TypeIs[str]:
 
 def key_arguments(action: Mapping[str, Any]) -> list[str]:
     """The arguments of an action from a manifest whose values make keys, by their names in its
-    schema: those it claims, then those it completes, each once."""
-    return list(dict.fromkeys([*(action.get("claims") or {}), *(action.get("completes") or {})]))
+    schema: those it claims, then those it completes, then an effect's key, each once."""
+    effect = action.get("effect") or {}
+    named = [*(action.get("claims") or {}), *(action.get("completes") or {}), effect.get("key")]
+    return [name for name in dict.fromkeys(named) if name is not None]
 
 
 def validated_values_cover(keyed: object, names: Collection[str], sent: dict[str, Any]) -> bool:

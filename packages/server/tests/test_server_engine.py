@@ -349,6 +349,25 @@ def test_the_engine_passes_the_validated_values_of_completing_arguments() -> Non
     assert engine.run_action(OWNER, NOW, "restock", sent, {}) == Changes({}, keyed=keyed)
 
 
+def test_the_engine_passes_the_validated_value_of_an_effect_s_key() -> None:
+    tell = {
+        "name": "tell",
+        "roles": None,
+        "input_schema": NO_ARGUMENTS,
+        "completes": {"sku": ["item"]},
+        "effect": {"key": "order"},
+    }
+    manifest = {**MANIFEST, "actions": [*MANIFEST["actions"], tell]}
+    keyed = {"sku": "tea", "order": "o-1"}
+    engine, _ = made([{"changes": {}, "result": None, "keyed": keyed}], manifest=manifest)
+    sent = {"sku": "tea", "order": "o-1"}
+    assert engine.run_action(OWNER, NOW, "tell", sent, {}) == Changes({}, keyed=keyed)
+    # Its key's value is needed as any key's: without it, the call keeps nothing.
+    engine, _ = made([{"changes": {}, "result": None, "keyed": {"sku": "tea"}}], manifest=manifest)
+    with pytest.raises(AppFailed, match="no values for the arguments"):
+        engine.run_action(OWNER, NOW, "tell", sent, {})
+
+
 def test_the_engine_sends_the_live_claims_only_when_there_are_some() -> None:
     until = datetime(2026, 11, 10, 19, 0, tzinfo=UTC)
     claims = {"item:tea": Claim("item:tea", "sam", "nightly", until, True)}
