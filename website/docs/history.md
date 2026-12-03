@@ -19,6 +19,7 @@ Each change records:
 - the [API token](agents.md#api-tokens) it was made with, if any;
 - the [claims](agents.md#claims) it was made under, if any;
 - the claimed work it [completed](agents.md#what-needs-you), if any, such as `booking:B-0012`: its commit names each in an `App-Completed` trailer;
+- the [effects](agents.md#effects) it asked for, if any, such as `email_organiser:B-0007`: its commit names each, with its arguments, in an `App-Effect` trailer, and `cliquet.effects` lists what became of them;
 - its remark: one line on why it was made, such as "asked for a room for the design review".
 
 The history is never rewritten. An undo, a publish and a restore each add an entry of their own.
@@ -36,6 +37,8 @@ The owner reads every change on the app's **History** tab, and opens one to see 
 ## Undo a change
 
 Undoing a change adds a new change that reverses it. The changes made since stay, and the undo is checked against the rules like any other change. Claimed work the change [completed](agents.md#what-needs-you) stays completed: an undo doesn't bring it back to what needs you.
+
+What an [effect](agents.md#effects) sent can't be taken back. So an undo of a change that asked for one is refused, and names it, unless each of its effects failed or is still waiting. Such an undo frees their keys, so they may be asked for again: its commit names each in an `App-Effect-Freed` trailer. An undo that freed keys can't be undone itself: ask for the effect again instead. A program is kept as one change, so its effect blocks undoing its other calls too.
 
 === "With your assistant"
 

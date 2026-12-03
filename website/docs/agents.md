@@ -191,7 +191,7 @@ Whoever you are, owner or member, your programs run in your own sandbox, never i
 
 ## Claims
 
-An app can let agents *claim* what they work on, so two agents never work on the same thing at once. Claims are opt-in: only an app that declares a kind of claim has them, and its author chooses which roles may claim what.
+An app can let agents *claim* what they work on, so two agents never work on the same thing at once. Claims are opt-in: only an app that declares a kind of claim, or an [effect](#effects), has them, and its author chooses which roles may claim what.
 
 Say the meeting rooms let admins claim bookings, by keys such as `booking:B-0007`. A routine that frees Pine for its repainting claims the bookings it will move, then moves them:
 
@@ -211,7 +211,7 @@ A claim isn't a change to the data: Cliquet keeps it beside the data, and the ap
 
 ## What needs you
 
-An app can also say when claimed work is finished, so a run that stops halfway never loses it. Its author says which actions *complete* which kind of claim. A claim that ends while it holds work nothing completed leaves that work *dropped*, and Cliquet lists it until someone finishes it. Only an app whose actions complete something has this list.
+An app can also say when claimed work is finished, so a run that stops halfway never loses it. Its author says which actions *complete* which kind of claim. A claim that ends while it holds work nothing completed leaves that work *dropped*, and Cliquet lists it until someone finishes it. Only an app whose actions complete something, or that has an [effect](#effects), has this list.
 
 Say the meeting rooms' `move` completes the bookings a routine claims to free Pine. The routine claims B-0007 and B-0012, moves B-0007, then crashes. Its claim ends at its time, and `booking:B-0012` is dropped. Your assistant reads the list:
 
@@ -219,7 +219,7 @@ Say the meeting rooms' `move` completes the bookings a routine claims to free Pi
 cliquet.needs_you()
 ```
 
-It answers 20 `items` at most, the oldest first, and `more`, how many more there are. Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped. Ask for up to 100 with `cliquet.needs_you(limit=100)`.
+It answers 20 `items` at most, the oldest first, and `more`, how many more there are. Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped, or `effect` for an [effect](#effects). Ask for up to 100 with `cliquet.needs_you(limit=100)`.
 
 - **Finishing takes it off.** Once a change that completes the key is kept, by any run or from a screen, claimed or not, the item leaves the list. A completion also takes its key out of the claim that holds it, and a claim with nothing left ends.
 - **Done or set aside.** Both are completions, each an action of the app, such as `move` for a booking moved and one that leaves a booking where it is, with the reason. So agents claim before they work, complete what they finish, and never release what they didn't finish: released unfinished, it is dropped.
@@ -228,6 +228,27 @@ It answers 20 `items` at most, the oldest first, and `more`, how many more there
 - **A lock is never dropped.** A kind of claim that no action completes only guards writes, such as the week's report on the rooms while it is written.
 
 A dropped item keeps its key, its kind, how its claim ended and when, and no login or token name. An app keeps at most 1,000. Past that, the list's `not_kept` counts the work dropped and not kept. A version that no longer completes a kind hides its items, and going back to an earlier version shows them again.
+
+## Effects
+
+An agent that runs on its own also acts outside Cliquet: it sends an email, or posts a message. An app can declare such a send as an *effect*, so that it goes out once, and you can see what went out. Cliquet keeps an outbox, and never sends anything itself: the agent sends with its own tools, such as its mail connector, then reports back.
+
+Say the meeting rooms email a booking's organiser once its room is confirmed, with an effect `email_organiser`, keyed by the booking. A routine's program asks for it like any change:
+
+```python
+app.email_organiser(booking="B-0007")
+```
+
+- **Asked once.** The first call for B-0007 runs and is checked by the rules, like any change. Its key is `email_organiser:B-0007`. A later call for the same booking, from any run, runs nothing and answers `None`: the effect was asked already.
+- **Claimed for the agent that asked.** Once the change is kept, the program's answer lists the effect under `"effects"`: its `effect`, `key`, `arguments` and `status`, with a `claim` and its `until`, such as 15 minutes from now. That means: send this email, then report. A run whose answer lists an effect with no claim sends nothing: another run has it, or it was asked already.
+- **Report what you sent.** The agent sends the email, then reports it with `cliquet.effect_done(claim=..., result={"message_id": "m-91"})`, which marks it done. If nothing went out, such as with a full mailbox, it reports `cliquet.effect_failed(claim=..., reason="mailbox full")`. A result is plain JSON of at most 10 KB, and a reason one line of at most 500 characters. A report acts at once, so it comes in a program that changes no data, and never with `read_only`.
+- **Retry what failed.** A failed or waiting effect may be claimed, by any agent with its roles: `cliquet.take_claim(keys=["email_organiser:B-0007"])`. The agent then sends it, and reports with that claim. The change that asked for it isn't made again. An effect's key is claimed alone, and never in a transaction. `cliquet.renew_claim(...)` gives the agent more time, as for any claim.
+- **Unreported is ambiguous.** An effect whose claim ends without a report, because its run crashed or its claim was released, may have gone out. It is *ambiguous*, and never claimed again, so an agent never releases an effect's claim: it reports it. Someone with its roles, or the owner, checks the sent mail, then reports it by its key: `cliquet.effect_done(key="email_organiser:B-0007", result=...)` or `cliquet.effect_failed(key=..., reason=...)`.
+- **What needs you.** Effects that are waiting, failed or ambiguous are on [what needs you](#what-needs-you), with `source` `effect`, for the effect's roles and the owner. An effect is *waiting* when its change was kept but nobody was told to send it, such as after a crash. The owner may dismiss one, until its status changes.
+- **List them.** `cliquet.effects()` lists the effects you may see, newest first, each with its status: waiting, claimed, done, failed or ambiguous, and its result or reason. A restarted run reads it to find what it already asked for. A program sent again with its `request_id` answers its effects as they are now.
+- **Undo.** What went out can't be taken back. An [undo](history.md#undo-a-change) of a change that asked for an effect is refused, unless each of its effects failed or is still waiting. A program is kept as one change, so one effect blocks undoing its other calls too: agents ask for one effect per program.
+
+The app's rules decide what may be sent. Its author writes them over what the effect's body records, such as "at most one email per organiser per day", and they refuse a send whoever asks. A message that must wait for someone is a draft that a role approves first. The owner sees every effect, the effect's roles their effects, and no one else, since an effect's arguments quote the app's data. Cliquet keeps each effect for as long as the app exists.
 
 ## API tokens
 
