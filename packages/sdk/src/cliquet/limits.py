@@ -81,6 +81,21 @@ MAX_FILE_ARGUMENT = 5 * MB
 base64, beside all of the app's data, so the sandbox's request has room for it. An action that
 keeps it writes it to a data file, which `MAX_APP_DATA` bounds."""
 
+MAX_INBOX_FILE = MAX_FILE_ARGUMENT
+"""A file an inbox item keeps: an agent passes it to an action's file argument, so it is no
+larger than one."""
+
+MAX_INBOX_FILES = 5
+"""The files one inbox item keeps."""
+
+MAX_INBOX_CONTENT = 100_000
+"""An inbox item's subject, text and fields together, the fields as compact UTF-8 JSON: what an
+agent reads of an item goes into its context, so a larger document comes as a file."""
+
+MAX_INBOX_WAITING = 10_000
+"""The items of one kind that may wait at once, due or not: what reads the waiting items opens
+each, and what needs you counts them."""
+
 
 def file_too_big(nothing: str) -> str:
     """The sentence that refuses a file for an action over `MAX_FILE_ARGUMENT`, ending with
