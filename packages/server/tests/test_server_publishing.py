@@ -214,6 +214,31 @@ def test_the_arguments_an_action_claims() -> None:
     ]
 
 
+def test_the_kinds_an_action_completes() -> None:
+    kinds = [claimable("request"), claimable("decision")]
+    plain = tool("decide", arguments={"properties": {"request": {}, "into": {}}})
+    completing = {**plain, "completes": {"request": ["request"]}}
+    # A manifest kept before completions has no `completes`.
+    assert manifest_changes(
+        manifest(actions=[plain], claimables=kinds),
+        manifest(actions=[completing], claimables=kinds),
+    ) == ["Action decide now completes request as request. It completed nothing."]
+    both = {**plain, "completes": {"request": ["decision", "request"], "into": ["request"]}}
+    assert manifest_changes(
+        manifest(actions=[completing], claimables=kinds),
+        manifest(actions=[both], claimables=kinds),
+    ) == [
+        "Action decide now completes request as decision and request, into as request. "
+        "It completed request as request."
+    ]
+    assert manifest_changes(
+        manifest(actions=[both], claimables=kinds), manifest(actions=[plain], claimables=kinds)
+    ) == [
+        "Action decide now completes nothing. "
+        "It completed request as decision and request, into as request."
+    ]
+
+
 def test_no_change() -> None:
     same = manifest(actions=[tool("add")], rules=[("unique", "Names are unique")])
 
