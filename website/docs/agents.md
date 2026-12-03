@@ -209,6 +209,26 @@ taken
 
 A claim isn't a change to the data: Cliquet keeps it beside the data, and the app's rules and an undo ignore it. A change made under a claim names it in the [history](history.md#the-history). A claim taken in a [transaction](history.md#transactions) ends with it, and a publish leaves the others alone. The app's queries and screens can show who claimed what, as their author chooses. An app holds at most 1,000 live claims, and a claim at most 50 keys.
 
+## What needs you
+
+An app can also say when claimed work is finished, so a run that stops halfway never loses it. Its author says which actions *complete* which kind of claim. A claim that ends while it holds work nothing completed leaves that work *dropped*, and Cliquet lists it until someone finishes it. Only an app whose actions complete something has this list.
+
+Say the meeting rooms' `move` completes the bookings a routine claims to free Pine. The routine claims B-0007 and B-0012, moves B-0007, then crashes. Its claim ends at its time, and `booking:B-0012` is dropped. Your assistant reads the list:
+
+```python
+cliquet.needs_you()
+```
+
+Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped. The oldest come first.
+
+- **Finishing takes it off.** Once a change that completes the key is kept, by any run or from a screen, claimed or not, the item leaves the list. A completion also takes its key out of the claim that holds it, and a claim with nothing left ends.
+- **Done or set aside.** Both are completions, each an action of the app, such as `move` for a booking moved and one that leaves a booking where it is, with the reason. So agents claim before they work, complete what they finish, and never release what they didn't finish: released unfinished, it is dropped.
+- **Who sees it.** The owner sees every item, and everyone else the items for their roles, since a key quotes the app's data. `list_apps` gives each app's count of items for you, so your assistant can tell you. Cliquet sends no notifications: your assistant is the channel. The app's screens can show the list too.
+- **Dismiss what can't be finished.** For work nothing can complete any more, such as a booking number mistyped in a claim, the owner can dismiss its item. Ask your assistant, for example "Booking B-0102 doesn't exist: dismiss it from what needs me in the meeting rooms." It calls `cliquet.dismiss(key="booking:B-0102")`.
+- **A lock is never dropped.** A kind of claim that no action completes only guards writes, such as the week's report on the rooms while it is written.
+
+A dropped item keeps its key, its kind, how its claim ended and when, and no login or token name. An app keeps at most 1,000, and the list says how many more were dropped and not kept. A version that no longer completes a kind hides its items, and going back to an earlier version shows them again.
+
 ## API tokens
 
 An *API token* is a secret key that lets an agent act as you without signing in. You make one only once your email is verified, as [Verify your email](index.md#verify-your-email) says. Use one for:

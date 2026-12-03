@@ -15,7 +15,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, it gives the count of items that [need you](../agents.md#what-needs-you) |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
@@ -105,9 +105,11 @@ At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows
 
 Every app has the same built-in functions, which a program calls on `cliquet`, such as `cliquet.history()`. The app's own functions are on `app`, such as `app.book(...)`, so the two never clash: an app may have a query named `history` too.
 
-A role that can change data gets every built-in function but those on claims. A role that only reads gets `history`, and `changes_since` if the app has queries.
+A role that can change data gets every built-in function but those on claims and on what needs you. A role that only reads gets `history`, and `changes_since` if the app has queries.
 
 The functions on claims come only with an app that declares a kind of claim: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
+
+The functions on what needs you come only with an app whose actions complete a kind of claim: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
 
 ### `history`
 
@@ -221,6 +223,30 @@ Ends a claim you took, with the same token, so another run may take its keys. It
 | `claim` | The claim's id, from `take_claim`. The app's owner may release anyone's claim, by its id or by a key it holds, such as `booking:B-0007` |
 
 Taking, renewing and releasing a claim act at once, outside the program's own change, and a claim outlives the program. A `read_only` program can't call them.
+
+### `needs_you`
+
+```text
+cliquet.needs_you(limit)
+```
+
+Lists what needs you: the work claims dropped, oldest first. The owner gets every item, and anyone else the items for their roles. Each item gives its `source`, `claim` for work a claim dropped, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, and `what`, one sentence on what to do. It also says how many more were dropped and not kept, if any. Reading it runs none of the app's code.
+
+| Argument | Description |
+| --- | --- |
+| `limit` | How many items to list, from 1 to 100. Default: 20 |
+
+### `dismiss`
+
+```text
+cliquet.dismiss(key)
+```
+
+Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number. Only the app's owner may.
+
+| Argument | Description |
+| --- | --- |
+| `key` | The item's key, such as `booking:B-0012` |
 
 ## Added arguments
 

@@ -80,7 +80,7 @@ An app's data is plain files, such as CSV or JSON, in the app's own folder. The 
 
 Each app has its own git repository, and each kept change is a commit in it, with who made it, with which role, and why. That is what the history shows, and what undo reverses.
 
-[Claims](../agents.md#claims), which say which agent works on what, live beside the data, not in it. They aren't commits, and the app's rules never see them, since the rules hold whoever writes. A change made under a claim names it in its commit.
+[Claims](../agents.md#claims), which say which agent works on what, live beside the data, not in it. They aren't commits, and the app's rules never see them, since the rules hold whoever writes. A change made under a claim names it in its commit, and a change that completes claimed work names that work in an `App-Completed` trailer. Work a claim left unfinished is kept beside the claims too, until someone completes it or the owner dismisses it: see [What needs you](../agents.md#what-needs-you).
 
 Once an app is published, its data changes only through its actions, or through a *migration*: a short script that comes with a new version and updates the data to its new shape.
 
