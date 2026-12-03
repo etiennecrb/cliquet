@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from cliquet.claim_rules import key_arguments, validated_values_cover
-from cliquet.context import Caller, Claim
+from cliquet.context import Caller, Claim, NeedsYou
 from cliquet.errors import (
     AppError,
     AppFailed,
@@ -32,6 +32,7 @@ from cliquet.worker import (
     WrongArguments,
     claims_json,
     json_length,
+    needs_you_json,
 )
 from cliquet_server.executor import MAX_ERROR, SandboxClient, UnknownVersion, decoded, encoded
 
@@ -145,6 +146,7 @@ class SandboxEngine:
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> Any:
         answer = self._ask(
             {
@@ -155,8 +157,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                # Only an app that declares kinds of claim has any to send.
-                **({"claims": claims_json(claims)} if claims else {}),
+                **_shown(claims, needs_you),
             }
         )
         return answer["result"]
@@ -170,6 +171,7 @@ class SandboxEngine:
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> dict[str, Any]:
         """The sandbox's screen, as it answered: the runtime checks it, and reads nothing else
         of it than its arguments and its tree."""
@@ -182,8 +184,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                # Only an app that declares kinds of claim has any to send.
-                **({"claims": claims_json(claims)} if claims else {}),
+                **_shown(claims, needs_you),
             }
         )
         return answer["result"]
@@ -303,6 +304,19 @@ def _keyed(answer: dict[str, Any], names: list[str], sent: dict[str, Any]) -> di
         )
     assert isinstance(keyed, dict)
     return keyed
+
+
+def _shown(claims: Mapping[str, Claim] | None, needs_you: NeedsYou | None) -> dict[str, Any]:
+    """What a query or a view sees of Cliquet's own, as its request carries it: only an app
+    that declares kinds of claim has claims to send, and only one whose actions complete
+    something has what needs the caller."""
+    shown: dict[str, Any] = {}
+    if claims:
+        shown["claims"] = claims_json(claims)
+    needed = needs_you_json(needs_you)
+    if needed is not None:
+        shown["needs_you"] = needed
+    return shown
 
 
 def too_large(name: str, encoded: int) -> str:

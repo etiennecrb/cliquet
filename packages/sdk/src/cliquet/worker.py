@@ -29,7 +29,15 @@ from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
 from cliquet.claim_rules import key_arguments
-from cliquet.context import ActionContext, Caller, Claim, InvariantContext, QueryContext
+from cliquet.context import (
+    ActionContext,
+    Caller,
+    Claim,
+    InvariantContext,
+    NeedsYou,
+    NeedsYouItem,
+    QueryContext,
+)
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described, shortened
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
 from cliquet.inputs import Input
@@ -162,9 +170,10 @@ class Engine(Protocol):
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> Any:
         """Run a query read-only, and return its result as JSON data. `claims` are the live
-        claims it sees as `ctx.claims`."""
+        claims it sees as `ctx.claims`, and `needs_you` what it sees as `ctx.needs_you`."""
         ...
 
     def view(
@@ -176,9 +185,11 @@ class Engine(Protocol):
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. `claims` are as a query's."""
+        it again, and its tree, which the runtime checks. `claims` and `needs_you` are as a
+        query's."""
         ...
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
@@ -222,13 +233,23 @@ class Worker:
         return now.astimezone(self._zone)
 
     def _context(
-        self, caller: Caller, now: datetime, claims: Mapping[str, Claim] | None
+        self,
+        caller: Caller,
+        now: datetime,
+        claims: Mapping[str, Claim] | None,
+        needs_you: NeedsYou | None,
     ) -> QueryContext:
         """A query's or a view's `ctx`, its times in the app's own zone."""
         shown = {
             key: replace(one, until=self._local(one.until)) for key, one in (claims or {}).items()
         }
-        return QueryContext(caller, self._local(now), shown)
+        listed = needs_you if needs_you is not None else NeedsYou()
+        needed = NeedsYou(
+            (replace(one, since=self._local(one.since)) for one in listed),
+            listed.more,
+            listed.not_kept,
+        )
+        return QueryContext(caller, self._local(now), shown, needed)
 
     def close(self) -> None:
         """Remove the kept snapshot of the data."""
@@ -326,15 +347,16 @@ class Worker:
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> Any:
         """Run a query read-only, and return its result as JSON data, as its output schema
-        describes it. It sees `claims` as `ctx.claims`.
+        describes it. It sees `claims` as `ctx.claims`, and `needs_you` as `ctx.needs_you`.
 
         Raises `AppError` when what it returns doesn't match its return annotation.
         """
         fn = self._functions[query]
         kwargs = self._validate(query, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims)
+        ctx = self._context(caller, now, claims, needs_you)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot), _app_code():
             result = fn(ctx, **kwargs)
         return result_json(fn, result, f"query {query}", bounded=False)
@@ -348,16 +370,18 @@ class Worker:
         files: dict[str, bytes],
         state: str | None,
         claims: Mapping[str, Claim] | None = None,
+        needs_you: NeedsYou | None = None,
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`.
+        it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`, and
+        `needs_you` as `ctx.needs_you`.
 
         Raises `WrongArguments` for arguments the view doesn't take, and `AppError` for a
         screen that can't be laid out, such as a template that uses a value it isn't given.
         """
         fn = self._functions[view]
         kwargs = self._validate(view, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims)
+        ctx = self._context(caller, now, claims, needs_you)
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot):
             with _app_code():
                 screen = fn(ctx, **kwargs)
@@ -808,6 +832,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _decode(request["files"]),
             request.get("state"),
             _claims(request),
+            needs_you_of(request.get("needs_you")),
         )
         return {"result": result}
     if op == "view":
@@ -819,6 +844,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _decode(request["files"]),
             request.get("state"),
             _claims(request),
+            needs_you_of(request.get("needs_you")),
         )
         return {"result": screen}
     if op == "check":
@@ -865,6 +891,47 @@ def claims_json(claims: Mapping[str, Claim] | None) -> list[dict[str, Any]]:
         }
         for one in (claims or {}).values()
     ]
+
+
+def needs_you_of(sent: Mapping[str, Any] | None) -> NeedsYou:
+    """What needs the caller, from what `cliquet.needs_you` answers, as a request to the worker
+    carries it too: nothing for None, as for an app whose actions complete nothing."""
+    sent = sent or {}
+    return NeedsYou(
+        (
+            NeedsYouItem(
+                one["source"],
+                one["key"],
+                tuple(one["roles"]),
+                datetime.fromisoformat(one["since"]),
+                one["what"],
+            )
+            for one in sent.get("items") or []
+        ),
+        int(sent.get("more", 0)),
+        int(sent.get("not_kept", 0)),
+    )
+
+
+def needs_you_json(needs_you: NeedsYou | None) -> dict[str, Any] | None:
+    """What needs the caller as a request to the worker carries it, each time as ISO text:
+    None when there is nothing to say, so the request carries nothing."""
+    if needs_you is None or not (needs_you or needs_you.more or needs_you.not_kept):
+        return None
+    return {
+        "items": [
+            {
+                "source": one.source,
+                "key": one.key,
+                "roles": list(one.roles),
+                "since": one.since.isoformat(),
+                "what": one.what,
+            }
+            for one in needs_you
+        ],
+        "more": needs_you.more,
+        "not_kept": needs_you.not_kept,
+    }
 
 
 def _decode(files: dict[str, str]) -> dict[str, bytes]:

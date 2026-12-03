@@ -26,7 +26,7 @@ from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import dropped as dr
 from cliquet import transactions as tx
-from cliquet.context import Caller, Claim
+from cliquet.context import Caller, Claim, NeedsYou
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
 from cliquet.execution import (
     DENIED,
@@ -123,6 +123,7 @@ from cliquet.worker import (
     Refusal,
     Worker,
     json_length,
+    needs_you_of,
     undo_files,
 )
 
@@ -765,13 +766,24 @@ class Runtime:
         files = self.store.read_declared(state, self._files)
         now = self._now()
         claims = self._shown_claims(caller, now)
-        data = self.engine.query_json(caller, now, query, arguments, files, state, claims=claims)
+        needs_you = self._shown_needs_you(caller, now)
+        data = self.engine.query_json(
+            caller, now, query, arguments, files, state, claims=claims, needs_you=needs_you
+        )
         return _bounded(query, data)
 
     def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
         """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
         app that declares no kind of claim, which reads none."""
         return self.live_claims(caller, now) if self._kinds else {}
+
+    def _shown_needs_you(self, caller: Caller, now: datetime) -> NeedsYou | None:
+        """What needs the caller, as a query or a view of theirs sees it as `ctx.needs_you`:
+        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing,
+        which reads none."""
+        if not self._completes:
+            return None
+        return needs_you_of(self.needs_you(caller, now, NEEDS_YOU_MOST))
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
@@ -808,8 +820,16 @@ class Runtime:
         state, files = self._data(caller, transaction)
         now = self._now()
         claims = self._shown_claims(caller, now)
+        needs_you = self._shown_needs_you(caller, now)
         raw = self.engine.view(
-            caller, now, view, dict(arguments or {}), files, state, claims=claims
+            caller,
+            now,
+            view,
+            dict(arguments or {}),
+            files,
+            state,
+            claims=claims,
+            needs_you=needs_you,
         )
         screen = finish(raw, self.manifest, caller.role, view)
         if transaction is None:
@@ -2122,8 +2142,9 @@ class Runtime:
         """What changed in a query's answer since `since`, in `head`'s history, as
         `changes_since` says, once `_check_changes` let the call through."""
         now = self._now()
-        # The same claims on both sides: what changed is the data's.
+        # The same claims, and what needs the caller, on both sides: what changed is the data's.
         claims = self._shown_claims(caller, now)
+        needs_you = self._shown_needs_you(caller, now)
         then, shown = self._then(since, head)
         current = self.store.read_declared(head, self._files)
         old = current if then == head else self.store.read_declared(then, self._files)
@@ -2134,18 +2155,20 @@ class Runtime:
             # worker keeps one snapshot of the data, which stays the current one.
             try:
                 before = self.engine.query_json(
-                    caller, now, query, arguments, old, None, claims=claims
+                    caller, now, query, arguments, old, None, claims=claims, needs_you=needs_you
                 )
             except (AppFailed, AppError, Refused) as error:
                 told = f"{query} can't run on the data of {shown}."
                 raise OldData(f"{told} Ask about a later time or version.") from error
             answer = self.engine.query_json(
-                caller, now, query, arguments, current, head, claims=claims
+                caller, now, query, arguments, current, head, claims=claims, needs_you=needs_you
             )
             added, removed = _difference(before, answer)
         else:
             # The same data: the same answer. Run once, so bad arguments are still told.
-            self.engine.query_json(caller, now, query, arguments, current, head, claims=claims)
+            self.engine.query_json(
+                caller, now, query, arguments, current, head, claims=claims, needs_you=needs_you
+            )
         changes = {
             "query": query,
             "since": shown,

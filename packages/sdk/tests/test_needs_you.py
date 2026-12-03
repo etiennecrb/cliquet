@@ -42,13 +42,11 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from cliquet import ActionContext, App
+from cliquet import ActionContext, App, QueryContext, Screen
 
+EVERY_ROLE = ["owner", "investigator", "product_owner", "editor", "reader"]
 commitments = App(
-    "commitments",
-    files=["log.txt"],
-    roles=["owner", "investigator", "product_owner", "editor", "reader"],
-    timezone="Europe/Paris",
+    "commitments", files=["log.txt"], roles=EVERY_ROLE, timezone="Europe/Paris"
 )
 INVESTIGATION = commitments.claimable(
     "investigation", "Investigating a request", roles=["investigator"]
@@ -98,6 +96,29 @@ def close(ctx: ActionContext, request: RequestId) -> None:
 def edit_report(ctx: ActionContext, document: str, text: str) -> None:
     \"\"\"Edit a report.\"\"\"
     _write(f"{document}: {text}")
+
+
+@commitments.query(roles=EVERY_ROLE)
+def waiting(ctx: QueryContext) -> list[str]:
+    \"\"\"What needs the caller, as the query sees it, then how many more and not kept.\"\"\"
+    listed = ctx.needs_you
+    return [
+        *(f"{one.key} {','.join(one.roles)} {one.since.isoformat()}" for one in listed),
+        f"{listed.more} more, {listed.not_kept} not kept",
+    ]
+
+
+TO_DO = (
+    '<ul>{% for item in needs_you %}<li><div class="layout-grow">{{ item.key }}<br>'
+    '<small class="muted">{{ item.what }}</small></div></li>{% endfor %}</ul>'
+    "<p>{{ needs_you.more }} more, {{ needs_you.not_kept }} not kept</p>"
+)
+
+
+@commitments.view(roles=EVERY_ROLE)
+def to_do(ctx: QueryContext) -> Screen:
+    \"\"\"What needs the caller, beside the app's own queries.\"\"\"
+    return Screen(TO_DO, needs_you=ctx.needs_you)
 """
 )
 
@@ -798,3 +819,53 @@ def test_a_real_program_reads_what_needs_you_against_the_stubs(office: Office) -
     answer = server.call("execute", {"code": code, "read_only": True})
     assert not answer.is_error, answer.content
     assert (answer.structured_content or {})["result"] == ["investigation:r-12"]
+
+
+def test_queries_and_views_see_what_needs_the_caller(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.take(PRODUCT, "decision:r-13")
+    office.at(31)
+    # In the app's zone; at the same time, by key.
+    expiry = EXPIRY
+    owner = [
+        f"decision:r-13 product_owner {expiry}",
+        f"investigation:r-12 investigator {expiry}",
+        "0 more, 0 not kept",
+    ]
+    # Unswept as swept: a query reads it as `needs_you` lists it, oldest first.
+    assert office.rt.query_json(OWNER, "waiting", {}) == owner
+    office.sweep()
+    assert office.rt.query_json(OWNER, "waiting", {}) == owner
+    assert office.rt.query_json(RUN_B, "waiting", {}) == owner[1:]
+    assert office.rt.query_json(READER, "waiting", {}) == ["0 more, 0 not kept"]
+    screen = str(office.rt.view(RUN_B, "to_do"))
+    assert "investigation:r-12" in screen and "decision:r-13" not in screen
+    assert "when its claim expired, before it was completed" in screen
+    assert "0 more, 0 not kept" in screen
+    # What changed since is the data's: both sides see the same list.
+    changes = office.rt.changes_since(OWNER, "waiting", {}, "2026-11-01T00:00:00+01:00")
+    assert changes["added"] == changes["removed"] == []
+    office.call(RUN_B, "record_findings", "r-12")
+    assert office.rt.query_json(RUN_B, "waiting", {}) == ["0 more, 0 not kept"]
+
+
+def test_a_query_sees_the_oldest_hundred_and_how_many_more(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(claim_rules, "MAX_DROPPED", 101)
+    keys = [f"investigation:r-{n:03}" for n in range(102)]
+    for start in range(0, len(keys), claim_rules.MAX_KEYS):
+        office.take(RUN_A, *keys[start : start + claim_rules.MAX_KEYS])
+    office.at(31)
+    office.sweep()
+    seen = office.rt.query_json(OWNER, "waiting", {})
+    assert len(seen) == tools.NEEDS_YOU_MOST + 1
+    assert seen[0].startswith("investigation:r-000 ") and seen[-1] == "1 more, 1 not kept"
+
+
+def test_an_app_that_completes_nothing_shows_nothing_needs_you(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    office.sweep()
+    office.rt.new_version(Uncompleting(office.rt.engine))  # ty: ignore[invalid-argument-type]
+    assert office.rt.query_json(OWNER, "waiting", {}) == ["0 more, 0 not kept"]
