@@ -109,6 +109,7 @@ from cliquet.tools import (
     HISTORY_LIMIT,
     INBOX,
     INBOX_ADD,
+    INBOX_FILE,
     INBOX_ITEM,
     INBOX_LIMIT,
     INBOX_MOST,
@@ -327,6 +328,12 @@ NO_FILES = (
     "This server takes no files, so an action's file argument can't be given here. On a "
     "preview, try the action in the app's tests, which give it a file."
 )
+# A file argument naming an inbox item's file that the caller can't have: it reads the same
+# for a file there isn't and an item of a kind its role doesn't handle.
+NO_ITEM_FILE = (
+    f"{{reference}} is no file of an inbox item you may read: write "
+    f'"{INBOX_FILE}<key>/<file name>", with a name {CLIQUET}.{INBOX_ITEM}(key=...) lists.'
+)
 # What a file argument must be, in a call or a program.
 A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
@@ -474,8 +481,13 @@ class _ProgramUploads:
     then held while the program runs, again and again: so a run again gets the same. Only
     those `kept` are used up at the end; the others are given back."""
 
-    def __init__(self, files: Inputs | None, person: str) -> None:
-        self._files, self._person = files, person
+    def __init__(
+        self,
+        files: Inputs | None,
+        person: str,
+        items: Callable[[str], Upload] | None = None,
+    ) -> None:
+        self._files, self._person, self._items = files, person, items
         self._held: dict[_FileKey, Upload] = {}
         self._given: dict[_FileKey, Input] = {}
         self._kept: set[_FileKey] = set()
@@ -484,9 +496,13 @@ class _ProgramUploads:
         """The file of `key`, taken now if it wasn't yet. Raises `Refused` for one that
         can't be had, that is past `MAX_FILE_ARGUMENT`, or on a server that takes no file."""
         if key not in self._given:
-            if self._files is None:
+            # An inbox item's file, which `items` gives, or an upload.
+            if self._items is not None and key[2].startswith(INBOX_FILE):
+                upload = self._items(key[2])
+            elif self._files is None:
                 raise Refused(NO_FILES)
-            upload = self._files.upload(self._person, *key)
+            else:
+                upload = self._files.upload(self._person, *key)
             given = upload.take()
             self._held[key], self._given[key] = upload, given
         given = self._given[key]
@@ -866,7 +882,9 @@ class Runtime:
 
         `inputs` holds the upload of the call's file argument, by the argument's name: it is
         taken once the call is known to run, after those checks, and kept if the write runs
-        again. A commit uses it up; a call that keeps nothing, or fails, gives it back.
+        again. A commit uses it up; a call that keeps nothing, or fails, gives it back. An
+        argument naming an inbox item's file, `inbox:<key>/<file name>`, takes that file
+        (`item_file`) instead.
 
         An action that claims arguments is refused, without running, on a key that a claim
         not among `claims`, the ids of those the caller took, holds; and so is one of `claims`
@@ -892,7 +910,7 @@ class Runtime:
         asking = self._asking(action, arguments)
         if asking is not None:
             asking.claim = claim_effects
-        uploads = _Uploads(inputs or {})
+        uploads = _Uploads({**(inputs or {}), **self._item_files(caller, spec, arguments)})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             given = uploads.take()
@@ -2281,6 +2299,34 @@ class Runtime:
             return self._handler_refused(item, refusal_text(outcome), now)
         return {"kept": True, "commit": outcome.commit, "refusal": None}
 
+    def item_file(self, caller: Caller, reference: str) -> Upload:
+        """The file of an inbox item that an action's file argument names as
+        `inbox:<key>/<file name>`, for a caller whose role handles the item's kind: placed as
+        an upload is, and never used up, since the item keeps it. Taking it raises `Refused`
+        with `NO_ITEM_FILE` for a file there isn't, and the same for an item whose kind the
+        caller's role doesn't handle, the owner's too, or that isn't due."""
+
+        def take() -> Input:
+            key, slash, name = reference.removeprefix(INBOX_FILE).partition("/")
+            item = self._readable_item(caller, key, self._now(), owner=False) if slash else None
+            path = None if item is None else self.inbox.file(item.key, name)
+            if path is None:
+                raise Refused(NO_ITEM_FILE.format(reference=cl.shown(reference)))
+            return Input(name, path.read_bytes())
+
+        return _ItemFile(take)
+
+    def _item_files(
+        self, caller: Caller, spec: Mapping[str, Any], arguments: Mapping[str, Any]
+    ) -> dict[str, Upload]:
+        """What a call of the action of `spec` takes for its file argument when it names an
+        inbox item's file (`item_file`), by the argument's name: nothing otherwise."""
+        argument = spec.get("file_argument")
+        reference = arguments.get(argument) if isinstance(argument, str) else None
+        if not isinstance(reference, str) or not reference.startswith(INBOX_FILE):
+            return {}
+        return {str(argument): self.item_file(caller, reference)}
+
     def _handler_refused(self, item: ib.Item, message: str, now: datetime) -> dict[str, Any]:
         """Keep why an item's handler was refused on it, and answer it as `_handle` does."""
         self.inbox.refused(item.key, message, now)
@@ -2486,8 +2532,9 @@ class Runtime:
         then on it reads the data as it is, changes none, and never runs again.
 
         A file argument is the reference `ask_for_file` gave, which `files` takes for the
-        caller the first time a call takes it. It is held while the program runs, again too,
-        and used up only when the change of the call that took it is kept; else given back.
+        caller the first time a call takes it, or an inbox item's file (`item_file`). It is
+        held while the program runs, again too, and used up only when the change of the call
+        that took it is kept; else given back.
 
         The claims it takes outlive it, with its `request_id` and `agent`. Each of its calls
         passes them, and `claims`, the ids of claims the caller took in earlier programs, each
@@ -2500,7 +2547,7 @@ class Runtime:
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
         version = _version(if_unchanged_since)
-        uploads = _ProgramUploads(files, caller.id)
+        uploads = _ProgramUploads(files, caller.id, lambda found: self.item_file(caller, found))
         taken = _ProgramClaims(agent, request_id, claim_ids(claims))
         try:
             if transaction is not None:
@@ -2733,8 +2780,8 @@ class Runtime:
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
     ) -> Answer:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
-        reference `ask_for_file` gave, whose file the run's uploads take. It passes the
-        claims the program was given and those it took."""
+        reference `ask_for_file` gave, or an inbox item's file, which the run's uploads take.
+        It passes the claims the program was given and those it took."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
         self._check_items(spec, arguments)
@@ -3811,6 +3858,23 @@ class Runtime:
         if not isinstance(self.engine, Worker):
             raise TypeError("this needs the app's code in this process")
         return self.engine
+
+
+@dataclass(frozen=True)
+class _ItemFile:
+    """An inbox item's file, as an action's file argument takes it: `read` each time it is
+    taken, and never used up, as the item keeps it."""
+
+    read: Callable[[], Input]
+
+    def take(self) -> Input:
+        return self.read()
+
+    def use(self) -> None:
+        """Nothing to use up: the item keeps its file."""
+
+    def release(self) -> None:
+        """Nothing to give back."""
 
 
 class _Uploads:

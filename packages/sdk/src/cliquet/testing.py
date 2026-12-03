@@ -62,7 +62,7 @@ from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
 from cliquet.store import scratch_repository
-from cliquet.tools import EFFECTS_LIMIT, NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
+from cliquet.tools import EFFECTS_LIMIT, INBOX_FILE, NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
 
 if TYPE_CHECKING:
     from cliquet.screens import Screen
@@ -623,7 +623,8 @@ def _given_file(
     action: Callable[..., Any], argument: str | None, arguments: dict[str, Any]
 ) -> dict[str, Upload]:
     """The file a test gives an action's file `argument`, by its name in the schema, taken out
-    of `arguments` and put back as a reference, as an agent passes it."""
+    of `arguments` and put back as a reference, as an agent passes it. An inbox item's file,
+    `inbox:<key>/<file name>`, stays as it is: the runtime takes it."""
     if argument is None:
         return {}
     fields = arguments_model(action, ActionContext).model_fields
@@ -634,6 +635,10 @@ def _given_file(
     )
     value = arguments.pop(python, None)
     if value is None:
+        return {}
+    if isinstance(value, str) and value.startswith(INBOX_FILE):
+        # An inbox item's file, which the runtime takes, as for an agent.
+        arguments[argument] = value
         return {}
     if not isinstance(value, bytes | bytearray | Path):
         raise TypeError(
