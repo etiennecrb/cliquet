@@ -34,6 +34,9 @@ from cliquet.tools import (
     CLIQUET,
     COMMIT_TRANSACTION,
     DISMISS,
+    EFFECT_DONE,
+    EFFECT_FAILED,
+    EFFECTS,
     EXECUTE,
     HISTORY,
     NEEDS_YOU,
@@ -65,7 +68,8 @@ GRACE_TOLD = (
 
 
 # The functions a program calls that never run the app's code: the history, and its
-# transactions, which an agent must still end once the month's sandbox time is used.
+# transactions, which an agent must still end once the month's sandbox time is used, what
+# needs you, and the effects, whose reports an agent must still make.
 _OUTSIDE = frozenset(
     {
         HISTORY,
@@ -75,6 +79,9 @@ _OUTSIDE = frozenset(
         ROLLBACK_TRANSACTION,
         NEEDS_YOU,
         DISMISS,
+        EFFECT_DONE,
+        EFFECT_FAILED,
+        EFFECTS,
     }
 )
 

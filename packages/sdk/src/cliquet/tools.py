@@ -650,6 +650,36 @@ def _dismisses(access: Access) -> bool:
     return access.completes and access.owner
 
 
+# The most effects `effects` lists, and how many when the caller doesn't say.
+EFFECTS_MOST = 100
+EFFECTS_LIMIT = 20
+
+
+def _reports(access: Access) -> bool:
+    """Whether the caller gets `effect_done`, `effect_failed` and `effects`: in an app with
+    effects, a role that may claim one, or the app's owner."""
+    once = any(kind.get("once") for kind in access.kinds.values())
+    return access.effects and (once or access.owner)
+
+
+_REPORTED = {
+    "claim": {
+        "type": "string",
+        "description": (
+            "The claim the effect's change, or take_claim, gave you, such as c-…: give it, or "
+            "the key."
+        ),
+    },
+    "key": {
+        "type": "string",
+        "description": (
+            "Only once the effect is ambiguous, its key, such as tell_customer:d-7, when you "
+            "checked what happened: give it, or the claim."
+        ),
+    },
+}
+
+
 def _begin_instructions(access: Access) -> str:
     begin = f"`{CLIQUET}.{BEGIN_TRANSACTION}()`"
     text = f"To check changes before they are kept, call {begin}, then {STEPS}."
@@ -851,6 +881,67 @@ BUILT_IN: dict[str, BuiltIn] = {
             instructions=lambda access: (
                 f"As the app's owner, dismiss an item nothing can complete with "
                 f'`{CLIQUET}.{DISMISS}(key="…")`.'
+            ),
+        ),
+        BuiltIn(
+            EFFECT_DONE,
+            "_effect_done",
+            "Report an effect you performed, such as an email you sent, with its result: "
+            "plain JSON that identifies what was done, such as the message's id, at most "
+            "10 KB. It completes the effect, which is never claimed again, ends its claim, and "
+            "answers the effect.",
+            lambda access: {
+                **_REPORTED,
+                "result": {"description": "What was done, as plain JSON, at most 10 KB."},
+            },
+            gets=_reports,
+            instructions=lambda access: (
+                "An app's effect asks for something outside it, such as an email, once per key: "
+                "when a program's answer lists an effect claimed for you, perform it with your "
+                f"own tools, then report it with `{CLIQUET}.{EFFECT_DONE}(claim=..., result=...)`, "
+                f"or `{CLIQUET}.{EFFECT_FAILED}(claim=..., reason=...)` if nothing went out. One "
+                "whose claim ends unreported is ambiguous, and never claimed again."
+            ),
+        ),
+        BuiltIn(
+            EFFECT_FAILED,
+            "_effect_failed",
+            "Report an effect that failed, with nothing sent outside, and why. It ends its "
+            f"claim, and anyone its roles may claim it again with {CLIQUET}.{TAKE_CLAIM}, to "
+            "perform it, without its change being made again. It answers the effect.",
+            lambda access: {
+                **_REPORTED,
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why nothing went out, on one line, at most 500 characters.",
+                },
+            },
+            gets=_reports,
+        ),
+        BuiltIn(
+            EFFECTS,
+            "_effects",
+            "The effects you may see, newest first: each one's key, arguments and status, "
+            "waiting, claimed, done, failed or ambiguous, with its claim's end while it is "
+            "claimed, and its result or reason once reported. Use it to find what a run before "
+            "you asked for. It reads no data.",
+            lambda access: {
+                "status": {
+                    "type": "string",
+                    "enum": ["waiting", "claimed", "done", "failed", "ambiguous"],
+                    "description": "Optional. Only the effects in this status.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": EFFECTS_MOST,
+                    "default": EFFECTS_LIMIT,
+                },
+            },
+            gets=_reports,
+            instructions=lambda access: (
+                f"See what the effects asked for became with `{CLIQUET}.{EFFECTS}()`."
             ),
         ),
     )

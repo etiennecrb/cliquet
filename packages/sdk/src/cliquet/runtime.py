@@ -94,6 +94,11 @@ from cliquet.tools import (
     COMMIT_TRANSACTION,
     DATA_VERSION,
     DISMISS,
+    EFFECT_DONE,
+    EFFECT_FAILED,
+    EFFECTS,
+    EFFECTS_LIMIT,
+    EFFECTS_MOST,
     EXECUTE_ACTION,
     HISTORY,
     HISTORY_LIMIT,
@@ -312,7 +317,19 @@ A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
 )
 # The built-in tools a program reaches as functions of the app.
-PROGRAM_BUILT_INS = (HISTORY, CHANGES_SINCE, REVERT, NEEDS_YOU, DISMISS)
+PROGRAM_BUILT_INS = (
+    HISTORY,
+    CHANGES_SINCE,
+    REVERT,
+    NEEDS_YOU,
+    DISMISS,
+    EFFECT_DONE,
+    EFFECT_FAILED,
+    EFFECTS,
+)
+# The built-ins on effects, which a program reaches as functions of the app too: a report acts
+# at once, outside the program's change.
+PROGRAM_EFFECTS = (EFFECT_DONE, EFFECT_FAILED, EFFECTS)
 # A transaction's tools, which a program reaches as functions of the app too.
 PROGRAM_TRANSACTIONS = (
     BEGIN_TRANSACTION,
@@ -356,8 +373,14 @@ ACTED_FIRST = (
     f"own, with {TRANSACTION_ARGUMENT} to make it in the transaction."
 )
 DISMISSED_FIRST = (
-    f"This program called {CLIQUET}.{DISMISS}, which took effect at once, so it can't change "
+    f"This program called {CLIQUET}.{{acted}}, which took effect at once, so it can't change "
     "data too, and {name} wasn't called. Make the change in a program of its own."
+)
+# The functions that act at once whose program is told `DISMISSED_FIRST`.
+_AT_ONCE = (DISMISS, EFFECT_DONE, EFFECT_FAILED)
+READ_ONLY_REPORT = (
+    "This program runs read_only, so it takes no lock, and {name} wasn't called: an effect's "
+    "report is kept under the app's lock. Run it without read_only."
 )
 IN_ITS_TRANSACTION = (
     "This program runs in transaction {transaction}, so it can't begin, commit or roll back "
@@ -1059,6 +1082,7 @@ class Runtime:
             return mine and claim.taken_by(caller.id, caller.token_id)
 
         self.claims.complete(keys, own, now)
+        self._effects_completed(keys, now)
         record.counted = True
         self.transactions.records.save(record)
 
@@ -1135,6 +1159,10 @@ class Runtime:
         `token_name` is the name of the caller's token, which the owner and `live_claims`
         show.
 
+        An effect's key is claimed alone, outside any transaction, and only once its effect is
+        waiting or failed: one never asked, done or ambiguous is refused
+        (`_unclaimable_effect`).
+
         Raises `InvalidArguments` for keys or minutes of the wrong form, and `Denied` for a
         kind the caller's role may not claim.
         """
@@ -1143,10 +1171,26 @@ class Runtime:
         _trailers(request_id, None, None)
         wanted = self._claim_keys(caller, keys)
         length = self._claim_length(wanted, minutes)
+        effect = next((key for key in wanted if fx.effect_of(key) in self._effects), None)
+        if effect is not None and len(wanted) > 1:
+            raise InvalidArguments(
+                f"{effect} is an effect's key, which is claimed alone: take one claim per effect."
+            )
+        if effect is not None and transaction is not None:
+            # A claim that ends with its transaction would leave the effect ambiguous.
+            raise InvalidArguments(
+                f"{effect} is an effect's key, whose claim outlives any transaction: claim it "
+                f"without {TRANSACTION_ARGUMENT}."
+            )
         with self._locked() as now:
             if transaction is not None:
                 transaction = self.transactions.open(caller.id, transaction, now).id
-            return self.claims.take(
+            state = None if effect is None else self.outbox.asked(self.store, effect)
+            if effect is not None:
+                refused = _unclaimable_effect(effect, state, self.claims.holds, now)
+                if refused is not None:
+                    return refused
+            record = self.claims.take(
                 wanted,
                 now + length,
                 now,
@@ -1158,6 +1202,11 @@ class Runtime:
                 transaction=transaction,
                 owner=self.is_owner(caller),
             )
+            if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
+                # Claimed again: its state names the claim, once the claim is written.
+                state.set(fx.CLAIMED, now, claim=record.id, until=record.until)
+                self.outbox.save(state)
+            return record
 
     def renew_claim(
         self, caller: Caller, claim: object, minutes: object = None
@@ -1180,7 +1229,14 @@ class Runtime:
                     f"longer declares {listed(dropped)}. It ends at {until}."
                 )
             length = self._claim_length(self._claim_keys(caller, record.keys), minutes)
-            return self.claims.renew(record, now + length)
+            renewed = self.claims.renew(record, now + length)
+            for key in renewed.keys:
+                # An effect keeps when its claim ends, for when the claim is long forgotten.
+                state = self._effect_state(key)
+                if state is not None and state.claim == renewed.id:
+                    state.until = renewed.until
+                    self.outbox.save(state)
+            return renewed
 
     def release_claim(
         self,
@@ -1399,6 +1455,7 @@ class Runtime:
             return claim.id in passed and claim.taken_by(caller.id, caller.token_id)
 
         self.claims.complete(keys, own, now)
+        self._effects_completed(keys, now)
 
     def _check_claims(
         self,
@@ -1550,6 +1607,159 @@ class Runtime:
             "claim": claim if claimed else None,
             "until": _second(state.until) if claimed else None,
         }
+
+    def effects(
+        self, caller: Caller, status: object = None, limit: object = EFFECTS_LIMIT
+    ) -> list[dict[str, Any]]:
+        """The effects the caller may see, newest first, as `effect_listed` gives them: every
+        one for the app's owner, else those of the effects the caller's role may claim. With
+        `status`, only those in it now. At most `limit`, itself at most `EFFECTS_MOST`. It
+        takes no lock and writes nothing."""
+        self._authorize(caller, None, "effects")
+        if status is not None and status not in fx.STATUSES:
+            raise InvalidArguments(f"status must be one of {listed(list(fx.STATUSES))}.")
+        whole = isinstance(limit, int) and not isinstance(limit, bool)
+        if not whole or not 1 <= limit <= EFFECTS_MOST:
+            raise InvalidArguments(f"limit must be a whole number from 1 to {EFFECTS_MOST}.")
+        now = self._now()
+        found = (
+            self.effect_listed(state, now)
+            for state in sorted(self._shown_effects(caller), key=_newest_first)
+        )
+        return [one for one in found if status is None or one["status"] == status][:limit]
+
+    def effects_for_view(self, caller: Caller, now: datetime | None = None) -> list[dict[str, Any]]:
+        """The effects a query or a view of the caller's sees, as `effect_listed` gives them:
+        the oldest `EFFECTS_MOST` not done, oldest first, then the latest `EFFECTS_MOST`
+        done, newest first. It takes no lock and writes nothing."""
+        at = now or self._now()
+        listed = [self.effect_listed(state, at) for state in self._shown_effects(caller)]
+        done = [one for one in listed if one["status"] == fx.DONE]
+        waiting = [one for one in listed if one["status"] != fx.DONE]
+        waiting.sort(key=lambda one: (one["asked"], one["key"]))
+        done.sort(key=lambda one: (one["asked"], one["key"]), reverse=True)
+        return waiting[:EFFECTS_MOST] + done[:EFFECTS_MOST]
+
+    def effect_listed(self, state: fx.State, now: datetime) -> dict[str, Any]:
+        """An effect as `effects` lists it: as `effect_answer` gives it, without its claim,
+        with when it was asked, and what its report said: a done one's `result`, or a failed
+        one's `reason`."""
+        answer = self.effect_answer(state, now)
+        del answer["claim"]
+        return {
+            **answer,
+            "asked": _second(state.asked),
+            "result": state.result if answer["status"] == fx.DONE else None,
+            "reason": state.reason if answer["status"] == fx.FAILED else None,
+        }
+
+    def report(
+        self,
+        caller: Caller,
+        status: str,
+        claim: object = None,
+        key: object = None,
+        *,
+        result: object = None,
+        reason: object = None,
+    ) -> dict[str, Any]:
+        """Report an effect `done`, with its `result`, or `failed`, with its `reason`, and
+        answer it as `effect_listed` does.
+
+        By `claim`, the live claim the caller took with the same token, which holds it: done
+        completes its key, failed lets it be claimed again, and either ends the claim. By
+        `key`, only once it is ambiguous, for anyone its effect's roles may claim, or the
+        app's owner, who checked what happened. Raises `NoSuchClaim` or `ClaimEnded` for a
+        claim the caller can't report by, `Denied` for an effect the caller may not see,
+        `Refused` for one its status can't take the report, and `InvalidArguments` for a
+        result past `MAX_RESULT` or a reason that isn't one line within `MAX_REASON`."""
+        self._authorize(caller, None, "effects")
+        if (claim is None) == (key is None):
+            raise InvalidArguments(
+                "Give the claim the effect's change gave you, or once it is ambiguous, its key."
+            )
+        result, reason = _report(status, result, reason)
+        with self._locked() as now:
+            if claim is not None:
+                record, state = self._reported_by_claim(caller, claim, now)
+            else:
+                record, state = None, self._reported_by_key(caller, key, now)
+            state.set(status, now, result=result, reason=reason)
+            # The report first: a stop before the claim ends leaves the effect reported. The
+            # claim ends released, keeping its key, so a report again by it is told it ended.
+            self.outbox.save(state)
+            if record is not None:
+                self.claims.release(record, cl.RELEASED, now)
+            return self.effect_listed(state, now)
+
+    def _reported_by_claim(
+        self, caller: Caller, claim: object, now: datetime
+    ) -> tuple[cl.Record, fx.State]:
+        """The caller's live claim of this id, and the effect it holds, as a report names
+        them, under the write lock."""
+        record = self.claims.mine(caller.id, caller.token_id, claim, now)
+        state = next(filter(None, map(self._effect_state, record.keys)), None)
+        if state is None or state.claim != record.id:
+            raise InvalidArguments(
+                f"Claim {record.id} holds no effect now: report an effect with the claim its "
+                f"change, or {CLIQUET}.{TAKE_CLAIM}, gave you."
+            )
+        if state.status != fx.CLAIMED:
+            raise Refused(f"{state.key} was reported {state.status} already: nothing changed.")
+        if record.ended is not None:
+            raise cl.ClaimEnded(
+                f"{cl.ended_phrase(record, now)}, so {state.key} is ambiguous: check whether "
+                f'it was performed, then report it with key="{state.key}".'
+            )
+        return record, state
+
+    def _reported_by_key(self, caller: Caller, key: object, now: datetime) -> fx.State:
+        """The ambiguous effect of this key, as a report names it, under the write lock."""
+        if not isinstance(key, str):
+            raise InvalidArguments("key must be an effect's key, such as tell_customer:d-7.")
+        state = self.outbox.asked(self.store, key) if fx.effect_of(key) in self._effects else None
+        if state is None or not self._sees_effect(caller, state):
+            raise Denied(f"{cl.shown(key)} is no effect you may report.")
+        status = fx.status(state, self.claims.holds, now)
+        if status == fx.AMBIGUOUS:
+            return state
+        told = {
+            fx.CLAIMED: f"is claimed until {_second(state.until or state.changed)}: the run that "
+            "holds its claim reports it",
+            fx.WAITING: "was never performed: claim it, perform it, then report it with its claim",
+            fx.FAILED: "was reported failed: claim it again to perform it",
+        }.get(status, f"is {status} already")
+        raise Refused(f"{key} {told}. Nothing changed.")
+
+    def _effect_state(self, key: str) -> fx.State | None:
+        """The state of `key` if it is one of the app's effects' and has one."""
+        return self.outbox.load(key) if fx.effect_of(key) in self._effects else None
+
+    def _shown_effects(self, caller: Caller) -> list[fx.State]:
+        """The effects the caller may see, freed ones aside."""
+        if not self._effects:
+            return []
+        return [
+            state
+            for state in self.outbox.every()
+            if state.status != fx.FREED and self._sees_effect(caller, state)
+        ]
+
+    def _sees_effect(self, caller: Caller, state: fx.State) -> bool:
+        """Whether the caller may see an effect, whose arguments quote the data: the app's
+        owner sees every one, and anyone else those of the effects their role may claim."""
+        if self.is_owner(caller) or not self.manifest["roles"]:
+            return True
+        return caller.role in _claimable_roles(self._kinds, state.effect, self.manifest["roles"])
+
+    def _effects_completed(self, keys: Collection[str], now: datetime) -> None:
+        """Mark done the effects of `keys` that a kept change completed, under the write
+        lock: whatever their claims, they are never claimed again."""
+        for key in keys:
+            state = self._effect_state(key)
+            if state is not None and state.status not in (fx.DONE, fx.FREED):
+                state.set(fx.DONE, now)
+                self.outbox.save(state)
 
     def effects_of_request(self, caller: Caller, request_id: str, commit: str) -> list[Any]:
         """The effects the caller's program of this request id asked for, kept as `commit`,
@@ -2021,6 +2231,8 @@ class Runtime:
         the run: the versions `changes_since` answers are kept ones (`_kept_version`), and
         in a run kept as one change, `revert` answers no commit, since the program's own
         commit keeps the undo."""
+        if name in PROGRAM_EFFECTS:
+            return self._program_effects(caller, run, name, arguments)
         tool = BUILT_IN[name]
         problem = tool.problem(access(self.manifest, caller.role), arguments, program=True)
         if problem is not None:
@@ -2076,6 +2288,41 @@ class Runtime:
             # It took effect at once: the run is never run again, and changes no data after it.
             run.act(name)
         return Returned(found)
+
+    def _program_effects(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """List the effects the caller may see, or report one. A report acts at once, outside
+        the program's change, as a dismissal does (`_program_needs_you`). Neither is a function
+        of a caller who doesn't get it."""
+        tool = BUILT_IN[name]
+        usable = self._access(caller)
+        if not tool.gets(usable):
+            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
+        problem = tool.problem(usable, arguments, program=True)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem)
+        given = {key: value for key, value in arguments.items() if value is not None}
+        if name == EFFECTS:
+            limit = given.get("limit", EFFECTS_LIMIT)
+            return Returned(self.effects(caller, given.get("status"), limit))
+        if run.ref is None:
+            return Raised(DENIED, READ_ONLY_REPORT.format(name=name))
+        if run.one_change and run.calls:
+            return Raised(DENIED, CHANGED_FIRST.format(name=name))
+        status = fx.DONE if name == EFFECT_DONE else fx.FAILED
+        reported = self.report(
+            caller,
+            status,
+            given.get(CLAIM_ID),
+            given.get("key"),
+            result=given.get("result"),
+            reason=given.get("reason"),
+        )
+        if run.one_change:
+            # It took effect at once: the run is never run again, and changes no data after it.
+            run.act(name)
+        return Returned(reported)
 
     def _program_transaction(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
@@ -2143,8 +2390,9 @@ class Runtime:
         if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=label))
         if run.one_change and run.acted:
-            told = DISMISSED_FIRST if DISMISS in run.acted else ACTED_FIRST
-            return Raised(DENIED, told.format(name=label))
+            acted = next((name for name in run.acted if name in _AT_ONCE), None)
+            told = ACTED_FIRST if acted is None else DISMISSED_FIRST
+            return Raised(DENIED, told.format(name=label, acted=acted))
         if run.transaction is not None:
             lines = {**trailers, **run.trailers}
             outcome = self._write(
@@ -3175,6 +3423,62 @@ def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
         for name, claimables in completes.items()
         if isinstance(claimables, list)
     }
+
+
+def _newest_first(state: fx.State) -> tuple[float, str]:
+    """How `effects` orders states: the newest asked first, then by key."""
+    return (-datetime.fromisoformat(state.asked).timestamp(), state.key)
+
+
+def _report(status: str, result: object, reason: object) -> tuple[Any, str | None]:
+    """A report's result and reason, checked: a done one's result is JSON within
+    `MAX_RESULT`, and a failed one's reason one line within `MAX_REASON`. Raises
+    `InvalidArguments` otherwise."""
+    if status == fx.DONE:
+        if reason is not None:
+            raise InvalidArguments("A done effect takes a result, not a reason.")
+        try:
+            size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+        except (TypeError, ValueError) as error:
+            raise InvalidArguments(
+                "result must be plain JSON: objects, lists, text and numbers."
+            ) from error
+        if size > fx.MAX_RESULT:
+            raise InvalidArguments(
+                f"result is {size:,} bytes of JSON, past the {size_text(fx.MAX_RESULT)} an effect "
+                "keeps: report what identifies what was done, such as a message's id."
+            )
+        return result, None
+    if result is not None:
+        raise InvalidArguments("A failed effect takes a reason, not a result.")
+    text = reason.strip() if isinstance(reason, str) else ""
+    if not text or len(text) > fx.MAX_REASON or not text.isprintable():
+        raise InvalidArguments(
+            f"reason must be one line of at most {fx.MAX_REASON} characters: why nothing went out."
+        )
+    return None, text
+
+
+def _unclaimable_effect(
+    key: str, state: fx.State | None, holds: fx.Holds, now: datetime
+) -> Refusal | None:
+    """Why an effect's key can't be claimed, as its `state` says at `now`: never asked, done,
+    or ambiguous, which is never claimed again. None for one waiting or failed, and for one
+    claimed, whose claim refuses it as held, or gives a program run again its own back."""
+    status = None if state is None else fx.status(state, holds, now)
+    if status is None or status == fx.FREED:
+        told = "was never asked for, so it can't be claimed: a change that asks for it claims it"
+    elif status == fx.DONE:
+        told = "is done: it is never claimed again"
+    elif status == fx.AMBIGUOUS:
+        told = (
+            "is ambiguous: its claim ended without a report, so it is never claimed again. Check "
+            f"whether it was performed, then report it with {CLIQUET}.{EFFECT_DONE}(key=...) or "
+            f"{CLIQUET}.{EFFECT_FAILED}(key=...)"
+        )
+    else:
+        return None
+    return Refusal(message=f"{key} {told}. Nothing was claimed.")
 
 
 def _effect_key(spec: Mapping[str, Any]) -> str | None:

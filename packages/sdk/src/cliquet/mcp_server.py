@@ -29,6 +29,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
 from cliquet import __version__, programs, tools, views
+from cliquet import effects as fx
 from cliquet import transactions as tx
 from cliquet.claims import Record as ClaimRecord
 from cliquet.context import Caller
@@ -896,6 +897,33 @@ class AppServer:
         found = self.runtime.dismiss(self.caller, key)
         text = f"Dismissed {key}." if found else f"Nothing needs you on {key}: nothing changed."
         return types.CallToolResult(content=_text(text), structured_content={"dismissed": found})
+
+    def _effect_done(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        return self._report(fx.DONE, arguments)
+
+    def _effect_failed(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        return self._report(fx.FAILED, arguments)
+
+    def _report(self, status: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        effect = self.runtime.report(
+            self.caller,
+            status,
+            arguments.get(CLAIM_ID),
+            arguments.get("key"),
+            result=arguments.get("result"),
+            reason=arguments.get("reason"),
+        )
+        text = f"Reported {effect['key']} {status}."
+        return types.CallToolResult(content=_text(text), structured_content=effect)
+
+    def _effects(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
+        limit = arguments.get("limit", tools.EFFECTS_LIMIT)
+        listed = self.runtime.effects(self.caller, arguments.get("status"), limit)
+        return _data(listed, {"effects": listed})
 
 
 # What `screen_call` takes: the kind of call, the name of the app's action, query or view, its
