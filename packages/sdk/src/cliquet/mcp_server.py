@@ -877,6 +877,19 @@ class AppServer:
     ) -> types.CallToolResult:
         return _claimed(self.runtime.release(self.caller, arguments[CLAIM_ID]))
 
+    def _needs_you(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        limit = arguments.get("limit", tools.NEEDS_YOU_LIMIT)
+        listed = self.runtime.needs_you(self.caller, limit=limit)
+        return _data(listed, listed)
+
+    def _dismiss(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
+        key = arguments["key"]
+        found = self.runtime.dismiss(self.caller, key)
+        text = f"Dismissed {key}." if found else f"Nothing needs you on {key}: nothing changed."
+        return types.CallToolResult(content=_text(text), structured_content={"dismissed": found})
+
 
 # What `screen_call` takes: the kind of call, the name of the app's action, query or view, its
 # arguments, and beside them those Cliquet adds: the transaction the screen was shown in, and an

@@ -88,10 +88,12 @@ from cliquet.tools import (
     CLIQUET,
     COMMIT_TRANSACTION,
     DATA_VERSION,
+    DISMISS,
     EXECUTE_ACTION,
     HISTORY,
     HISTORY_LIMIT,
     MAX_REMARK,
+    NEEDS_YOU,
     NEEDS_YOU_LIMIT,
     NEEDS_YOU_MOST,
     PREFIX,
@@ -202,8 +204,8 @@ class Executed:
     `commit` is None, `files` and `calls` are what it changed there, and `version` the
     transaction's."""
     acted: tuple[str, ...] = ()
-    """The transaction functions it called that took effect at once, such as
-    `cliquet.commit_transaction`, in order: a program that calls one changes no data of its own."""
+    """The functions it called that took effect at once, such as `cliquet.commit_transaction`
+    or `cliquet.dismiss`, in order: a program that calls one changes no data of its own."""
     printed: str = ""
     """What its last run printed, as `Finished.printed`."""
 
@@ -224,7 +226,7 @@ class NotKept:
     stayed: bool = False
     """Its calls stay in its transaction, where another call came between or after them."""
     acted: tuple[str, ...] = ()
-    """The transaction functions it called that took effect at once, and stay done."""
+    """The functions it called that took effect at once, and stay done, as `Executed.acted`."""
 
 
 # A run the sandbox lost after what can't be done again: it is never run again, and answers as
@@ -301,7 +303,7 @@ A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
 )
 # The built-in tools a program reaches as functions of the app.
-PROGRAM_BUILT_INS = (HISTORY, CHANGES_SINCE, REVERT)
+PROGRAM_BUILT_INS = (HISTORY, CHANGES_SINCE, REVERT, NEEDS_YOU, DISMISS)
 # A transaction's tools, which a program reaches as functions of the app too.
 PROGRAM_TRANSACTIONS = (
     BEGIN_TRANSACTION,
@@ -316,6 +318,10 @@ PROGRAM_CLAIMS = (TAKE_CLAIM, RENEW_CLAIM, RELEASE_CLAIM)
 READ_ONLY_CLAIMS = (
     "This program runs read_only, so it takes no lock, and {name} wasn't called: claims change "
     "under the app's lock. Run it without read_only."
+)
+READ_ONLY_DISMISS = (
+    f"This program runs read_only, so it takes no lock, and {DISMISS} wasn't called: what needs "
+    "you changes under the app's lock. Run it without read_only."
 )
 # What a dropped item's `what` says of how its claim ended, by how it ended.
 _DROPPED_HOW = {
@@ -339,6 +345,10 @@ ACTED_FIRST = (
     "This program began, committed or rolled back a transaction, which took effect at once, so "
     "it can't change data too, and {name} wasn't called. Make the change in a program of its "
     f"own, with {TRANSACTION_ARGUMENT} to make it in the transaction."
+)
+DISMISSED_FIRST = (
+    f"This program called {CLIQUET}.{DISMISS}, which took effect at once, so it can't change "
+    "data too, and {name} wasn't called. Make the change in a program of its own."
 )
 IN_ITS_TRANSACTION = (
     "This program runs in transaction {transaction}, so it can't begin, commit or roll back "
@@ -458,8 +468,8 @@ class _ProgramRun:
     trailers: dict[str, str] = field(default_factory=dict)
     """What each call's commit keeps of the program's remark and agent, in a transaction."""
     acted: list[str] = field(default_factory=list)
-    """The transaction functions it called that took effect at once: from the first, it reads
-    the data as it is, makes no change and never runs again."""
+    """The functions it called that took effect at once, a transaction's or a dismissal: from
+    the first, it reads the data as it is, makes no change and never runs again."""
     relied: dict[str, list[str]] = field(default_factory=dict)
     """The claims its calls that changed data relied on, each with the keys they relied on it
     for: a run kept as one change keeps nothing unless each still holds them."""
@@ -483,8 +493,8 @@ class _ProgramRun:
         self.completed += [key for key in keys if key not in self.completed]
 
     def act(self, name: str) -> None:
-        """Remember a transaction function that took effect at once: from now on, the run
-        reads the data as it is."""
+        """Remember a function that took effect at once: from now on, the run reads the data
+        as it is."""
         self.acted.append(name)
         self.direct = True
 
@@ -1723,6 +1733,8 @@ class Runtime:
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         given = {key: value for key, value in arguments.items() if value is not None}
+        if name in (NEEDS_YOU, DISMISS):
+            return self._program_needs_you(caller, run, name, given)
         self._authorize(caller, None, "the history")
         state = self._program_state(caller, run)
         if name == HISTORY:
@@ -1750,6 +1762,27 @@ class Runtime:
         # The run's own commits are squashed into one when it ends, and never kept.
         commit = None if run.one_change else outcome.commit
         return Returned({"commit": commit, "files": outcome.files})
+
+    def _program_needs_you(
+        self, caller: Caller, run: _ProgramRun, name: str, given: dict[str, Any]
+    ) -> Answer:
+        """List what needs the caller, or dismiss an item of it. A dismissal acts at once,
+        outside the program's change, as beginning a transaction does: a read-only run can't
+        make one, a run kept as one change only before it changes data, and then changes
+        none. Neither is a function of a caller who doesn't get it."""
+        if not BUILT_IN[name].gets(self._access(caller)):
+            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
+        if name == NEEDS_YOU:
+            return Returned(self.needs_you(caller, limit=given.get("limit", NEEDS_YOU_LIMIT)))
+        if run.ref is None:
+            return Raised(DENIED, READ_ONLY_DISMISS)
+        if run.one_change and run.calls:
+            return Raised(DENIED, CHANGED_FIRST.format(name=DISMISS))
+        found = self.dismiss(caller, given["key"])
+        if run.one_change:
+            # It took effect at once: the run is never run again, and changes no data after it.
+            run.act(name)
+        return Returned(found)
 
     def _program_transaction(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
@@ -1814,7 +1847,8 @@ class Runtime:
         if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=label))
         if run.one_change and run.acted:
-            return Raised(DENIED, ACTED_FIRST.format(name=label))
+            told = DISMISSED_FIRST if DISMISS in run.acted else ACTED_FIRST
+            return Raised(DENIED, told.format(name=label))
         if run.transaction is not None:
             lines = {**trailers, **run.trailers}
             outcome = self._write(

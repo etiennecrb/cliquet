@@ -33,8 +33,10 @@ from cliquet.tools import (
     BEGIN_TRANSACTION,
     CLIQUET,
     COMMIT_TRANSACTION,
+    DISMISS,
     EXECUTE,
     HISTORY,
+    NEEDS_YOU,
     ROLLBACK_TRANSACTION,
     TRANSACTION_CALLS,
 )
@@ -65,7 +67,15 @@ GRACE_TOLD = (
 # The functions a program calls that never run the app's code: the history, and its
 # transactions, which an agent must still end once the month's sandbox time is used.
 _OUTSIDE = frozenset(
-    {HISTORY, BEGIN_TRANSACTION, TRANSACTION_CALLS, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION}
+    {
+        HISTORY,
+        BEGIN_TRANSACTION,
+        TRANSACTION_CALLS,
+        COMMIT_TRANSACTION,
+        ROLLBACK_TRANSACTION,
+        NEEDS_YOU,
+        DISMISS,
+    }
 )
 
 

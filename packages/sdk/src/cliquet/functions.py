@@ -42,8 +42,10 @@ from cliquet.tools import (
     COMMIT_SCHEMA,
     COMMIT_TRANSACTION,
     DATA_VERSION,
+    DISMISS,
     FILES_SCHEMA,
     HISTORY,
+    NEEDS_YOU,
     RELEASE_CLAIM,
     RENEW_CLAIM,
     REVERT,
@@ -196,6 +198,38 @@ _CLAIM: dict[str, Any] = {
     },
     "required": ["claim", "keys", "until"],
 }
+_NEEDS_YOU: dict[str, Any] = {
+    "title": "AppNeedsYou",
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "description": "Oldest first",
+            "items": {
+                "title": "AppNeedsYouItem",
+                "type": "object",
+                "properties": {
+                    "source": {**_STRING, "description": "What it comes from: claim"},
+                    "key": {**_STRING, "description": "Such as investigation:r-12"},
+                    "roles": {
+                        "type": "array",
+                        "items": _STRING,
+                        "description": "The roles it is for",
+                    },
+                    "since": {**_STRING, "description": "When it was dropped"},
+                    "what": {**_STRING, "description": "What to do"},
+                },
+                "required": ["source", "key", "roles", "since", "what"],
+            },
+        },
+        "more": {"type": "integer", "description": "The items past limit"},
+        "not_kept": {
+            "type": "integer",
+            "description": "The items dropped past the most the app keeps, and not kept",
+        },
+    },
+    "required": ["items", "more", "not_kept"],
+}
 _COMMITTED: dict[str, Any] = {
     "title": "AppCommitted",
     "type": "object",
@@ -230,6 +264,8 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     TAKE_CLAIM: (_CLAIM, None),
     RENEW_CLAIM: (_CLAIM, None),
     RELEASE_CLAIM: (_CLAIM, None),
+    NEEDS_YOU: (_NEEDS_YOU, None),
+    DISMISS: ({"type": "boolean"}, None),
 }
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
