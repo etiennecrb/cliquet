@@ -1,6 +1,6 @@
 import itertools
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -249,6 +249,7 @@ class FakeEngine:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> Any:
         raise NotImplementedError
 
@@ -263,6 +264,7 @@ class FakeEngine:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> dict[str, Any]:
         raise NotImplementedError
 

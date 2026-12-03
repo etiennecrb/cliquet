@@ -149,6 +149,7 @@ class SandboxEngine:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> Any:
         answer = self._ask(
             {
@@ -159,7 +160,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                **_shown(claims, needs_you, effects),
+                **_shown(claims, needs_you, effects, unbuilt),
             }
         )
         return answer["result"]
@@ -175,6 +176,7 @@ class SandboxEngine:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> dict[str, Any]:
         """The sandbox's screen, as it answered: the runtime checks it, and reads nothing else
         of it than its arguments and its tree."""
@@ -187,7 +189,7 @@ class SandboxEngine:
                 "arguments": arguments,
                 "files": encoded(files),
                 "state": state,
-                **_shown(claims, needs_you, effects),
+                **_shown(claims, needs_you, effects, unbuilt),
             }
         )
         return answer["result"]
@@ -313,12 +315,16 @@ def _shown(
     claims: Mapping[str, Claim] | None,
     needs_you: NeedsYou | None,
     effects: Sequence[EffectItem] | None,
+    unbuilt: Collection[str],
 ) -> dict[str, Any]:
     """What a query or a view sees of Cliquet's own, as its request carries it: only an app
     that declares kinds of claim has claims to send, only one whose actions complete something
     or that has an effect has what needs the caller, and only one with effects asked has
-    effects."""
+    effects. `unbuilt` names what wasn't built for it, sent only when there is some, so a
+    sandbox built before it reads nothing new."""
     shown: dict[str, Any] = {}
+    if unbuilt:
+        shown["unbuilt"] = sorted(unbuilt)
     if claims:
         shown["claims"] = claims_json(claims)
     needed = needs_you_json(needs_you)

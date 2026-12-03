@@ -30,6 +30,7 @@ from pydantic.fields import FieldInfo
 
 from cliquet.claim_rules import key_arguments
 from cliquet.context import (
+    SHOWN,
     ActionContext,
     Caller,
     Claim,
@@ -38,6 +39,7 @@ from cliquet.context import (
     NeedsYou,
     NeedsYouItem,
     QueryContext,
+    reads_of,
 )
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described, shortened
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
@@ -184,10 +186,12 @@ class Engine(Protocol):
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> Any:
         """Run a query read-only, and return its result as JSON data. `claims` are the live
         claims it sees as `ctx.claims`, `needs_you` what it sees as `ctx.needs_you`, and
-        `effects` what it sees as `ctx.effects`."""
+        `effects` what it sees as `ctx.effects`. Reading one of those `unbuilt` names, which
+        Cliquet didn't build for it, raises `NotRead`."""
         ...
 
     def view(
@@ -201,10 +205,11 @@ class Engine(Protocol):
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. `claims`, `needs_you` and `effects`
-        are as a query's."""
+        it again, and its tree, which the runtime checks. `claims`, `needs_you`, `effects` and
+        `unbuilt` are as a query's."""
         ...
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
@@ -254,8 +259,11 @@ class Worker:
         claims: Mapping[str, Claim] | None,
         needs_you: NeedsYou | None,
         effects: Sequence[EffectItem] | None,
+        unbuilt: Collection[str],
+        function: str,
     ) -> QueryContext:
-        """A query's or a view's `ctx`, its times in the app's own zone."""
+        """A query's or a view's `ctx`, its times in the app's own zone, for `function`, such
+        as `query rooms`, which reading one of the `unbuilt` names fails."""
         shown = {
             key: replace(one, until=self._local(one.until)) for key, one in (claims or {}).items()
         }
@@ -274,7 +282,9 @@ class Worker:
             )
             for one in effects or ()
         )
-        return QueryContext(caller, self._local(now), shown, needed, seen)
+        return QueryContext(
+            caller, self._local(now), shown, needed, seen, frozenset(unbuilt), function
+        )
 
     def close(self) -> None:
         """Remove the kept snapshot of the data."""
@@ -374,16 +384,17 @@ class Worker:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> Any:
         """Run a query read-only, and return its result as JSON data, as its output schema
         describes it. It sees `claims` as `ctx.claims`, `needs_you` as `ctx.needs_you`, and
-        `effects` as `ctx.effects`.
+        `effects` as `ctx.effects`, and reading one of the `unbuilt` raises `NotRead`.
 
         Raises `AppError` when what it returns doesn't match its return annotation.
         """
         fn = self._functions[query]
         kwargs = self._validate(query, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims, needs_you, effects)
+        ctx = self._context(caller, now, claims, needs_you, effects, unbuilt, f"query {query}")
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot), _app_code():
             result = fn(ctx, **kwargs)
         return result_json(fn, result, f"query {query}", bounded=False)
@@ -399,17 +410,19 @@ class Worker:
         claims: Mapping[str, Claim] | None = None,
         needs_you: NeedsYou | None = None,
         effects: Sequence[EffectItem] | None = None,
+        unbuilt: Collection[str] = (),
     ) -> dict[str, Any]:
         """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
         it again, and its tree, which the runtime checks. It sees `claims` as `ctx.claims`,
-        `needs_you` as `ctx.needs_you`, and `effects` as `ctx.effects`.
+        `needs_you` as `ctx.needs_you`, and `effects` as `ctx.effects`, and reading one of the
+        `unbuilt` raises `NotRead`.
 
         Raises `WrongArguments` for arguments the view doesn't take, and `AppError` for a
         screen that can't be laid out, such as a template that uses a value it isn't given.
         """
         fn = self._functions[view]
         kwargs = self._validate(view, fn, QueryContext, arguments)
-        ctx = self._context(caller, now, claims, needs_you, effects)
+        ctx = self._context(caller, now, claims, needs_you, effects, unbuilt, f"view {view}")
         with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot):
             with _app_code():
                 screen = fn(ctx, **kwargs)
@@ -432,7 +445,10 @@ class Worker:
             for role in spec["roles"] or [None]:
                 who = f"view {name}" + (f", as {role}" if role else "")
                 try:
-                    raw = self.view(Caller("cliquet", role), now, name, {}, files, None)
+                    # Built as a request builds it, so a read the scan missed fails here.
+                    unbuilt = set(SHOWN) - set(reads_of(self.manifest, spec))
+                    caller = Caller("cliquet", role)
+                    raw = self.view(caller, now, name, {}, files, None, unbuilt=unbuilt)
                     finish(raw, self.manifest, role, name)
                 except AppError as e:
                     views += [Problem(who, p.message) for p in e.problems]
@@ -862,6 +878,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _claims(request),
             needs_you_of(request.get("needs_you")),
             effects_of(request.get("effects")),
+            _unbuilt(request),
         )
         return {"result": result}
     if op == "view":
@@ -875,6 +892,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _claims(request),
             needs_you_of(request.get("needs_you")),
             effects_of(request.get("effects")),
+            _unbuilt(request),
         )
         return {"result": screen}
     if op == "check":
@@ -907,6 +925,12 @@ def _claims(request: dict[str, Any]) -> dict[str, Claim]:
         )
         for one in request.get("claims") or []
     }
+
+
+def _unbuilt(request: dict[str, Any]) -> frozenset[str]:
+    """What Cliquet didn't build for a query or a view, as the request names it: nothing when
+    it names nothing, as from a server that builds everything."""
+    return frozenset(request.get("unbuilt") or ())
 
 
 def claims_json(claims: Mapping[str, Claim] | None) -> list[dict[str, Any]]:

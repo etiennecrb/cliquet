@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths, lengths_problem
+from cliquet.context import SHOWN
 from cliquet.manifest import title_problem
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
@@ -116,6 +117,33 @@ def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
             problems.append(
                 f"the manifest's kind of claim {name!r} is claimed once, but no effect is named so"
             )
+    return problems
+
+
+def reads_problems(manifest: Mapping[str, Any]) -> list[str]:
+    """Why what a manifest's queries and views say they read can't be, one sentence each, or
+    none: each `reads` a list of what Cliquet shows a query or a view, sorted and each once,
+    as the SDK writes it, and `reads_listed` true when present. The manifest comes from the
+    sandbox, so the server checks it again. A manifest from before `reads` has none."""
+    problems = []
+    if manifest.get("reads_listed", True) is not True:
+        problems.append("the manifest's reads_listed isn't true")
+    for kind, noun in (("queries", "query"), ("views", "view")):
+        functions = manifest.get(kind)
+        for function in functions if isinstance(functions, list) else []:
+            if not isinstance(function, dict) or "reads" not in function:
+                continue
+            reads = function["reads"]
+            if not (
+                isinstance(reads, list)
+                and reads
+                and all(name in SHOWN for name in reads)
+                and reads == sorted(set(reads))
+            ):
+                problems.append(
+                    f"the manifest's {noun} {function.get('name')!r} reads something that isn't "
+                    f"a sorted list of {', '.join(SHOWN)}, each once"
+                )
     return problems
 
 

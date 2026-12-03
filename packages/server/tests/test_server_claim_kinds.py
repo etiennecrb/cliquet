@@ -329,3 +329,31 @@ def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
     assert manifest["actions"][0]["completes"] == {"duplicate": ["request"]}
     assert manifest["actions"][2]["completes"] == {"request": ["decision", "request"]}
     assert claim_problems(manifest) == []
+
+
+def reading(reads: Any, listed: Any = True) -> dict[str, Any]:
+    """`MANIFEST` with a query that reads `reads`, and `reads_listed`."""
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["reads_listed"] = listed
+    manifest["queries"] = [{"name": "waiting", "roles": None, "reads": reads}]
+    return manifest
+
+
+def test_a_manifest_that_lists_what_its_functions_read_is_kept() -> None:
+    manifest = reading(["claims", "needs_you"])
+    manifest["views"] = [{"name": "to_do", "roles": None, "reads": ["effects"]}]
+    assert built(manifest) == manifest
+
+
+@pytest.mark.parametrize(
+    "reads", [[], "claims", ["needs_you", "claims"], ["claims", "claims"], ["files"], [1]]
+)
+def test_a_function_that_reads_something_else_is_refused(reads: Any) -> None:
+    assert refused(reading(reads)) == [
+        "the manifest's query 'waiting' reads something that isn't a sorted list of claims, "
+        "effects, needs_you, each once"
+    ]
+
+
+def test_reads_listed_is_only_true() -> None:
+    assert refused(reading(["claims"], "yes")) == ["the manifest's reads_listed isn't true"]
