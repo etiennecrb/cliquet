@@ -188,6 +188,8 @@ BUILT_INS = (
     "transaction_calls",
     "commit_transaction",
     "rollback_transaction",
+    "needs_you",
+    "dismiss",
 )
 # Where Cliquet's words are: its code, its guides and examples, its pages and its docs.
 SOURCES = (

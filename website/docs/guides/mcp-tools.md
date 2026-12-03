@@ -117,7 +117,7 @@ The functions on what needs you come only with an app whose actions complete a k
 cliquet.history(limit, since)
 ```
 
-Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only a `cliquet.revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
+Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. In an app whose actions complete claimed work, it gives `completed`: the keys the change [completed](../agents.md#what-needs-you), if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only a `cliquet.revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
 
 | Argument | Description |
 | --- | --- |
@@ -230,7 +230,7 @@ Taking, renewing and releasing a claim act at once, outside the program's own ch
 cliquet.needs_you(limit)
 ```
 
-Lists what needs you: the work claims dropped, oldest first. The owner gets every item, and anyone else the items for their roles. Each item gives its `source`, `claim` for work a claim dropped, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, and `what`, one sentence on what to do. It also says how many more were dropped and not kept, if any. Reading it runs none of the app's code.
+Lists what needs you: the work claims dropped, oldest first. The owner gets every item, and anyone else the items for their roles. It answers `items`, `more` and `not_kept`. Each item gives its `source`, `claim` for work a claim dropped, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, in the app's time zone, and `what`, one sentence on what to do. `more` counts the items past `limit`. `not_kept` counts the work dropped once the app already kept 1,000 items, which isn't listed. Reading it runs none of the app's code.
 
 | Argument | Description |
 | --- | --- |
@@ -242,7 +242,7 @@ Lists what needs you: the work claims dropped, oldest first. The owner gets ever
 cliquet.dismiss(key)
 ```
 
-Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number. Only the app's owner may.
+Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number, and clears the count of its kind's work not kept too. It answers whether there was either. Only the app's owner may. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
 
 | Argument | Description |
 | --- | --- |
