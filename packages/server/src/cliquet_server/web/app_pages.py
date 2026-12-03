@@ -1,15 +1,24 @@
-"""An app's own pages, where its owner and members use it: a page for each role, the screen
-that draws a view, the screen's calls, and the web app a phone installs for each role."""
+"""An app's own pages, where its owner and members use it: a page for each role, with its inbox
+panel for a role that may add items, the screen that draws a view, the screen's calls, and the
+web app a phone installs for each role."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
+from urllib.parse import urlencode
 
 import anyio
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from cliquet.host import answer_rpc, host_page
-from cliquet.tools import listed
+from cliquet.inbox import WAITING
+from cliquet.limits import MAX_INBOX_CONTENT, MAX_INBOX_FILE, MAX_INBOX_FILES, MB
+from cliquet.mcp_server import AppServer
+from cliquet.tools import INBOX_PAGE, listed
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path
 from cliquet_server.db import PersonInfo, Right, may
 from cliquet_server.endpoints import (
@@ -26,13 +35,20 @@ from cliquet_server.endpoints import (
 from cliquet_server.manifest import accent, language
 from cliquet_server.pages import problem, render
 
+from .build import TOO_LARGE
 from .common import (
     Site,
     addresses,
     app_identity,
+    content_length,
     foreign_call,
+    form_expired,
+    form_value,
     no_such_app,
+    other_site,
     pick_view,
+    readable_size,
+    refusal_text,
     to_login,
 )
 
@@ -46,6 +62,23 @@ _WHITE = "#ffffff"
 _NO_MANIFEST = {"error": "there is no web app at this address"}
 # A manifest is the person's own, as the page it describes: no shared cache keeps it.
 _PRIVATE = {"cache-control": "private"}
+# Where a person adds an item to the app's inbox, from its page: its body may pass `MAX_BODY`,
+# up to `MAX_INBOX_UPLOAD`, which the server's `BodyLimit` checks.
+INBOX_PATH = "/apps/{login}/{app}/{role}/inbox"
+MAX_INBOX_UPLOAD = MAX_INBOX_FILES * MAX_INBOX_FILE + MAX_INBOX_CONTENT + MB
+"""The panel's request body: an item's files and content, and room for the form's other fields
+and the multipart framing."""
+# The panel's id, which the page scrolls to once an item is added.
+_PANEL = "inbox"
+# Files past the most an item keeps that the form may hold, so that the panel says how many it
+# takes rather than the form going unread.
+_SPARE_FILES = 5
+# A field of the form: the note, past the most an item keeps, so that the panel says so.
+_MAX_FIELD = MAX_INBOX_CONTENT + MB
+_TOO_MUCH = (
+    f"An item takes a note and at most {MAX_INBOX_FILES} files of "
+    f"{readable_size(MAX_INBOX_FILE)} each: this was more. Add less at once."
+)
 
 
 def home_name(title: str, role: str, held: list[str]) -> str:
@@ -73,6 +106,96 @@ def _json_refusal(
     return JSONResponse({"error": message}, status_code=status, headers=headers)
 
 
+@dataclass(frozen=True)
+class InboxPanel:
+    """What the inbox panel shows: what came of the person's add, `said`, a refusal when
+    `failed`, and what their form held, to send again."""
+
+    said: str | None = None
+    failed: bool = False
+    kind: str = ""
+    subject: str = ""
+    text: str = ""
+
+
+def _inbox_context(
+    kinds: Mapping[str, Mapping[str, Any]], panel: InboxPanel, action: str, view: str | None
+) -> dict[str, Any] | None:
+    """The inbox panel's context: the kinds the role may add, and where its form goes, or None
+    for a role that may add none."""
+    if not kinds:
+        return None
+    query = f"?{urlencode({'view': view})}" if view else ""
+    return {
+        "id": _PANEL,
+        "action": f"{action}{query}",
+        "kinds": [
+            {"name": name, "description": kind["description"]} for name, kind in kinds.items()
+        ],
+        "panel": panel,
+        "files": MAX_INBOX_FILES,
+        "file_size": readable_size(MAX_INBOX_FILE),
+    }
+
+
+def _inbox_problem(
+    kinds: Mapping[str, Any], given: InboxPanel, files: list[UploadFile]
+) -> tuple[str, int] | None:
+    """Why the panel's form can't add an item, in a person's words, with its status, or None:
+    a kind the role may not add, nothing to add, or past the inbox's limits."""
+    if given.kind not in kinds:
+        return "Choose one of the kinds of item offered here.", 403
+    if not (given.subject.strip() or given.text.strip() or files):
+        return "Write a note or choose a file to add.", 400
+    if len(given.subject.encode()) + len(given.text.encode()) > MAX_INBOX_CONTENT:
+        return (
+            f"The subject and note are at most {readable_size(MAX_INBOX_CONTENT)} together: "
+            "shorten the note, or send the rest as a file.",
+            413,
+        )
+    if len(files) > MAX_INBOX_FILES:
+        return (
+            f"An item takes at most {MAX_INBOX_FILES} files, and you chose {len(files)}: add "
+            "the rest as another item.",
+            413,
+        )
+    names = [file.filename for file in files]
+    for file in files:
+        if file.size is None or file.size > MAX_INBOX_FILE:
+            return (
+                f"{file.filename} is bigger than {readable_size(MAX_INBOX_FILE)}, the most an "
+                "item keeps of a file: share a link to it in the note instead.",
+                413,
+            )
+        if names.count(file.filename) > 1:
+            return f"Two files are named {file.filename}: rename one.", 400
+    return None
+
+
+def _added_text(server: AppServer, key: str) -> str | None:
+    """What came of the item of `key` that the person just added from this page, in their
+    words: None for any other item, so no one reads another's by its key."""
+    item = server.runtime.inbox.load(key)
+    if (
+        item is None
+        or item.source != INBOX_PAGE
+        or item.by is None
+        or item.by.id != server.caller.id
+        or item.kind not in server.adds
+    ):
+        return None
+    added = f"Added to the inbox as {item.key}."
+    if not server.adds[item.kind].get("handler"):
+        return f"{added} It waits for an agent." if item.status == WAITING else added
+    if item.status != WAITING:
+        return f"{added} The app applied it."
+    if item.refusal is not None:
+        return (
+            f"{added} The app didn't apply it, so it waits for an agent: {item.refusal['message']}"
+        )
+    return f"{added} It waits for an agent."
+
+
 class AppPages:
     """The pages of an app, for each person who may open it."""
 
@@ -98,13 +221,101 @@ class AppPages:
         return RedirectResponse(f"/apps/{login}/{name}/{opened.address}", status_code=303)
 
     async def role_page(self, request: Request) -> Response:
-        """The app's page for one role: its screens, tools, rules and MCP address."""
+        """The app's page for one role: its screens, tools, rules and MCP address, and the
+        inbox panel for a role that may add items, with the item `?added` names once added."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
         found = await self._opened(request, login, name, role, prompt=True)
         if isinstance(found, Response):
             return found
         person, opened = found
+        added = request.query_params.get("added")
+        said = None
+        if added is not None:
+            said = await anyio.to_thread.run_sync(_added_text, opened.server, added)
+        return await self._page(request, person, opened, InboxPanel(said, failed=False))
+
+    async def inbox_add(self, request: Request) -> Response:
+        """Add an item to the app's inbox, as the signed-in person and role, from the panel's
+        form: a kind the role may add, a subject, a note and files, within the inbox's
+        limits. Then back to the page, which says what came of it.
+
+        Everything that needs no body is checked before the body is read: the site the form
+        came from, the person, their role, and the body's size. The form's token is checked
+        right after, then each file's size before it is read.
+        """
+        login, name = request.path_params["login"], request.path_params["app"]
+        role = request.path_params["role"]
+        if other_site(request, self.settings):
+            return form_expired(request)
+        found = await self._opened(request, login, name, role)
+        if isinstance(found, Response):
+            return found
+        person, opened = found
+        server = opened.server
+        if not server.adds:
+            why = "Your role can't add items to this app's inbox."
+            return problem(request, 403, "You can't add items here", why)
+
+        async def refused(said: str, status: int, form: InboxPanel | None = None) -> Response:
+            panel = replace(form or InboxPanel(), said=said, failed=True)
+            response = await self._page(request, person, opened, panel)
+            response.status_code = status
+            return response
+
+        if request.scope.get(TOO_LARGE):
+            return await refused(_TOO_MUCH, 413)
+        try:
+            length = content_length(request.headers)
+        except ValueError:
+            length = None
+        if length is None:
+            return problem(request, 411, "The form has no size", "Send it from the app's page.")
+        try:
+            async with request.form(
+                max_files=MAX_INBOX_FILES + _SPARE_FILES, max_fields=8, max_part_size=_MAX_FIELD
+            ) as form:
+                if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
+                    return form_expired(request)
+                given = InboxPanel(
+                    kind=form_value(form.get("kind")),
+                    subject=form_value(form.get("subject")),
+                    text=form_value(form.get("text")),
+                )
+                # A form sent with no file chosen holds an empty part with no name.
+                chosen = [
+                    file
+                    for file in form.getlist("files")
+                    if isinstance(file, UploadFile) and file.filename
+                ]
+                problem_with = _inbox_problem(server.adds, given, chosen)
+                if problem_with is not None:
+                    return await refused(*problem_with, form=given)
+                files = {str(file.filename): await file.read() for file in chosen}
+        except HTTPException:
+            return await refused(_TOO_MUCH, 400)
+        key, who = app_key(login, name), person.login
+        with self.site.screen_call(key, f"{login}/{name}", who, login) as over:
+            if over is not None:
+                return await refused(refusal_text(over), 429, given)
+            add = partial(server.inbox_add_from_page, given.kind, given.subject, given.text, files)
+            answer = await anyio.to_thread.run_sync(add, limiter=server.limiter)
+        if isinstance(answer, str):
+            return await refused(answer, 400, given)
+        # Post, redirect, get: reloading the page doesn't add the item again.
+        query = {"added": answer["key"]}
+        view = request.query_params.get("view")
+        if view:
+            query["view"] = view
+        here = f"/apps/{login}/{name}/{role}?{urlencode(query)}#{_PANEL}"
+        return RedirectResponse(here, status_code=303)
+
+    async def _page(
+        self, request: Request, person: PersonInfo, opened: Opened, panel: InboxPanel
+    ) -> Response:
+        """The app's page for the role it was opened as, with its inbox `panel`."""
+        login, name = request.path_params["login"], request.path_params["app"]
+        role = request.path_params["role"]
         server, live, held = opened.server, opened.live, opened.held
         picked = pick_view(request, server)
         if isinstance(picked, Response):
@@ -133,6 +344,8 @@ class AppPages:
             "owner": person.login == login and may(person, Right.BUILD),
             **picked,
             **addresses(self.site, live),
+            "csrf": self.auth.csrf_token(request) or "",
+            "inbox": _inbox_context(server.adds, panel, f"{here}/{role}/inbox", picked["view"]),
         }
         return render(request, "app.html", context)
 
