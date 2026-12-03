@@ -82,6 +82,8 @@ Each app has its own git repository, and each kept change is a commit in it, wit
 
 [Claims](../agents.md#claims), which say which agent works on what, live beside the data, not in it. They aren't commits, and the app's rules never see them, since the rules hold whoever writes. A change made under a claim names it in its commit, and a change that completes claimed work names that work in an `App-Completed` trailer. Work a claim left unfinished is kept beside the claims too, until someone completes it or the owner dismisses it: see [What needs you](../agents.md#what-needs-you).
 
+An app's [effects](../agents.md#effects), the sends its agents perform outside, such as emails, are an outbox Cliquet keeps beside the claims. The commit that asks for one names it in an `App-Effect` trailer, so it is never asked twice, even after a crash. Its claim, status and report are kept beside the data, for as long as the app exists. Cliquet performs nothing itself: each agent sends with its own tools, then reports.
+
 Once an app is published, its data changes only through its actions, or through a *migration*: a short script that comes with a new version and updates the data to its new shape.
 
 ## The sandbox

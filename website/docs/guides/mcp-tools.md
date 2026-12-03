@@ -15,7 +15,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you) |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../agents.md#effects), it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you), effects included |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
@@ -105,11 +105,13 @@ At your MCP server URL, your agent calls it with `ask_for_app_file`, which shows
 
 Every app has the same built-in functions, which a program calls on `cliquet`, such as `cliquet.history()`. The app's own functions are on `app`, such as `app.book(...)`, so the two never clash: an app may have a query named `history` too.
 
-A role that can change data gets every built-in function but those on claims and on what needs you. A role that only reads gets `history`, and `changes_since` if the app has queries.
+A role that can change data gets every built-in function but those on claims, on what needs you and on effects. A role that only reads gets `history`, and `changes_since` if the app has queries.
 
-The functions on claims come only with an app that declares a kind of claim: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
+The functions on claims come only with an app that declares a kind of claim, or an effect, which is one: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
 
-The functions on what needs you come only with an app whose actions complete a kind of claim: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
+The functions on what needs you come only with an app whose actions complete a kind of claim, or that has an effect: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
+
+The functions on effects come only with an app that has an effect: see [Effects](../agents.md#effects). A role that may claim an effect gets `effect_done`, `effect_failed` and `effects`, and so does the app's owner.
 
 ### `history`
 
@@ -172,7 +174,7 @@ Lists the calls made in an open transaction, oldest first, with the files each c
 cliquet.commit_transaction(transaction)
 ```
 
-Keeps the transaction's changes, one commit per call, and answers the commits and the `data_version` they leave. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
+Keeps the transaction's changes, one commit per call, and answers the commits and the `data_version` they leave. In an app with effects, it also answers `effects`: those its calls asked for, each claimed for you then, as a program's answer lists them. If the data changed since the transaction began, nothing is kept. Called twice, it gives the same answer.
 
 ### `rollback_transaction`
 
@@ -190,7 +192,7 @@ Beginning, committing and rolling back a transaction act at once, outside the pr
 cliquet.take_claim(keys, minutes)
 ```
 
-Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it.
+Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it. An [effect](../agents.md#effects)'s key is claimed alone, never in a transaction, and only while the effect is waiting or failed.
 
 | Argument | Description |
 | --- | --- |
@@ -216,7 +218,7 @@ Makes a live claim you took, with the same token, end `minutes` from now. It ans
 cliquet.release_claim(claim)
 ```
 
-Ends a claim you took, with the same token, so another run may take its keys. It answers as `take_claim` does, with `until` the time it ended. A program kept as one change can't release a claim its change relies on: release it in a later program, once the change is kept. Nor can you release a claim the calls of your open transaction relied on: commit or roll back the transaction first.
+Ends a claim you took, with the same token, so another run may take its keys. It answers as `take_claim` does, with `until` the time it ended. A program kept as one change can't release a claim its change relies on: release it in a later program, once the change is kept. Nor can you release a claim the calls of your open transaction relied on: commit or roll back the transaction first. A claim on an effect released before its report leaves the effect ambiguous: report it with `effect_done` or `effect_failed` instead.
 
 | Argument | Description |
 | --- | --- |
@@ -230,7 +232,7 @@ Taking, renewing and releasing a claim act at once, outside the program's own ch
 cliquet.needs_you(limit)
 ```
 
-Lists what needs you: the work claims dropped, oldest first. The owner gets every item, and anyone else the items for their roles. It answers `items`, `more` and `not_kept`. Each item gives its `source`, `claim` for work a claim dropped, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, in the app's time zone, and `what`, one sentence on what to do. `more` counts the items past `limit`. `not_kept` counts the work dropped once the app already kept 1,000 items, which isn't listed. Reading it runs none of the app's code.
+Lists what needs you: the work claims dropped, and the effects waiting, failed or ambiguous, oldest first. The owner gets every item, and anyone else the items for their roles. It answers `items`, `more` and `not_kept`. Each item gives its `source`, `claim` for work a claim dropped or `effect` for an effect, its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped or its effect's status began, in the app's time zone, and `what`, one sentence on what to do. `more` counts the items past `limit`. `not_kept` counts the work dropped once the app already kept 1,000 items, which isn't listed. Reading it runs none of the app's code.
 
 | Argument | Description |
 | --- | --- |
@@ -242,11 +244,52 @@ Lists what needs you: the work claims dropped, oldest first. The owner gets ever
 cliquet.dismiss(key)
 ```
 
-Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number, and clears the count of its kind's work not kept too. It answers whether there was either. Only the app's owner may. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+Takes a dropped item off the list, for work nothing can complete any more, such as a mistyped booking number, and clears the count of its kind's work not kept too. It answers whether there was either. An effect's item is hidden only until the effect's status changes. Only the app's owner may. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
 
 | Argument | Description |
 | --- | --- |
 | `key` | The item's key, such as `booking:B-0012` |
+
+### `effect_done`
+
+```text
+cliquet.effect_done(claim, key, result)
+```
+
+Reports an effect you performed, such as an email you sent, with its result. It marks the effect done, ends its claim, and answers the effect as `effects` lists it. A done effect is never claimed again. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+
+| Argument | Description |
+| --- | --- |
+| `claim` | The claim the effect's change, or `take_claim`, gave you. Give it, or `key` |
+| `key` | Only once the effect is ambiguous, its key, such as `email_organiser:B-0007`, when you checked what happened. Its roles and the owner may report it so |
+| `result` | What was done, as plain JSON of at most 10 KB, such as the message's id |
+
+### `effect_failed`
+
+```text
+cliquet.effect_failed(claim, key, reason)
+```
+
+Reports an effect that failed, with nothing sent, and why. It ends its claim, and anyone with the effect's roles may claim it again with `take_claim`, to perform it, without its change being made again. It answers, and acts, as `effect_done` does.
+
+| Argument | Description |
+| --- | --- |
+| `claim` | As for `effect_done` |
+| `key` | As for `effect_done` |
+| `reason` | Why nothing went out: one printable line of at most 500 characters |
+
+### `effects`
+
+```text
+cliquet.effects(status, limit)
+```
+
+Lists the effects you may see, newest first: every one for the owner, and for anyone else those of the effects their role may claim. Each gives its `effect`, `key`, `arguments`, `status`, `until` while it is claimed, `asked`, when it was asked for, and once reported, its `result` or `reason`. Reading it runs none of the app's code.
+
+| Argument | Description |
+| --- | --- |
+| `status` | Optional. Only the effects in this status: `waiting`, `claimed`, `done`, `failed` or `ambiguous` |
+| `limit` | How many effects to list, from 1 to 100. Default: 20 |
 
 ## Added arguments
 
@@ -266,4 +309,6 @@ Within one program, calls count on the claims it took by themselves. A call on a
 
 A program's answer carries `data_version`: the version of the data it read or left, which is the id of a commit. An agent passes it back as `if_unchanged_since` when its next change depends on what it read. See [Changes made in the meantime](../history.md#changes-made-in-the-meantime).
 
-A program sent again with the same `request_id` also answers `"replayed": true`. In an app that declares a kind of claim, it answers `claims` too: the claims it took, each with how it ended, if it did.
+A program sent again with the same `request_id` also answers `"replayed": true`. In an app that declares a kind of claim, it answers `claims` too: the claims it took, each with how it ended, if it did. In an app with effects, it answers `effects` too, as they are now.
+
+In an app with effects, a program's answer also carries `effects`: those its calls asked for, each with its `effect`, `key`, `arguments`, `status`, and its `claim` and `until`. A `claim` means the effect is yours to perform, then report, before `until`. An effect asked for already is listed with no claim, as it is. In a transaction, effects are asked, and listed, at `commit_transaction`.
