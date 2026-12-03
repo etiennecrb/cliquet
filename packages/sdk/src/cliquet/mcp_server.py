@@ -72,6 +72,7 @@ from cliquet.tools import (
     DATA_VERSION,
     EXECUTE,
     FORM_REMARK,
+    INBOX_FILE,
     REMARK,
     REQUEST_ID,
     SCREEN_CALL,
@@ -732,13 +733,16 @@ class AppServer:
 
     def _uploads(self, action: str, arguments: dict[str, Any]) -> dict[str, Upload]:
         """What a call of `action` takes for its file argument: the reference it was given,
-        if any. Raises `Refused` on a server that takes no file."""
+        if any, but an inbox item's file, which the runtime takes itself. Raises `Refused` on a
+        server that takes no file."""
         argument = self._file_arguments.get(action)
         reference = arguments.get(argument) if argument else None
         if argument is None or reference is None:
             return {}
         if not isinstance(reference, str) or not reference:
             raise WrongArguments(A_REFERENCE.format(argument=argument))
+        if reference.startswith(INBOX_FILE):
+            return {}
         if self.files is None:
             raise Refused(NO_FILES)
         return {argument: self.files.upload(self.caller.id, action, argument, reference)}
