@@ -459,7 +459,9 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
     problems += check_tests(loaded.path.parent, app.files)
     claimables = _claimables(app, file, problems)
     actions = [
-        _action(app, spec.fn, spec.roles, spec.destructive, spec.claims, file, problems)
+        _action(
+            app, spec.fn, spec.roles, spec.destructive, spec.claims, spec.completes, file, problems
+        )
         for spec in app.actions
     ]
     queries = [_query(app, spec.fn, spec.roles, file, problems) for spec in app.queries]
@@ -658,6 +660,7 @@ def _action(
     roles: tuple[str, ...] | None,
     destructive: bool,
     claims: Mapping[str, Claimable] | None,
+    completes: object,
     file: str,
     problems: list[Problem],
 ) -> dict[str, Any]:
@@ -689,6 +692,10 @@ def _action(
     # manifest.
     if claimed:
         action["claims"] = claimed
+    completed = _completes(app, completes, schema, names, where, problems)
+    # Likewise, only an action that completes something says so.
+    if completed:
+        action["completes"] = completed
     return action
 
 
@@ -746,30 +753,11 @@ def _claims(
         message = f"claims= maps its arguments to the kinds the app declares, {example}"
         problems.append(Problem(where, message))
         return {}
-    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
-    keys = {name: name for name in properties} | names
     claimed = {}
     for argument, kind in claims.items():
-        key = keys.get(argument) if isinstance(argument, str) else None
-        if schema is not None and key is None:
-            message = (
-                f"claims={{{argument!r}: ...}} names no argument of it. Name the argument whose "
-                "value is a key, such as `request` for `request: str`."
-            )
-            problems.append(Problem(where, message))
-        elif key is not None and not is_text_schema(properties[key], defs):
-            message = (
-                f"it claims `{argument}`, which isn't plain text: a key is its kind and the "
-                "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
-                "enum of strings, without None, or claim another argument."
-            )
-            problems.append(Problem(where, message))
-        if not any(kind is declared for declared in app.claimables):
-            what = (
-                f"the kind {kind.name!r}, which this app didn't declare"
-                if isinstance(kind, Claimable)
-                else f"{kind!r}, which isn't a kind"
-            )
+        key = _key_argument("claims", argument, schema, names, where, problems)
+        if not _declared(app, kind):
+            what = _undeclared(kind)
             message = f"it claims `{argument}` as {what}. Pass a kind this app declares, {example}."
             problems.append(Problem(where, message))
         elif key in claimed:
@@ -778,6 +766,92 @@ def _claims(
         elif key is not None:
             claimed[key] = kind.name
     return claimed
+
+
+def _completes(
+    app: App,
+    completes: object,
+    schema: dict[str, Any] | None,
+    names: dict[str, str],
+    where: str,
+    problems: list[Problem],
+) -> dict[str, list[str]]:
+    """The arguments whose keys an action completes, by their names in its schema, each with
+    the names of its kinds, sorted, once each. `completes` names each argument as `claims`
+    does, with one kind or a list of them, each one this app declares."""
+    if not completes:
+        return {}
+    example = (
+        'such as completes={"request": INVESTIGATION} or {"request": [DECISION, INVESTIGATION]}, '
+        "where INVESTIGATION = app.claimable(...)"
+    )
+    if not isinstance(completes, Mapping):
+        message = f"completes= maps its arguments to the kinds the app declares, {example}"
+        problems.append(Problem(where, message))
+        return {}
+    completed: dict[str, list[str]] = {}
+    for argument, given in completes.items():
+        key = _key_argument("completes", argument, schema, names, where, problems)
+        kinds = list(given) if isinstance(given, list | tuple) else [given]
+        undeclared = [kind for kind in kinds if not _declared(app, kind)]
+        if not kinds:
+            message = f"it completes `{argument}` as no kind. Name one at least, {example}."
+            problems.append(Problem(where, message))
+        elif undeclared:
+            what = _undeclared(undeclared[0])
+            message = (
+                f"it completes `{argument}` as {what}. Pass a kind this app declares, or a "
+                f"list of them, {example}."
+            )
+            problems.append(Problem(where, message))
+        elif key in completed:
+            message = f"it completes `{key}` twice, by its name and its alias. Name it once."
+            problems.append(Problem(where, message))
+        elif key is not None and all(isinstance(kind.name, str) for kind in kinds):
+            # A kind's name that isn't text is the kind's own problem, said once.
+            completed[key] = sorted({kind.name for kind in kinds})
+    return completed
+
+
+def _key_argument(
+    word: str,
+    argument: object,
+    schema: dict[str, Any] | None,
+    names: dict[str, str],
+    where: str,
+    problems: list[Problem],
+) -> str | None:
+    """The name in its schema of an argument that `claims` or `completes`, the `word`, names
+    by its Python name or its alias, or None for one it doesn't have. It must be plain text."""
+    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
+    keys = {name: name for name in properties} | names
+    key = keys.get(argument) if isinstance(argument, str) else None
+    if schema is not None and key is None:
+        message = (
+            f"{word}={{{argument!r}: ...}} names no argument of it. Name the argument whose "
+            "value is a key, such as `request` for `request: str`."
+        )
+        problems.append(Problem(where, message))
+    elif key is not None and not is_text_schema(properties[key], defs):
+        message = (
+            f"it {word} `{argument}`, which isn't plain text: a key is its kind and the "
+            "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
+            f"enum of strings, without None, or {word.removesuffix('s')} another argument."
+        )
+        problems.append(Problem(where, message))
+    return key
+
+
+def _declared(app: App, kind: object) -> bool:
+    """Whether `kind` is one this app declared, by identity."""
+    return isinstance(kind, Claimable) and any(kind is declared for declared in app.claimables)
+
+
+def _undeclared(kind: object) -> str:
+    """What a kind an action names, that the app didn't declare, is."""
+    if isinstance(kind, Claimable):
+        return f"the kind {kind.name!r}, which this app didn't declare"
+    return f"{kind!r}, which isn't a kind"
 
 
 # What a file argument's description ends with, for the agent: the reference to pass.

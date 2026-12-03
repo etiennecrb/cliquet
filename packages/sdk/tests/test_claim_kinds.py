@@ -310,3 +310,92 @@ def test_a_text_schema_has_no_format_and_no_none() -> None:
     assert not is_text_schema({"type": "string", "format": "date"}, defs)
     assert not is_text_schema({"anyOf": [{"type": "string"}, {"type": "null"}]}, defs)
     assert not is_text_schema(None, None)
+
+
+# The desk once its actions say which work they complete: findings complete a request's
+# investigation, a merge its duplicate, and a decision both kinds, claimed or not.
+COMPLETING = (
+    DESK.replace(
+        'claims={"request": REQUEST})',
+        'claims={"request": REQUEST}, completes={"request": REQUEST})',
+    )
+    .replace(
+        'claims={"into": REQUEST, "duplicate": REQUEST})',
+        'claims={"into": REQUEST, "duplicate": REQUEST}, completes={"duplicate_": REQUEST})',
+    )
+    .replace(
+        '@desk.action(roles=["owner"])',
+        '@desk.action(roles=["owner"], completes={"request": [REQUEST, REPORT, REQUEST]})',
+    )
+)
+
+
+def test_an_action_says_which_kinds_it_completes() -> None:
+    app = App("desk", files=["requests.csv"])
+    request = app.claimable("request", "A request, by its id")
+    report = app.claimable("report", "A report, by its id")
+
+    @app.action(completes={"request": [request, report]})
+    def decide(ctx: ActionContext, request: str) -> None:
+        """Decide a request."""
+
+    spec = app.find_action(decide)
+    assert spec is not None and spec.completes == {"request": [request, report]}
+    assert spec.claims is None
+
+
+def test_the_manifest_lists_what_each_action_completes(write_app: WriteApp) -> None:
+    m = manifest(write_app, COMPLETING)
+    actions = {action["name"]: action for action in m["actions"]}
+    assert actions["record_findings"]["completes"] == {"request": ["request"]}
+    # By the argument's name in the schema, whichever name the app gave.
+    assert actions["merge_requests"]["completes"] == {"duplicate": ["request"]}
+    # Always a list, sorted, each kind once; and it needs no claims.
+    assert actions["decide"]["completes"] == {"request": ["report", "request"]}
+    assert "claims" not in actions["decide"]
+    # Completing adds an action's `completes`, and nothing else.
+    for action in m["actions"]:
+        del action["completes"]
+    assert m == manifest(write_app, DESK)
+
+
+COMPLETES = 'completes={"request": [REQUEST, REPORT, REQUEST]})'
+
+
+@pytest.mark.parametrize(
+    ("new", "message"),
+    [
+        ('completes={"req": REQUEST})', "completes={'req': ...} names no argument of it"),
+        ('completes={"request": "request"})', "it completes `request` as 'request', which isn't"),
+        ('completes={"request": [REQUEST, "report"]})', "as 'report', which isn't a kind"),
+        (
+            'completes={"request": Claimable("request", "A request", None, None, None)})',
+            "it completes `request` as the kind 'request', which this app didn't declare",
+        ),
+        ('completes={"request": []})', "it completes `request` as no kind. Name one at least"),
+        ("completes=[REQUEST])", "completes= maps its arguments to the kinds the app declares"),
+    ],
+)
+def test_a_bad_completion_is_refused(write_app: WriteApp, new: str, message: str) -> None:
+    source = COMPLETING.replace(
+        "from cliquet import ActionContext", "from cliquet import Claimable, ActionContext"
+    )
+    assert COMPLETES in source
+    assert message in problems(write_app, source.replace(COMPLETES, new))
+
+
+def test_a_completed_argument_is_named_once_and_is_plain_text(write_app: WriteApp) -> None:
+    twice = 'completes={"duplicate_": REQUEST, "duplicate": REPORT})'
+    source = COMPLETING.replace('completes={"duplicate_": REQUEST})', twice)
+    text = problems(write_app, source)
+    assert "it completes `duplicate` twice, by its name and its alias. Name it once." in text
+    source = COMPLETING.replace(
+        "def decide(ctx: ActionContext, request: str)",
+        "def decide(ctx: ActionContext, request: int)",
+    )
+    assert "it completes `request`, which isn't plain text" in problems(write_app, source)
+
+
+def test_a_kind_named_badly_is_said_once_by_the_kind(write_app: WriteApp) -> None:
+    source = COMPLETING.replace('desk.claimable("report",', "desk.claimable(7,")
+    assert "isn't a plain word" in problems(write_app, source)
