@@ -105,6 +105,9 @@ class Item:
     done_commit: str | None = None
     # The latest refusal of its kind's handler: `message`, and `at` when.
     refusal: dict[str, str] | None = None
+    # Whether the owner dismissed it from what needs you: until it is claimed, or its status
+    # changes.
+    dismissed: bool = False
     # Raised by each write, so of two records of one item the later holds.
     revision: int = 0
 
@@ -278,7 +281,7 @@ class Inbox:
         if item is None or item.status != WAITING:
             return False
         self._index(item.kind, DONE, add=item.key)
-        self._save(replace(item, status=DONE, done_at=now, done_commit=commit))
+        self._save(replace(item, status=DONE, done_at=now, done_commit=commit, dismissed=False))
         return True
 
     def reopen(self, key: str, now: datetime) -> bool:
@@ -287,8 +290,17 @@ class Inbox:
         item = self.load(key)
         if item is None or item.status not in CLOSED:
             return False
-        self._save(replace(item, status=WAITING, done_at=None, done_commit=None))
+        self._save(replace(item, status=WAITING, done_at=None, done_commit=None, dismissed=False))
         self._index(item.kind, item.status, remove=item.key)
+        return True
+
+    def dismiss(self, key: str, dismissed: bool = True) -> bool:
+        """Mark a waiting item dismissed from what needs you, or no longer with `dismissed`
+        False, and answer whether that changed it. An unknown key changes nothing."""
+        item = self.load(key)
+        if item is None or item.status != WAITING or item.dismissed == dismissed:
+            return False
+        self._save(replace(item, dismissed=dismissed))
         return True
 
     def refused(self, key: str, message: str, now: datetime) -> bool:

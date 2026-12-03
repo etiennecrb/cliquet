@@ -328,6 +328,8 @@ NO_FILES = (
     "This server takes no files, so an action's file argument can't be given here. On a "
     "preview, try the action in the app's tests, which give it a file."
 )
+# How much of an inbox item's text what needs you lists, when it has no subject.
+NEEDS_YOU_WHAT = 100
 # A file argument naming an inbox item's file that the caller can't have: it reads the same
 # for a file there isn't and an item of a kind its role doesn't handle.
 NO_ITEM_FILE = (
@@ -999,9 +1001,9 @@ class Runtime:
 
     def _shown_needs_you(self, caller: Caller, now: datetime) -> NeedsYou | None:
         """What needs the caller, as a query or a view of theirs sees it as `ctx.needs_you`:
-        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing and
-        that has no effect, which reads none."""
-        if not self._completes and not self._effects:
+        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing, with
+        no effect and no inbox, which reads none."""
+        if not self._completes and not self._effects and not self._inbox:
             return None
         return needs_you_of(self.needs_you(caller, now, NEEDS_YOU_MOST))
 
@@ -1330,6 +1332,11 @@ class Runtime:
                 transaction=transaction,
                 owner=self.is_owner(caller),
             )
+            if isinstance(record, cl.Record):
+                # Claimed, an item dismissed from what needs you is no longer.
+                for key in wanted:
+                    if key.partition(":")[0] in self._inbox:
+                        self.inbox.dismiss(key, False)
             if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
                 # Claimed again: its state names the claim, once the claim is written.
                 state.set(fx.CLAIMED, now, claim=record.id, until=record.until)
@@ -1493,10 +1500,11 @@ class Runtime:
         self, caller: Caller, now: datetime | None = None, limit: int = NEEDS_YOU_LIMIT
     ) -> dict[str, Any]:
         """What needs the caller, at `now`, by default the clock's: the keys claims dropped
-        before they were completed, of the claimables this version completes, and the effects
-        waiting, failed or ambiguous (`_effect_item`), oldest first, at most `limit`, itself at
-        most `NEEDS_YOU_MOST`. The owner sees every item, and anyone else those of the
-        claimables, and effects, their role may claim. Each item has its `source`, `key`,
+        before they were completed, of the claimables this version completes, the effects
+        waiting, failed or ambiguous (`_effect_item`), and the inbox items waiting past their
+        kind's wait (`_inbox_needing`), oldest first, at most `limit`, itself at most
+        `NEEDS_YOU_MOST`. The owner sees every item, and anyone else those of the claimables,
+        effects and kinds of item their role may claim. Each item has its `source`, `key`,
         `roles`, `since` and `what` to do. `more` counts the items past `limit`, and
         `not_kept` those dropped past the most an app keeps.
 
@@ -1517,12 +1525,19 @@ class Runtime:
             (_effect_since(state, status, self.claims), state.key, (state, status))
             for state, status in self._needing_effects(caller, at)
         )
-        items = sorted([*dropped, *effects], key=lambda item: item[:2])
+        # An item a claim dropped is listed once, as dropped.
+        waiting = (
+            (item.since, item.key, item)
+            for item in self._inbox_needing(caller, at, _dropped(self.claims, at))
+        )
+        items = sorted([*dropped, *effects, *waiting], key=lambda item: item[:2])
         limit = max(1, min(limit, NEEDS_YOU_MOST))
         return {
             "items": [
                 self._needs_you_item(item)
                 if isinstance(item, dr.Item)
+                else self._inbox_entry(item)
+                if isinstance(item, ib.Item)
                 else self._effect_item(*item, since)
                 for since, _, item in items[:limit]
             ],
@@ -1536,7 +1551,31 @@ class Runtime:
         self._authorize(caller, None, "what needs you")
         at = now or self._now()
         effects = len(self._needing_effects(caller, at))
-        return _count(self.claims, self._shown_claimables(caller), at) + effects
+        items = len(self._inbox_needing(caller, at, _dropped(self.claims, at)))
+        return _count(self.claims, self._shown_claimables(caller), at) + effects + items
+
+    def _inbox_needing(
+        self, caller: Caller, now: datetime, dropped: Callable[[str], bool]
+    ) -> list[ib.Item]:
+        """The inbox items that need the caller at `now`, of the kinds their role handles, or
+        any for the owner (`_needing_items`), but those `dropped` lists, which a claim
+        dropped."""
+        if not self._inbox:
+            return []
+        kinds = {name: self._inbox[name] for name in self._handled_kinds(caller)}
+        return _needing_items(self.inbox, kinds, self.claims, now, dropped)
+
+    def _inbox_entry(self, item: ib.Item) -> dict[str, Any]:
+        """An inbox item as `needs_you` lists it: `since` it began to wait, in the app's own
+        zone, as a query's `ctx.now`, and `what` it is, its subject, or its text's start."""
+        what = item.subject or item.text[:NEEDS_YOU_WHAT] or f"{item.source} {item.id}"
+        return {
+            "source": INBOX,
+            "key": item.key,
+            "roles": list(self._inbox[item.kind]["roles"]),
+            "since": self._zoned(item.since),
+            "what": what,
+        }
 
     def _needing_effects(self, caller: Caller, now: datetime) -> list[tuple[fx.State, str]]:
         """The effects that need the caller at `now`, each with its status, as `needs_you`
@@ -1569,7 +1608,10 @@ class Runtime:
         whether either was there. Only the app's owner may: anyone else raises `Denied`. An
         item of a claimable this version doesn't complete is hidden, and stays.
 
-        An effect's item is hidden, until its status changes: the effect stays as it is."""
+        An effect's item is hidden, until its status changes: the effect stays as it is. So is
+        an inbox item listed, or whose claim dropped it, waiting and claimed by nobody, past its
+        kind's wait or not: until it is claimed or its status changes, and the key a claim
+        dropped of it is forgotten."""
         self._authorize(caller, None, "what needs you")
         if not self.is_owner(caller):
             raise Denied("Only the app's owner may dismiss what needs you.")
@@ -1583,6 +1625,19 @@ class Runtime:
                 state.dismissed = True
                 self.outbox.save(state)
                 return True
+        parsed = ib.parse_key(key)
+        spec = None if parsed is None else self._inbox.get(parsed[0])
+        if spec is not None:
+            with self._locked() as now:
+                self.claims.sweep(now)
+                dropped = self.claims.dropped.remove(key, dismissed=True)
+                # An item what needs you lists now, or whose dropped key it listed, which
+                # would list it again once its wait has passed.
+                kind = {**spec, "wait_minutes": 0} if dropped else spec
+                kinds = {spec["name"]: kind}
+                listed = _needing_items(self.inbox, kinds, self.claims, now, lambda _: False)
+                needing = any(item.key == key for item in listed)
+                return (needing and self.inbox.dismiss(key)) or dropped
         if dr.claimable_of(key) not in self._completes:
             return False
         with self._locked() as now:
@@ -4031,11 +4086,12 @@ def count_needs_you(
     as `Runtime.needs_you_count` counts them, from the app's files alone: those of its
     repository, `git_dir`, beside its data, in `data_dir`, as its live version's `manifest`
     reads them. So it runs no app code, and starts nothing. None for an app whose actions
-    complete nothing and that has no effect, which has no such list. It takes no lock and
+    complete nothing, with no effect and no inbox, which has no such list. It takes no lock and
     writes nothing."""
     completes = frozenset(one for spec in manifest["actions"] for one in _completes(spec))
     effects = {spec["name"] for spec in manifest["actions"] if _effect_key(spec)}
-    if not completes and not effects:
+    inbox = {spec["name"]: spec for spec in manifest.get("inbox", [])}
+    if not completes and not effects and not inbox:
         return None
 
     @cache
@@ -4052,7 +4108,38 @@ def count_needs_you(
     # An effect is seen by its claimable's roles, as a dropped item.
     seen = _shown_claimables(effects, kinds, manifest["roles"], every, roles)
     states = fx.Outbox(git_dir).open(seen)
-    return _count(claims, shown, now) + len(_needing(states, claims.holds, now))
+    # An inbox item is seen by its kind's roles.
+    handled = {name: spec for name, spec in inbox.items() if every or set(roles) & {*spec["roles"]}}
+    items = _needing_items(ib.Inbox(git_dir), handled, claims, now, _dropped(claims, now))
+    return _count(claims, shown, now) + len(_needing(states, claims.holds, now)) + len(items)
+
+
+def _needing_items(
+    inbox: ib.Inbox,
+    kinds: Mapping[str, Mapping[str, Any]],
+    claims: cl.Claims,
+    now: datetime,
+    dropped: Callable[[str], bool],
+) -> list[ib.Item]:
+    """The items of `kinds`, by name with their spec, that need someone at `now`: due,
+    waiting longer than their kind's wait, held by no live claim, not dismissed, and not
+    among those `dropped` lists, which a claim dropped and needs you lists as such."""
+    held = {key for record in claims.live(now) for key in record.keys}
+    return [
+        item
+        for name, spec in kinds.items()
+        for item in inbox.waiting([name], now)
+        if item.since <= now - timedelta(minutes=spec["wait_minutes"])
+        and item.key not in held
+        and not item.dismissed
+        and not dropped(item.key)
+    ]
+
+
+def _dropped(claims: cl.Claims, now: datetime) -> Callable[[str], bool]:
+    """Whether a key is among the items claims dropped at `now`, kept or not swept yet."""
+    pending = {item.key for item in _unswept_drops(claims, now)[0]}
+    return lambda key: key in pending or claims.dropped.has(key)
 
 
 def _shown_claimables(
