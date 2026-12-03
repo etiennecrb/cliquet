@@ -4,6 +4,7 @@ reads nothing else, a handler no caller reaches, and a kind a new version remove
 import base64
 import json
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from cliquet.errors import Denied
 from cliquet.functions import app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.mcp_server import AppServer
-from cliquet.runtime import NotKept
+from cliquet.runtime import Executed, Handling, NotKept
 
 SECRET = "The customer's card ends in 4242"
 STATUS = (
@@ -109,6 +110,37 @@ def test_a_program_s_inbox_add_acts_at_once(desk: Desk) -> None:
         return cliquet.inbox_add(kind="ticket", source="helpdesk", id="3")
 
     assert isinstance(desk.execute(read, OWNER, read_only=True), NotKept)
+
+
+def test_a_handler_held_leaves_its_item_waiting_with_why(desk: Desk) -> None:
+    asked: list[str | None] = []
+
+    def held(person: str | None) -> str:
+        asked.append(person)
+        return f"Held for {person}."
+
+    def add(app: Any, cliquet: Any) -> Any:
+        given = {"kind": "status", "source": "helpdesk", "fields": {"status": "solved"}}
+        return [cliquet.inbox_add(id=id, **given)["handler"] for id in ("1", "1")]
+
+    head = desk.rt.store.head()
+    # A program's add asks why, for its sender, once: a repeat runs nothing.
+    ran = desk.execute(add, COLLECTOR, handling=Handling(partial(held, COLLECTOR.id)))
+    assert isinstance(ran, Executed), ran
+    assert ran.value == [
+        {"kept": False, "commit": None, "refusal": f"Held for {COLLECTOR.id}."},
+        None,
+    ]
+    # As does the page's, for nobody's program; and a kind with no handler never asks.
+    server = AppServer(desk.rt, COLLECTOR, handlers_held=held)
+    added = server.inbox_add_from_page("status", "Solved", "", {})
+    assert isinstance(added, dict) and added["handler"]["refusal"] == "Held for None."
+    nobody = Handling(partial(held, "nobody"))
+    assert desk.add(caller=COLLECTOR, handling=nobody)["handler"] is None
+    assert asked == [COLLECTOR.id, None]
+    (one, two) = desk.rt.inbox_list(INTAKE, kind="status")
+    assert (one["refusal"], two["refusal"]) == (f"Held for {COLLECTOR.id}.", "Held for None.")
+    assert desk.rt.store.head() == head
 
 
 def test_a_program_takes_at_most_2_5_mb_of_files(desk: Desk) -> None:

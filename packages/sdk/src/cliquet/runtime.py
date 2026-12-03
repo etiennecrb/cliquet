@@ -13,6 +13,7 @@ import json
 import re
 import secrets
 import threading
+import traceback
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager, suppress
@@ -31,7 +32,18 @@ from cliquet import effects as fx
 from cliquet import inbox as ib
 from cliquet import transactions as tx
 from cliquet.context import SHOWN, Caller, Claim, EffectItem, NeedsYou, NotRead, reads_of
-from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
+from cliquet.errors import (
+    AppError,
+    AppFailed,
+    Denied,
+    Problem,
+    Refused,
+    SafeError,
+    described,
+    report,
+    report_unexpected,
+    with_article,
+)
 from cliquet.execution import (
     DENIED,
     REFUSED,
@@ -204,6 +216,17 @@ class TooLarge(Exception):
             f"{self.caller_text()} It was {self.size:,} bytes. If {self.query} reads data "
             "that grows, give it an argument that narrows it, such as a period or a limit."
         )
+
+
+@dataclass(frozen=True)
+class Handling:
+    """What a server tells the inbox of the handlers it runs as items are added: `held`, asked
+    for a new item of a kind with a handler, says why none may run now, such as the month's
+    sandbox time used, and `failed` keeps the error of one that failed for the app's owner,
+    with its id and its text and traceback, as a server's `keep_error` does."""
+
+    held: Callable[[], str | None] | None = None
+    failed: Callable[[str, str], object] | None = None
 
 
 @dataclass(frozen=True)
@@ -418,8 +441,9 @@ INBOX_ADD_TOO_BIG = (
     f"{amount_text(MAX_INBOX_ADD)} one {INBOX_ADD} brings, since a message to Cliquet is at most "
     "4 MB: keep the larger files outside, and send links in the item's text."
 )
-# What an item is told when its kind's handler failed, as the app's code may fail.
-HANDLER_FAILED = "{handler} failed on this item, so it waits for an agent."
+# What an item is told when its kind's handler failed, as the app's code may fail, and why:
+# every reader of the item reads it, so it holds nothing of the app's own text.
+HANDLER_FAILED = "{handler} failed on this item: {why}."
 READ_ONLY_REPORT = (
     "This program runs read_only, so it takes no lock, and {name} wasn't called: an effect's "
     "report is kept under the app's lock. Run it without read_only."
@@ -598,6 +622,8 @@ class _ProgramRun:
     freed: dict[str, str] = field(default_factory=dict)
     """The keys of the effects its undos freed, each with the commit that asked for it, once
     a run kept as one change is kept."""
+    handling: Handling | None = None
+    """What the inbox is told of the handlers of the items it adds, as `inbox_add` takes it."""
     reverted: list[str] = field(default_factory=list)
     """The commits its undos reversed, whose inbox items a run kept as one change reopens
     once it is kept."""
@@ -2279,14 +2305,18 @@ class Runtime:
         subject: object = "",
         text: object = "",
         fields: object = None,
-        files: Mapping[str, bytes] | None = None,
+        files: Mapping[str, bytes] | Callable[[], Mapping[str, bytes]] | None = None,
         *,
         agent: str | None = None,
+        capped: bool = True,
+        handling: Handling | None = None,
     ) -> dict[str, Any]:
         """Keep an item in the inbox as it arrived, once per kind, `source` and `id`, as the
         caller, for a kind its role may add, or any for the app's owner. Answer its `key`, its
         `status` and whether it is `new`: a repeat answers the item kept, never its content,
-        and changes nothing.
+        and changes nothing. A repeat is answered before anything but its kind, source and id
+        is checked, so one that grew past a limit since is answered too. `files` are the
+        files by name, or what reads them, called only for a new item.
 
         A new item of a kind with a handler is applied at once, under the same lock: the
         handler runs as the caller, with the item, and its change is checked and kept on HEAD
@@ -2294,40 +2324,60 @@ class Runtime:
         completes the item, with its commit. A refusal, the handler's or a role's that may
         not call it, stays on the item, which waits for an agent. `handler` says which, or is
         None when no handler ran. One that fails, as the app's code may, leaves its refusal
-        on the item, and raises.
+        on the item too (`_handle`), and `handling` keeps its error for the app's owner.
+        When `handling` says why no handler may run now, such as the month's sandbox time
+        used, the item keeps that as its refusal, and the handler doesn't run.
 
         Raises `Denied` for a kind the caller may not add to, the same for one the app lacks,
         `InvalidArguments` for arguments of the wrong form, and `Refused` past a limit: the
-        inbox's, or `MAX_INBOX_ADD` of `files`, each name with its bytes."""
+        inbox's, or `MAX_INBOX_ADD` of `files`, each name with its bytes. Without `capped`,
+        only the inbox's: for the server's own page, whose files come in no message."""
         self._authorize(caller, None, "the inbox")
         spec = self._inbox_kind(caller, kind, "add")
-        named = {"source": source, "id": id, "subject": subject, "text": text}
-        for word, value in named.items():
+        for word, value in {"source": source, "id": id}.items():
             if not isinstance(value, str):
                 raise InvalidArguments(f"{word} must be a string.")
-        if fields is not None and not isinstance(fields, dict):
-            raise InvalidArguments('fields must be a JSON object, such as {"status": "open"}.')
-        given = dict(files or {})
-        size = sum(len(content) for content in given.values())
-        if size > MAX_INBOX_ADD:
-            raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
         assert isinstance(source, str) and isinstance(id, str)
-        assert isinstance(subject, str) and isinstance(text, str)
         with self._locked() as now:
+            kept = self.inbox.find(spec["name"], source, id)
+            if kept is not None:
+                status = self._item_status(kept.key, self._held(now))
+                return {"key": kept.key, "status": status, "new": False, "handler": None}
+            for word, value in {"subject": subject, "text": text}.items():
+                if not isinstance(value, str):
+                    raise InvalidArguments(f"{word} must be a string.")
+            if fields is not None and not isinstance(fields, dict):
+                raise InvalidArguments('fields must be a JSON object, such as {"status": "open"}.')
+            given = dict((files if isinstance(files, Mapping) else files()) if files else {})
+            size = sum(len(content) for content in given.values())
+            if capped and size > MAX_INBOX_ADD:
+                raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
+            assert isinstance(subject, str) and isinstance(text, str)
             item, new = self.inbox.add(
                 spec["name"], source, id, subject, text, fields or {}, given, caller, now
             )
             handled = None
             if new and spec.get("handler") in self._handlers:
-                handled = self._handle(caller, item, spec["handler"], now, agent)
+                asked = None if handling is None else handling.held
+                why = None if asked is None else asked()
+                if why is not None:
+                    handled = self._handler_refused(item, why, now)
+                else:
+                    failed = None if handling is None else handling.failed
+                    handled = self._handle(caller, item, spec["handler"], now, agent, failed)
             status = self._item_status(item.key, self._held(now))
             return {"key": item.key, "status": status, "new": new, "handler": handled}
 
     def inbox_add_tool(
-        self, caller: Caller, arguments: Mapping[str, Any], agent: str | None
+        self,
+        caller: Caller,
+        arguments: Mapping[str, Any],
+        agent: str | None,
+        handling: Handling | None = None,
     ) -> dict[str, Any]:
         """`inbox_add` with the tool's checked `arguments`, its files each in base64, as a
-        program or an agent's tool call gives them. Raises as `inbox_add` does."""
+        program or an agent's tool call gives them, and `handling`. Raises as `inbox_add`
+        does."""
         return self.inbox_add(
             caller,
             arguments["kind"],
@@ -2336,16 +2386,25 @@ class Runtime:
             arguments.get("subject", ""),
             arguments.get("text", ""),
             arguments.get("fields"),
-            inbox_files(arguments.get("files")),
+            lambda: inbox_files(arguments.get("files")),
             agent=agent,
+            handling=handling,
         )
 
     def _handle(
-        self, caller: Caller, item: ib.Item, handler: str, now: datetime, agent: str | None
+        self,
+        caller: Caller,
+        item: ib.Item,
+        handler: str,
+        now: datetime,
+        agent: str | None,
+        failed: Callable[[str, str], object] | None = None,
     ) -> dict[str, Any]:
         """Apply a new item with its kind's `handler`, as the caller, under the write lock, and
         answer whether its change was kept, with its commit, or why it was refused, which the
-        item keeps. One that fails keeps `HANDLER_FAILED` on the item, and raises."""
+        item keeps. One that fails is refused so too, with `HANDLER_FAILED`: the item stays
+        waiting for an agent, the server's log has what failed, and `failed` keeps it for the
+        app's owner, as `Handling` says."""
         spec = self._handlers[handler]
         try:
             self._authorize(caller, spec["roles"], f"the action {handler!r}")
@@ -2364,9 +2423,9 @@ class Runtime:
             outcome = self._attempts(
                 caller, handler, now, run, trailers, None, "HEAD", None, completing=completing
             )
-        except Exception:
-            self.inbox.refused(item.key, HANDLER_FAILED.format(handler=handler), now)
-            raise
+        except Exception as error:  # the app's code, the sandbox or Cliquet itself failed
+            told = _handler_failed(handler, item, error, failed)
+            return self._handler_refused(item, told, now)
         if isinstance(outcome, Refusal):
             return self._handler_refused(item, refusal_text(outcome), now)
         return {"kept": True, "commit": outcome.commit, "refusal": None}
@@ -2571,6 +2630,7 @@ class Runtime:
         transaction: str | None = None,
         files: Inputs | None = None,
         claims: list[str] | None = None,
+        handling: Handling | None = None,
     ) -> Executed | NotKept | Outcome:
         """Run an agent's program over the app's functions as `caller`, in the sandbox of
         `person`, and keep what it changes as one commit, or nothing.
@@ -2613,6 +2673,8 @@ class Runtime:
         kept as one change keeps nothing, and is refused, unless every claim its calls relied
         on still holds their keys when it ends, and no claim it didn't take holds a key they
         changed that nobody held.
+
+        `handling` is told of the handlers of the items it adds, as `inbox_add` tells it.
         """
         self._authorize(caller, None, "programs")
         trailers = _trailers(request_id, remark, agent)
@@ -2634,6 +2696,7 @@ class Runtime:
                     version,
                     uploads,
                     taken,
+                    handling,
                 )
             return self._execute_alone(
                 caller,
@@ -2646,6 +2709,7 @@ class Runtime:
                 version,
                 uploads,
                 taken,
+                handling,
             )
         finally:
             uploads.settle()
@@ -2662,6 +2726,7 @@ class Runtime:
         version: str | None,
         uploads: _ProgramUploads,
         claims: _ProgramClaims,
+        handling: Handling | None,
     ) -> Executed | NotKept | Outcome:
         """Run a program on a branch of its own, and keep its change as one commit: see
         `execute`."""
@@ -2675,7 +2740,7 @@ class Runtime:
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
-            run = _ProgramRun(base, branch, uploads, claims)
+            run = _ProgramRun(base, branch, uploads, claims, handling=handling)
             try:
                 ended = interpreter.run(person, program, partial(self._answer, caller, run))
                 acted = tuple(run.acted)
@@ -2723,6 +2788,7 @@ class Runtime:
         version: str | None,
         uploads: _ProgramUploads,
         claims: _ProgramClaims,
+        handling: Handling | None,
     ) -> Executed | NotKept | Outcome:
         """Run a program in the caller's open transaction: each action call commits on the
         transaction's branch, as a tool call in it does, with the program's remark and agent,
@@ -2738,7 +2804,14 @@ class Runtime:
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
         run = _ProgramRun(
-            start, branch, uploads, claims, direct=True, transaction=transaction, trailers=trailers
+            start,
+            branch,
+            uploads,
+            claims,
+            direct=True,
+            transaction=transaction,
+            trailers=trailers,
+            handling=handling,
         )
         ended: Ended | None = None
         stayed = False
@@ -3007,7 +3080,7 @@ class Runtime:
             return Raised(DENIED, READ_ONLY_INBOX)
         if run.one_change and run.calls:
             return Raised(DENIED, CHANGED_FIRST.format(name=name))
-        added = self.inbox_add_tool(caller, given, run.claims.agent)
+        added = self.inbox_add_tool(caller, given, run.claims.agent, run.handling)
         if run.one_change:
             # It took effect at once: the run is never run again, and changes no data after it.
             run.act(name)
@@ -4454,6 +4527,28 @@ def refusal_text(refusal: Refusal) -> str:
         found = "; ".join(problem.rstrip(".") for problem in problems)
         parts.append(f"Refused by {refusal.descriptions.get(name, name)}: {found}.")
     return " ".join(parts) or "Refused."
+
+
+def _handler_failed(
+    handler: str, item: ib.Item, error: Exception, keep: Callable[[str, str], object] | None
+) -> str:
+    """`HANDLER_FAILED` for an `error` of `handler` on `item`: the type of what the app's
+    code raised, or the sentence of a fault in Cliquet's own words, or else of a fault of
+    Cliquet's own, each with the id the server's log has the whole error under, which `keep`
+    keeps for the app's owner, with its text and traceback."""
+    if isinstance(error, (SafeError, Refused, Denied)):
+        return HANDLER_FAILED.format(handler=handler, why=str(error).rstrip().rstrip("."))
+    text = f"{handler} failed on the inbox item {item.key}: {described(error)[1]}"
+    if isinstance(error, AppFailed | AppError):
+        error_id = report(error, text)
+        kind = error.kind if isinstance(error, AppFailed) else None
+        what = "its code failed" if kind is None else f"its code raised {with_article(kind)}"
+    else:
+        error_id = report_unexpected(error, text)
+        what = "Cliquet failed"
+    if keep is not None:
+        keep(error_id, f"{text}\n\n{''.join(traceback.format_exception(error))}")
+    return HANDLER_FAILED.format(handler=handler, why=f"{what}, logged as error {error_id}")
 
 
 def inbox_files(files: object) -> dict[str, bytes]:
