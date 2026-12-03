@@ -60,7 +60,6 @@ from cliquet.runtime import (
     TooLarge,
     claim_answer,
     history_entry,
-    inbox_files,
 )
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
@@ -938,17 +937,7 @@ class AppServer:
     def _inbox_add(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        added = self.runtime.inbox_add(
-            self.caller,
-            arguments["kind"],
-            arguments["source"],
-            arguments["id"],
-            arguments.get("subject", ""),
-            arguments.get("text", ""),
-            arguments.get("fields"),
-            inbox_files(arguments.get("files")),
-            agent=self.agent,
-        )
+        added = self.runtime.inbox_add_tool(self.caller, arguments, self.agent)
         return _data(added, added)
 
     def _inbox(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
