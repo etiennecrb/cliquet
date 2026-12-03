@@ -19,6 +19,8 @@ A publish leaves dropped items alone too. A version that no longer completes a k
 
 A publish leaves the outbox alone too (see `docs("app", "Effects")`): each effect's status, and its key, asked once for good. `changes` names an effect added or removed, an action that becomes an effect or stops being one, an effect's new key, and a new length for its claims. A new key changes which calls count as the same event: the keys asked before stay asked, but a call may make a new key for an event already sent. Change a key only when the person agrees.
 
+A publish leaves the inbox alone too (see `docs("app", "The inbox")`): each item, waiting or done, and its number. `changes` names an inbox kind added or removed, and a kind's new `add`, `roles`, `wait`, handler or description. A version without a kind hides its items, which wait unseen, and going back to a version with it shows them again.
+
 ## Who can use the app
 
 An app is private. Only its owner, and the people they share it with, can open it. Each of them signs in, and the owner gives each person a role. The owner holds every role.

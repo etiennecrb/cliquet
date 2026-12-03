@@ -193,6 +193,9 @@ BUILT_INS = (
     "effect_done",
     "effect_failed",
     "effects",
+    "inbox_add",
+    "inbox",
+    "inbox_item",
 )
 # Where Cliquet's words are: its code, its guides and examples, its pages and its docs.
 SOURCES = (
