@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from effects_app import (
     ACCOUNT_OWNER,
+    KEY,
     OTHER,
     OWNER,
     PROGRAM,
@@ -20,8 +21,10 @@ from effects_app import (
 from test_runtime import LOG_APP, NOW, make_app
 
 from cliquet import claim_rules, programs
+from cliquet import claims as cl
 from cliquet import effects as fx
 from cliquet.function_interpreter import FunctionInterpreter
+from cliquet.mcp_server import AppServer
 from cliquet.runtime import Committed, Executed, NotKept, Refusal, Runtime
 from cliquet.worker import Worker
 
@@ -92,7 +95,13 @@ def test_the_same_key_twice_in_one_program_asks_once(office: Office) -> None:
 
 
 def test_a_key_sent_unlike_its_validated_value_is_still_asked_once(office: Office) -> None:
-    office.tell("d-7")
+    def program(app: Any) -> None:
+        app.tell_customer(decision="d-7 ", draft="m-12")
+
+    first = office.execute(program)
+    assert isinstance(first, Executed)
+    # Its key's argument is recorded as validated, as its key is.
+    assert office.state().arguments == {"decision": "d-7", "draft": "m-12"}
     again = office.tell(" d-7")
     assert again.commit is None and office.told() == 1
     assert [one["key"] for one in again.effects or []] == ["tell_customer:d-7"]
@@ -162,15 +171,61 @@ def serve_again(office: Office) -> Runtime:
     return Runtime(office.folder, engine=engine, owner="sam", clock=lambda: office.clock[0])
 
 
-def test_a_call_on_its_own_asks_at_once(office: Office) -> None:
+def test_a_call_on_its_own_asks_and_leaves_the_effect_waiting(office: Office) -> None:
+    # As from a screen: nobody performs it for the person who clicked, so nobody holds it.
     done = office.rt.call(RUN_A, "tell_customer", {"decision": "d-7", "draft": "m-12"})
     assert isinstance(done, Committed) and done.commit is not None
     (effect,) = done.effects or []
-    assert (effect["status"], effect["until"]) == ("claimed", UNTIL)
-    assert office.record(effect["claim"]).keys == ["tell_customer:d-7"]
+    assert (effect["status"], effect["claim"], effect["until"]) == ("waiting", None, None)
+    assert office.rt.claims.live(NOW) == []
+    assert [item["key"] for item in office.rt.needs_you(OWNER)["items"]] == [KEY]
     again = office.rt.call(RUN_B, "tell_customer", {"decision": "d-7", "draft": "m-12"})
     assert isinstance(again, Committed) and again.commit is None
-    assert again.effects == [{**effect, "claim": None}]
+    assert again.answered == [KEY] and again.effects == [effect]
+    # A click again says it was asked already, never that nothing needed to change.
+    server = AppServer(office.rt, RUN_A)
+    clicked = server.call("tell_customer", {"decision": "d-7", "draft": "m-12"})
+    text = str(clicked.content)
+    assert "Nothing was changed. tell_customer:d-7 was asked for already" in text
+    assert "Nothing needed to change" not in text
+    # An agent claims it, and performs it.
+    taken = office.rt.take_claim(OTHER, [KEY])
+    assert isinstance(taken, cl.Record) and office.state().claim == taken.id
+
+
+def test_a_call_on_its_own_says_who_performs_what_it_asked(office: Office) -> None:
+    server = AppServer(office.rt, RUN_A)
+    clicked = server.call("tell_customer", {"decision": "d-7", "draft": "m-12"})
+    assert not clicked.is_error, clicked.content
+    assert (
+        "tell_customer:d-7 was asked for, and nobody holds a claim on it: an agent claims it "
+        "with `cliquet.take_claim(keys=[...])`"
+    ) in str(clicked.content)
+
+
+def test_a_program_that_asks_and_completes_one_key_ends_it_done(office: Office) -> None:
+    def tell_then_withdraw(app: Any) -> None:
+        app.tell_customer(decision="d-7", draft="m-12")
+        app.withdraw(decision="d-7")
+
+    done = office.execute(tell_then_withdraw)
+    assert isinstance(done, Executed) and done.commit is not None
+    assert [(one["status"], one["claim"]) for one in done.effects or []] == [("done", None)]
+    assert office.state().status == fx.DONE and office.rt.claims.live(NOW) == []
+    assert "tell_customer:d-7 is done." in programs.answer(done, False).text
+    # In a transaction too, at its commit.
+    office.rt.call(ACCOUNT_OWNER, "approve_message", {"draft": "m-12"})
+    transaction = office.rt.begin(RUN_A)
+    office.tell("d-9", transaction=transaction)
+
+    def withdraw(app: Any) -> None:
+        app.withdraw(decision="d-9")
+
+    office.execute(withdraw, transaction=transaction)
+    committed = office.rt.commit_transaction(RUN_A, transaction)
+    assert isinstance(committed, Committed)
+    assert [(one["status"], one["claim"]) for one in committed.effects or []] == [("done", None)]
+    assert office.rt.claims.live(NOW) == []
 
 
 def test_a_transaction_asks_at_its_commit_and_a_rollback_asks_nothing(office: Office) -> None:

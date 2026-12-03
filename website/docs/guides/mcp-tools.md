@@ -256,7 +256,7 @@ Takes a dropped item off the list, for work nothing can complete any more, such 
 cliquet.effect_done(claim, key, result)
 ```
 
-Reports an effect you performed, such as an email you sent, with its result. It marks the effect done, ends its claim, and answers the effect as `effects` lists it. A done effect is never claimed again. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+Reports an effect you performed, such as an email you sent, with its result. It marks the effect done, ends its claim, and answers the effect as `effects` lists it. A done effect is never claimed again. One another change completed while you held its claim stays done: your report ends the claim, and keeps your result. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
 
 | Argument | Description |
 | --- | --- |
@@ -284,7 +284,7 @@ Reports an effect that failed, with nothing sent, and why. It ends its claim, an
 cliquet.effects(status, limit)
 ```
 
-Lists the effects you may see, newest first: every one for the owner, and for anyone else those of the effects their role may claim. Each gives its `effect`, `key`, `arguments`, `status`, `until` while it is claimed, `asked`, when it was asked for, and once reported, its `result` or `reason`. Reading it runs none of the app's code.
+Lists the effects you may see, newest first, those not done and the latest 100 done of each effect: every one for the owner, and for anyone else those of the effects their role may claim. Each gives its `effect`, `key`, `arguments`, `status`, `until` while it is claimed, `asked`, when it was asked for, and once reported, its `result` or `reason`. Reading it runs none of the app's code.
 
 | Argument | Description |
 | --- | --- |
@@ -311,4 +311,4 @@ A program's answer carries `data_version`: the version of the data it read or le
 
 A program sent again with the same `request_id` also answers `"replayed": true`. In an app that declares a kind of claim, it answers `claims` too: the claims it took, each with how it ended, if it did. In an app with effects, it answers `effects` too, as they are now.
 
-In an app with effects, a program's answer also carries `effects`: those its calls asked for, each with its `effect`, `key`, `arguments`, `status`, and its `claim` and `until`. A `claim` means the effect is yours to perform, then report, before `until`. An effect asked for already is listed with no claim, as it is. In a transaction, effects are asked, and listed, at `commit_transaction`.
+In an app with effects, a program's answer also carries `effects`: those its calls asked for, each with its `effect`, `key`, `arguments`, `status`, and its `claim` and `until`. A `claim` means the effect is yours to perform, then report, before `until`. An effect asked for already is listed with no claim, as it is, and one the program also completes is listed done. In a transaction, effects are asked, and listed, at `commit_transaction`. An action's own tool, as a screen's button calls it, asks for an effect and leaves it `waiting`, with no claim, for an agent to claim with `take_claim`.

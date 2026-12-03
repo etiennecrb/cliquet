@@ -528,9 +528,10 @@ def test_list_apps_counts_the_effects_that_need_each_person(
         return {login: data["apps"][0].get("needs_you") for login, data in listed.items() if data}
 
     assert counts() == {"etienne": 0, "sam": 0}
-    # sam's run asks for it and holds its claim: it needs nobody.
+    # sam's run asks for it and holds its claim, as a program does: it needs nobody.
     live = anyio.run(lambda: apps.started("etienne", "shop"))
-    asked = live.runtime.call(Caller("sam", "staff"), "thank_supplier", {"note": "n-7"})
+    staff = Caller("sam", "staff")
+    asked = live.runtime.call(staff, "thank_supplier", {"note": "n-7"}, claim_effects=True)
     assert isinstance(asked, Committed) and asked.effects
     assert counts() == {"etienne": 0, "sam": 0}
     # The owner stops it unreported: it is ambiguous, for the owner and the staff, read from

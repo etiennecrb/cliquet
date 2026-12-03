@@ -156,3 +156,50 @@ def test_an_undo_that_freed_a_key_is_never_undone(office: Office) -> None:
         "it again by calling the effect."
     )
     assert office.data()["bolt"]["told"] == [] and office.state().status == fx.FREED
+
+
+def test_a_program_that_undoes_then_asks_again_asks_anew(office: Office) -> None:
+    asked = failed(office)
+
+    def undo_then_tell(app: Any, cliquet: Any) -> None:
+        cliquet.revert(commit=asked)
+        app.tell_customer(decision="d-7", draft="m-12")
+
+    office.at(20)
+    done = office.execute(undo_then_tell)
+    assert isinstance(done, Executed) and done.commit is not None
+    ((key, status),) = [(one["key"], one["status"]) for one in done.effects or []]
+    assert (key, status) == (KEY, "claimed")
+    state = office.state()
+    assert (state.status, state.commit) == (fx.CLAIMED, done.commit)
+    assert office.data()["bolt"]["told"] == [office.clock[0].isoformat()]
+    # Read again from the history alone, its commit asks for it.
+    path = office.rt.outbox.path(KEY)
+    assert path is not None
+    path.unlink()
+    office.rt.outbox.forget()
+    again = office.rt.outbox.asked(office.rt.store, KEY)
+    assert again is not None and again.commit == done.commit
+
+
+def test_a_transaction_that_undoes_then_asks_again_asks_anew(office: Office) -> None:
+    asked = failed(office)
+    office.at(20)
+    transaction = office.rt.begin(RUN_A)
+    office.rt.revert(RUN_A, asked, transaction=transaction)
+    inside = office.tell(transaction=transaction)
+    assert inside.effects == []
+    committed = office.rt.commit_transaction(RUN_A, transaction)
+    assert isinstance(committed, Committed)
+    assert [(one["key"], one["status"]) for one in committed.effects or []] == [(KEY, "claimed")]
+    assert office.state().status == fx.CLAIMED
+
+
+def test_an_undone_effect_is_never_answered_freed(office: Office) -> None:
+    done = office.tell(request_id="r-1")
+    (effect,) = done.effects or []
+    office.rt.report(RUN_A, fx.FAILED, effect["claim"], reason="mailbox full")
+    assert done.commit is not None
+    office.rt.revert(RUN_A, done.commit)
+    assert office.rt.effects_of_request(RUN_A, "r-1", done.commit) == []
+    assert all(one["status"] != "freed" for one in office.rt.effects(OWNER))

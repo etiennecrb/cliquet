@@ -340,3 +340,25 @@ def test_a_view_sees_the_done_by_when_they_were_done(office: Office) -> None:
         (KEY, "2026-11-10T18:33:00+01:00"),
         ("tell_customer:d-9", "2026-11-10T18:32:00+01:00"),
     ]
+
+
+@pytest.mark.parametrize("reported", ["done", "failed"])
+def test_an_effect_completed_while_held_stays_done_and_its_holder_ends_the_claim(
+    office: Office, reported: str
+) -> None:
+    claim = office.claimed()
+    office.at(2)
+    # Another agent withdraws the decision while the claim holds.
+    office.rt.call(OTHER, "withdraw", {"decision": "d-7"})
+    assert office.state().status == fx.DONE
+    assert office.record(claim).ended is None
+    server = AppServer(office.rt, RUN_A)
+    if reported == "done":
+        answer = server.call_built_in("effect_done", {"claim": claim, "result": {"id": "m-91"}})
+        assert (answer.structured_content or {})["result"] == {"id": "m-91"}
+    else:
+        answer = server.call_built_in("effect_failed", {"claim": claim, "reason": "no"})
+        assert "another change completed it while you held its claim" in str(answer.content)
+    assert not answer.is_error, answer.content
+    assert (answer.structured_content or {})["status"] == "done"
+    assert office.record(claim).ended == cl.RELEASED
