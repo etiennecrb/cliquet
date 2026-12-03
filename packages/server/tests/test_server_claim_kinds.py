@@ -213,6 +213,10 @@ def effect(kind: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]
 
 def test_a_manifest_with_an_effect_is_kept() -> None:
     assert built(EFFECT) == EFFECT
+    # An action may complete an effect, by its kind.
+    completing = copy.deepcopy(EFFECT)
+    completing["actions"][2]["completes"] = {"request": ["decision", "tell_customer"]}
+    assert built(completing) == completing
     # Up to a day, its longest the default for its length.
     assert built(effect({"minutes": 200, "max_minutes": 200}))["claimables"][-1]["minutes"] == 200
 
@@ -237,6 +241,20 @@ def test_a_manifest_with_an_effect_is_kept() -> None:
         (effect({"max_minutes": 240}), "whose longest isn't the default"),
         (effect({"minutes": 0}), "minutes=0 isn't a whole number of minutes"),
         (effect({"name": "request"}), "the manifest declares a kind of claim twice"),
+        (
+            effect(completes={"request": ["decision", "tell_customer"]}),
+            "the manifest's effect 'tell_customer' completes itself",
+        ),
+        (
+            {
+                **EFFECT,
+                "actions": [
+                    *claims(0, {"request": "tell_customer"})["actions"],
+                    *EFFECT["actions"][3:],
+                ],
+            },
+            "'record_findings' claims 'request' as an effect's kind",
+        ),
     ],
 )
 def test_a_bad_effect_is_refused(manifest: dict[str, Any], problem: str) -> None:

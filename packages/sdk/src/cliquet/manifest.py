@@ -736,6 +736,12 @@ def _effect_claimables(
                 "lower-case letters, digits and _, starting with a letter. Rename the function."
             )
             problems.append(Problem(where, message))
+        if any(name in kinds for kinds in action.get("completes", {}).values()):
+            message = (
+                f"it completes itself, {name}: an effect is done once its agent reports it. "
+                "Complete it from another action, such as one that withdraws the event."
+            )
+            problems.append(Problem(where, message))
         if name in declared:
             message = (
                 f"a kind of claim is named {name!r} too. Rename one: an effect's keys are its own."
@@ -823,7 +829,14 @@ def _claims(
     claimed = {}
     for argument, kind in claims.items():
         key = _key_argument("claims", argument, schema, names, where, problems)
-        if not _declared(app, kind):
+        if _effect(app, kind):
+            message = (
+                f"it claims `{argument}` as the effect {_name(kind)}, whose keys are claimed only "
+                f"once the change asking for one is kept, or with take_claim. Claim a kind this "
+                f"app declares, {example}."
+            )
+            problems.append(Problem(where, message))
+        elif not _declared(app, kind):
             what = _undeclared(kind)
             message = f"it claims `{argument}` as {what}. Pass a kind this app declares, {example}."
             problems.append(Problem(where, message))
@@ -845,12 +858,13 @@ def _completes(
 ) -> dict[str, list[str]]:
     """The arguments whose keys an action completes, by their names in its schema, each with
     the names of its kinds, sorted, once each. `completes` names each argument as `claims`
-    does, with one kind or a list of them, each one this app declares."""
+    does, with one kind or a list of them, each one this app declares or one of its effects,
+    named after it."""
     if not completes:
         return {}
     example = (
         'such as completes={"request": INVESTIGATION} or {"request": [DECISION, INVESTIGATION]}, '
-        "where INVESTIGATION = app.claimable(...)"
+        "where INVESTIGATION = app.claimable(...), or an effect's function"
     )
     if not isinstance(completes, Mapping):
         message = f"completes= maps its arguments to the kinds the app declares, {example}"
@@ -860,7 +874,7 @@ def _completes(
     for argument, given in completes.items():
         key = _key_argument("completes", argument, schema, names, where, problems)
         kinds = list(given) if isinstance(given, list | tuple) else [given]
-        undeclared = [kind for kind in kinds if not _declared(app, kind)]
+        undeclared = [kind for kind in kinds if not _declared(app, kind) and not _effect(app, kind)]
         if not kinds:
             message = f"it completes `{argument}` as no kind. Name one at least, {example}."
             problems.append(Problem(where, message))
@@ -874,9 +888,11 @@ def _completes(
         elif key in completed:
             message = f"it completes `{key}` twice, by its name and its alias. Name it once."
             problems.append(Problem(where, message))
-        elif key is not None and all(isinstance(kind.name, str) for kind in kinds):
+        elif key is not None:
+            named = [_name(kind) if _effect(app, kind) else kind.name for kind in kinds]
             # A kind's name that isn't text is the kind's own problem, said once.
-            completed[key] = sorted({kind.name for kind in kinds})
+            if all(isinstance(name, str) for name in named):
+                completed[key] = sorted(set(named))
     return completed
 
 
@@ -924,10 +940,18 @@ def _declared(app: App, kind: object) -> bool:
     return isinstance(kind, Claimable) and any(kind is declared for declared in app.claimables)
 
 
+def _effect(app: App, fn: object) -> bool:
+    """Whether `fn` is the function of one of this app's effects."""
+    spec = app.find_action(fn)
+    return spec is not None and spec.effect is not None
+
+
 def _undeclared(kind: object) -> str:
     """What a kind an action names, that the app didn't declare, is."""
     if isinstance(kind, Claimable):
         return f"the kind {kind.name!r}, which this app didn't declare"
+    if callable(kind):
+        return f"the function {getattr(kind, '__name__', '')!r}, which isn't a kind"
     return f"{kind!r}, which isn't a kind"
 
 

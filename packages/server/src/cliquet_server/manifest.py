@@ -104,7 +104,7 @@ def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
     actions = actions if isinstance(actions, list) else []
     for action in actions:
         for problem in (
-            _claims_problem(action, set(names)),
+            _claims_problem(action, set(names), set(once)),
             _completes_problem(action, set(names)),
             _effect_problem(action, once),
         ):
@@ -145,9 +145,10 @@ def _kind_problem(kind: Any, roles: list[Any]) -> str | None:
     return None
 
 
-def _claims_problem(action: Any, kinds: set[str]) -> str | None:
+def _claims_problem(action: Any, kinds: set[str], effects: set[str]) -> str | None:
     """Why what an action from a manifest claims can't be, or None: each argument it names is
-    plain text, and each kind one the manifest declares."""
+    plain text, and each kind one the manifest declares, but none of an effect, in `effects`,
+    whose keys are claimed only once the change asking for one is kept, or with take_claim."""
     claims = action.get("claims") if isinstance(action, dict) else None
     if claims is None:
         return None
@@ -159,6 +160,8 @@ def _claims_problem(action: Any, kinds: set[str]) -> str | None:
             return f"the manifest's action {name!r} claims {argument!r}, which isn't plain text"
         if not isinstance(kind, str) or kind not in kinds:
             return f"the manifest's action {name!r} claims {argument!r} as an undeclared kind"
+        if kind in effects:
+            return f"the manifest's action {name!r} claims {argument!r} as an effect's kind"
     return None
 
 
@@ -220,6 +223,11 @@ def _effect_problem(action: Any, once: Mapping[str, Any]) -> str | None:
     key = effect.get("key")
     if not _is_text_argument(action, key):
         return f"the manifest's effect {name!r} is keyed by {key!r}, which isn't plain text"
+    completes = action.get("completes")
+    if isinstance(completes, dict) and any(
+        isinstance(kinds, list) and name in kinds for kinds in completes.values()
+    ):
+        return f"the manifest's effect {name!r} completes itself"
     kind = once.get(name) if isinstance(name, str) else None
     if kind is None:
         return f"the manifest's effect {name!r} has no kind of claim of its own, claimed once"
