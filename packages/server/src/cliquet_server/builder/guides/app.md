@@ -241,6 +241,57 @@ def cancel(ctx: ActionContext, booking: BookingId) -> None:
 - **`ctx.claims`** gives queries and views the live claims: see `docs("views", "Rules")`. A query can then leave out what is claimed, such as the bookings left to move. Actions and invariants never see claims.
 - **Claims aren't data.** They live beside the app's files, never in them, so the app's code never writes one. Taking one doesn't change `data_version`. A change made under a claim names it in the history. A publish leaves claims alone: a kind the new version drops can't be claimed or renewed any more, and its claims end on time. An app holds at most 1,000 live claims, and a claim at most 50 keys.
 
+### Completing claimed work
+
+A claim says who works on a key now. An action's `completes` says when that work is finished. Then a claim that ends while it holds a key nobody completed leaves that key *dropped*, and Cliquet lists it for the people who can pick it up. So a run that crashes, or forgets an item, never loses it silently. Completing is opt-in too: an app whose actions complete nothing has no dropped items.
+
+A kind names whatever the domain holds, as you choose. Name it after that, such as `document`, `investigation` or `decision`, never after who works on it:
+
+- **A thing, as a plain lock.** A report being edited: a claim keeps two agents from editing it at once. No action completes the kind, so its claims guard writes, and are never dropped.
+- **A stage of work on a thing.** A request is investigated, then decided. An action completes each stage when it is finished, and a claim that ends before is dropped.
+
+```python
+INVESTIGATION = commitments.claimable(
+    "investigation",
+    "Investigating a request, by its id as `requests` lists it, such as r-12",
+    roles=["investigator"],
+)
+DECISION = commitments.claimable("decision", "Deciding a request", roles=["product_owner"])
+DOCUMENT = commitments.claimable("document", "A report being edited", roles=["editor"])
+
+
+@commitments.action(
+    roles=["investigator"],
+    claims={"request": INVESTIGATION},
+    completes={"request": INVESTIGATION},
+)
+def record_findings(ctx: ActionContext, request: RequestId, findings: str) -> None:
+    """Record what the investigation of a request found."""
+
+
+@commitments.action(
+    roles=["investigator"],
+    claims={"request": INVESTIGATION},
+    completes={"request": INVESTIGATION},
+)
+def set_aside(ctx: ActionContext, request: RequestId, reason: str) -> None:
+    """Set a request aside without investigating it, and say why."""
+
+
+@commitments.action(roles=["product_owner"], completes={"request": [DECISION, INVESTIGATION]})
+def decide(ctx: ActionContext, request: RequestId, decision: Decision, reason: str) -> None:
+    """Decide to build, do later, or not do a request. Any investigation still open is moot."""
+```
+
+- **`completes`** maps an argument to one kind, or a list of them. It names plain-text arguments, as `claims` does, and the argument's value makes the key, such as `investigation:r-12`. It is recorded, never enforced, and needs no `claims`: `decide` completes without claiming, so an investigator's claim never blocks the product owner.
+- **Done and set aside are both completions.** Write an action for each way a piece of work ends, such as `record_findings` and `set_aside`. Each is checked by the invariants like any write, and which one it was is the app's data. An action that deletes or merges a record, and so ends its work, declares `completes` too.
+- **A completion counts once its change is kept.** A key the caller's own claim holds then leaves that claim, and a claim with no key left ends. A key another run's live claim holds stays in that claim, still guarded, and isn't dropped when it ends. A program or a transaction that keeps nothing completes nothing. In a transaction, completions count at its commit.
+- **Dropped.** When a claim ends, however it ends (expired, released, released by the owner, or with its transaction), each key it still holds that nothing completed is dropped, unless its kind is a plain lock. A dropped item stays until a completion on its key is kept, by anyone, claimed or not, or until the owner dismisses it with `cliquet.dismiss(key)`, for work nothing can complete, such as a request since deleted. Only the owner may dismiss.
+- **What needs you.** An app whose actions complete something has one list of what Cliquet saw dropped, oldest first. Each item has a `source`, `claim` for a dropped key, the `key`, the `roles` it is for, those of its kind, `since`, when it was dropped, and `what`, one sentence on what to do. The owner sees every item, and anyone else the items for their roles. A program reads it with `cliquet.needs_you(limit=20)`, at most 100, and a person's `list_apps` gives each app's count. Queries and views read the oldest 100 as `ctx.needs_you`: see `docs("views", "Rules")`.
+- **Completions are in the history.** The commit of a kept call that completes keys has an `App-Completed: investigation:r-12` trailer, one per key. Dropped items, like claims, live beside the app's files, never in them. An app keeps at most 1,000, and the list says how many more were dropped and not kept. A version that no longer completes a kind hides its dropped items while it runs, and never deletes them.
+
+So agents claim before they work, and complete what they finish, done or set aside. They never release what they didn't finish: a completion takes its key out of their claim by itself, and a key released unfinished is dropped. The app's `instructions.md` says which action finishes which work: see `docs("instructions", "When to tell agents to claim")`.
+
 ## Where each rule goes
 
 | The rule is about | Put it in | Example |
@@ -249,6 +300,7 @@ def cancel(ctx: ActionContext, booking: BookingId) -> None:
 | The data or the time | The action, with `raise Refused(...)` | the room exists; a booking can't start in the past |
 | What the data must always look like | An invariant | bookings of a room never overlap; what a statement confirmed never changes |
 | Who works on a record now | A kind of claim, named in the actions' `claims` | a routine moving B-0007 holds `booking:B-0007` until it is done |
+| When a piece of work is finished | The actions' `completes` | `record_findings` completes `investigation:r-12` |
 
 A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
 
@@ -284,11 +336,12 @@ The reason: an agent sees each view as a tool, named after its function, with a 
 
 ## Who reads what
 
-Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own. Each thing the app writes has its own readers:
+Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own, except the key of a dropped item, as below. Each thing the app writes has its own readers:
 
 - an action's result goes to the caller;
 - a refusal's message, from an action or an invariant, goes to any role that may call the action;
 - a claim shown from `ctx.claims` goes to whoever reads the query or the view that shows it: `by` is a person's login, and `token_name` their token's name. Cliquet's own refusal of a claimed key names who holds it only to the app's owner: anyone else reads "another run";
+- a dropped item's key, made of an argument's value, goes to the app's owner and to the roles of its kind, through `cliquet.needs_you` and `ctx.needs_you`. It names no person and no token;
 - `instructions.md` goes to every role.
 
 So each says only what those readers' roles may read through their queries. An invariant may name a place as `<file>:<line>: <message>`, such as `ledger.beancount:412: the entry doesn't balance`, and quote the entry it is about when every role that may write may also read it.

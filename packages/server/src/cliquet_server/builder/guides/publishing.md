@@ -15,6 +15,8 @@ After a publish, the preview ends: the next call of the draft's functions, `buil
 
 A publish leaves the app's claims alone (see `docs("app", "Claims")`), except those taken in a transaction: a publish drops open transactions, and their claims end with them. New lengths apply from the next claim or renewal. A kind the new version drops can't be claimed or renewed any more, and its claims end on time. When a run is stuck holding a claim, such as a routine that crashed, the owner's assistant releases it by its key in a program: `cliquet.release_claim(claim="booking:B-0007")`. Otherwise it ends at its `until`.
 
+A publish leaves dropped items alone too. A version that no longer completes a kind hides that kind's dropped items while it runs, and never deletes them: going back to a version that completes it shows them again. `changes` names each action whose `completes` changed. When an item can never be completed, such as a request since deleted, the owner's assistant dismisses it in a program: `cliquet.dismiss(key="investigation:r-12")`.
+
 ## Who can use the app
 
 An app is private. Only its owner, and the people they share it with, can open it. Each of them signs in, and the owner gives each person a role. The owner holds every role.

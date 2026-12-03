@@ -105,6 +105,7 @@ When the app declares kinds of claim, show that a second run is refused. `given(
 - **The owner.** `owner.release_claim("request:r-12")` ends whoever's claim holds that key, for a run that is stuck.
 - **Transactions.** `transaction.take_claim(keys)` takes a claim that ends with the transaction.
 - **Queries and views** see the live claims as `ctx.claims`, through `query` and `view` as usual.
+- **What needs you.** When actions complete kinds, `connection.needs_you()` reads that connection's own list, as `cliquet.needs_you()` does in a program. Show that a run whose claim expires before it completes `request:r-12` leaves the key there for the kind's roles, and not for another role, and that a later completion, by a run or by an action that doesn't claim, takes it off. A kind no action completes, a plain lock, is never listed. Views see the list as `ctx.needs_you`.
 
 ## Testing views
 
@@ -135,7 +136,7 @@ Test what a form does by calling its action, as for any other call.
 - With several roles: a role that may not use an action, a query or a view, with `Denied`.
 - The app with no data yet: `given(app, {}, now=NOW)`.
 - Each view, for each role that sees something different, with no data, and in each state its arguments can put it in.
-- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key.
+- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key. With actions that complete kinds: a claim that ends unfinished leaves its key in `connection.needs_you()`, and each completing action takes it off.
 
 ## Running them
 
