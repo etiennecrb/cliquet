@@ -32,6 +32,7 @@ from cliquet.screenshot import Theme
 from cliquet.wheels import Locked, WheelError, Wheels, WheelUnavailable, default_cache
 from cliquet_server.db import LOGIN, AccountDeleted, Database, Shard
 from cliquet_server.manifest import claim_problems
+from cliquet_server.one_write import in_one_write
 from cliquet_server.sdk import server_sdk
 from cliquet_server.settings import Settings
 
@@ -252,9 +253,9 @@ class SandboxConnection:
             # A container over a unix socket: the sandbox is at no address at all.
             url = "http://sandbox"
             transport = transport or httpx.HTTPTransport(uds=socket)
-        self.http = httpx.Client(base_url=url, headers=sent, transport=transport)
         self._transport = transport
         self._socket = socket
+        self.http = self._client(url, sent)
         # The sandbox's Python and platform, as it says, once a version is locked for it.
         self.platform: tuple[str, str] | None = None
 
@@ -270,8 +271,14 @@ class SandboxConnection:
             headers[SHARD_HEADER] = shard
         # The old client isn't closed: a call may still be under way on it, and it goes with
         # its last user.
-        self.http = httpx.Client(base_url=url, headers=headers, transport=self._transport)
+        self.http = self._client(url, headers)
         self.platform = None
+
+    def _client(self, url: str, headers: httpx.Headers | dict[str, str]) -> httpx.Client:
+        """A client for the sandbox at `url`. Over the network, each request leaves in one
+        write (`in_one_write`): a transport given is used as it is."""
+        client = httpx.Client(base_url=url, headers=headers, transport=self._transport)
+        return client if self._transport is not None else in_one_write(client)
 
     def close(self) -> None:
         """Close the HTTP connections."""
