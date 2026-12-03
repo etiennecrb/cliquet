@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from cliquet.claim_rules import validated_values_cover
+from cliquet.claim_rules import key_arguments, validated_values_cover
 from cliquet.context import Caller, Claim
 from cliquet.errors import (
     AppError,
@@ -77,8 +77,8 @@ class SandboxEngine:
         inputs: Mapping[str, Input] | None = None,
     ) -> Changes | Refusal:
         """Run an action in the sandbox: its file, in `inputs`, travels with the call, as the
-        data does. The validated values of the arguments it claims come back with its
-        changes."""
+        data does. The validated values of the arguments it claims or completes come back with
+        its changes."""
         answer = self._ask(
             {
                 "op": "call",
@@ -99,12 +99,12 @@ class SandboxEngine:
         changes = _change(answer, self.manifest["files"], allow_result=True)
         if isinstance(changes, Refusal):
             return changes
-        kinds = next(
-            (m.get("claims") for m in self.manifest["actions"] if m["name"] == action), None
+        names = next(
+            (key_arguments(m) for m in self.manifest["actions"] if m["name"] == action), []
         )
-        if not kinds:
+        if not names:
             return changes
-        return replace(changes, claimed=_claimed(answer, kinds, arguments))
+        return replace(changes, keyed=_keyed(answer, names, arguments))
 
     def migrate(self, caller: Caller, files: dict[str, bytes]) -> Changes | Refusal:
         """Run the version's `migrate.py` on a working copy of `files`, then every invariant."""
@@ -289,15 +289,20 @@ def _change(
     return Changes(changes, result)
 
 
-def _claimed(answer: dict[str, Any], kinds: dict[str, str], sent: dict[str, Any]) -> dict[str, str]:
-    """The validated values of the arguments an action claims, as the sandbox answered them:
-    text, for each of those arguments the call `sent` a value for, and no other. Anything else
-    is the sandbox's fault, so the call keeps nothing rather than miss a claim."""
-    claimed = answer.get("claimed")
-    if not validated_values_cover(claimed, kinds, sent):
-        raise AppFailed("the sandbox answered no values for the arguments the action claims")
-    assert isinstance(claimed, dict)
-    return claimed
+def _keyed(answer: dict[str, Any], names: list[str], sent: dict[str, Any]) -> dict[str, str]:
+    """The validated values of the arguments `names` an action claims or completes, as the
+    sandbox answered them: text, for each of those arguments the call `sent` a value for, and
+    no other. Anything else is the sandbox's fault, so the call keeps nothing rather than miss
+    a key."""
+    # A sandbox built before `keyed` answers the same values, of the arguments an action claims,
+    # as `claimed`: its SDK knows nothing of completing, so an action of it completes nothing.
+    keyed = answer["keyed"] if "keyed" in answer else answer.get("claimed")
+    if not validated_values_cover(keyed, names, sent):
+        raise AppFailed(
+            "the sandbox answered no values for the arguments the action claims or completes"
+        )
+    assert isinstance(keyed, dict)
+    return keyed
 
 
 def too_large(name: str, encoded: int) -> str:

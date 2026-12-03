@@ -3,6 +3,7 @@ its limits. The SDK checks an app's kinds with them, and the server checks them 
 manifest comes from the sandbox."""
 
 import re
+from collections.abc import Collection, Mapping
 from typing import Any, TypeIs
 
 DEFAULT_MINUTES = 30
@@ -77,15 +78,22 @@ def lengths(minutes: int | None, max_minutes: int | None) -> tuple[int, int]:
     return minutes, max_minutes
 
 
-def validated_values_cover(claimed: object, kinds: dict[str, str], sent: dict[str, Any]) -> bool:
-    """Whether `claimed`, the values an engine gives of the arguments an action claims once
-    validated, can be trusted: text, of those arguments only, and one for each the call `sent`
-    a value for. One sent as None, or left out, may have none, and makes no key."""
-    if not isinstance(claimed, dict):
+def key_arguments(action: Mapping[str, Any]) -> list[str]:
+    """The arguments of an action from a manifest whose values make keys, by their names in its
+    schema: those it claims, then those it completes, each once."""
+    return list(dict.fromkeys([*(action.get("claims") or {}), *(action.get("completes") or {})]))
+
+
+def validated_values_cover(keyed: object, names: Collection[str], sent: dict[str, Any]) -> bool:
+    """Whether `keyed`, the values an engine gives of the arguments `names` of an action once
+    validated, those whose values make keys, can be trusted: text, of those arguments only, and
+    one for each the call `sent` a value for. One sent as None, or left out, may have none, and
+    makes no key."""
+    if not isinstance(keyed, dict):
         return False
-    given = {name for name in kinds if sent.get(name) is not None}
-    text = all(isinstance(value, str) for value in claimed.values())
-    return text and given <= set(claimed) <= set(kinds)
+    given = {name for name in names if sent.get(name) is not None}
+    text = all(isinstance(value, str) for value in keyed.values())
+    return text and given <= set(keyed) <= set(names)
 
 
 def is_text_schema(schema: Any, defs: Any) -> bool:

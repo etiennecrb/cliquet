@@ -301,22 +301,52 @@ def test_the_engine_passes_the_validated_values_of_claimed_arguments() -> None:
         "claims": {"sku": "item"},
     }
     manifest = {**MANIFEST, "actions": [*MANIFEST["actions"], claims]}
-    answer = {"changes": {}, "result": None, "claimed": {"sku": "tea"}}
+    answer = {"changes": {}, "result": None, "keyed": {"sku": "tea"}}
     engine, _ = made([answer], manifest=manifest)
-    assert engine.run_action(OWNER, NOW, "claim", {}, {}) == Changes({}, claimed={"sku": "tea"})
+    assert engine.run_action(OWNER, NOW, "claim", {}, {}) == Changes({}, keyed={"sku": "tea"})
     # An action that claims nothing has none, whatever the sandbox says.
     engine, _ = made([answer], manifest=manifest)
     assert engine.run_action(OWNER, NOW, "record_sale", {}, {}) == Changes({})
     # An argument the call left out, or sent as None, may have no value: it makes no key.
     for sent in ({}, {"sku": None}):
-        engine, _ = made([{**answer, "claimed": {}}], manifest=manifest)
-        assert engine.run_action(OWNER, NOW, "claim", sent, {}) == Changes({}, claimed={})
+        engine, _ = made([{**answer, "keyed": {}}], manifest=manifest)
+        assert engine.run_action(OWNER, NOW, "claim", sent, {}) == Changes({}, keyed={})
     # Values missing for one sent, of another argument, or not text, keep nothing rather than
     # miss a claim.
-    for claimed in (None, {}, {"other": "tea"}, {"sku": 7}, ["tea"]):
-        engine, _ = made([{**answer, "claimed": claimed}], manifest=manifest)
+    for keyed in (None, {}, {"other": "tea"}, {"sku": 7}, ["tea"]):
+        engine, _ = made([{**answer, "keyed": keyed}], manifest=manifest)
         with pytest.raises(AppFailed, match="no values for the arguments the action claims"):
             engine.run_action(OWNER, NOW, "claim", {"sku": "tea"}, {})
+
+
+def test_the_engine_passes_the_validated_values_of_completing_arguments() -> None:
+    restock = {
+        "name": "restock",
+        "roles": None,
+        "input_schema": NO_ARGUMENTS,
+        "claims": {"sku": "item"},
+        "completes": {"sku": ["item"], "order": ["item", "order"]},
+    }
+    count = {**restock, "name": "count", "completes": {"sku": ["item"]}}
+    del count["claims"]
+    manifest = {**MANIFEST, "actions": [*MANIFEST["actions"], restock, count]}
+    # One value for each argument, whether it claims it, completes it, or both.
+    keyed = {"sku": "tea", "order": "o-1"}
+    engine, _ = made([{"changes": {}, "result": None, "keyed": keyed}], manifest=manifest)
+    sent = {"sku": "tea", "order": "o-1"}
+    assert engine.run_action(OWNER, NOW, "restock", sent, {}) == Changes({}, keyed=keyed)
+    # An action that completes and claims nothing has them too.
+    answer = {"changes": {}, "result": None, "keyed": {"sku": "tea"}}
+    engine, _ = made([answer], manifest=manifest)
+    assert engine.run_action(OWNER, NOW, "count", {"sku": "tea"}, {}) == Changes(
+        {}, keyed={"sku": "tea"}
+    )
+    engine, _ = made([{**answer, "keyed": {}}], manifest=manifest)
+    with pytest.raises(AppFailed, match="the action claims or completes"):
+        engine.run_action(OWNER, NOW, "count", {"sku": "tea"}, {})
+    # A sandbox built before this version answers them as `claimed`.
+    engine, _ = made([{"changes": {}, "result": None, "claimed": keyed}], manifest=manifest)
+    assert engine.run_action(OWNER, NOW, "restock", sent, {}) == Changes({}, keyed=keyed)
 
 
 def test_the_engine_sends_the_live_claims_only_when_there_are_some() -> None:
