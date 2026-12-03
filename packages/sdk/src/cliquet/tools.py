@@ -150,6 +150,8 @@ ROLLBACK_TRANSACTION = "rollback_transaction"
 TAKE_CLAIM = "take_claim"
 RENEW_CLAIM = "renew_claim"
 RELEASE_CLAIM = "release_claim"
+NEEDS_YOU = "needs_you"
+DISMISS = "dismiss"
 # What renewing and releasing a claim take, its id.
 CLAIM_ID = "claim"
 # The claims a program is given, taken in earlier programs: every call it makes passes them.
@@ -624,6 +626,17 @@ NEEDS_YOU_MOST = 100
 NEEDS_YOU_LIMIT = 20
 
 
+def _completes(access: Access) -> bool:
+    """Whether the caller gets `needs_you`: an action of the app completes a claimable."""
+    return access.completes
+
+
+def _dismisses(access: Access) -> bool:
+    """Whether the caller gets `dismiss`: the app's owner, in an app that lists what needs
+    them."""
+    return access.completes and access.owner
+
+
 def _begin_instructions(access: Access) -> str:
     begin = f"`{CLIQUET}.{BEGIN_TRANSACTION}()`"
     text = f"To check changes before they are kept, call {begin}, then {STEPS}."
@@ -783,6 +796,49 @@ BUILT_IN: dict[str, BuiltIn] = {
             _release_claim,
             (CLAIM_ID,),
             gets=_releases,
+        ),
+        BuiltIn(
+            NEEDS_YOU,
+            "_needs_you",
+            "What needs you in this app, oldest first: each key a run claimed, then dropped "
+            "before it was completed, for the roles that can act on it, with `what` to do. "
+            "Claim it again and complete it, or complete it. `more` counts the items past "
+            f"`limit`, and `not_kept` those dropped past the {claim_rules.MAX_DROPPED:,} the "
+            "app keeps. It reads no data.",
+            lambda access: {
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": NEEDS_YOU_MOST,
+                    "default": NEEDS_YOU_LIMIT,
+                }
+            },
+            gets=_completes,
+            instructions=lambda access: (
+                "Complete what you claim, done or set aside, and never release what you didn't "
+                f"finish: see what was dropped before it was completed with "
+                f"`{CLIQUET}.{NEEDS_YOU}()`."
+            ),
+        ),
+        BuiltIn(
+            DISMISS,
+            "_dismiss",
+            "Dismiss an item of what needs you, by its key, such as investigation:r-12, when "
+            "nothing can complete it, such as a request since deleted. It clears the count of its "
+            "kind's items not kept too, and answers whether there was either. Only the app's "
+            "owner may.",
+            lambda access: {
+                "key": {
+                    "type": "string",
+                    "description": f"The key of an item {CLIQUET}.{NEEDS_YOU}() listed.",
+                }
+            },
+            ("key",),
+            gets=_dismisses,
+            instructions=lambda access: (
+                f"As the app's owner, dismiss an item nothing can complete with "
+                f'`{CLIQUET}.{DISMISS}(key="…")`.'
+            ),
         ),
     )
 }

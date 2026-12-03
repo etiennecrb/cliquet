@@ -13,11 +13,14 @@ import pytest
 from conftest import HEADER
 from test_runtime import NOW, git, make_app
 
-from cliquet import Caller, claim_rules
+from cliquet import Caller, claim_rules, tools
 from cliquet import claims as cl
 from cliquet.errors import Denied
 from cliquet.execution import Limits, Namespace, Program
 from cliquet.function_interpreter import FunctionInterpreter
+from cliquet.functions import app_functions
+from cliquet.interpreter import MontyInterpreter
+from cliquet.mcp_server import AppServer
 from cliquet.runtime import (
     Committed,
     Executed,
@@ -209,6 +212,12 @@ def execute(
 ) -> Executed | NotKept | Committed | Refusal:
     """Run `function` as a program of `caller`'s."""
     return rt.execute(caller, PROGRAM, FunctionInterpreter(function), person=caller.id, **options)
+
+
+def value(done: object) -> Any:
+    """The value of a program that ran to its end."""
+    assert isinstance(done, Executed), done
+    return done.value
 
 
 def trailers(office: Office, commit: str | None) -> str:
@@ -665,3 +674,127 @@ def test_a_key_with_a_comma_completes_through_a_transaction(office: Office) -> N
     assert office.record(taken.id).keys == ["investigation:c"]
     entries = office.rt.history(OWNER, limit=2)
     assert [entry.completed for entry in entries] == [["investigation:a, b"], None]
+
+
+def test_what_needs_you_is_a_built_in_only_of_an_app_that_completes(office: Office) -> None:
+    manifest = office.rt.manifest
+
+    def names(role: str, owner: bool = False) -> list[str]:
+        usable = tools.access(manifest, role, owner=owner)
+        return [
+            tool.name for tool in tools.built_ins(usable) if tool.name in ("needs_you", "dismiss")
+        ]
+
+    # A role that only reads acts on what was dropped too; only the owner dismisses.
+    assert names("reader") == names("investigator") == ["needs_you"]
+    assert names("owner", owner=True) == ["needs_you", "dismiss"]
+    owner = tools.access(manifest, "owner", owner=True)
+    assert '`cliquet.dismiss(key="…")`' in tools.BUILT_IN["dismiss"].instructions(owner)
+    assert "completed" in app_functions(manifest, "reader").stubs
+    plain = tools.access(Uncompleting(office.rt.engine).manifest, "owner", owner=True)
+    assert not [tool for tool in tools.built_ins(plain) if tool.name in ("needs_you", "dismiss")]
+    functions = app_functions(Uncompleting(office.rt.engine).manifest, "owner", owner=True)
+    assert "needs_you" not in functions.built_ins and "completed" not in functions.stubs
+
+
+def test_a_program_lists_what_needs_you_and_the_owner_dismisses(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+
+    def listed(app: Any, cliquet: Any) -> Any:
+        return cliquet.needs_you(limit=5)
+
+    found = office.rt.needs_you(OWNER)
+    assert value(execute(office.rt, listed, RUN_B, read_only=True)) == found
+    # A role that only reads gets the function, and none of the investigators' items.
+    assert value(execute(office.rt, listed, READER, read_only=True)) == {
+        "items": [],
+        "more": 0,
+        "not_kept": 0,
+    }
+
+    def dismiss(app: Any, cliquet: Any) -> Any:
+        return cliquet.dismiss(key="investigation:r-12"), cliquet.dismiss(key="investigation:r-12")
+
+    assert value(execute(office.rt, dismiss, OWNER)) == [True, False]
+    assert office.keys() == []
+
+
+def test_dismiss_is_no_function_of_a_member_nor_of_a_read_only_run(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+
+    def dismiss(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
+        try:
+            return cliquet.dismiss(key="investigation:r-12")
+        except (Denied, TypeError) as error:
+            return str(error)
+
+    assert value(execute(office.rt, dismiss, RUN_B)) == (
+        "There is no function cliquet.dismiss: see describe_app."
+    )
+    told = value(execute(office.rt, dismiss, OWNER, read_only=True))
+    assert told.startswith("This program runs read_only, so it takes no lock, and dismiss")
+    assert office.keys() == ["investigation:r-12"]
+
+
+def test_a_dismissal_in_a_program_takes_effect_at_once(office: Office) -> None:
+    # The owner, deciding.
+    deciding = Caller("sam", "product_owner")
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+
+    def dismiss_then_decide(app: Any, cliquet: Any) -> None:
+        cliquet.dismiss(key="investigation:r-12")
+        app.decide(request="r-13", decision="later")
+
+    stopped = execute(office.rt, dismiss_then_decide, deciding)
+    assert isinstance(stopped, NotKept) and stopped.acted == ("dismiss",)
+    assert stopped.failed.message == (
+        "This program called cliquet.dismiss, which took effect at once, so it can't change "
+        "data too, and decide wasn't called. Make the change in a program of its own."
+    )
+    assert office.keys() == []
+    office.take(RUN_A, "investigation:r-14")
+    office.at(62)
+
+    def decide_then_dismiss(app: Any, cliquet: Any) -> None:
+        app.decide(request="r-13", decision="later")
+        cliquet.dismiss(key="investigation:r-14")
+
+    stopped = execute(office.rt, decide_then_dismiss, deciding)
+    assert isinstance(stopped, NotKept) and stopped.acted == ()
+    assert stopped.failed.message.startswith("This program changed data, which is kept only")
+    assert office.keys() == ["investigation:r-14"]
+
+    # In a transaction, it changes data after all the same: the transaction keeps it.
+    def dismiss_in_transaction(app: Any, cliquet: Any) -> None:
+        cliquet.dismiss(key="investigation:r-14")
+        app.decide(request="r-13", decision="later")
+
+    transaction = office.rt.begin(deciding)
+    done = execute(office.rt, dismiss_in_transaction, deciding, transaction=transaction)
+    assert isinstance(done, Executed) and len(done.calls) == 1
+    assert office.keys() == []
+
+
+def test_a_server_lists_what_needs_you_and_dismisses_by_name(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    listed = AppServer(office.rt, RUN_B).call_built_in("needs_you", {"limit": 1})
+    assert listed.structured_content == office.rt.needs_you(OWNER)
+    assert AppServer(office.rt, RUN_B).call_built_in("dismiss", {"key": "x:y"}).is_error
+    owner = AppServer(office.rt, OWNER)
+    dismissed = owner.call_built_in("dismiss", {"key": "investigation:r-12"})
+    assert dismissed.structured_content == {"dismissed": True}
+    assert office.keys() == []
+
+
+def test_a_real_program_reads_what_needs_you_against_the_stubs(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    server = AppServer(office.rt, RUN_B, interpreter=MontyInterpreter())
+    code = 'found = cliquet.needs_you(limit=10)\n[item["key"] for item in found["items"]]'
+    answer = server.call("execute", {"code": code, "read_only": True})
+    assert not answer.is_error, answer.content
+    assert (answer.structured_content or {})["result"] == ["investigation:r-12"]

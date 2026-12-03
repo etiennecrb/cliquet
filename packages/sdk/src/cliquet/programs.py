@@ -255,7 +255,7 @@ def _in_transaction(outcome: Executed, read_only: bool) -> str:
 
 
 def _acted(acted: tuple[str, ...]) -> str:
-    """The transaction functions a program called that took effect at once, each once."""
+    """The functions a program called that took effect at once, each once."""
     return listed(list(dict.fromkeys(acted)))
 
 

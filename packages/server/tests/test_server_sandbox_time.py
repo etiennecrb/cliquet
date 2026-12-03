@@ -350,7 +350,7 @@ def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
 
     inside = [call("cliquet", "changes_since"), call("cliquet", "revert"), call("app", "stock")]
     assert all(call_runs_app_code(one) for one in inside)
-    outside = ("history", "begin_transaction", "commit_transaction")
+    outside = ("history", "begin_transaction", "commit_transaction", "needs_you", "dismiss")
     assert not any(call_runs_app_code(call("cliquet", name)) for name in outside)
     # An app's own query named like a built-in runs its code.
     assert call_runs_app_code(call("app", "history"))
