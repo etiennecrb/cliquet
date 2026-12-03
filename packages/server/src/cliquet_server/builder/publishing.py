@@ -651,36 +651,49 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
         old_tools = _by_name(old.get(key, []))
         new_tools = _by_name(new.get(key, []))
         for name, tool in new_tools.items():
+            what = _what(kind, tool)
             if name not in old_tools:
-                changes.append(f"New {kind} {name}, for {_roles(tool.get('roles'))}.")
+                keyed = f", keyed by {by}" if (by := _effect_key(tool)) else ""
+                changes.append(f"New {what} {name}{keyed}, for {_roles(tool.get('roles'))}.")
                 continue
             was = old_tools[name]
             if tool.get("input_schema") != was.get("input_schema"):
-                changes.append(f"The arguments of {kind} {name} changed.")
+                changes.append(f"The arguments of {what} {name} changed.")
             if kind != "view" and tool.get("output_schema") != was.get("output_schema"):
-                changes.append(f"The result of {kind} {name} changed.")
+                changes.append(f"The result of {what} {name} changed.")
             if tool.get("roles") != was.get("roles"):
                 changes.append(
-                    f"{kind.capitalize()} {name} is now for {_roles(tool.get('roles'))}. "
+                    f"{what.capitalize()} {name} is now for {_roles(tool.get('roles'))}. "
                     f"It was for {_roles(was.get('roles'))}."
                 )
             # A version from before claims has no `claims`: its actions claimed nothing.
             if tool.get("claims") != was.get("claims"):
                 changes.append(
-                    f"Action {name} now claims {_claimed(tool.get('claims'))}. "
+                    f"{what.capitalize()} {name} now claims {_claimed(tool.get('claims'))}. "
                     f"It claimed {_claimed(was.get('claims'))}."
                 )
             # Nor `completes`, before completions: its actions completed nothing.
             if tool.get("completes") != was.get("completes"):
                 changes.append(
-                    f"Action {name} now completes {_completed(tool.get('completes'))}. "
+                    f"{what.capitalize()} {name} now completes "
+                    f"{_completed(tool.get('completes'))}. "
                     f"It completed {_completed(was.get('completes'))}."
                 )
-        for name in old_tools:
+            # Nor `effect`, before effects: none of its actions was one.
+            change = _effect_change(name, _effect_key(was), _effect_key(tool))
+            if change is not None:
+                changes.append(change)
+        for name, tool in old_tools.items():
             if name not in new_tools:
-                changes.append(f"Removed {kind} {name}.")
+                changes.append(f"Removed {_what(kind, tool)} {name}.")
 
-    changes += _claim_kind_changes(old.get("claimables", []), new.get("claimables", []))
+    # An effect's own kind of claim is said with the effect, but for how long its claim lasts.
+    old_kinds, new_kinds = old.get("claimables", []), new.get("claimables", [])
+    changes += _claim_kind_changes(
+        [one for one in old_kinds if not one.get("once")],
+        [one for one in new_kinds if not one.get("once")],
+    )
+    changes += _effect_length_changes(old_kinds, new_kinds)
 
     old_rules = _by_name(old.get("invariants", []))
     new_rules = _by_name(new.get("invariants", []))
@@ -752,6 +765,39 @@ def _claim_kind_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) ->
                 f"Removed kind of claim {name}. Its live claims end on time, and can't be renewed."
             )
     return changes
+
+
+def _what(kind: str, tool: dict[str, Any]) -> str:
+    """What a tool is, as a change names it: an effect, or its kind."""
+    return "effect" if _effect_key(tool) else kind
+
+
+def _effect_key(tool: dict[str, Any]) -> str | None:
+    """The argument an effect is keyed by, or None for any other tool."""
+    effect = tool.get("effect")
+    return effect.get("key") if isinstance(effect, dict) else None
+
+
+def _effect_change(name: str, old: str | None, new: str | None) -> str | None:
+    """What a version changes in whether an action is an effect, and in its key, or None."""
+    if old == new:
+        return None
+    if old is None:
+        return f"Action {name} is now an effect, keyed by {new}."
+    if new is None:
+        return f"Action {name} is no longer an effect: a call asks for nothing outside."
+    return f"Effect {name} is now keyed by {new}. It was keyed by {old}."
+
+
+def _effect_length_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """How much longer, or shorter, a claim on each effect kept lasts, one sentence each."""
+    old_kinds = _by_name([one for one in old if one.get("once")])
+    return [
+        f"A claim on effect {name} now lasts {_lengths(kind)}. "
+        f"It lasted {_lengths(old_kinds[name])}."
+        for name, kind in _by_name([one for one in new if one.get("once")]).items()
+        if name in old_kinds and _lengths(kind) != _lengths(old_kinds[name])
+    ]
 
 
 def _lengths(kind: dict[str, Any]) -> str:
