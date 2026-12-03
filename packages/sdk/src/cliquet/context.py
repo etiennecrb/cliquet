@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
+from pydantic import AwareDatetime, BaseModel, ConfigDict
+
 
 @dataclass(frozen=True)
 class Caller:
@@ -96,6 +98,24 @@ class EffectItem:
     until: datetime | None = None
     result: Any = None
     reason: str | None = None
+
+
+class InboxItem(BaseModel):
+    """An item of the app's inbox, as its kind's handler takes it: its `key`, such as
+    `ticket:i-41`, its `kind`, the `source` it came from and its `id` there, its `subject`,
+    `text` and `fields`, the names of its `files`, and when it was `added`, in the app's zone."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    kind: str
+    source: str
+    id: str
+    subject: str
+    text: str
+    fields: dict[str, Any]
+    files: list[str]
+    added: AwareDatetime
 
 
 # What Cliquet shows a query or a view of its own, as attributes of `QueryContext`, sorted. It

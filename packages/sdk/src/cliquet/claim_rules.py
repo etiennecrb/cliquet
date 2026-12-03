@@ -1,6 +1,6 @@
 """The rules of claims that the SDK and the server share: a kind's name, a claim's lengths and
-its limits. The SDK checks an app's kinds with them, and the server checks them again, since the
-manifest comes from the sandbox."""
+its limits, and how long an inbox item may wait. The SDK checks an app's kinds with them, and
+the server checks them again, since the manifest comes from the sandbox."""
 
 import re
 from collections.abc import Collection, Mapping
@@ -33,6 +33,9 @@ KEY_VALUE_TEXT = (
 MAX_DROPPED = 1000
 """The dropped items an app keeps: one more is only counted."""
 
+MAX_WAIT_MINUTES = 30 * 24 * 60
+"""The longest an inbox item may wait before it needs someone, in minutes: 30 days."""
+
 KIND_NAME = re.compile(r"[a-z][a-z0-9_]*")
 """A kind's name: a plain word, since a key is `<kind>:<value>`, such as `request:r-12`."""
 
@@ -46,6 +49,12 @@ def kind_name_problem(name: object) -> str | None:
         "and _, starting with a letter, such as 'request': a key is the name, a colon and a "
         "value, such as 'request:r-12'."
     )
+
+
+def is_wait_minutes(value: object) -> TypeIs[int]:
+    """Whether an inbox kind's wait, in a manifest, is whole minutes from 0 to 30 days."""
+    whole = isinstance(value, int) and not isinstance(value, bool)
+    return whole and 0 <= value <= MAX_WAIT_MINUTES
 
 
 def _length(value: object) -> TypeIs[int | None]:
