@@ -43,6 +43,9 @@ from cliquet.tools import (
     COMMIT_TRANSACTION,
     DATA_VERSION,
     DISMISS,
+    EFFECT_DONE,
+    EFFECT_FAILED,
+    EFFECTS,
     FILES_SCHEMA,
     HISTORY,
     NEEDS_YOU,
@@ -230,6 +233,24 @@ _NEEDS_YOU: dict[str, Any] = {
     },
     "required": ["items", "more", "not_kept"],
 }
+_EFFECT: dict[str, Any] = {
+    "title": "AppEffect",
+    "type": "object",
+    "properties": {
+        "effect": _STRING,
+        "key": {**_STRING, "description": "Such as tell_customer:d-7"},
+        "arguments": {"type": "object", "description": "The arguments it was asked with"},
+        "status": {
+            **_STRING,
+            "description": "waiting, claimed, done, failed or ambiguous",
+        },
+        "until": {**_OPTIONAL, "description": "When its claim ends, while it is claimed"},
+        "asked": {**_STRING, "description": "When it was asked for"},
+        "result": {"description": "A done one's result, as it was reported"},
+        "reason": {**_OPTIONAL, "description": "Why a failed one failed, as it was reported"},
+    },
+    "required": ["effect", "key", "arguments", "status", "until", "asked", "result", "reason"],
+}
 _COMMITTED: dict[str, Any] = {
     "title": "AppCommitted",
     "type": "object",
@@ -239,6 +260,30 @@ _COMMITTED: dict[str, Any] = {
         DATA_VERSION: {**_STRING, "description": "The version it left, when it kept any"},
     },
     "required": ["commits", "files"],
+}
+# What `commit_transaction` answers in an app with effects: those its calls asked for too.
+_COMMITTED_EFFECTS: dict[str, Any] = {
+    **_COMMITTED,
+    "properties": {
+        **_COMMITTED["properties"],
+        "effects": {
+            "type": "array",
+            "items": {
+                "title": "AppAskedEffect",
+                "type": "object",
+                "properties": {
+                    "effect": _STRING,
+                    "key": _STRING,
+                    "arguments": {"type": "object"},
+                    "status": _STRING,
+                    "claim": {**_OPTIONAL, "description": "Yours, to report it by"},
+                    "until": {**_OPTIONAL, "description": "When its claim ends"},
+                },
+                "required": ["effect", "key", "arguments", "status", "claim", "until"],
+            },
+            "description": "Those its calls asked for, each claimed for you",
+        },
+    },
 }
 # The built-ins a program calls as functions, in their order, each with the JSON schema
 # of what it answers, and what a program is told of it, when the table's own words don't fit.
@@ -266,6 +311,9 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     RELEASE_CLAIM: (_CLAIM, None),
     NEEDS_YOU: (_NEEDS_YOU, None),
     DISMISS: ({"type": "boolean"}, None),
+    EFFECT_DONE: (_EFFECT, None),
+    EFFECT_FAILED: (_EFFECT, None),
+    EFFECTS: ({"type": "array", "items": _EFFECT}, None),
 }
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
@@ -395,6 +443,8 @@ class _Source:
         output, told = _BUILT_INS[name]
         if name == HISTORY:
             output = _history(claims=claims, completes=usable.completes)
+        if name == COMMIT_TRANSACTION and usable.effects:
+            output = _COMMITTED_EFFECTS
         return cls(name, "builtin", arguments, output, told or tool.does, False)
 
     def answer(self, types: Types) -> PyType:
