@@ -19,7 +19,7 @@ effect still marked claimed whose claim has ended without a report (`status`).
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +37,8 @@ AMBIGUOUS = "ambiguous"
 FREED = "freed"
 STATUSES = (WAITING, CLAIMED, DONE, FAILED, AMBIGUOUS)
 """The statuses an effect is read with."""
+UNDOABLE = (WAITING, FAILED)
+"""The statuses of an effect whose change may be undone: nothing of it went out."""
 
 MAX_RESULT = 10_000
 """The longest a reported result may be, as compact JSON, in bytes."""
@@ -165,11 +167,12 @@ class Outbox:
                 state.set(FREED, datetime.fromisoformat(entry.time))
                 self.save(state)
 
-    def free(self, keys: Iterable[str], now: datetime) -> None:
-        """Mark freed the effects of `keys`, which a kept undo freed."""
-        for key in keys:
+    def free(self, freed: Mapping[str, str], now: datetime) -> None:
+        """Mark freed the effects a kept undo freed, each key with the commit that asked for
+        it: one asked again since by another commit stays as it is."""
+        for key, commit in freed.items():
             state = self.load(key)
-            if state is not None and state.status != FREED:
+            if state is not None and state.commit == commit and state.status != FREED:
                 state.set(FREED, now)
                 self.save(state)
 
