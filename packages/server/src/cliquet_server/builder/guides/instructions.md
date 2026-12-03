@@ -85,11 +85,18 @@ Leave it out for a write that is right whatever the others did, such as recordin
 
 ## When to tell agents to claim
 
-In an app that declares a kind of claim (see `docs("app", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it:
+In an app that declares a kind of claim (see `docs("app", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it or complete it:
 
 - **Work that takes several programs,** such as a routine that frees a room: "Before you move a booking out of Pine, claim it with `cliquet.take_claim(keys=["booking:B-0007"])`, and send each later program that calls `app.move(...)` with the claim's id in `claims`. Release it in a later program, once the move is kept."
 - **Work several runs may pick up,** such as the bookings left to move: "Take only the bookings `to_move` lists as unclaimed, and claim them before you start." The app's query reads `ctx.claims` for that.
 - **Work no action names,** an advisory lock, such as a weekly report: "Claim `report:2026-W48` before you write the week's report, and send nothing if the claim is refused."
+
+In an app whose actions complete what they finish (see `docs("app", "Completing claimed work")`), say which action finishes each piece of work, done or set aside, and teach the habits:
+
+- **Claim before you work:** "Claim `investigation:r-12` before you investigate request r-12."
+- **Complete what you finish, done or set aside:** "End each investigation with `app.record_findings(...)`, or with `app.set_aside(...)` and the reason when it isn't worth investigating." A completion takes the key out of the claim by itself.
+- **Never release what you didn't finish:** a key released unfinished is dropped, and listed for someone else to pick up.
+- **Read what needs you:** "Start each run with `cliquet.needs_you()`, and take up the dropped investigations first."
 
 Say how long the work takes when it is longer than the kind's `minutes`, so the agent asks for more or renews its claim. Leave claims out of work done in one program, such as moving one booking a person asked for: it runs again on the new data if someone changes the data meanwhile. Its call on a claimed key is refused, and says until when.
 
