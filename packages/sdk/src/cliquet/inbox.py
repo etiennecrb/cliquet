@@ -222,6 +222,14 @@ class Inbox:
         parsed = parse_key(key)
         return None if parsed is None else self._load(*parsed)
 
+    def find(self, kind: str, source: str, id: str) -> Item | None:
+        """The item of `kind` added from `source` with `id`, or None when there is none.
+        Raises `OverLimit` for a source or an id that isn't a key's value, as `add` does."""
+        _check_ids(source, id)
+        folder = self._kind(kind)
+        n = _source_n(folder / "sources" / f"{_source_hash(source, id)}.json", source, id)
+        return None if n is None else self._load(kind, n)
+
     def file(self, key: str, name: str) -> Path | None:
         """Where an item's file is, or None when the item has no file of that name."""
         item = self.load(key)

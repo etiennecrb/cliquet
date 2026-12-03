@@ -2,10 +2,12 @@
 and listing and reading them."""
 
 import base64
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from conftest import unexpected
 from inbox_app import (
     ACCOUNT_OWNER,
     COLLECTOR,
@@ -18,8 +20,9 @@ from inbox_app import (
 )
 
 from cliquet import tools
-from cliquet.errors import Denied, Refused
-from cliquet.runtime import HANDLER_FAILED, Refusal, inbox_files
+from cliquet.errors import Denied, Refused, SafeError
+from cliquet.limits import MAX_INBOX_ADD, MAX_INBOX_CONTENT
+from cliquet.runtime import Handling, Refusal, inbox_files
 from cliquet.worker import InvalidArguments
 
 
@@ -84,16 +87,54 @@ def test_a_refused_item_waits_with_its_refusal(desk: Desk) -> None:
     ]
 
 
-def test_a_handler_that_fails_leaves_its_item_waiting(tmp_path: Path) -> None:
+def test_a_handler_that_fails_leaves_its_item_waiting(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     source = DESK.replace('item.fields["status"]', 'item.fields["missing"]')
+    kept: list[tuple[str, str]] = []
+    handling = Handling(failed=lambda error_id, text: kept.append((error_id, text)))
     for desk in desk_at(tmp_path / "desk", source):
         desk.rt.call(INTAKE, "open_request", {"item": "i-9", "ticket": "4471", "customer": "Acme",
                                               "summary": "Link expired"})  # fmt: skip
-        with pytest.raises(Exception, match="missing"):
-            desk.add("status", "4471", fields={"status": "solved"})
+        added = desk.add("status", "4471", fields={"status": "solved"}, handling=handling)
+        refusal = added["handler"]["refusal"]
+        # Every reader of the item reads it: the type of what the app raised, not its text.
+        failed = "copy_status failed on this item: its code raised a KeyError, logged as error"
+        assert re.fullmatch(rf"{failed} e-[0-9a-f]{{12}}\.", refusal)
+        handled = {"kept": False, "commit": None, "refusal": refusal}
+        assert added == {"key": added["key"], "status": "waiting", "new": True, "handler": handled}
         (item,) = desk.rt.inbox_list(INTAKE, kind="status")
-        assert item["refusal"] == HANDLER_FAILED.format(handler="copy_status")
-        assert item["status"] == "waiting"
+        assert (item["key"], item["refusal"], item["status"]) == (added["key"], refusal, "waiting")
+        # The log has the whole of it, as the app's error, not Cliquet's, and the owner too.
+        assert "KeyError: 'missing'" in caplog.text and not unexpected(caplog)
+        ((error_id, text),) = kept
+        assert refusal.endswith(f"{error_id}.") and "KeyError: 'missing'" in text
+        assert "Traceback" in text
+
+
+class _Unreachable(SafeError):
+    passes = True
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (_Unreachable("The sandbox can't be reached."), "The sandbox can't be reached"),
+        (RuntimeError("disk"), "Cliquet failed, logged as error e-"),
+    ],
+)
+def test_a_handler_that_can_t_run_leaves_its_item_waiting(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    error: Exception, why: str,
+) -> None:  # fmt: skip
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(desk.rt.engine, "run_action", fail)
+    added = desk.add("status", "4471", fields={"status": "solved"})
+    assert added["handler"]["refusal"].startswith(f"copy_status failed on this item: {why}")
+    assert added["status"] == "waiting" and added["new"]
+    assert len(unexpected(caplog)) == (not isinstance(error, SafeError))
 
 
 def test_an_owner_whose_role_may_not_call_the_handler_leaves_it_to_an_agent(desk: Desk) -> None:
@@ -153,6 +194,21 @@ def test_an_item_takes_at_most_2_5_mb_of_files(desk: Desk) -> None:
     with pytest.raises(Refused, match=r"past the 2\.5 MB one inbox_add brings.*4 MB"):
         desk.add(id="4472", files={**files, "c.txt": b"y"})
     assert [one["key"] for one in desk.rt.inbox_list(INTAKE)] == ["ticket:i-1"]
+
+
+def test_a_repeat_grown_past_the_limits_is_answered(desk: Desk) -> None:
+    first = desk.add()
+    grown = {"a.bin": b"x" * (MAX_INBOX_ADD + 1)}
+    again = desk.add(text="x" * (MAX_INBOX_CONTENT + 1), files=grown, fields={"a": 1})
+    assert again == {**first, "new": False}
+    # Only what makes the item is checked first: its kind, source and id.
+    with pytest.raises(Refused, match="An item's id is"):
+        desk.add(id="", text="x" * (MAX_INBOX_CONTENT + 1))
+    # Its files aren't even read: a program's, in base64, may be past what decodes.
+    tool = {"kind": "ticket", "source": "helpdesk", "id": "4471", "files": {"a": "not base64!"}}
+    assert desk.rt.inbox_add_tool(COLLECTOR, tool, None)["new"] is False
+    with pytest.raises(InvalidArguments, match="base64"):
+        desk.rt.inbox_add_tool(COLLECTOR, {**tool, "id": "4472"}, None)
 
 
 def test_files_come_in_base64() -> None:

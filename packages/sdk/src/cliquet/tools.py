@@ -718,6 +718,9 @@ INBOX_STATUSES = ("waiting", "claimed", "done")
 # What an action's file argument takes for a file of an inbox item: this, then the item's key, a
 # slash and the file's name, such as inbox:ticket:i-41/contract.pdf.
 INBOX_FILE = "inbox:"
+# The source of an item a person adds from the app's page on the server, each with an id of its
+# own.
+INBOX_PAGE = "page"
 
 
 def _adds(access: Access) -> bool:

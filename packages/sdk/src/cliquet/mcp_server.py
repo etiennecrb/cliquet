@@ -15,7 +15,8 @@ import copy
 import json
 import logging
 import re
-from collections.abc import AsyncGenerator, Callable
+import secrets
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -52,6 +53,7 @@ from cliquet.runtime import (
     A_REFERENCE,
     NO_FILES,
     Committed,
+    Handling,
     InvalidArguments,
     OldData,
     Outcome,
@@ -71,7 +73,9 @@ from cliquet.tools import (
     DATA_VERSION,
     EXECUTE,
     FORM_REMARK,
+    INBOX_ADD,
     INBOX_FILE,
+    INBOX_PAGE,
     REMARK,
     REQUEST_ID,
     SCREEN_CALL,
@@ -126,6 +130,7 @@ class AppServer:
         files: Inputs | None = None,
         interpreter: Interpreter | None = None,
         person: str | None = None,
+        handlers_held: Callable[[str | None], str | None] | None = None,
     ) -> None:
         """Serve `runtime` for `caller`. A server that keeps the errors of the app's code for
         the app's owner gives `keep_error`. `interpreter` runs the programs `execute` takes,
@@ -136,11 +141,14 @@ class AppServer:
         A call over MCP runs in a worker thread that `limiter` lends, else in anyio's default
         ones. `icons` and `website_url` are what a client shows for the server, in its
         `serverInfo`. `files` keeps the references to the files the person uploads for an
-        action: a server without it takes no file."""
+        action: a server without it takes no file. `handlers_held` says why a kind's handler
+        may not run now on an item added, by a program `person` sent, or with None, by the
+        server's own page: the item keeps it as its refusal (`Runtime.inbox_add`)."""
         self.runtime = runtime
         self.files = files
         self.interpreter = interpreter
         self.person = person or caller.id
+        self._handlers_held = handlers_held
         self.limiter = limiter
         self.caller = caller
         self._keep_error = keep_error
@@ -267,6 +275,12 @@ class AppServer:
             return self._inputs(self._views[name]["input_schema"])
         found = self._actions.get(name) or self._queries.get(name)
         return None if found is None else found["input_schema"]
+
+    @property
+    def adds(self) -> dict[str, dict[str, Any]]:
+        """The kinds of inbox item the caller may add, by name: those whose `add` holds its
+        role, or every one for the app's owner."""
+        return self._access.adds
 
     @property
     def views(self) -> list[types.Tool]:
@@ -415,6 +429,49 @@ class AppServer:
         except Exception as e:  # a fault of Cliquet or of the server
             return self._crashed(name, e)
 
+    def inbox_add_from_page(
+        self, kind: str, subject: str, text: str, files: Mapping[str, bytes]
+    ) -> dict[str, Any] | str:
+        """Add an item to the app's inbox from the server's own page, as `inbox_add` does, of
+        `source` `page` and a fresh random id. Its files come in no message, so only the
+        inbox's own limits bound them. Answer what `inbox_add` answers, or what went wrong,
+        as `call_built_in` says it."""
+        id = secrets.token_hex(16)
+
+        def add() -> types.CallToolResult:
+            added = self.runtime.inbox_add(
+                self.caller,
+                kind,
+                INBOX_PAGE,
+                id,
+                subject,
+                text,
+                None,
+                files,
+                agent=self.agent,
+                capped=False,
+                handling=self._handling(None),
+            )
+            return _data(added, added)
+
+        try:
+            answer = self._answered(INBOX_ADD, add, None, kind="built_in")
+        except Exception as e:  # a fault of Cliquet, of the server or of the app's code
+            answer = self._crashed(INBOX_ADD, e)
+        if not answer.is_error:
+            return answer.structured_content or {}
+        return " ".join(part.text for part in answer.content if part.type == "text")
+
+    def _handling(self, person: str | None) -> Handling:
+        """What `Runtime.inbox_add` is told of a kind's handler, for an item a program of
+        `person`'s adds, or the server's page with None: why it is held, and where the error
+        of one that failed is kept for the app's owner, as any error of the app's code is."""
+        hook, keep = self._handlers_held, self._keep_error
+        return Handling(
+            None if hook is None else partial(hook, person),
+            None if keep is None else partial(keep, self.caller, INBOX_ADD),
+        )
+
     def _crashed(self, name: str, error: Exception) -> types.CallToolResult:
         """The answer to a call of `name` the app's code failed (`AppFailed`), or a fault.
         A fault in Cliquet's own words, such as a sandbox that can't be reached, says so: the
@@ -548,8 +605,24 @@ class AppServer:
     ) -> types.CallToolResult:
         """Run a call of `kind`, as `_dispatch` does, and turn what went wrong into an answer.
         One in a transaction starts its text with the transaction's id."""
+
+        def dispatch() -> types.CallToolResult | None:
+            return self._dispatch(name, arguments, draws_screens, transaction, kind, added)
+
+        return self._answered(name, dispatch, transaction, advice, kind)
+
+    def _answered(
+        self,
+        name: str,
+        run: Callable[[], types.CallToolResult | None],
+        transaction: str | None,
+        advice: Callable[[str, str], str] | None = None,
+        kind: str | None = None,
+    ) -> types.CallToolResult:
+        """`run` a call of `name`, of `kind`, and turn what went wrong into an answer, as
+        `_run` does: a fault it leaves to its caller."""
         try:
-            result = self._dispatch(name, arguments, draws_screens, transaction, kind, added)
+            result = run()
         except (NoSuchTransaction, TransactionEnded) as e:
             # About the transaction itself, which the answer already names.
             return _error(str(e))
@@ -700,6 +773,7 @@ class AppServer:
                 transaction=transaction,
                 files=self.files,
                 claims=claims,
+                handling=self._handling(self.person),
             )
         except Lost:
             return _error(
@@ -937,7 +1011,9 @@ class AppServer:
     def _inbox_add(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        added = self.runtime.inbox_add_tool(self.caller, arguments, self.agent)
+        added = self.runtime.inbox_add_tool(
+            self.caller, arguments, self.agent, self._handling(None)
+        )
         return _data(added, added)
 
     def _inbox(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:

@@ -106,6 +106,10 @@ def test_a_source_and_id_add_one_item(inbox: ib.Inbox) -> None:
     assert add(inbox, "T-1", source="follow-up")[0].key == "ticket:i-3"
     assert add(inbox, "T-1", kind="note")[0].key == "note:i-1"
     assert len(inbox.waiting(["ticket", "note"], NOW)) == 4
+    # Found by its source and id, without adding.
+    assert inbox.find("ticket", "email", "T-1") == inbox.load("ticket:i-2")
+    assert inbox.find("ticket", "email", "T-2") is None
+    assert inbox.find("note", "helpdesk", "T-1") == inbox.load("note:i-1")
 
 
 def test_a_repeat_answers_a_done_item_and_one_of_a_full_kind(
