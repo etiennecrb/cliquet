@@ -172,6 +172,77 @@ def test_a_bad_manifest_is_refused(manifest: dict[str, Any], problem: str) -> No
     assert any(problem in one for one in refused(manifest))
 
 
+# `MANIFEST` with an effect: an action keyed by an argument, and its own kind, claimed once.
+EFFECT: dict[str, Any] = {
+    **MANIFEST,
+    "claimables": [
+        *MANIFEST["claimables"],
+        {
+            "name": "tell_customer",
+            "description": "Email a request's customer what was decided.",
+            "roles": ["intake"],
+            "minutes": 15,
+            "max_minutes": 120,
+            "once": True,
+        },
+    ],
+    "actions": [
+        *MANIFEST["actions"],
+        {
+            "name": "tell_customer",
+            "roles": ["intake"],
+            "input_schema": {"type": "object", "properties": {"request": REQUEST}},
+            "completes": {"request": ["decision"]},
+            "effect": {"key": "request"},
+        },
+    ],
+}
+
+
+def effect(kind: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
+    """`EFFECT` with its action, and its kind, changed: a key set to None is left out."""
+    manifest = copy.deepcopy(EFFECT)
+    for holder, changed in ((manifest["actions"][-1], changes), (manifest["claimables"][-1], kind)):
+        for key, value in (changed or {}).items():
+            if value is None:
+                del holder[key]
+            else:
+                holder[key] = value
+    return manifest
+
+
+def test_a_manifest_with_an_effect_is_kept() -> None:
+    assert built(EFFECT) == EFFECT
+    # Up to a day, its longest the default for its length.
+    assert built(effect({"minutes": 200, "max_minutes": 200}))["claimables"][-1]["minutes"] == 200
+
+
+@pytest.mark.parametrize(
+    ("manifest", "problem"),
+    [
+        (effect(effect="request"), "the manifest's effect 'tell_customer' isn't an object"),
+        (effect(effect={}), "'tell_customer' is keyed by None, which isn't plain text"),
+        (effect(effect={"key": "ticket"}), "keyed by 'ticket', which isn't plain text"),
+        (
+            effect(input_schema={"type": "object", "properties": {"request": {"type": "integer"}}}),
+            "keyed by 'request', which isn't plain text",
+        ),
+        (effect({"once": None}), "'tell_customer' has no kind of claim of its own, claimed once"),
+        (effect({"once": False}), "'tell_customer' has a `once` that isn't true"),
+        (effect({"once": 1}), "'tell_customer' has a `once` that isn't true"),
+        (effect({"name": "telling"}), "has no kind of claim of its own, claimed once"),
+        (effect({"name": "telling"}), "'telling' is claimed once, but no effect is named so"),
+        (effect(effect=None), "'tell_customer' is claimed once, but no effect is named so"),
+        (effect({"roles": ["investigator"]}), "its kind of claim are for different roles"),
+        (effect({"max_minutes": 240}), "whose longest isn't the default"),
+        (effect({"minutes": 0}), "minutes=0 isn't a whole number of minutes"),
+        (effect({"name": "request"}), "the manifest declares a kind of claim twice"),
+    ],
+)
+def test_a_bad_effect_is_refused(manifest: dict[str, Any], problem: str) -> None:
+    assert any(problem in one for one in refused(manifest))
+
+
 def test_an_action_can_t_claim_a_kind_declared_badly() -> None:
     problems = refused(kind(minutes=0))
     assert len(problems) == 5
@@ -225,11 +296,17 @@ def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
             @desk.action(roles=["owner"], completes={"request": [REQUEST, DECISION]})
             def decide(ctx: ActionContext, request: Literal["r-1", "r-2"]) -> None:
                 \"\"\"Decide a request.\"\"\"
+
+
+            @desk.effect(roles=["owner"], key="team", minutes=200, completes={"request": DECISION})
+            def tell_team(ctx: ActionContext, team: Team, request: str) -> None:
+                \"\"\"Tell a team what was decided.\"\"\"
             """
         )
     )
     manifest = build_manifest(path, f"cliquet_test_{tmp_path.name}")
-    assert [kind["max_minutes"] for kind in manifest["claimables"]] == [120, 200, 120]
+    assert [kind["max_minutes"] for kind in manifest["claimables"]] == [120, 200, 120, 200]
+    assert manifest["actions"][3]["effect"] == {"key": "team"}
     assert manifest["actions"][0]["claims"] == {"into": "request", "duplicate": "request"}
     assert manifest["actions"][0]["completes"] == {"duplicate": ["request"]}
     assert manifest["actions"][2]["completes"] == {"request": ["decision", "request"]}
