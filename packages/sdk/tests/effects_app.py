@@ -158,6 +158,8 @@ READER = Caller("rae", "reader")
 PROGRAM = Program(
     "the function", (Namespace("app", None), Namespace("cliquet", None)), Limits(10, 10**8, 100)
 )
+# The effect of telling d-7's customer.
+KEY = "tell_customer:d-7"
 # When a claim on an effect asked at `NOW` ends: its 15 minutes.
 UNTIL = "2026-11-10T18:45:00+01:00"
 
@@ -209,6 +211,16 @@ class Office:
         done = self.execute(program, caller, **options)
         assert isinstance(done, Executed), done
         return done
+
+    def claimed(self, decision: str = "d-7") -> str:
+        """Tell a decision's customer, and the claim its change gave the caller."""
+        (effect,) = self.tell(decision).effects or []
+        assert effect["claim"] is not None
+        return effect["claim"]
+
+    def told(self, account: str = "bolt") -> int:
+        """How many times an account was told, as its data says."""
+        return len(self.data()[account]["told"])
 
     def data(self, name: str = "accounts.json") -> Any:
         """A data file, as it is on disk."""

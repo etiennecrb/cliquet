@@ -6,23 +6,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from effects_app import OWNER, RUN_A, Office, office_at
+from effects_app import KEY, OWNER, RUN_A, Office, office_at
 
 from cliquet import effects as fx
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import Committed, Executed, NotKept, Refusal
 
-KEY = "tell_customer:d-7"
-
 
 @pytest.fixture
 def office(tmp_path: Path) -> Iterator[Office]:
     yield from office_at(tmp_path / "commitments")
-
-
-def told(office: Office) -> int:
-    """How many times bolt was told, as its data says."""
-    return len(office.data()["bolt"]["told"])
 
 
 def failed(office: Office) -> str:
@@ -50,7 +43,7 @@ def test_undoing_an_effect_that_may_have_gone_out_is_refused(office: Office, end
         "waiting, or once it was reported failed, since what went out can't be taken back. "
         "Nothing was undone."
     )
-    assert told(office) == 1 and office.state().status != fx.FREED
+    assert office.told() == 1 and office.state().status != fx.FREED
 
 
 def test_undoing_a_failed_effect_frees_its_key_to_be_asked_again(office: Office) -> None:
@@ -60,14 +53,14 @@ def test_undoing_a_failed_effect_frees_its_key_to_be_asked_again(office: Office)
     assert isinstance(undone, Committed) and undone.commit is not None
     assert undone.freed == {KEY: asked}
     assert 'App-Effect-Freed: {"key":"tell_customer:d-7"}' in office.trailers(undone.commit)
-    assert told(office) == 0
+    assert office.told() == 0
     state = office.state()
     assert (state.status, state.commit) == (fx.FREED, asked)
     assert office.rt.effects(OWNER) == []
     # Asked again: the body runs, and the new change claims it.
     office.at(21)
     again = office.tell()
-    assert again.commit is not None and told(office) == 1
+    assert again.commit is not None and office.told() == 1
     (effect,) = again.effects or []
     assert (effect["status"], office.state().commit) == ("claimed", again.commit)
     # The first change is undone already: its effect is the second's now, never freed by it.
@@ -98,7 +91,7 @@ def test_a_program_s_undo_is_checked_and_frees_once_kept(office: Office) -> None
     kept = office.execute(undo)
     assert isinstance(kept, Executed) and kept.commit is not None
     assert "App-Effect-Freed" in office.trailers(kept.commit)
-    assert office.state().status == fx.FREED and told(office) == 0
+    assert office.state().status == fx.FREED and office.told() == 0
 
 
 def test_a_program_undoing_its_own_call_asks_for_nothing(office: Office) -> None:
@@ -131,7 +124,7 @@ def test_a_transaction_undo_is_checked_again_at_its_commit(office: Office) -> No
     office.rt.take_claim(RUN_A, [KEY])
     refused = office.rt.commit_transaction(RUN_A, transaction)
     assert isinstance(refused, Refusal) and "which is claimed" in str(refused)
-    assert office.state().status == fx.CLAIMED and told(office) == 1
+    assert office.state().status == fx.CLAIMED and office.told() == 1
 
 
 def test_a_transaction_undoing_its_own_call_asks_for_nothing(office: Office) -> None:
@@ -141,7 +134,7 @@ def test_a_transaction_undoing_its_own_call_asks_for_nothing(office: Office) -> 
     office.rt.revert(RUN_A, last.commit, transaction=transaction)
     committed = office.rt.commit_transaction(RUN_A, transaction)
     assert isinstance(committed, Committed) and committed.effects == []
-    assert office.state() is None and told(office) == 0
+    assert office.state() is None and office.told() == 0
 
 
 def test_the_console_undo_is_refused_too(office: Office) -> None:
