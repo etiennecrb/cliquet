@@ -5,7 +5,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
-from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths_problem
+from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths, lengths_problem
 from cliquet.manifest import title_problem
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
@@ -80,32 +80,42 @@ def rule_texts(manifest: dict[str, Any]) -> list[str]:
 
 
 def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
-    """Why the kinds of claim a manifest declares, or what its actions claim or complete, can't
-    be, one sentence each, or none. The SDK checked them, but the manifest comes from the
-    sandbox, so the server checks them again before it keeps a version. A manifest without
-    them, such as one from before claims, has none."""
+    """Why the kinds of claim a manifest declares, what its actions claim or complete, or its
+    effects, can't be, one sentence each, or none. The SDK checked them, but the manifest comes
+    from the sandbox, so the server checks them again before it keeps a version. A manifest
+    without them, such as one from before claims, has none."""
     kinds = manifest.get("claimables", [])
     if not isinstance(kinds, list):
         return ["the manifest's claimables aren't a list"]
     roles = manifest.get("roles")
     roles = roles if isinstance(roles, list) else []
-    problems, names = [], []
+    problems, names, once = [], [], {}
     for kind in kinds:
         problem = _kind_problem(kind, roles)
         if problem is None:
             names.append(kind["name"])
+            if "once" in kind:
+                once[kind["name"]] = kind
         else:
             problems.append(problem)
     if len(set(names)) != len(names):
         problems.append("the manifest declares a kind of claim twice")
     actions = manifest.get("actions")
-    for action in actions if isinstance(actions, list) else []:
+    actions = actions if isinstance(actions, list) else []
+    for action in actions:
         for problem in (
             _claims_problem(action, set(names)),
             _completes_problem(action, set(names)),
+            _effect_problem(action, once),
         ):
             if problem is not None:
                 problems.append(problem)
+    effects = [action.get("name") for action in actions if _is_effect(action)]
+    for name in once:
+        if name not in effects:
+            problems.append(
+                f"the manifest's kind of claim {name!r} is claimed once, but no effect is named so"
+            )
     return problems
 
 
@@ -130,6 +140,8 @@ def _kind_problem(kind: Any, roles: list[Any]) -> str | None:
     problem = lengths_problem(minutes, longest)
     if minutes is None or longest is None or problem is not None:
         return f"the manifest's kind of claim {name!r}: {problem or 'its lengths are missing'}"
+    if "once" in kind and kind["once"] is not True:
+        return f"the manifest's kind of claim {name!r} has a `once` that isn't true"
     return None
 
 
@@ -142,12 +154,8 @@ def _claims_problem(action: Any, kinds: set[str]) -> str | None:
     name = action.get("name")
     if not isinstance(claims, dict):
         return f"the manifest's action {name!r} claims something that isn't an object"
-    schema = action.get("input_schema")
-    schema = schema if isinstance(schema, dict) else {}
-    properties = schema.get("properties")
-    properties = properties if isinstance(properties, dict) else {}
     for argument, kind in claims.items():
-        if not is_text_schema(properties.get(argument), schema.get("$defs")):
+        if not _is_text_argument(action, argument):
             return f"the manifest's action {name!r} claims {argument!r}, which isn't plain text"
         if not isinstance(kind, str) or kind not in kinds:
             return f"the manifest's action {name!r} claims {argument!r} as an undeclared kind"
@@ -166,12 +174,8 @@ def _completes_problem(action: Any, kinds: set[str]) -> str | None:
         return (
             f"the manifest's action {name!r} completes something that isn't an object, or nothing"
         )
-    schema = action.get("input_schema")
-    schema = schema if isinstance(schema, dict) else {}
-    properties = schema.get("properties")
-    properties = properties if isinstance(properties, dict) else {}
     for argument, completed in completes.items():
-        if not is_text_schema(properties.get(argument), schema.get("$defs")):
+        if not _is_text_argument(action, argument):
             return f"the manifest's action {name!r} completes {argument!r}, which isn't plain text"
         if not (
             isinstance(completed, list)
@@ -185,4 +189,42 @@ def _completes_problem(action: Any, kinds: set[str]) -> str | None:
             )
         if not set(completed) <= kinds:
             return f"the manifest's action {name!r} completes {argument!r} as an undeclared kind"
+    return None
+
+
+def _is_text_argument(action: dict[str, Any], argument: object) -> bool:
+    """Whether an action from a manifest has `argument`, of plain text."""
+    schema = action.get("input_schema")
+    schema = schema if isinstance(schema, dict) else {}
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    return isinstance(argument, str) and is_text_schema(
+        properties.get(argument), schema.get("$defs")
+    )
+
+
+def _is_effect(action: Any) -> bool:
+    """Whether an action from a manifest says it is an effect."""
+    return isinstance(action, dict) and "effect" in action
+
+
+def _effect_problem(action: Any, once: Mapping[str, Any]) -> str | None:
+    """Why an effect from a manifest can't be, or None: its key names a plain-text argument,
+    and the claimable named after it, among those claimed `once`, is for its roles, and lasts
+    at most the default longest for its length, as the SDK writes it."""
+    if not _is_effect(action):
+        return None
+    name, effect = action.get("name"), action["effect"]
+    if not isinstance(effect, dict):
+        return f"the manifest's effect {name!r} isn't an object"
+    key = effect.get("key")
+    if not _is_text_argument(action, key):
+        return f"the manifest's effect {name!r} is keyed by {key!r}, which isn't plain text"
+    kind = once.get(name) if isinstance(name, str) else None
+    if kind is None:
+        return f"the manifest's effect {name!r} has no kind of claim of its own, claimed once"
+    if kind["roles"] != action.get("roles"):
+        return f"the manifest's effect {name!r} and its kind of claim are for different roles"
+    if kind["max_minutes"] != lengths(kind["minutes"], None)[1]:
+        return f"the manifest's effect {name!r} has a kind of claim whose longest isn't the default"
     return None
