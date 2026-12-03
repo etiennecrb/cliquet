@@ -1,10 +1,10 @@
 """What app functions receive as `ctx`: who is calling, and the time."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,25 @@ class EffectItem:
     reason: str | None = None
 
 
+# What Cliquet shows a query or a view of its own, as attributes of `QueryContext`, sorted. It
+# builds each only for a function whose code reads it, as the manifest's `reads` lists them.
+SHOWN = ("claims", "effects", "needs_you")
+
+
+def reads_of(manifest: Mapping[str, Any], entry: Mapping[str, Any]) -> tuple[str, ...]:
+    """What a query's or a view's manifest `entry` reads of `SHOWN`: all of them in a manifest
+    without `reads_listed`, written before entries listed what they read."""
+    if manifest.get("reads_listed") is not True:
+        return SHOWN
+    return tuple(entry.get("reads", ()))
+
+
+class NotRead(Exception):
+    """A query or a view read an attribute of `ctx` that Cliquet didn't build for it, as its
+    code didn't seem to read it. Never an `AttributeError`, which `getattr` with a default
+    would hide behind an empty value."""
+
+
 @dataclass(frozen=True)
 class QueryContext:
     """Given to a query, and to a view. It runs on the current state, read-only.
@@ -107,16 +126,57 @@ class QueryContext:
     what needs the caller (`NeedsYou`): empty in an app whose actions complete nothing and that
     has no effect. `effects` holds the effects the caller may see (`EffectItem`): the oldest 100
     not done, oldest first, then the latest 100 done, newest first; empty in an app with no
-    effect."""
+    effect.
+
+    Cliquet builds each of them only for a function whose code reads it, or that calls a
+    function of the app's module that does. Reading one it didn't build raises `NotRead`."""
 
     caller: Caller
     now: datetime
     claims: Mapping[str, Claim] = field(default_factory=dict)
     needs_you: NeedsYou = field(default_factory=NeedsYou)
     effects: tuple[EffectItem, ...] = ()
+    # Those of `SHOWN` not built, by the function the context is for, such as `query rooms`.
+    _unbuilt: frozenset[str] = field(default=frozenset(), repr=False)
+    _function: str = field(default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         _require_aware(self.now)
+
+    # The dataclass's own `__repr__` and `__eq__` would read every field, and fail on one not
+    # built: these read them as they are.
+    def __repr__(self) -> str:
+        unbuilt = object.__getattribute__(self, "_unbuilt")
+        shown = ", ".join(
+            f"{one.name}=<not built>"
+            if one.name in unbuilt
+            else f"{one.name}={object.__getattribute__(self, one.name)!r}"
+            for one in fields(self)
+            if one.repr
+        )
+        return f"QueryContext({shown})"
+
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return all(
+            object.__getattribute__(self, one.name) == object.__getattribute__(other, one.name)
+            for one in fields(self)
+            if one.compare
+        )
+
+    # Hidden from type checkers, which would read any attribute through it, a typo too.
+    if not TYPE_CHECKING:
+
+        def __getattribute__(self, name: str) -> Any:
+            if name in SHOWN and name in object.__getattribute__(self, "_unbuilt"):
+                function = object.__getattribute__(self, "_function")
+                raise NotRead(
+                    f"the {function} read ctx.{name}, which Cliquet builds only for a function "
+                    f"whose code reads it. Read ctx.{name} in the function's own code, or in a "
+                    "function of the app's module that it calls."
+                )
+            return object.__getattribute__(self, name)
 
 
 @dataclass(frozen=True)

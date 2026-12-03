@@ -31,7 +31,7 @@ from cliquet.scaffold import local_sdk, sdk_code_hash, sdk_files
 from cliquet.screenshot import Theme
 from cliquet.wheels import Locked, WheelError, Wheels, WheelUnavailable, default_cache
 from cliquet_server.db import LOGIN, AccountDeleted, Database, Shard
-from cliquet_server.manifest import claim_problems
+from cliquet_server.manifest import claim_problems, reads_problems
 from cliquet_server.one_write import in_one_write
 from cliquet_server.sdk import server_sdk
 from cliquet_server.settings import Settings
@@ -876,6 +876,7 @@ def _built(answer: Any, lock: bytes | None) -> Built:
     problems = [_file_problem(name) for name in declared]
     problems = [problem for problem in problems if problem is not None]
     problems += claim_problems(manifest)
+    problems += reads_problems(manifest)
     if problems:
         raise BuildProblems(problems)
     if lock is None:

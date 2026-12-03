@@ -147,15 +147,38 @@ def test_the_manifest_lists_the_kinds_and_what_each_action_claims(write_app: Wri
     assert "claims" not in actions["decide"]
 
 
+# A query and a view that read the claims, added to either app.
+READING = """
+
+from cliquet import QueryContext, Screen
+
+
+@desk.query(roles=["owner"])
+def claimed(ctx: QueryContext) -> list[str]:
+    \"\"\"The keys claimed now.\"\"\"
+    return list(ctx.claims)
+
+
+@desk.view(roles=["owner"])
+def board(ctx: QueryContext) -> Screen:
+    \"\"\"The keys claimed now, on a screen.\"\"\"
+    return Screen("<p>{{ keys | join(', ') }}</p>", keys=claimed(ctx))
+"""
+
+
 def test_an_app_that_claims_nothing_keeps_its_manifest(write_app: WriteApp) -> None:
-    before = manifest(write_app, UNCLAIMED)
+    before = manifest(write_app, UNCLAIMED + READING)
     assert set(before) == KEYS
     assert all(set(action) == ACTION_KEYS for action in before["actions"])
-    # Declaring a kind adds its list, and naming it adds an action's claims, and nothing else.
-    after = manifest(write_app, DESK)
+    assert all("reads" not in one for one in [*before["queries"], *before["views"]])
+    # Declaring a kind adds its list, `reads_listed` and what each query and view reads, and
+    # naming it adds an action's claims, and nothing else.
+    after = manifest(write_app, DESK + READING)
     assert after.pop("claimables")
+    assert after.pop("reads_listed") is True
     for action in after["actions"]:
         action.pop("claims", None)
+    assert [one.pop("reads") for one in [*after["queries"], *after["views"]]] == [["claims"]] * 2
     assert after == before
 
 

@@ -446,6 +446,16 @@ def test_the_engine_sends_the_effects_only_when_there_are_some() -> None:
     assert effects_of(query["effects"]) == (done,)
 
 
+def test_the_engine_sends_what_it_didn_t_build_only_when_there_is_some() -> None:
+    engine, fake = made([{"result": []}, {"result": []}, {"result": {}}])
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, unbuilt=("needs_you", "claims"))
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, unbuilt=())
+    engine.view(OWNER, NOW, "overview", {}, {}, None, unbuilt=("effects",))
+    query, built, view = fake.requests
+    assert (query["unbuilt"], view["unbuilt"]) == (["claims", "needs_you"], ["effects"])
+    assert "unbuilt" not in built
+
+
 def test_a_migration_may_remove_a_file_the_repository_has() -> None:
     engine, _ = made([{"changes": {"old.csv": None, "items.csv": b64("x")}}])
     assert engine.migrate(OWNER, {"old.csv": b"old"}) == Changes(

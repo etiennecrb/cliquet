@@ -27,7 +27,7 @@ from cliquet import claims as cl
 from cliquet import dropped as dr
 from cliquet import effects as fx
 from cliquet import transactions as tx
-from cliquet.context import Caller, Claim, EffectItem, NeedsYou
+from cliquet.context import SHOWN, Caller, Claim, EffectItem, NeedsYou, NotRead, reads_of
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
 from cliquet.execution import (
     DENIED,
@@ -896,19 +896,26 @@ class Runtime:
         the live claims."""
         files = self.store.read_declared(state, self._files)
         now = self._now()
-        data = self.engine.query_json(
-            caller, now, query, arguments, files, state, **self._shown(caller, now)
-        )
+        shown = self._shown(caller, now, query, "queries")
+        data = self.engine.query_json(caller, now, query, arguments, files, state, **shown)
         return _bounded(query, data)
 
-    def _shown(self, caller: Caller, now: datetime) -> dict[str, Any]:
-        """What a query or a view of the caller's sees of Cliquet's own at `now`, as the
-        engine takes it: `ctx.claims`, `ctx.needs_you` and `ctx.effects`."""
+    def _shown(self, caller: Caller, now: datetime, name: str, kind: str) -> dict[str, Any]:
+        """What the query or the view `name`, of `kind` `queries` or `views`, sees of
+        Cliquet's own at `now` as the caller, as the engine takes it: `ctx.claims`,
+        `ctx.needs_you` and `ctx.effects`, each built only when the function reads it, and
+        `unbuilt`, the others."""
+        reads = self._reads(name, kind)
         return {
-            "claims": self._shown_claims(caller, now),
-            "needs_you": self._shown_needs_you(caller, now),
-            "effects": self._seen_effects(caller, now),
+            "claims": self._shown_claims(caller, now) if "claims" in reads else None,
+            "needs_you": self._shown_needs_you(caller, now) if "needs_you" in reads else None,
+            "effects": self._seen_effects(caller, now) if "effects" in reads else None,
+            "unbuilt": tuple(attribute for attribute in SHOWN if attribute not in reads),
         }
+
+    def _reads(self, name: str, kind: str) -> Collection[str]:
+        """What the query or the view `name` reads of `SHOWN`, as the manifest lists it."""
+        return reads_of(self.manifest, (self._queries if kind == "queries" else self._views)[name])
 
     def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
         """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
@@ -964,7 +971,7 @@ class Runtime:
         self._authorize(caller, spec["roles"], f"the view {view!r}")
         state, files = self._data(caller, transaction)
         now = self._now()
-        shown = self._shown(caller, now)
+        shown = self._shown(caller, now, view, "views")
         raw = self.engine.view(caller, now, view, dict(arguments or {}), files, state, **shown)
         screen = finish(raw, self.manifest, caller.role, view)
         if transaction is None:
@@ -2900,7 +2907,7 @@ class Runtime:
         now = self._now()
         # The same claims, what needs the caller and effects on both sides: what changed is
         # the data's.
-        seen = self._shown(caller, now)
+        seen = self._shown(caller, now, query, "queries")
         then, shown = self._then(since, head)
         current = self.store.read_declared(head, self._files)
         old = current if then == head else self.store.read_declared(then, self._files)
@@ -2912,6 +2919,8 @@ class Runtime:
             try:
                 before = self.engine.query_json(caller, now, query, arguments, old, None, **seen)
             except (AppFailed, AppError, Refused) as error:
+                if isinstance(error, AppFailed) and error.kind == NotRead.__name__:
+                    raise  # the same on any data
                 told = f"{query} can't run on the data of {shown}."
                 raise OldData(f"{told} Ask about a later time or version.") from error
             answer = self.engine.query_json(caller, now, query, arguments, current, head, **seen)
