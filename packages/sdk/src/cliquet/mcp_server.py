@@ -60,6 +60,7 @@ from cliquet.runtime import (
     TooLarge,
     claim_answer,
     history_entry,
+    inbox_files,
 )
 from cliquet.screens import FORMAT
 from cliquet.store import Entry, GitFailed, StoreError
@@ -929,6 +930,38 @@ class AppServer:
         limit = arguments.get("limit", tools.EFFECTS_LIMIT)
         listed = self.runtime.effects(self.caller, arguments.get("status"), limit)
         return _data(listed, {"effects": listed})
+
+    def _inbox_add(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        added = self.runtime.inbox_add(
+            self.caller,
+            arguments["kind"],
+            arguments["source"],
+            arguments["id"],
+            arguments.get("subject", ""),
+            arguments.get("text", ""),
+            arguments.get("fields"),
+            inbox_files(arguments.get("files")),
+            agent=self.agent,
+        )
+        return _data(added, added)
+
+    def _inbox(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
+        listed = self.runtime.inbox_list(
+            self.caller,
+            arguments.get("kind"),
+            arguments.get("status", tools.INBOX_STATUSES[0]),
+            arguments.get("subject"),
+            arguments.get("limit", tools.INBOX_LIMIT),
+        )
+        return _data(listed, {"items": listed})
+
+    def _inbox_item(
+        self, arguments: dict[str, Any], transaction: str | None
+    ) -> types.CallToolResult:
+        item = self.runtime.inbox_item(self.caller, arguments["key"])
+        return _data(item, item)
 
 
 # What `screen_call` takes: the kind of call, the name of the app's action, query or view, its
