@@ -219,15 +219,15 @@ Say the meeting rooms' `move` completes the bookings a routine claims to free Pi
 cliquet.needs_you()
 ```
 
-Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped. The oldest come first.
+It answers 20 `items` at most, the oldest first, and `more`, how many more there are. Each item gives its `key`, such as `booking:B-0012`, the `roles` it is for, `since`, when it was dropped, `what`, one sentence on what to do, and its `source`, `claim` for work a claim dropped. Ask for up to 100 with `cliquet.needs_you(limit=100)`.
 
 - **Finishing takes it off.** Once a change that completes the key is kept, by any run or from a screen, claimed or not, the item leaves the list. A completion also takes its key out of the claim that holds it, and a claim with nothing left ends.
 - **Done or set aside.** Both are completions, each an action of the app, such as `move` for a booking moved and one that leaves a booking where it is, with the reason. So agents claim before they work, complete what they finish, and never release what they didn't finish: released unfinished, it is dropped.
-- **Who sees it.** The owner sees every item, and everyone else the items for their roles, since a key quotes the app's data. `list_apps` gives each app's count of items for you, so your assistant can tell you. Cliquet sends no notifications: your assistant is the channel. The app's screens can show the list too.
+- **Who sees it.** The owner sees every item, and everyone else the items for their roles, since a key quotes the app's data. `list_apps` gives each app's count of items for you, as `needs_you`, so your assistant can tell you. Cliquet sends no notifications: your assistant is the channel. The app's screens can show the list too.
 - **Dismiss what can't be finished.** For work nothing can complete any more, such as a booking number mistyped in a claim, the owner can dismiss its item. Ask your assistant, for example "Booking B-0102 doesn't exist: dismiss it from what needs me in the meeting rooms." It calls `cliquet.dismiss(key="booking:B-0102")`.
 - **A lock is never dropped.** A kind of claim that no action completes only guards writes, such as the week's report on the rooms while it is written.
 
-A dropped item keeps its key, its kind, how its claim ended and when, and no login or token name. An app keeps at most 1,000, and the list says how many more were dropped and not kept. A version that no longer completes a kind hides its items, and going back to an earlier version shows them again.
+A dropped item keeps its key, its kind, how its claim ended and when, and no login or token name. An app keeps at most 1,000. Past that, the list's `not_kept` counts the work dropped and not kept. A version that no longer completes a kind hides its items, and going back to an earlier version shows them again.
 
 ## API tokens
 
