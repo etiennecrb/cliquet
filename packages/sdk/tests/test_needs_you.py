@@ -655,6 +655,35 @@ def test_a_call_that_changes_no_data_completes_all_the_same(office: Office) -> N
     assert office.rt.store.head() == head
 
 
+def test_a_program_that_changes_nothing_never_completes_on_moved_data(office: Office) -> None:
+    taken = office.take(RUN_B, "investigation:r-1", "investigation:r-2")
+    runs: list[list[str]] = []
+
+    # Someone commits after its last call, every run up to `moving`: it runs again, or is
+    # refused, and completes only on a run whose data didn't move.
+    def program(app: Any) -> None:
+        runs.append(office.record(taken.id).keys)
+        app.waiting()
+        app.close(request=request)
+        if len(runs) <= moving:
+            office.call(PRODUCT, "decide", f"r-{10 + len(runs)}")
+
+    request, moving = "r-1", 1
+    done = execute(office.rt, program, RUN_B, claims=[taken.id])
+    assert isinstance(done, Executed) and (done.commit, done.runs) == (None, 2)
+    # The stale run completed nothing: the second still found the key on the claim.
+    assert runs == [["investigation:r-1", "investigation:r-2"]] * 2
+    assert office.record(taken.id).keys == ["investigation:r-2"]
+
+    runs.clear()
+    request, moving = "r-2", 3
+    head = office.rt.store.head()
+    done = execute(office.rt, program, RUN_B, claims=[taken.id])
+    assert isinstance(done, Refusal) and "kept changing" in (done.message or "")
+    assert runs == [["investigation:r-2"]] * 3 and office.rt.store.head() != head
+    assert office.record(taken.id).keys == ["investigation:r-2"]
+
+
 def test_a_call_in_a_transaction_that_changes_no_data_completes_nothing(office: Office) -> None:
     office.take(RUN_A, "investigation:r-1")
     office.at(31)
