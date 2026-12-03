@@ -20,6 +20,7 @@ from typing import Any, Final, get_args
 from pydantic_core.core_schema import ErrorType
 
 from cliquet import claim_rules
+from cliquet.limits import MAX_INBOX_ADD, amount_text
 
 # What no name of an app's own may start with: what Cliquet does itself has names that do,
 # such as an undo's `app_revert` in the history.
@@ -155,6 +156,9 @@ DISMISS = "dismiss"
 EFFECT_DONE = "effect_done"
 EFFECT_FAILED = "effect_failed"
 EFFECTS = "effects"
+INBOX_ADD = "inbox_add"
+INBOX = "inbox"
+INBOX_ITEM = "inbox_item"
 # What renewing and releasing a claim take, its id.
 CLAIM_ID = "claim"
 # The claims a program is given, taken in earlier programs: every call it makes passes them.
@@ -222,8 +226,13 @@ class Access:
     """What a caller's role may use of the app's actions, queries and views, by name, with
     their manifest, and the kinds of claim it may take. `claims` says whether the app declares
     any kind, `completes` whether any of its actions completes one, so that it lists what was
-    dropped, `effects` whether any of its actions is an effect, so that it has an outbox, and
-    `owner` whether the caller is the app's owner, who may release any claim."""
+    dropped, `effects` whether any of its actions is an effect, so that it has an outbox,
+    `inbox` whether it declares a kind of item, so that it has an inbox, and `owner` whether
+    the caller is the app's owner, who may release any claim.
+
+    `adds` holds the kinds of item the caller may add to the inbox, and `handles` those it may
+    read, claim and complete, by name, with their manifest: every kind for the owner. A kind's
+    handler, which only the inbox calls, is none of the caller's actions."""
 
     actions: dict[str, dict[str, Any]]
     queries: dict[str, dict[str, Any]]
@@ -233,6 +242,9 @@ class Access:
     owner: bool = False
     completes: bool = False
     effects: bool = False
+    inbox: bool = False
+    adds: dict[str, dict[str, Any]] = field(default_factory=dict)
+    handles: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def writes(self) -> bool:
@@ -262,8 +274,17 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
     # Of every action, not only the role's: a role that only reads may act on what was dropped.
     completes = any(spec.get("completes") for spec in manifest.get("actions", []))
     effects = any(isinstance(spec.get("effect"), dict) for spec in manifest.get("actions", []))
+    inbox = manifest.get("inbox", [])
+    # A kind's handler is called by the inbox alone, as the caller that added an item.
+    actions = {
+        name: spec for name, spec in usable("actions").items() if name not in handlers(manifest)
+    }
+
+    def inbox_kinds(word: str) -> dict[str, dict[str, Any]]:
+        return {kind["name"]: kind for kind in inbox if owner or role in kind[word]}
+
     return Access(
-        usable("actions"),
+        actions,
         usable("queries"),
         usable("views"),
         kinds,
@@ -271,7 +292,16 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
         owner,
         completes,
         effects,
+        bool(inbox),
+        inbox_kinds("add"),
+        inbox_kinds("roles"),
     )
+
+
+def handlers(manifest: dict[str, Any]) -> set[str]:
+    """The actions that handle a kind of item of the app's inbox, by name: only the inbox
+    calls them, so they are no caller's function."""
+    return {kind["handler"] for kind in manifest.get("inbox", []) if kind.get("handler")}
 
 
 class NoSuchRole(ValueError):
@@ -641,8 +671,8 @@ NEEDS_YOU_LIMIT = 20
 
 def _completes(access: Access) -> bool:
     """Whether the caller gets `needs_you`: an action of the app completes a claimable, or
-    the app has an effect."""
-    return access.completes or access.effects
+    the app has an effect, or an inbox."""
+    return access.completes or access.effects or access.inbox
 
 
 def _dismisses(access: Access) -> bool:
@@ -679,6 +709,120 @@ _REPORTED = {
         ),
     },
 }
+
+
+# The most items `inbox` lists, and how many when the caller doesn't say.
+INBOX_MOST = 100
+INBOX_LIMIT = 20
+# What `inbox` lists, by status: "claimed" is a waiting item a live claim holds.
+INBOX_STATUSES = ("waiting", "claimed", "done")
+# What an action's file argument takes for a file of an inbox item: this, then the item's key, a
+# slash and the file's name, such as inbox:ticket:i-41/contract.pdf.
+INBOX_FILE = "inbox:"
+
+
+def _adds(access: Access) -> bool:
+    """Whether the caller gets `inbox_add`: its role may add items of a kind, or it is the
+    app's owner, in an app with an inbox."""
+    return bool(access.adds)
+
+
+def _handles(access: Access) -> bool:
+    """Whether the caller gets `inbox` and `inbox_item`: its role may handle items of a kind,
+    or it is the app's owner, in an app with an inbox."""
+    return bool(access.handles)
+
+
+def _inbox_kinds(kinds: dict[str, dict[str, Any]]) -> str:
+    """Kinds of item, each with what its items are."""
+    return "; ".join(f"{name} ({kind['description']})" for name, kind in kinds.items())
+
+
+def _inbox_add(access: Access) -> dict[str, Any]:
+    return {
+        "kind": {
+            "type": "string",
+            "enum": list(access.adds),
+            "description": f"The kind of item: {_inbox_kinds(access.adds)}.",
+        },
+        "source": {
+            "type": "string",
+            "description": (
+                "Where the item comes from, such as helpdesk: 1 to 200 printable characters."
+            ),
+        },
+        "id": {
+            "type": "string",
+            "description": (
+                "Its id there, such as the ticket's number: with the kind and the source, it "
+                "names one item, so adding it again adds nothing."
+            ),
+        },
+        "subject": {"type": "string", "default": "", "description": "Its subject, as it came."},
+        "text": {"type": "string", "default": "", "description": "Its text, as it came."},
+        "fields": {
+            "type": "object",
+            "description": "Optional. Its other fields, as it came, as a JSON object.",
+        },
+        "files": {
+            "type": "object",
+            "description": (
+                "Optional. Its files, each name with its bytes in base64: at most "
+                f"{amount_text(MAX_INBOX_ADD)} in all."
+            ),
+        },
+    }
+
+
+def _inbox(access: Access) -> dict[str, Any]:
+    return {
+        "kind": {
+            "type": "string",
+            "enum": list(access.handles),
+            "description": (
+                f"Optional. Only the items of this kind: {_inbox_kinds(access.handles)}."
+            ),
+        },
+        "status": {
+            "type": "string",
+            "enum": list(INBOX_STATUSES),
+            "default": INBOX_STATUSES[0],
+            "description": "The items in this status.",
+        },
+        "subject": {
+            "type": "string",
+            "description": "Optional. Only the items of this subject, exactly.",
+        },
+        "limit": {"type": "integer", "minimum": 1, "maximum": INBOX_MOST, "default": INBOX_LIMIT},
+    }
+
+
+_ITEM_KEY = {
+    "type": "string",
+    "description": f"The item's key, such as ticket:i-41, as {CLIQUET}.{INBOX}() lists it.",
+}
+
+
+def _inbox_instructions(access: Access) -> str:
+    """What the instructions say of the inbox, to a caller who may handle its items."""
+    return (
+        "Items wait in the app's inbox, outside its data, until one of its actions gives them "
+        f"an outcome: list them with `{CLIQUET}.{INBOX}()`, read one with "
+        f"`{CLIQUET}.{INBOX_ITEM}(key=...)`, claim it with `{CLIQUET}.{TAKE_CLAIM}(...)`, then "
+        "call the action that completes it."
+    )
+
+
+def _needs_you_instructions(access: Access) -> str:
+    """What the instructions say of `needs_you`: what it lists in this app."""
+    if access.completes:
+        return (
+            "Complete what you claim, done or set aside, and never release what you didn't "
+            f"finish: see what was dropped before it was completed with "
+            f"`{CLIQUET}.{NEEDS_YOU}()`."
+        )
+    what = "the effects" if access.effects else "the inbox items"
+    return f"See {what} that need someone with `{CLIQUET}.{NEEDS_YOU}()`."
 
 
 def _begin_instructions(access: Access) -> str:
@@ -847,9 +991,10 @@ BUILT_IN: dict[str, BuiltIn] = {
             "What needs you in this app, oldest first: each key a run claimed, then dropped "
             "before it was completed, for the roles that can act on it, with `what` to do. "
             "Claim it again and complete it, or complete it. In an app with effects, each "
-            "effect waiting, failed or ambiguous too. `more` counts the items past "
-            f"`limit`, and `not_kept` those dropped past the {claim_rules.MAX_DROPPED:,} the "
-            "app keeps. It reads no data.",
+            "effect waiting, failed or ambiguous too, and in an app with an inbox, each item "
+            "nobody claimed that waited longer than its kind's wait. `more` counts the items "
+            f"past `limit`, and `not_kept` those dropped past the {claim_rules.MAX_DROPPED:,} "
+            "the app keeps. It reads no data.",
             lambda access: {
                 "limit": {
                     "type": "integer",
@@ -859,20 +1004,15 @@ BUILT_IN: dict[str, BuiltIn] = {
                 }
             },
             gets=_completes,
-            instructions=lambda access: (
-                "Complete what you claim, done or set aside, and never release what you didn't "
-                f"finish: see what was dropped before it was completed with "
-                f"`{CLIQUET}.{NEEDS_YOU}()`."
-                if access.completes
-                else f"See the effects that need someone with `{CLIQUET}.{NEEDS_YOU}()`."
-            ),
+            instructions=_needs_you_instructions,
         ),
         BuiltIn(
             DISMISS,
             "_dismiss",
             "Dismiss an item of what needs you, by its key, such as investigation:r-12, when "
             "nothing can complete it, such as a request since deleted. It clears the count of its "
-            "kind's items not kept too, and answers whether there was either. Only the app's "
+            "kind's items not kept too, and answers whether there was either. An effect, or an "
+            "inbox item, is hidden until it is claimed or its status changes. Only the app's "
             "owner may.",
             lambda access: {
                 "key": {
@@ -947,6 +1087,49 @@ BUILT_IN: dict[str, BuiltIn] = {
             instructions=lambda access: (
                 f"See what the effects asked for became with `{CLIQUET}.{EFFECTS}()`."
             ),
+        ),
+        BuiltIn(
+            INBOX_ADD,
+            "_inbox_add",
+            "Add an item to the app's inbox as it arrived, such as a helpdesk's ticket: once "
+            "per kind, source and id. Adding it again adds nothing, and answers only its key "
+            "and status. No app code decides whether it lands: only the inbox's limits refuse "
+            "it. An item is never the app's data: it waits until one of the app's actions gives "
+            "it an outcome, its kind's handler as it arrives, or an agent that claims it. It "
+            "acts at once, outside the program's change: call it in a program that changes no "
+            "data. It answers the item's `key`, its `status`, whether it is `new`, and for a new "
+            "item of a kind with a handler, the `handler`'s outcome: kept, with its commit, or "
+            "refused, with why, and the item waits for an agent.",
+            _inbox_add,
+            ("kind", "source", "id"),
+            gets=_adds,
+            instructions=lambda access: (
+                f"Add each item that arrives, as it came, with `{CLIQUET}.{INBOX_ADD}(...)`."
+            ),
+        ),
+        BuiltIn(
+            INBOX,
+            "_inbox",
+            "The items of the app's inbox you may handle: waiting ones and claimed ones the "
+            "longest waiting first, done ones the latest done first. Each has its key, kind, "
+            "source and id, subject, its files' names, when it was added, its status, and why "
+            "its kind's handler refused it, if it did. Read one whole with "
+            f"{CLIQUET}.{INBOX_ITEM}(key). Claim a waiting one before you work on it, then call "
+            "the app's action that completes it. It reads no data.",
+            _inbox,
+            gets=_handles,
+            instructions=_inbox_instructions,
+        ),
+        BuiltIn(
+            INBOX_ITEM,
+            "_inbox_item",
+            "One item of the app's inbox, whole: its subject, text and fields, its files' names "
+            "and sizes, its status, and once done, when and by which commit. Give one of its "
+            f'files to an action\'s file argument as "{INBOX_FILE}<key>/<file name>", such as '
+            f'"{INBOX_FILE}ticket:i-41/contract.pdf". It reads no data.',
+            lambda access: {"key": _ITEM_KEY},
+            ("key",),
+            gets=_handles,
         ),
     )
 }

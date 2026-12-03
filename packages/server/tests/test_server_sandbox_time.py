@@ -353,8 +353,11 @@ def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
     outside = (
         *("history", "begin_transaction", "commit_transaction", "needs_you", "dismiss"),
         *("take_claim", "renew_claim", "release_claim", "effect_done", "effects"),
+        *("inbox", "inbox_item"),
     )
     assert not any(call_runs_app_code(call("cliquet", name)) for name in outside)
+    # Adding an item may run its kind's handler.
+    assert call_runs_app_code(call("cliquet", "inbox_add"))
     # An app's own query named like a built-in runs its code.
     assert call_runs_app_code(call("app", "history"))
 

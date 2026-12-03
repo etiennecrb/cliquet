@@ -48,6 +48,9 @@ from cliquet.tools import (
     EFFECTS,
     FILES_SCHEMA,
     HISTORY,
+    INBOX,
+    INBOX_ADD,
+    INBOX_ITEM,
     NEEDS_YOU,
     RELEASE_CLAIM,
     RENEW_CLAIM,
@@ -212,7 +215,10 @@ _NEEDS_YOU: dict[str, Any] = {
                 "title": "AppNeedsYouItem",
                 "type": "object",
                 "properties": {
-                    "source": {**_STRING, "description": "What it comes from: claim, or effect"},
+                    "source": {
+                        **_STRING,
+                        "description": "What it comes from: claim, effect, or inbox",
+                    },
                     "key": {**_STRING, "description": "Such as investigation:r-12"},
                     "roles": {
                         "type": "array",
@@ -250,6 +256,76 @@ _EFFECT: dict[str, Any] = {
         "reason": {**_OPTIONAL, "description": "Why a failed one failed, as it was reported"},
     },
     "required": ["effect", "key", "arguments", "status", "until", "asked", "result", "reason"],
+}
+_INBOX_ADDED: dict[str, Any] = {
+    "title": "AppInboxAdded",
+    "type": "object",
+    "properties": {
+        "key": {**_STRING, "description": "Such as ticket:i-41"},
+        "status": {**_STRING, "description": "waiting, claimed or done"},
+        "new": {"type": "boolean", "description": "False when it was added before"},
+        "handler": {
+            "anyOf": [
+                {
+                    "title": "AppInboxHandled",
+                    "type": "object",
+                    "properties": {
+                        "kept": {"type": "boolean"},
+                        "commit": {**_OPTIONAL, "description": "Null when it changed nothing"},
+                        "refusal": {**_OPTIONAL, "description": "Why it was refused"},
+                    },
+                    "required": ["kept", "commit", "refusal"],
+                },
+                {"type": "null"},
+            ],
+            "description": "What its kind's handler did with a new item: null when none ran",
+        },
+    },
+    "required": ["key", "status", "new", "handler"],
+}
+_INBOX_FIELDS: dict[str, Any] = {
+    "key": {**_STRING, "description": "Such as ticket:i-41"},
+    "kind": _STRING,
+    "source": _STRING,
+    "id": {**_STRING, "description": "Its id in its source"},
+    "subject": _STRING,
+    "added": {**_STRING, "description": "When it was added"},
+    "status": {**_STRING, "description": "waiting, claimed or done"},
+    "refusal": {**_OPTIONAL, "description": "Why its kind's handler refused it, if it did"},
+}
+_INBOX_LISTED: dict[str, Any] = {
+    "title": "AppInboxListed",
+    "type": "object",
+    "properties": {
+        **_INBOX_FIELDS,
+        "files": {"type": "array", "items": _STRING, "description": "Its files' names"},
+    },
+    "required": [*_INBOX_FIELDS, "files"],
+}
+_INBOX_ITEM: dict[str, Any] = {
+    "title": "AppInboxItem",
+    "type": "object",
+    "properties": {
+        **_INBOX_FIELDS,
+        "text": _STRING,
+        "fields": {"type": "object"},
+        "files": {
+            "type": "array",
+            "items": {
+                "title": "AppInboxFile",
+                "type": "object",
+                "properties": {
+                    "name": _STRING,
+                    "size": {"type": "integer", "description": "In bytes"},
+                },
+                "required": ["name", "size"],
+            },
+            "description": "Its files: give one to an action as inbox:<key>/<name>",
+        },
+        "done_at": {**_OPTIONAL, "description": "When it was done"},
+        "commit": {**_OPTIONAL, "description": "The commit that completed it, if any"},
+    },
+    "required": [*_INBOX_FIELDS, "text", "fields", "files", "done_at", "commit"],
 }
 _COMMITTED: dict[str, Any] = {
     "title": "AppCommitted",
@@ -314,6 +390,9 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     EFFECT_DONE: (_EFFECT, None),
     EFFECT_FAILED: (_EFFECT, None),
     EFFECTS: ({"type": "array", "items": _EFFECT}, None),
+    INBOX_ADD: (_INBOX_ADDED, None),
+    INBOX: ({"type": "array", "items": _INBOX_LISTED}, None),
+    INBOX_ITEM: (_INBOX_ITEM, None),
 }
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
@@ -442,7 +521,8 @@ class _Source:
             arguments["properties"][TRANSACTION] = {"type": "string"}
         output, told = _BUILT_INS[name]
         if name == HISTORY:
-            output = _history(claims=claims, completes=usable.completes)
+            # A handler's change completes the item it applied.
+            output = _history(claims=claims, completes=usable.completes or usable.inbox)
         if name == COMMIT_TRANSACTION and usable.effects:
             output = _COMMITTED_EFFECTS
         return cls(name, "builtin", arguments, output, told or tool.does, False)

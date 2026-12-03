@@ -39,6 +39,8 @@ from cliquet.tools import (
     EFFECTS,
     EXECUTE,
     HISTORY,
+    INBOX,
+    INBOX_ITEM,
     NEEDS_YOU,
     RELEASE_CLAIM,
     RENEW_CLAIM,
@@ -67,15 +69,16 @@ PROGRAM_GRACE = 300.0
 # What a program on that grace is told of each call it makes that runs an app's code.
 GRACE_TOLD = (
     "Your sandbox time for this month is used: this program may only read the history and what "
-    "needs you, commit or roll back a transaction, take, renew or release a claim, and report "
-    "an effect."
+    "needs you, commit or roll back a transaction, take, renew or release a claim, report an "
+    "effect, and read the inbox."
 )
 
 
 # The functions a program calls that never run the app's code: the history, and its
 # transactions, which an agent must still end once the month's sandbox time is used, its
-# claims, which it must still release, what needs you, and the effects, whose reports an
-# agent must still make.
+# claims, which it must still release, what needs you, the effects, whose reports an agent
+# must still make, and the inbox's items, which it reads. Adding an item may run its kind's
+# handler, so it is not among them.
 _OUTSIDE = frozenset(
     {
         HISTORY,
@@ -91,6 +94,8 @@ _OUTSIDE = frozenset(
         EFFECT_DONE,
         EFFECT_FAILED,
         EFFECTS,
+        INBOX,
+        INBOX_ITEM,
     }
 )
 

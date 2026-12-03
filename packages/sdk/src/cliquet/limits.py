@@ -92,6 +92,11 @@ MAX_INBOX_CONTENT = 100_000
 """An inbox item's subject, text and fields together, the fields as compact UTF-8 JSON: what an
 agent reads of an item goes into its context, so a larger document comes as a file."""
 
+MAX_INBOX_ADD = 5 * MB // 2
+"""The files one `inbox_add` brings, in all, once decoded: in base64 they are a third larger,
+about 3.3 MB, so they still fit in a message to Cliquet, which `MAX_BODY` caps at 4 MB, with
+room for the rest of it."""
+
 MAX_INBOX_WAITING = 10_000
 """The items of one kind that may wait at once, due or not: what reads the waiting items opens
 each, and what needs you counts them."""

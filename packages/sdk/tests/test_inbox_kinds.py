@@ -13,6 +13,7 @@ from cliquet.app import InboxKind
 from cliquet.errors import AppError
 from cliquet.functions import app_functions
 from cliquet.manifest import build_manifest, load_app
+from cliquet.runtime import Refusal
 from cliquet.testing import InvalidArguments, given
 
 # Customer requests, from a helpdesk's tickets that a collector adds and intake turns into
@@ -385,12 +386,15 @@ def test_a_handler_takes_an_item_as_any_argument(write_app: WriteApp) -> None:
         "files": [],
         "added": "2026-12-03T10:00:00+01:00",
     }
-    kept = collector.call(m.copy_status, item=item)
-    kept.expect_ok()
-    assert kept.commit is not None
+    # Only the inbox calls a handler, so the worker is reached as the inbox reaches it.
+    runtime = world.runtime
+    files = runtime.store.read_declared(runtime.store.head(), ("requests.csv",))
+    now = datetime(2026, 12, 3, 9, tzinfo=UTC)
+    changes = runtime.engine.run_action(collector.caller, now, "copy_status", {"item": item}, files)
+    assert not isinstance(changes, Refusal)
+    wrong = {"item": {**item, "added": "2026-12-03T10:00:00"}}
     with pytest.raises(InvalidArguments):
-        collector.call(m.copy_status, item={**item, "added": "2026-12-03T10:00:00"})
-    # A program's functions describe it, for the roles that may call it.
-    functions = app_functions(world.runtime.manifest, "collector")
-    assert "copy_status" in functions.functions
-    assert "InboxItem" in functions.stubs
+        runtime.engine.run_action(collector.caller, now, "copy_status", wrong, files)
+    # It is a function of no role, so no program's functions describe it.
+    for role in ("collector", "intake", "owner"):
+        assert "copy_status" not in app_functions(runtime.manifest, role).functions

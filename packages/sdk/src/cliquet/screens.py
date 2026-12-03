@@ -1316,7 +1316,8 @@ class _Checking:
         self.view = view
         self.usable = tools.access(manifest, role)
         self.views = {spec["name"] for spec in manifest["views"]}
-        self.actions = {spec["name"] for spec in manifest["actions"]}
+        # A kind's handler is no caller's: a form naming it names an action the app lacks.
+        self.actions = {spec["name"] for spec in manifest["actions"]} - tools.handlers(manifest)
         self.queries = {spec["name"] for spec in manifest["queries"]}
         self.problems: list[str] = []
         self.called: dict[str, dict[str, Any]] = {}

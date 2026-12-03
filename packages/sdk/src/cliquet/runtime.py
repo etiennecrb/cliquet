@@ -6,6 +6,8 @@ runs in an engine: the SDK's `Worker` in this process, or the server's engine
 in a sandbox. The runtime relies on the manifest, and otherwise only calls the engine.
 """
 
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -26,6 +28,7 @@ from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import dropped as dr
 from cliquet import effects as fx
+from cliquet import inbox as ib
 from cliquet import transactions as tx
 from cliquet.context import SHOWN, Caller, Claim, EffectItem, NeedsYou, NotRead, reads_of
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
@@ -47,7 +50,9 @@ from cliquet.execution import (
 from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
+    MAX_INBOX_ADD,
     MAX_QUERY_ANSWER,
+    amount_text,
     data_problem,
     file_too_big,
     size_text,
@@ -102,6 +107,12 @@ from cliquet.tools import (
     EXECUTE_ACTION,
     HISTORY,
     HISTORY_LIMIT,
+    INBOX,
+    INBOX_ADD,
+    INBOX_ITEM,
+    INBOX_LIMIT,
+    INBOX_MOST,
+    INBOX_STATUSES,
     MAX_REMARK,
     NEEDS_YOU,
     NEEDS_YOU_LIMIT,
@@ -118,6 +129,7 @@ from cliquet.tools import (
     UNCHANGED,
     Access,
     access,
+    handlers,
     listed,
     reserved,
 )
@@ -329,10 +341,16 @@ PROGRAM_BUILT_INS = (
     EFFECT_DONE,
     EFFECT_FAILED,
     EFFECTS,
+    INBOX_ADD,
+    INBOX,
+    INBOX_ITEM,
 )
 # The built-ins on effects, which a program reaches as functions of the app too: a report acts
 # at once, outside the program's change.
 PROGRAM_EFFECTS = (EFFECT_DONE, EFFECT_FAILED, EFFECTS)
+# The built-ins on the inbox, which a program reaches as functions of the app too: an add acts
+# at once, outside the program's change.
+PROGRAM_INBOX = (INBOX_ADD, INBOX, INBOX_ITEM)
 # A transaction's tools, which a program reaches as functions of the app too.
 PROGRAM_TRANSACTIONS = (
     BEGIN_TRANSACTION,
@@ -380,7 +398,19 @@ DISMISSED_FIRST = (
     "data too, and {name} wasn't called. Make the change in a program of its own."
 )
 # The functions that act at once whose program is told `DISMISSED_FIRST`.
-_AT_ONCE = (DISMISS, EFFECT_DONE, EFFECT_FAILED)
+_AT_ONCE = (DISMISS, EFFECT_DONE, EFFECT_FAILED, INBOX_ADD)
+READ_ONLY_INBOX = (
+    f"This program runs read_only, so it takes no lock, and {INBOX_ADD} wasn't called: an item "
+    "is kept under the app's lock. Run it without read_only."
+)
+# What an item is refused with past what one `inbox_add` brings.
+INBOX_ADD_TOO_BIG = (
+    "This item's files are {size:,} bytes in all, past the "
+    f"{amount_text(MAX_INBOX_ADD)} one {INBOX_ADD} brings, since a message to Cliquet is at most "
+    "4 MB: keep the larger files outside, and send links in the item's text."
+)
+# What an item is told when its kind's handler failed, as the app's code may fail.
+HANDLER_FAILED = "{handler} failed on this item, so it waits for an agent."
 READ_ONLY_REPORT = (
     "This program runs read_only, so it takes no lock, and {name} wasn't called: an effect's "
     "report is kept under the app's lock. Run it without read_only."
@@ -661,22 +691,25 @@ class _Completing:
     """What a call of an action that completes arguments completes: the claimables of each of
     its completing arguments, by its name in its schema, the arguments whose values the engine
     gives (`claim_rules.key_arguments`), its arguments as sent, and the claims it passes, from
-    which a completed key goes once its change is kept, when the caller took them."""
+    which a completed key goes once its change is kept, when the caller took them. A handler's
+    call completes the key of the inbox item it applies, its `items`, whatever its arguments."""
 
     claimables: dict[str, list[str]]
     keyed: list[str]
     arguments: dict[str, Any]
     passed: frozenset[str] = frozenset()
+    items: list[str] = field(default_factory=list)
 
     def keys(self, values: Mapping[str, Any]) -> list[str]:
         """The keys the completing arguments' validated `values` make, each
-        `<claimable>:<value>`: none for one left out, or whose value no claim can hold."""
+        `<claimable>:<value>`: none for one left out, or whose value no claim can hold. Then
+        its `items`."""
         keys: list[str] = []
         for name, claimables in self.claimables.items():
             value = values.get(name)
             if claim_rules.is_key_value(value):
                 keys += [f"{claimable}:{value}" for claimable in claimables]
-        return list(dict.fromkeys(keys))
+        return list(dict.fromkeys([*keys, *self.items]))
 
 
 class Runtime:
@@ -732,6 +765,11 @@ class Runtime:
         self._app_blob = _blob_id(self.app_file.read_bytes())
         self._files = tuple(self.manifest["files"])
         self._actions = {m["name"]: m for m in self.manifest["actions"]}
+        # The kinds of item the app's inbox takes, by name, and their handlers, which the inbox
+        # alone calls, so they are none of the callers' actions.
+        self._inbox = {m["name"]: m for m in self.manifest.get("inbox", [])}
+        named = handlers(self.manifest)
+        self._handlers = {name: self._actions.pop(name) for name in named if name in self._actions}
         self._queries = {m["name"]: m for m in self.manifest["queries"]}
         self._views = {m["name"]: m for m in self.manifest["views"]}
         self.transactions = tx.Transactions(self.store, self._app_blob)
@@ -754,6 +792,7 @@ class Runtime:
             self.store.git_dir, self.transactions.ended_at, self._completes - once
         )
         self.outbox = fx.Outbox(self.store.git_dir)
+        self.inbox = ib.Inbox(self.store.git_dir)
 
     def new_version(self, engine: Engine) -> None:
         """Serve the version of the app that `engine` runs, on the same data, as the builder's
@@ -1538,10 +1577,16 @@ class Runtime:
         return _Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
 
     def _complete(
-        self, caller: Caller, keys: list[str], passed: Collection[str], now: datetime
+        self,
+        caller: Caller,
+        keys: list[str],
+        passed: Collection[str],
+        now: datetime,
+        commit: str | None,
     ) -> None:
-        """Count `keys` completed by a change kept now, under the write lock: what ended
-        before is dropped first. A claim among `passed` that the caller took lets go of them."""
+        """Count `keys` completed by a change kept now as `commit`, None for one that changed
+        nothing, under the write lock: what ended before is dropped first. A claim among
+        `passed` that the caller took lets go of them."""
         if not keys:
             return
         self.claims.sweep(now)
@@ -1551,6 +1596,15 @@ class Runtime:
 
         self.claims.complete(keys, own, now)
         self._effects_completed(keys, now)
+        self._items_completed(keys, commit, now)
+
+    def _items_completed(self, keys: Collection[str], commit: str | None, now: datetime) -> None:
+        """Mark done the waiting inbox items of `keys`, of this version's kinds, that a kept
+        change completed, as `commit`, under the write lock."""
+        for key in keys:
+            parsed = ib.parse_key(key)
+            if parsed is not None and parsed[0] in self._inbox:
+                self.inbox.complete(key, commit, now)
 
     def _check_claims(
         self,
@@ -2061,6 +2115,231 @@ class Runtime:
             if state is not None and state.status != fx.FREED
         ]
 
+    # The inbox
+
+    def inbox_add(
+        self,
+        caller: Caller,
+        kind: object,
+        source: object,
+        id: object,
+        subject: object = "",
+        text: object = "",
+        fields: object = None,
+        files: Mapping[str, bytes] | None = None,
+        *,
+        agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Keep an item in the inbox as it arrived, once per kind, `source` and `id`, as the
+        caller, for a kind its role may add, or any for the app's owner. Answer its `key`, its
+        `status` and whether it is `new`: a repeat answers the item kept, never its content,
+        and changes nothing.
+
+        A new item of a kind with a handler is applied at once, under the same lock: the
+        handler runs as the caller, with the item, and its change is checked and kept on HEAD
+        as any other, carrying `agent`, the name of the caller's token. A kept change
+        completes the item, with its commit. A refusal, the handler's or a role's that may
+        not call it, stays on the item, which waits for an agent. `handler` says which, or is
+        None when no handler ran. One that fails, as the app's code may, leaves its refusal
+        on the item, and raises.
+
+        Raises `Denied` for a kind the caller may not add to, the same for one the app lacks,
+        `InvalidArguments` for arguments of the wrong form, and `Refused` past a limit: the
+        inbox's, or `MAX_INBOX_ADD` of `files`, each name with its bytes."""
+        self._authorize(caller, None, "the inbox")
+        spec = self._inbox_kind(caller, kind, "add")
+        named = {"source": source, "id": id, "subject": subject, "text": text}
+        for word, value in named.items():
+            if not isinstance(value, str):
+                raise InvalidArguments(f"{word} must be a string.")
+        if fields is not None and not isinstance(fields, dict):
+            raise InvalidArguments('fields must be a JSON object, such as {"status": "open"}.')
+        given = dict(files or {})
+        size = sum(len(content) for content in given.values())
+        if size > MAX_INBOX_ADD:
+            raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
+        assert isinstance(source, str) and isinstance(id, str)
+        assert isinstance(subject, str) and isinstance(text, str)
+        with self._locked() as now:
+            item, new = self.inbox.add(
+                spec["name"], source, id, subject, text, fields or {}, given, caller, now
+            )
+            handled = None
+            if new and spec.get("handler") in self._handlers:
+                handled = self._handle(caller, item, spec["handler"], now, agent)
+            status = self._item_status(item.key, self._held(now))
+            return {"key": item.key, "status": status, "new": new, "handler": handled}
+
+    def _handle(
+        self, caller: Caller, item: ib.Item, handler: str, now: datetime, agent: str | None
+    ) -> dict[str, Any]:
+        """Apply a new item with its kind's `handler`, as the caller, under the write lock, and
+        answer whether its change was kept, with its commit, or why it was refused, which the
+        item keeps. One that fails keeps `HANDLER_FAILED` on the item, and raises."""
+        spec = self._handlers[handler]
+        try:
+            self._authorize(caller, spec["roles"], f"the action {handler!r}")
+        except Denied as error:
+            return self._handler_refused(item, f"Denied: {error}.", now)
+        argument = next(iter(spec["input_schema"].get("properties", {})))
+        arguments = {argument: self._handed(item)}
+
+        def run(files: dict[str, bytes], at: datetime) -> Changes | Refusal:
+            return self.engine.run_action(caller, at, handler, arguments, files)
+
+        # It completes the item it applies, whatever its arguments.
+        completing = _Completing({}, [], arguments, items=[item.key])
+        trailers = _trailers(None, None, agent)
+        try:
+            outcome = self._attempts(
+                caller, handler, now, run, trailers, None, "HEAD", None, completing=completing
+            )
+        except Exception:
+            self.inbox.refused(item.key, HANDLER_FAILED.format(handler=handler), now)
+            raise
+        if isinstance(outcome, Refusal):
+            return self._handler_refused(item, refusal_text(outcome), now)
+        return {"kept": True, "commit": outcome.commit, "refusal": None}
+
+    def _handler_refused(self, item: ib.Item, message: str, now: datetime) -> dict[str, Any]:
+        """Keep why an item's handler was refused on it, and answer it as `_handle` does."""
+        self.inbox.refused(item.key, message, now)
+        return {"kept": False, "commit": None, "refusal": message}
+
+    def _handed(self, item: ib.Item) -> dict[str, Any]:
+        """An item as its kind's handler takes it, as `InboxItem`: added in the app's zone, as
+        `ctx.now` is."""
+        return {**item.plain(), "added": item.added.astimezone(self._zone).isoformat()}
+
+    def inbox_list(
+        self,
+        caller: Caller,
+        kind: object = None,
+        status: object = INBOX_STATUSES[0],
+        subject: object = None,
+        limit: object = INBOX_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """The items of `kind`, or of every kind, that the caller may handle, as `_listed`
+        gives them: of the kinds its role handles, or any for the app's owner. Those
+        `waiting`, nobody claims, or `claimed`, the longest waiting first, or `done`, the
+        latest done first, of the latest each kind's index keeps; with `subject`, only those
+        of it. At most `limit`, itself at most `INBOX_MOST`. It takes no lock and writes
+        nothing.
+
+        Raises `Denied` for a kind the caller may not handle, the same for one the app lacks,
+        `InvalidArguments` for arguments of the wrong form, and `TooLarge` for a list past
+        `MAX_QUERY_ANSWER`."""
+        self._authorize(caller, None, "the inbox")
+        if status not in INBOX_STATUSES:
+            raise InvalidArguments(f"status must be one of {listed(list(INBOX_STATUSES))}.")
+        whole = isinstance(limit, int) and not isinstance(limit, bool)
+        if not whole or not 1 <= limit <= INBOX_MOST:
+            raise InvalidArguments(f"limit must be a whole number from 1 to {INBOX_MOST}.")
+        if subject is not None and not isinstance(subject, str):
+            raise InvalidArguments("subject must be a string: an item's subject, exactly.")
+        if kind is None:
+            kinds = self._handled_kinds(caller)
+        else:
+            kinds = [self._inbox_kind(caller, kind, "roles")["name"]]
+        now = self._now()
+        held = self._held(now)
+        if status == ib.DONE:
+            found = self.inbox.listed(kinds, ib.DONE, subject, limit, now)
+        else:
+            claimed = status == "claimed"
+            found = [
+                item
+                for item in self.inbox.waiting(kinds, now)
+                if (item.key in held) == claimed and subject in (None, item.subject)
+            ][:limit]
+        return _bounded(INBOX, [self._listed(item, held) for item in found])
+
+    def inbox_item(self, caller: Caller, key: object) -> dict[str, Any]:
+        """The item of `key`, whole, as `_listed` gives it, with its text, its fields, its
+        files' names and sizes, and once done, when, and the commit that completed it. Raises
+        `Denied` for an item of a kind the caller may not handle, the same for one there
+        isn't. It takes no lock and writes nothing."""
+        self._authorize(caller, None, "the inbox")
+        now = self._now()
+        item = self._readable_item(caller, key, now)
+        if item is None:
+            raise Denied(
+                f"{cl.shown(key)} is no item of the inbox you may read: see the items you may "
+                f"with {CLIQUET}.{INBOX}()."
+            )
+        return {
+            **self._listed(item, self._held(now)),
+            "text": item.text,
+            "fields": item.fields,
+            "files": [dict(one) for one in item.files],
+            "done_at": None if item.done_at is None else self._zoned(item.done_at),
+            "commit": item.done_commit,
+        }
+
+    def _readable_item(
+        self, caller: Caller, key: object, now: datetime, *, owner: bool = True
+    ) -> ib.Item | None:
+        """The item of `key` if the caller may read it: of a kind of this version that its
+        role handles, or with `owner`, any for the app's owner, and due. None otherwise."""
+        parsed = ib.parse_key(key) if isinstance(key, str) else None
+        spec = None if parsed is None else self._inbox.get(parsed[0])
+        if spec is None:
+            return None
+        if not (owner and self.is_owner(caller)) and caller.role not in spec["roles"]:
+            return None
+        item = self.inbox.load(str(key))
+        return item if item is not None and item.is_due(now) else None
+
+    def _inbox_kind(self, caller: Caller, kind: object, word: str) -> dict[str, Any]:
+        """The kind of item named `kind`, if the caller's role is among its `word`, `add` or
+        `roles`, or it is the app's owner. Raises `Denied` otherwise, the same for a kind the
+        app lacks, so a member isn't told which kinds the app has."""
+        owner = self.is_owner(caller)
+        yours = [name for name, spec in self._inbox.items() if owner or caller.role in spec[word]]
+        if kind in yours:
+            return self._inbox[str(kind)]
+        what = "add" if word == "add" else "handle"
+        raise Denied(
+            f"{cl.shown(kind)} is not a kind of item you may {what}: {listed(yours) or 'none'}."
+        )
+
+    def _handled_kinds(self, caller: Caller) -> list[str]:
+        """The kinds of item the caller may handle: those its role handles, or every one for
+        the app's owner."""
+        owner = self.is_owner(caller)
+        return [name for name, spec in self._inbox.items() if owner or caller.role in spec["roles"]]
+
+    def _held(self, now: datetime) -> set[str]:
+        """The keys a live claim holds at `now`."""
+        return {key for record in self.claims.live(now) for key in record.keys}
+
+    def _item_status(self, key: str, held: Collection[str]) -> str:
+        """The status of the item of `key`: waiting, claimed while a live claim of `held`
+        holds it, or done."""
+        item = self.inbox.load(key)
+        assert item is not None
+        return _status(item, held)
+
+    def _listed(self, item: ib.Item, held: Collection[str]) -> dict[str, Any]:
+        """An item as `inbox_list` lists it: its key, kind, source and id, its subject, its
+        files' names, when it was added, in the app's zone, its status, and why its handler
+        refused it, if it did."""
+        return {
+            "key": item.key,
+            "kind": item.kind,
+            "source": item.source,
+            "id": item.id,
+            "subject": item.subject,
+            "files": [one["name"] for one in item.files],
+            "added": self._zoned(item.added),
+            "status": _status(item, held),
+            "refusal": None if item.refusal is None else item.refusal["message"],
+        }
+
+    def _zoned(self, moment: datetime) -> str:
+        """A time as an answer gives it: in the app's zone, to the second."""
+        return moment.astimezone(self._zone).isoformat(timespec="seconds")
+
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
         files = self.store.read_declared(self.store.head(), self._files)
@@ -2411,6 +2690,8 @@ class Runtime:
         commit keeps the undo."""
         if name in PROGRAM_EFFECTS:
             return self._program_effects(caller, run, name, arguments)
+        if name in PROGRAM_INBOX:
+            return self._program_inbox(caller, run, name, arguments)
         tool = BUILT_IN[name]
         problem = tool.problem(access(self.manifest, caller.role), arguments, program=True)
         if problem is not None:
@@ -2501,6 +2782,48 @@ class Runtime:
             # It took effect at once: the run is never run again, and changes no data after it.
             run.act(name)
         return Returned(reported)
+
+    def _program_inbox(
+        self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> Answer:
+        """List the inbox's items the caller may handle, read one, or add one. An add acts at
+        once, outside the program's change, as a dismissal does (`_program_needs_you`): a
+        handler's change is kept on its own. None is a function of a caller who doesn't get
+        it."""
+        tool = BUILT_IN[name]
+        usable = self._access(caller)
+        if not tool.gets(usable):
+            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
+        problem = tool.problem(usable, arguments, program=True)
+        if problem is not None:
+            return Raised(WRONG_ARGUMENTS, problem)
+        given = {key: value for key, value in arguments.items() if value is not None}
+        if name == INBOX:
+            status = given.get("status", INBOX_STATUSES[0])
+            limit = given.get("limit", INBOX_LIMIT)
+            listed = self.inbox_list(caller, given.get("kind"), status, given.get("subject"), limit)
+            return Returned(listed)
+        if name == INBOX_ITEM:
+            return Returned(self.inbox_item(caller, given["key"]))
+        if run.ref is None:
+            return Raised(DENIED, READ_ONLY_INBOX)
+        if run.one_change and run.calls:
+            return Raised(DENIED, CHANGED_FIRST.format(name=name))
+        added = self.inbox_add(
+            caller,
+            given["kind"],
+            given["source"],
+            given["id"],
+            given.get("subject", ""),
+            given.get("text", ""),
+            given.get("fields"),
+            inbox_files(given.get("files")),
+            agent=run.claims.agent,
+        )
+        if run.one_change:
+            # It took effect at once: the run is never run again, and changes no data after it.
+            run.act(name)
+        return Returned(added)
 
     def _program_transaction(
         self, caller: Caller, run: _ProgramRun, name: str, arguments: dict[str, Any]
@@ -2694,7 +3017,7 @@ class Runtime:
                     # Never on a stale run: one whose data moved runs again, as any other.
                     self._check_base(run)
                     if self._run_lost(caller, run, now) is None:
-                        self._complete(caller, run.completed, run.claims.passed, now)
+                        self._complete(caller, run.completed, run.claims.passed, now, None)
             at = self.store.head() if acted else run.base
             version = data_version(at)
             effects = self._run_effects(run)
@@ -2736,7 +3059,7 @@ class Runtime:
                 run.claims.request_id,
                 completed=run.completed,
             )
-            self._complete(caller, run.completed, run.claims.passed, now)
+            self._complete(caller, run.completed, run.claims.passed, now, commit)
         effects = self._run_effects(run, asked)
         return Executed(value, commit, files, calls, commit, runs, printed=printed, **effects)
 
@@ -3285,12 +3608,11 @@ class Runtime:
             trailers = with_claims(trailers, list(relied))
         completed: list[str] = []
         if completing is not None:
-            if not claim_rules.validated_values_cover(
+            if completing.claimables and not claim_rules.validated_values_cover(
                 result.keyed, completing.keyed, completing.arguments
             ):
                 raise AppFailed(f"the engine gave no values for the arguments {label} completes")
-            assert result.keyed is not None
-            completed = completing.keys(result.keyed)
+            completed = completing.keys(result.keyed or {})
         asked: list[dict[str, Any]] = []
         if asking is not None:
             if not claim_rules.validated_values_cover(result.keyed, asking.keyed, asking.arguments):
@@ -3320,7 +3642,7 @@ class Runtime:
             # Nothing to commit, but the work is done: on HEAD it counts at once, and in a
             # program once its run ends. A transaction keeps nothing of it.
             if ref == "HEAD" and completing is not None:
-                self._complete(caller, completed, completing.passed, now)
+                self._complete(caller, completed, completing.passed, now, None)
             done = completed if ref == "HEAD" or ref.startswith(_PROGRAMS) else []
             return Committed(None, [], result.result, completed=done)
         refused = _too_much_data(files, result.files)
@@ -3349,7 +3671,7 @@ class Runtime:
                     caller, commit, asked, now, agent, request, completed=completed, claim=claim
                 )
             if completing is not None:
-                self._complete(caller, completed, completing.passed, now)
+                self._complete(caller, completed, completing.passed, now, commit)
         return Committed(
             commit,
             list(result.files),
@@ -3870,6 +4192,36 @@ def _bounded[T](query: str, data: T, *, changes: bool = False) -> T:
     if size > MAX_QUERY_ANSWER:
         raise TooLarge(query, size, changes=changes)
     return data
+
+
+def _status(item: ib.Item, held: Collection[str]) -> str:
+    """An item's status: claimed while it waits and a live claim of `held` holds it."""
+    return "claimed" if item.status == ib.WAITING and item.key in held else item.status
+
+
+def refusal_text(refusal: Refusal) -> str:
+    """A refusal as one message: the action's own, then each invariant's problems."""
+    parts = [refusal.message] if refusal.message else []
+    for name, problems in refusal.invariants.items():
+        found = "; ".join(problem.rstrip(".") for problem in problems)
+        parts.append(f"Refused by {refusal.descriptions.get(name, name)}: {found}.")
+    return " ".join(parts) or "Refused."
+
+
+def inbox_files(files: object) -> dict[str, bytes]:
+    """An item's files as `inbox_add` takes them, each name with its bytes in base64, decoded.
+    Raises `InvalidArguments` for anything else."""
+    if files is None:
+        return {}
+    told = 'files must map each file\'s name to its bytes in base64, such as {"a.pdf": "JVBE…"}.'
+    if not isinstance(files, dict) or not all(
+        isinstance(name, str) and isinstance(content, str) for name, content in files.items()
+    ):
+        raise InvalidArguments(told)
+    try:
+        return {name: base64.b64decode(content, validate=True) for name, content in files.items()}
+    except binascii.Error:
+        raise InvalidArguments(told) from None
 
 
 def _blob_id(content: bytes) -> str:
