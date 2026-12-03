@@ -2582,11 +2582,13 @@ def history_entry(entry: Entry) -> dict[str, Any]:
     """A change as `history` answers it. `app` is the blob id of the app.py that checked
     it: kept in git, not useful to a caller. `claim` is there only for a change made under a
     claim, and `completed` for one that completed keys, so an app that declares no kind of
-    claim answers as before claims were."""
+    claim answers as before claims were. The effects a change asked for, and those an undo
+    freed, are `cliquet.effects`' to list, never the history's."""
     return {
         key: value
         for key, value in asdict(entry).items()
-        if key != "app" and not (key in ("claim", "completed") and value is None)
+        if key not in ("app", "effects", "freed")
+        and not (key in ("claim", "completed") and value is None)
     }
 
 
