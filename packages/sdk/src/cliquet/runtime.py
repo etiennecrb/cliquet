@@ -518,7 +518,7 @@ class _Claiming:
 
     kinds: dict[str, str]
     # The arguments whose values make keys, by their names in its schema: those it claims,
-    # and those it completes, which the engine gives the values of too.
+    # those it completes and an effect's key, which the engine gives the values of too.
     keyed: list[str]
     arguments: dict[str, Any]
     passed: frozenset[str]

@@ -421,6 +421,50 @@ def test_an_app_without_kinds_of_claim_takes_no_claim(tmp_path: Path) -> None:
     rt.close()
 
 
+# A desk that tells a request's customer once it is decided: an effect, keyed by an aliased,
+# stripped argument, which another argument completes.
+TELLING = (
+    HEADER
+    + """\
+\"\"\"A desk's requests, whose customers are told what was decided.\"\"\"
+
+from typing import Annotated
+
+from pydantic import Field, StringConstraints
+
+from cliquet import ActionContext, App
+
+desk = App("desk", files=["log.txt"])
+DECISION = desk.claimable("decision", "Deciding a request, by its id")
+RequestId = Annotated[str, StringConstraints(strip_whitespace=True)]
+
+
+@desk.effect(key="request_", completes={"decision": DECISION})
+def tell_customer(
+    ctx: ActionContext, request_: Annotated[RequestId, Field(alias="request")], decision: RequestId
+) -> None:
+    \"\"\"Email a request's customer what was decided.\"\"\"
+"""
+)
+
+
+def test_the_worker_gives_the_validated_value_of_an_effect_s_key(tmp_path: Path) -> None:
+    folder = tmp_path / "desk"
+    folder.mkdir()
+    (folder / "app.py").write_text(TELLING)
+    worker = Worker(folder / "app.py", "cliquet_effect_keyed")
+    sent = {"caller": {"id": "robin", "role": None}, "now": NOW.isoformat(), "files": {}}
+    # By its name in the schema, stripped as the action validates it, beside what it completes.
+    arguments = {"request": " r-12 ", "decision": "r-12"}
+    call = {"op": "call", "name": "tell_customer", "arguments": arguments, **sent}
+    assert handle(worker, folder, call)["keyed"] == {"decision": "r-12", "request": "r-12"}
+    changes = worker.run_action(Caller("robin", None), NOW, "tell_customer", arguments, {})
+    assert isinstance(changes, Changes) and changes.keyed == {
+        "decision": "r-12",
+        "request": "r-12",
+    }
+
+
 def test_queries_and_views_see_the_live_claims(office: Office) -> None:
     office.take(RUN, "request:r-12", token_name="investigation agent")
     office.take(INTAKE, "request:r-19")

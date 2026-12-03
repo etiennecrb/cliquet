@@ -109,10 +109,10 @@ class Changes:
     """The files a change touched: each file's new content, or None if it was removed.
 
     `result` is what the action returned, as JSON data: None for `-> None`, and for any
-    change that isn't an action's. `keyed` holds, for an action that claims or completes
-    arguments, the value each of them has once validated, by its name in the schema, when it
-    is text: the value its keys are made of, which may differ from the one the call sent. None
-    for any other.
+    change that isn't an action's. `keyed` holds, for an action whose arguments make keys, those
+    it claims or completes and an effect's key, the value each of them has once validated, by
+    its name in the schema, when it is text: the value its keys are made of, which may differ
+    from the one the call sent. None for any other.
     """
 
     files: dict[str, bytes | None]
@@ -276,7 +276,7 @@ class Worker:
         invariants run. Raises `WrongArguments` for a file the call should bring and didn't,
         or one for an argument that isn't a file, and `AppError` when what it returns doesn't
         match its return annotation, or its JSON is longer than `MAX_RESULT`. Its changes give
-        the validated values of the arguments it claims or completes (`Changes.keyed`).
+        the validated values of the arguments its keys are made of (`Changes.keyed`).
         """
         fn = self._functions[action]
         given = self._given(action, arguments, inputs or {})
