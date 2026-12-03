@@ -60,6 +60,12 @@ CLAIM = "App-Claim"
 # A key a kept change completed, such as `investigation:r-12`: one trailer per key, so a value
 # is never split.
 COMPLETED = "App-Completed"
+# An effect a kept change asked for, as compact JSON on one line (`effect_value`): one trailer
+# per effect, so a value is never split.
+EFFECT = "App-Effect"
+# The key of an effect a kept undo freed, so it may be asked again, as compact JSON on one line:
+# one trailer per key.
+EFFECT_FREED = "App-Effect-Freed"
 # Each trailer's name before Sundry was renamed Cliquet. History written then still reads:
 # every trailer is read under both names.
 _FORMERLY = {CODE: "Sundry-App"}
@@ -110,10 +116,12 @@ _TRAILERS = (
     CALLS,
     CLAIM,
     COMPLETED,
+    EFFECT,
+    EFFECT_FREED,
 )
 # The trailers a commit may hold more than once, each value on a line of its own: a key may
 # hold a comma, never a line break (`trailer_value`).
-_REPEATED = frozenset({COMPLETED})
+_REPEATED = frozenset({COMPLETED, EFFECT, EFFECT_FREED})
 # Where a folder's record lives: the commit its files and their index entries last matched,
 # so a write cut off after its commit is finished even once HEAD moved on. One ref per folder
 # a store writes, the repository's own at `RECORDS/root`. A ref, written with `git
@@ -169,6 +177,10 @@ class Entry:
     claim: str | None = None
     # The keys it completed, such as `investigation:r-12`, if any.
     completed: list[str] | None = None
+    # The effects it asked for, each `{"key", "effect", "arguments"}`, if any.
+    effects: list[dict[str, Any]] | None = None
+    # The keys of the effects an undo freed, so they may be asked again, if any.
+    freed: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -758,7 +770,7 @@ class GitStore:
             fields = record.split(_FIELD)
             commit, time, subject, action, caller, role, reverts, app, request = fields[:9]
             transaction, remark, version, restores, agent, calls, claim = fields[9:16]
-            completed, names = fields[16:18]
+            completed, effects, freed, names = fields[16:20]
             entries.append(
                 Entry(
                     commit=commit,
@@ -780,6 +792,8 @@ class GitStore:
                     calls=_calls(calls),
                     claim=claim.strip() or None,
                     completed=[key for key in completed.split("\n") if key.strip()] or None,
+                    effects=_effects(effects),
+                    freed=_freed(freed),
                 )
             )
         if whose is not None:
@@ -831,6 +845,59 @@ def _calls(value: str) -> list[dict[str, Any]] | None:
     if not isinstance(calls, list) or not all(isinstance(call, dict) for call in calls):
         return None
     return calls
+
+
+def json_value(value: Any) -> str:
+    """A JSON value as a commit's trailer holds it: on one line, every space escaped, so a
+    trailer's single spaces leave it as it is."""
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    # With these separators, a space can only be inside a string, where it is never part of
+    # an escape: `\u0020` reads as the same space.
+    return text.replace(" ", "\\u0020")
+
+
+def effect_value(key: str, effect: str, arguments: dict[str, Any]) -> str:
+    """An effect as its `App-Effect` trailer holds it: its key, its name and its arguments."""
+    return json_value({"key": key, "effect": effect, "arguments": arguments})
+
+
+def freed_value(key: str) -> str:
+    """A freed effect's key as its `App-Effect-Freed` trailer holds it."""
+    return json_value({"key": key})
+
+
+def key_mention(key: str) -> str:
+    """What an `App-Effect` or `App-Effect-Freed` trailer of `key` holds of it, to find the
+    commits that name it."""
+    return f'"key":{json_value(key)}'
+
+
+def _json_lines(value: str) -> list[dict[str, Any]]:
+    """The JSON objects of a repeated trailer's lines, leaving out any that isn't one."""
+    found = []
+    for line in value.split("\n"):
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("key"), str):
+            found.append(parsed)
+    return found
+
+
+def _effects(value: str) -> list[dict[str, Any]] | None:
+    """The effects an `App-Effect` trailer holds, or None when there are none."""
+    found = [
+        {"key": one["key"], "effect": one["effect"], "arguments": one["arguments"]}
+        for one in _json_lines(value)
+        if isinstance(one.get("effect"), str) and isinstance(one.get("arguments"), dict)
+    ]
+    return found or None
+
+
+def _freed(value: str) -> list[str] | None:
+    """The keys an `App-Effect-Freed` trailer holds, or None when there are none."""
+    return [one["key"] for one in _json_lines(value)] or None
 
 
 def _commit_env(author: str, when: datetime) -> dict[str, str]:

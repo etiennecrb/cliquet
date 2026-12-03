@@ -8,7 +8,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cliquet.store import FULL_ID, GitStore, Moved, scratch_repository
+from cliquet.store import (
+    FULL_ID,
+    GitStore,
+    Moved,
+    effect_value,
+    freed_value,
+    key_mention,
+    scratch_repository,
+)
 
 NOW = datetime(2026, 11, 10, 18, 30, tzinfo=ZoneInfo("Europe/Paris"))
 BRANCH = "refs/app/transactions/t-0123456789abcdef"
@@ -299,6 +307,33 @@ def test_a_change_made_under_claims_names_them(store: GitStore) -> None:
 
     assert (older.commit, older.claim) == (claimed, claims)
     assert newest.claim is None
+
+
+def test_a_change_names_each_effect_it_asked_for_and_each_it_freed(store: GitStore) -> None:
+    told = effect_value("tell:d 7", "tell", {"decision": "d 7", "text": "Dear  Acme,\nyes"})
+    other = effect_value("tell:d-8", "tell", {"decision": "d-8", "text": "é"})
+    lines = f"App-Effect: {told}\nApp-Effect: {other}\nApp-Effect-Freed: {freed_value('tell:d-1')}"
+    trailers = f"App-Action: note\nApp-Caller: test\n{lines}\n"
+    asked = store.commit(store.head(), {"log.txt": b"one\n"}, f"note\n\n{trailers}", "test", NOW)
+    store.commit(asked, {"log.txt": b"two\n"}, message("note"), "test", NOW)
+
+    newest, older = store.log(limit=2)
+
+    # Each on one line, its spaces and line breaks as they were, whatever git does to a value.
+    assert older.effects == [
+        {
+            "key": "tell:d 7",
+            "effect": "tell",
+            "arguments": {"decision": "d 7", "text": "Dear  Acme,\nyes"},
+        },
+        {"key": "tell:d-8", "effect": "tell", "arguments": {"decision": "d-8", "text": "é"}},
+    ]
+    assert older.freed == ["tell:d-1"]
+    assert (newest.effects, newest.freed) == (None, None)
+    # A commit is found by the key it names, never by a longer one.
+    assert [e.commit for e in store.log(grep=key_mention("tell:d 7"))] == [asked]
+    assert store.log(grep=key_mention("tell:d")) == []
+    assert [e.commit for e in store.log(grep=key_mention("tell:d-1"))] == [asked]
 
 
 def test_history_from_before_the_rename_reads_as_it_did(store: GitStore) -> None:
