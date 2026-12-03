@@ -3302,7 +3302,9 @@ class Runtime:
             arguments = {**asking.arguments, asking.argument: result.keyed[asking.argument]}
             asked = [{"key": key, "effect": asking.effect, "arguments": arguments}]
             if ref == "HEAD":
-                refused = self._effects_refused(caller, asked, now, claim=asking.claim)
+                refused = self._effects_refused(
+                    caller, asked, now, claim=asking.claim, completed=completed
+                )
                 if refused is not None:
                     return refused
         if not result.files:
@@ -3327,14 +3329,18 @@ class Runtime:
         effects = None
         if ref == "HEAD":
             self.outbox.free(freed, now)
-            if completing is not None:
-                self._complete(caller, completed, completing.passed, now)
+            # Its effects first, then the keys it completes, as a program keeps them: one it
+            # completes too is done. A call on its own, as from a screen, has no agent to
+            # perform what it asks: each effect waits, for an agent to claim, but in the test
+            # harness.
             if self._effects:
-                # A call on its own, as from a screen, has no agent to perform what it asks:
-                # each effect waits, for an agent to claim, but in the test harness.
                 agent, request = trailers.get(AGENT), trailers.get(REQUEST)
                 claim = asking is not None and asking.claim
-                effects = self._ask(caller, commit, asked, now, agent, request, claim=claim)
+                effects = self._ask(
+                    caller, commit, asked, now, agent, request, completed=completed, claim=claim
+                )
+            if completing is not None:
+                self._complete(caller, completed, completing.passed, now)
         return Committed(
             commit,
             list(result.files),
