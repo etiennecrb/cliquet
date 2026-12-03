@@ -66,6 +66,11 @@ class Claimable:
     max_minutes: int | None
 
 
+type Completable = Claimable | Callable[..., Any]
+"""What an action's `completes` names: a kind `App.claimable` declared, or an effect, by its
+function, whose keys are its own."""
+
+
 @dataclass(frozen=True)
 class Effect:
     """What makes an action an effect, as `App.effect` declares it: the argument whose value
@@ -84,7 +89,7 @@ class ActionSpec:
     claims: Mapping[str, Claimable] | None = None
     # The arguments whose keys a kept call completes, by the name the app gave each, and the
     # kinds it completes for each: one, or a list.
-    completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None
+    completes: Mapping[str, Completable | Sequence[Completable]] | None = None
     # For an effect, its key and its claim's length: None for any other action.
     effect: Effect | None = None
 
@@ -181,7 +186,7 @@ class App:
         roles: list[str] | None = None,
         destructive: bool = False,
         claims: Mapping[str, Claimable] | None = None,
-        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
+        completes: Mapping[str, Completable | Sequence[Completable]] | None = None,
     ) -> ActionDecorator: ...
     def action(
         self,
@@ -191,7 +196,7 @@ class App:
         roles: list[str] | None = None,
         destructive: bool = False,
         claims: Mapping[str, Claimable] | None = None,
-        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
+        completes: Mapping[str, Completable | Sequence[Completable]] | None = None,
     ) -> Any:
         """Register a change to the data, which the given roles may make.
 
@@ -202,7 +207,10 @@ class App:
         `request:r-12`, and a call on a key another run claimed is refused.
         `completes` maps arguments, by name, to the kinds whose work it finishes, one or a
         list, such as `{"request": [DECISION, INVESTIGATION]}`: once a call's change is kept,
-        the key each makes, such as `investigation:r-12`, is completed, claimed or not.
+        the key each makes, such as `investigation:r-12`, is completed, claimed or not. It may
+        name an effect too, by its function, such as `{"decision": tell_customer}`, whose key,
+        such as `tell_customer:d-7`, it completes: withdrawing a decision completes telling its
+        customer. `claims` never names an effect, claimed only once its change is kept.
         """
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
@@ -221,7 +229,7 @@ class App:
         key: str,
         minutes: int = 15,
         claims: Mapping[str, Claimable] | None = None,
-        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
+        completes: Mapping[str, Completable | Sequence[Completable]] | None = None,
     ) -> ActionDecorator:
         """Register an effect: an action that also asks for something to happen outside, such
         as an email sent, which an agent with the given roles performs, then reports.

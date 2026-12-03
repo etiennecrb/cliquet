@@ -515,3 +515,63 @@ def test_an_effect_is_named_as_a_kind_of_claim(write_app: WriteApp) -> None:
         write_app, TELLING.replace('roles=["intake", "owner"], key', 'roles=["boss"], key')
     )
     assert text.count("role 'boss' is not declared in App") == 1
+
+
+def test_an_action_completes_an_effect_by_its_function(write_app: WriteApp) -> None:
+    source = (
+        TELLING
+        + """
+
+@desk.action(roles=["owner"], completes={"request": [tell_customer, REPORT]})
+def withdraw(ctx: ActionContext, request: str) -> None:
+    \"\"\"Withdraw a request, so its customer needs no telling.\"\"\"
+"""
+    )
+    actions = {action["name"]: action for action in manifest(write_app, source)["actions"]}
+    # By the effect's name, as its kind of claim is named.
+    assert actions["withdraw"]["completes"] == {"request": ["report", "tell_customer"]}
+
+
+def test_an_action_never_claims_an_effect_nor_completes_another_function(
+    write_app: WriteApp,
+) -> None:
+    source = (
+        TELLING
+        + """
+
+@desk.action(roles=["owner"], claims={"request": tell_customer})
+def chase(ctx: ActionContext, request: str) -> None:
+    \"\"\"Chase a request's customer.\"\"\"
+"""
+    )
+    assert "it claims `request` as the effect tell_customer, whose keys are claimed only" in (
+        problems(write_app, source)
+    )
+    source = source.replace("claims={", "completes={").replace(
+        'completes={"request": tell_customer}', 'completes={"request": decide}'
+    )
+    assert "it completes `request` as the function 'decide', which isn't a kind" in problems(
+        write_app, source
+    )
+
+
+def test_an_effect_never_completes_itself(write_app: WriteApp) -> None:
+    # A decorator's arguments run before its function exists: a list it names can take it after.
+    source = (
+        TELLING
+        + """
+
+ITSELF = []
+
+
+@desk.effect(key="request", completes={"request": ITSELF})
+def tell_again(ctx: ActionContext, request: str) -> None:
+    \"\"\"Tell a request's customer again.\"\"\"
+
+
+ITSELF.append(tell_again)
+"""
+    )
+    assert "it completes itself, tell_again: an effect is done once its agent reports it" in (
+        problems(write_app, source)
+    )
