@@ -1916,7 +1916,8 @@ class Runtime:
         A run that acted at once changed nothing of its own: it leaves the data as it is now.
 
         The keys its calls complete count once it is kept, and so do those of a run that
-        changed nothing, as long as it would not be refused: its work is done all the same."""
+        changed nothing, as long as it would not be refused: its work is done all the same.
+        That run raises `_DataMoved` too, when it completes keys and someone committed since."""
         value, printed = ended.value, ended.printed
         acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
@@ -1925,6 +1926,8 @@ class Runtime:
         if tip is None or not files:
             if run.completed:
                 with self._locked() as now:
+                    # Never on a stale run: one whose data moved runs again, as any other.
+                    self._check_base(run)
                     if self._run_lost(caller, run, now) is None:
                         self._complete(caller, run.completed, run.claims.passed, now)
             now = self.store.head() if acted else run.base
