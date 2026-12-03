@@ -33,11 +33,6 @@ def office(tmp_path: Path) -> Iterator[Office]:
     yield from office_at(tmp_path / "commitments")
 
 
-def told(office: Office, account: str = "bolt") -> int:
-    """How many times an account was told, as its data says."""
-    return len(office.data()[account]["told"])
-
-
 def test_telling_a_decision_asks_once_and_claims_it_for_the_caller(office: Office) -> None:
     done = office.tell()
     (effect,) = done.effects or []
@@ -64,7 +59,7 @@ def test_telling_a_decision_asks_once_and_claims_it_for_the_caller(office: Offic
     assert "claimed for you: perform each" in said.text
     # Told again, by the same run: the body doesn't run, and the answer is the first effect.
     again = office.tell()
-    assert again.commit is None and told(office) == 1
+    assert again.commit is None and office.told() == 1
     assert again.effects == [{**effect, "claim": None}]
 
 
@@ -74,7 +69,7 @@ def test_a_second_run_with_the_same_token_gets_no_claim(office: Office) -> None:
     second = office.tell(caller=RUN_B)
     (effect,) = second.effects or []
     assert (effect["status"], effect["claim"], effect["until"]) == ("claimed", None, UNTIL)
-    assert second.commit is None and told(office) == 1
+    assert second.commit is None and office.told() == 1
     said = programs.answer(second, False)
     assert "another run holds the claim: don't perform it" in said.text
     # Only the first holds the claim, and the state still names it.
@@ -93,13 +88,13 @@ def test_the_same_key_twice_in_one_program_asks_once(office: Office) -> None:
     assert done.value == [None, None]
     assert [one["key"] for one in done.effects or []] == ["tell_customer:d-7"]
     assert office.trailers(done.commit).count("App-Effect:") == 1
-    assert told(office) == 1
+    assert office.told() == 1
 
 
 def test_a_key_sent_unlike_its_validated_value_is_still_asked_once(office: Office) -> None:
     office.tell("d-7")
     again = office.tell(" d-7")
-    assert again.commit is None and told(office) == 1
+    assert again.commit is None and office.told() == 1
     assert [one["key"] for one in again.effects or []] == ["tell_customer:d-7"]
 
 
@@ -149,7 +144,7 @@ def test_an_effect_whose_state_is_missing_is_waiting_and_never_asked_twice(
     # A stop after the commit, before its state was written.
     path.unlink()
     again = office.tell()
-    assert again.commit is None and told(office) == 1
+    assert again.commit is None and office.told() == 1
     assert [one["status"] for one in again.effects or []] == ["waiting"]
     state = office.state()
     assert (state.status, state.commit, state.claim) == (fx.WAITING, done.commit, None)
@@ -189,14 +184,14 @@ def test_a_transaction_asks_at_its_commit_and_a_rollback_asks_nothing(office: Of
     transaction = office.rt.begin(RUN_A)
     office.tell(transaction=transaction)
     inside = office.tell(transaction=transaction)
-    assert inside.effects == [] and told(office) == 0
+    assert inside.effects == [] and office.told() == 0
     done = office.rt.commit_transaction(RUN_A, transaction, "routine")
     assert isinstance(done, Committed) and done.commit is not None
     (effect,) = done.effects or []
     assert (effect["key"], effect["status"]) == ("tell_customer:d-7", "claimed")
     record = office.record(effect["claim"])
     assert (record.token_name, record.transaction) == ("routine", None)
-    assert told(office) == 1
+    assert office.told() == 1
     # Committing again answers as it ended, with the effect as it is, and claims nothing more.
     again = office.rt.commit_transaction(RUN_A, transaction)
     assert isinstance(again, Committed) and again.replayed
@@ -216,7 +211,7 @@ def test_two_transactions_asking_one_key_keep_only_the_first(office: Office) -> 
         "tell_customer:d-7 was asked by another change meanwhile, so nothing was kept: run it "
         "again, and it answers it as it is now."
     )
-    assert told(office) == 1 and len(office.rt.claims.live(NOW)) == 1
+    assert office.told() == 1 and len(office.rt.claims.live(NOW)) == 1
 
 
 def test_a_program_and_a_transaction_asking_one_key_keep_only_the_first(office: Office) -> None:
@@ -239,7 +234,7 @@ def test_no_room_for_the_claims_refuses_the_change(
 
     refused = office.execute(program)
     assert isinstance(refused, Refusal) and "couldn't be claimed" in str(refused)
-    assert office.state("tell_customer:d-9") is None and told(office, "acme") == 0
+    assert office.state("tell_customer:d-9") is None and office.told("acme") == 0
 
 
 def test_a_replay_answers_its_effects_as_they_are_now(office: Office) -> None:

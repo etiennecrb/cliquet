@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from effects_app import ACCOUNT_OWNER, OTHER, OWNER, RUN_A, UNTIL, Office, office_at
+from effects_app import ACCOUNT_OWNER, KEY, OTHER, OWNER, RUN_A, UNTIL, Office, office_at
 from test_runtime import NOW
 
 from cliquet import claims as cl
@@ -15,7 +15,6 @@ from cliquet import tools
 from cliquet.errors import Denied
 from cliquet.runtime import Caller, count_needs_you
 
-KEY = "tell_customer:d-7"
 ASKED = NOW.isoformat()
 
 
@@ -41,12 +40,6 @@ def items(office: Office, caller: Caller = OWNER) -> list[dict[str, Any]]:
     )
     assert counted == count
     return found["items"]
-
-
-def claim_of(office: Office) -> str:
-    """Tell d-7, and the claim its change gave the caller."""
-    (effect,) = office.tell().effects or []
-    return effect["claim"]
 
 
 def test_a_waiting_effect_needs_its_roles_and_the_owner(office: Office) -> None:
@@ -89,7 +82,7 @@ def test_a_claimed_effect_needs_nobody_and_turns_ambiguous(office: Office) -> No
 
 
 def test_an_effect_released_early_is_ambiguous_since_its_release(office: Office) -> None:
-    claim_of(office)
+    office.claimed()
     released = office.at(4)
     office.rt.release_claim(OWNER, key=KEY)
     (item,) = items(office)
@@ -114,7 +107,7 @@ def test_a_failed_effect_needs_you_until_claimed_again_or_undone(office: Office)
 
 
 def test_the_owner_dismisses_an_effect_until_its_status_changes(office: Office) -> None:
-    claim = claim_of(office)
+    claim = office.claimed()
     office.rt.report(RUN_A, fx.FAILED, claim, reason="mailbox full")
     with pytest.raises(Denied):
         office.rt.dismiss(OTHER, KEY)

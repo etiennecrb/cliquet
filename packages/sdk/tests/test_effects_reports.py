@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from effects_app import (
     ACCOUNT_OWNER,
+    KEY,
     OTHER,
     OWNER,
     READER,
@@ -27,24 +28,10 @@ from cliquet.mcp_server import AppServer
 from cliquet.runtime import Executed, NotKept, Refusal
 from cliquet.worker import InvalidArguments
 
-KEY = "tell_customer:d-7"
-
 
 @pytest.fixture
 def office(tmp_path: Path) -> Iterator[Office]:
     yield from office_at(tmp_path / "commitments")
-
-
-def told(office: Office, account: str = "bolt") -> int:
-    """How many times an account was told, as its data says."""
-    return len(office.data()[account]["told"])
-
-
-def claimed(office: Office, decision: str = "d-7") -> str:
-    """Tell a decision's customer, and the claim its change gave the caller."""
-    (effect,) = office.tell(decision).effects or []
-    assert effect["claim"] is not None
-    return effect["claim"]
 
 
 def status(office: Office, key: str = KEY) -> str:
@@ -54,7 +41,7 @@ def status(office: Office, key: str = KEY) -> str:
 
 
 def test_done_completes_the_effect_and_ends_its_claim(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(2)
     reported = office.rt.report(RUN_A, fx.DONE, claim, result={"message_id": "m-91"})
     assert reported == {
@@ -81,7 +68,7 @@ def test_done_completes_the_effect_and_ends_its_claim(office: Office) -> None:
 def test_a_failed_effect_is_claimed_again_and_performed_without_its_change(
     office: Office,
 ) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(3)
     failed = office.rt.report(RUN_A, fx.FAILED, claim, reason="mailbox full")
     assert (failed["status"], failed["reason"]) == ("failed", "mailbox full")
@@ -94,14 +81,14 @@ def test_a_failed_effect_is_claimed_again_and_performed_without_its_change(
     state = office.state()
     assert (state.status, state.claim, state.until) == (fx.CLAIMED, again.id, again.until)
     asked = office.tell(caller=OTHER)
-    assert asked.commit is None and told(office) == 1
+    assert asked.commit is None and office.told() == 1
     assert [one["status"] for one in asked.effects or []] == ["claimed"]
     done = office.rt.report(OTHER, fx.DONE, again.id, result={"message_id": "m-92"})
-    assert done["status"] == "done" and told(office) == 1
+    assert done["status"] == "done" and office.told() == 1
 
 
 def test_an_unreported_claim_turns_the_effect_ambiguous_for_good(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(16)
     assert status(office) == fx.AMBIGUOUS
     # Stored as claimed: ambiguous is computed when read.
@@ -128,7 +115,7 @@ def test_an_unreported_claim_turns_the_effect_ambiguous_for_good(office: Office)
 
 @pytest.mark.parametrize("by", ["owner", "holder"])
 def test_a_released_effect_claim_is_ambiguous_too(office: Office, by: str) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(1)
     if by == "owner":
         office.rt.release_claim(OWNER, key=KEY)
@@ -145,7 +132,7 @@ def test_a_released_effect_claim_is_ambiguous_too(office: Office, by: str) -> No
 
 
 def test_a_report_by_key_waits_for_the_effect_to_be_ambiguous(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     with pytest.raises(Refused) as refused:
         office.rt.report(OTHER, fx.DONE, key=KEY, result=None)
     assert str(refused.value) == (
@@ -162,7 +149,7 @@ def test_a_report_by_key_waits_for_the_effect_to_be_ambiguous(office: Office) ->
 
 
 def test_a_report_is_checked(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     for wrong in (
         {"claim": claim, "key": KEY},
         {},
@@ -193,7 +180,7 @@ def test_an_effect_key_is_claimed_alone_and_only_once_asked(office: Office) -> N
     with pytest.raises(InvalidArguments, match="claimed alone"):
         office.rt.take_claim(OTHER, [KEY, "tell_customer:d-8"])
     # While it is claimed, it refuses as any held key.
-    claimed(office)
+    office.claimed()
     held = office.rt.take_claim(OTHER, [KEY])
     assert isinstance(held, Refusal) and "is claimed by another run" in str(held)
     transaction = office.rt.begin(OTHER)
@@ -202,7 +189,7 @@ def test_an_effect_key_is_claimed_alone_and_only_once_asked(office: Office) -> N
 
 
 def test_renewing_the_claim_moves_the_effect_s_end(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(10)
     renewed = office.rt.renew_claim(RUN_A, claim, 30)
     assert isinstance(renewed, cl.Record)
@@ -214,7 +201,7 @@ def test_renewing_the_claim_moves_the_effect_s_end(office: Office) -> None:
 
 
 def test_an_action_completing_the_key_marks_the_effect_done(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     office.at(1)
     office.rt.call(RUN_A, "withdraw", {"decision": "d-7"})
     assert status(office) == fx.DONE
@@ -224,9 +211,9 @@ def test_an_action_completing_the_key_marks_the_effect_done(office: Office) -> N
 
 def test_effects_lists_newest_first_for_those_who_may_see_them(office: Office) -> None:
     office.rt.call(ACCOUNT_OWNER, "approve_message", {"draft": "m-12"})
-    first = claimed(office, "d-7")
+    first = office.claimed("d-7")
     office.at(1)
-    claimed(office, "d-9")
+    office.claimed("d-9")
     office.rt.report(RUN_A, fx.DONE, first, result={"message_id": "m-91"})
     keys = [one["key"] for one in office.rt.effects(OWNER)]
     assert keys == ["tell_customer:d-9", KEY]
@@ -247,7 +234,7 @@ def test_effects_lists_newest_first_for_those_who_may_see_them(office: Office) -
 
 
 def test_a_program_reports_an_effect_at_once(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
 
     def report(app: Any, cliquet: Any) -> Any:
         return cliquet.effect_done(claim=claim, result={"message_id": "m-91"})
@@ -263,7 +250,7 @@ def test_a_program_reports_an_effect_at_once(office: Office) -> None:
 
 
 def test_a_program_s_report_takes_the_lock_and_comes_alone(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
 
     def report(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
@@ -327,7 +314,7 @@ def test_an_app_with_no_effect_has_no_report(tmp_path: Path) -> None:
 
 
 def test_a_server_reports_and_lists_effects(office: Office) -> None:
-    claim = claimed(office)
+    claim = office.claimed()
     server = AppServer(office.rt, RUN_A)
     done = server.call_built_in("effect_done", {"claim": claim, "result": {"id": "m-91"}})
     assert not done.is_error and (done.structured_content or {})["status"] == "done"
