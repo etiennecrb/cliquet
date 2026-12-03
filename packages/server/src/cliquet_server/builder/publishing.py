@@ -670,6 +670,12 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
                     f"Action {name} now claims {_claimed(tool.get('claims'))}. "
                     f"It claimed {_claimed(was.get('claims'))}."
                 )
+            # Nor `completes`, before completions: its actions completed nothing.
+            if tool.get("completes") != was.get("completes"):
+                changes.append(
+                    f"Action {name} now completes {_completed(tool.get('completes'))}. "
+                    f"It completed {_completed(was.get('completes'))}."
+                )
         for name in old_tools:
             if name not in new_tools:
                 changes.append(f"Removed {kind} {name}.")
@@ -756,6 +762,14 @@ def _claimed(claims: dict[str, str] | None) -> str:
     if not claims:
         return "nothing"
     return ", ".join(f"{argument} as {kind}" for argument, kind in claims.items())
+
+
+def _completed(completes: dict[str, list[str]] | None) -> str:
+    if not completes:
+        return "nothing"
+    return ", ".join(
+        f"{argument} as {' and '.join(kinds)}" for argument, kinds in completes.items()
+    )
 
 
 def _by_name(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
