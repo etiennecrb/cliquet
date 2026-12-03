@@ -687,13 +687,15 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
             if name not in new_tools:
                 changes.append(f"Removed {_what(kind, tool)} {name}.")
 
-    # An effect's own kind of claim is said with the effect, but for how long its claim lasts.
+    # An effect's own kind of claim is said with the effect, but for how long its claim lasts,
+    # and an inbox kind's with the kind.
     old_kinds, new_kinds = old.get("claimables", []), new.get("claimables", [])
     changes += _claim_kind_changes(
-        [one for one in old_kinds if not one.get("once")],
-        [one for one in new_kinds if not one.get("once")],
+        [one for one in old_kinds if not one.get("once") and not one.get("inbox")],
+        [one for one in new_kinds if not one.get("once") and not one.get("inbox")],
     )
     changes += _effect_length_changes(old_kinds, new_kinds)
+    changes += _inbox_changes(old.get("inbox", []), new.get("inbox", []))
 
     old_rules = _by_name(old.get("invariants", []))
     new_rules = _by_name(new.get("invariants", []))
@@ -765,6 +767,52 @@ def _claim_kind_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) ->
                 f"Removed kind of claim {name}. Its live claims end on time, and can't be renewed."
             )
     return changes
+
+
+def _inbox_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """What a version changes in the kinds of item the app's inbox takes, one sentence each."""
+    changes = []
+    old_kinds, new_kinds = _by_name(old), _by_name(new)
+    for name, kind in new_kinds.items():
+        if name not in old_kinds:
+            handled = f", handled by {handler}" if (handler := kind.get("handler")) else ""
+            changes.append(
+                f"New inbox kind {name}, added by {_roles(kind.get('add'))}, "
+                f"for {_roles(kind.get('roles'))}{handled}."
+            )
+            continue
+        was = old_kinds[name]
+        changed = [
+            f"{what} {_inbox_value(key, kind.get(key))} (was {_inbox_value(key, was.get(key))})"
+            for key, what in _INBOX_FIELDS
+            if kind.get(key) != was.get(key)
+        ]
+        if kind.get("description") != was.get("description"):
+            changed.append("its description")
+        if changed:
+            changes.append(f"Inbox kind {name} changed: {', '.join(changed)}.")
+    for name in old_kinds:
+        if name not in new_kinds:
+            changes.append(f"Removed inbox kind {name}.")
+    return changes
+
+
+# An inbox kind's fields a change names, each with the words that come before its value.
+_INBOX_FIELDS = (
+    ("add", "added by"),
+    ("roles", "for"),
+    ("wait_minutes", "waits"),
+    ("handler", "handled by"),
+)
+
+
+def _inbox_value(key: str, value: Any) -> str:
+    """An inbox kind's field as a change says it."""
+    if key == "wait_minutes":
+        return f"{value} minutes"
+    if key == "handler":
+        return value or "no action"
+    return _roles(value)
 
 
 def _what(kind: str, tool: dict[str, Any]) -> str:
