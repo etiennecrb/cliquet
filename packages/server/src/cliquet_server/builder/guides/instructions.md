@@ -108,6 +108,13 @@ In an app with effects (see `docs("app", "Effects")`), say which effects the age
 - **Claim what a screen asked for:** an effect asked from a screen waits, with no claim: "Claim each waiting effect with `cliquet.take_claim(keys=[...])`, then send it."
 - **Find what you asked before:** "Start each run with `cliquet.effects(status="waiting")` and `cliquet.needs_you()`."
 
+In an app with an inbox (see `docs("app", "The inbox")`), write for the collector and for the agent that decides, each in its own procedure:
+
+- **What a collector collects, and as what:** "Every 10 minutes, fetch the helpdesk's tickets changed since your last run, with your helpdesk connector. Add each new ticket with `cliquet.inbox_add(kind="ticket", source="helpdesk", id=<the ticket's number>, subject=<its subject>, text=<its first message>)`, and each status change as `kind="status"`, with `fields={"status": ...}`." Name the source, which id, and which fields go where. The collector decides nothing: it adds everything, and a repeat adds nothing.
+- **Which action completes each kind:** "Claim each ticket the inbox lists, then turn it into a request with `app.open_request(item="i-41", ...)`, or set it aside with `app.ignore_ticket(item="i-41", reason=...)`." Say what decides between them.
+- **Read the item, not the source:** "Read the ticket with `cliquet.inbox_item(key=...)`, and pass its contract to `app.open_request(document="inbox:ticket:i-41/contract.pdf")`." The agent never fetches it again from the helpdesk.
+- **A refused item waits for you:** "A status the app couldn't apply waits with its refusal: read it in `cliquet.inbox(kind="status")`, fix what it says, such as a ticket with no request yet, then complete it."
+
 Say how long the work takes when it is longer than the kind's `minutes`, so the agent asks for more or renews its claim. Leave claims out of work done in one program, such as moving one booking a person asked for: it runs again on the new data if someone changes the data meanwhile. Its call on a claimed key is refused, and says until when.
 
 ## Name the app's functions as a program calls them
@@ -130,6 +137,7 @@ Cliquet adds this to every app's instructions by itself. Don't repeat it:
 - how to pass a query's `data_version` as `if_unchanged_since`, and what a refusal for changed data means;
 - how to use a transaction: `cliquet.begin_transaction()`, the `transaction` argument, `cliquet.transaction_calls(...)`, `cliquet.commit_transaction(...)` and `cliquet.rollback_transaction(...)`;
 - how to claim: `cliquet.take_claim(...)`, `cliquet.renew_claim(...)` and `cliquet.release_claim(...)`, the `claims` argument of `execute`, the kinds the agent's role may claim, and what a refusal for a claimed key means;
+- how to use the inbox: `cliquet.inbox_add(...)` for the roles that add, and `cliquet.inbox()` and `cliquet.inbox_item(...)` for those that handle, the kinds of item each role may add or handle, and that an action takes an item by its number, such as `i-41`;
 - how a program runs: `execute`, `read_only`, its limits, `Refused` and `Denied`, what each function answers, that a program is kept as one change, or not at all, how it runs in a transaction, and that it passes a file's reference as a call does.
 
 Don't describe each function's arguments either: the agent has their descriptions, from `app.py`.

@@ -213,7 +213,7 @@ def availability(
 
 ### Claims
 
-A *claim* says "I'm working on this". An agent takes one on keys, such as `booking:B-0007`, until a time, and meanwhile any other run's call on those keys is refused. Claims are opt-in: an app that declares no kind of claim, and no effect, has none, and its agents get no claim function.
+A *claim* says "I'm working on this". An agent takes one on keys, such as `booking:B-0007`, until a time, and meanwhile any other run's call on those keys is refused. Claims are opt-in: an app with no kind of claim, no effect and no inbox has none, and its agents get no claim function.
 
 Declare a kind when agents that run on their own, or several runs of one routine, may work on the same record at once, and the second one's work would clash with the first's or do it again. Such as a routine that frees a room by moving its bookings, while a member's assistant moves one of them. Leave claims out when each change stands on its own: the rules, and `if_unchanged_since`, already guard those.
 
@@ -287,8 +287,8 @@ def decide(ctx: ActionContext, request: RequestId, decision: Decision, reason: s
 - **Done and set aside are both completions.** Write an action for each way a piece of work ends, such as `record_findings` and `set_aside`. Each is checked by the invariants like any write, and which one it was is the app's data. An action that deletes or merges a record, and so ends its work, declares `completes` too.
 - **A completion counts once its change is kept.** A key the caller's own claim holds then leaves that claim, and a claim with no key left ends. A key another run's live claim holds stays in that claim, still guarded, and isn't dropped when it ends. A program or a transaction that keeps nothing completes nothing. In a transaction, completions count at its commit.
 - **Dropped.** When a claim ends, however it ends (expired, released, released by the owner, or with its transaction), each key it still holds that nothing completed is dropped, unless its kind is a plain lock. A dropped item stays until a completion on its key is kept, by anyone, claimed or not, or until the owner dismisses it with `cliquet.dismiss(key="investigation:r-12")`, for work nothing can complete, such as a request since deleted. Only the owner may dismiss.
-- **What needs you.** An app whose actions complete something, or that has an effect (see `docs("app", "Effects")`), has one list of what Cliquet saw dropped and of the effects that need someone, oldest first. Each item has a `source`, `claim` for a dropped key or `effect` for an effect, the `key`, the `roles` it is for, those of its kind, `since`, when it was dropped or its effect's status began, and `what`, one sentence on what to do. The owner sees every item, and anyone else the items for their roles. A program reads it with `cliquet.needs_you(limit=20)`, at most 100, which answers `items`, `more`, the items past `limit`, and `not_kept`. A person's `list_apps` gives each app's count, as `needs_you`. Queries and views read the oldest 100 as `ctx.needs_you`: see `docs("views", "Rules")`.
-- **Completions are in the history.** The commit of a kept call that completes keys has an `App-Completed: investigation:r-12` trailer, one per key. Reverting that commit leaves its keys completed: the work doesn't come back to what needs you. Dropped items, like claims, live beside the app's files, never in them. An app keeps at most 1,000, and the list's `not_kept` counts those dropped past them, which aren't kept. A version that no longer completes a kind hides its dropped items while it runs, and never deletes them.
+- **What needs you.** An app whose actions complete something, or that has an effect (see `docs("app", "Effects")`) or an inbox (see `docs("app", "The inbox")`), has one list of what Cliquet saw dropped, of the effects and of the inbox items that need someone, oldest first. Each item has a `source`, `claim` for a dropped key, `effect` for an effect or `inbox` for an inbox item, the `key`, the `roles` it is for, those of its kind, `since`, when it was dropped or its effect's status began, and `what`, one sentence on what to do. The owner sees every item, and anyone else the items for their roles. A program reads it with `cliquet.needs_you(limit=20)`, at most 100, which answers `items`, `more`, the items past `limit`, and `not_kept`. A person's `list_apps` gives each app's count, as `needs_you`. Queries and views read the oldest 100 as `ctx.needs_you`: see `docs("views", "Rules")`.
+- **Completions are in the history.** The commit of a kept call that completes keys has an `App-Completed: investigation:r-12` trailer, one per key. Reverting that commit leaves its keys completed: the work doesn't come back to what needs you. An inbox item is the exception: reverting the commit that completed it puts it back to waiting. Dropped items, like claims, live beside the app's files, never in them. An app keeps at most 1,000, and the list's `not_kept` counts those dropped past them, which aren't kept. A version that no longer completes a kind hides its dropped items while it runs, and never deletes them.
 
 So agents claim before they work, and complete what they finish, done or set aside. They never release what they didn't finish: a completion takes its key out of their claim by itself, and a key released unfinished is dropped. The app's `instructions.md` says which action finishes which work: see `docs("instructions", "When to tell agents to claim")`.
 
@@ -351,6 +351,74 @@ def approved(ctx: InvariantContext) -> list[str]: ...
 
 An agent reports every effect it performs, done or failed, before its claim ends. The app's `instructions.md` says which effects the agent performs and with which of its tools: see `docs("instructions", "When to tell agents to claim")`.
 
+### The inbox
+
+The *inbox* is where what arrives waits before it enters the app, such as a helpdesk's tickets. It is the mirror of the outbox (see `docs("app", "Effects")`): the outbox holds what leaves the app, the inbox what has yet to enter it. A collector or a person adds each item as it arrived, and it waits until one of the app's actions gives it an outcome. An item is never the app's data: queries, views and invariants never see it, and it enters the data only through an action. The inbox is opt-in: an app that declares no kind of item has none.
+
+Declare one when an agent that runs on its own would both fetch what arrived and decide what to do with it. When such a run skips a ticket, nothing records that it ever arrived. The customer requests of an e-signature company take the helpdesk's tickets, and its tickets' new statuses:
+
+```python
+from datetime import timedelta
+
+from cliquet import File, InboxItem
+
+
+@desk.action(roles=["collector"])
+def copy_status(ctx: ActionContext, item: InboxItem) -> None:
+    """Copy a ticket's new status onto the requests it led to."""
+    data = _load()
+    found = [one for one in data["requests"].values() if one["ticket"] == item.id]
+    if not found:
+        raise Refused(f"No request comes from ticket {item.id} yet.")
+    for one in found:
+        one["status"] = item.fields["status"]
+    _save(data)
+
+
+TICKET = desk.inbox_kind(
+    "ticket",
+    "A helpdesk ticket, as the helpdesk sent it",
+    add=["collector", "account_owner"],
+    roles=["intake"],
+)
+STATUS = desk.inbox_kind(
+    "status",
+    "A ticket's new status, as the helpdesk sent it",
+    add=["collector"],
+    roles=["intake"],
+    wait=timedelta(hours=4),
+    handler=copy_status,
+)
+
+
+@desk.action(roles=["intake"], claims={"item": TICKET}, completes={"item": TICKET})
+def open_request(
+    ctx: ActionContext, item: str, customer: str, summary: str, document: File | None = None
+) -> str:
+    """Turn a ticket, the inbox item `item`, such as i-41, into a request for its customer."""
+
+
+@desk.action(roles=["intake"], completes={"item": TICKET})
+def ignore_ticket(ctx: ActionContext, item: str, reason: str) -> None:
+    """Set a ticket, the inbox item `item`, aside, with why: it leads to no request."""
+```
+
+- **`desk.inbox_kind(name, description, add=..., roles=..., wait=timedelta(days=1), handler=None)`** declares a kind of item, and returns it: name it in `claims` and `completes` as a kind of claim. `name` is a plain word, as a kind of claim's, and no kind of claim or effect may share it. An item's key is the name, a colon and `i-` with its number, counted from 1 per kind, such as `ticket:i-41`. `description` says what an item is, for agents. `add` lists the roles that may add items, such as `collector`, or `account_owner`, whose people add a customer's document from the app's page, and `roles` those that may read, claim and complete them: each names at least one of the app's roles. The owner may add and read the items of every kind. `wait` is how long an item may wait before it needs someone, from 0 to 30 days in whole minutes. A claim on an item lasts 30 minutes, and at most 120.
+- **Added once.** A program adds an item with `cliquet.inbox_add(kind="ticket", source="helpdesk", id="4471", subject=..., text=..., fields={...}, files={...})`: its source, its id there, a subject, a text, a JSON object of its other fields, and its files, each name with its bytes in base64. A kind, a source and an id make one item: adding it again adds nothing, and answers only its key and status, never its content. No app code decides whether an item lands: only the limits refuse it. It answers the item's `key`, its `status`, whether it is `new`, and `handler`, the outcome of its kind's handler, or `None`. It acts at once, outside the program's change, so a program that adds items changes no data, and never runs `read_only`.
+- **Limits.** An item's subject, text and fields hold at most 100 KB together, and it keeps at most 5 files of 5 MB each. One `cliquet.inbox_add` brings at most 2.5 MB of files in all. Its source and id are each 1 to 200 printable characters. A kind holds at most 10,000 items waiting. Past a limit, the item is refused, saying which limit and how to stay within it: a larger document goes as a link in the text.
+- **Fetch with no model, decide with one.** A *collector* is a short script on a schedule, with no model, such as one that polls the helpdesk every 10 minutes. It adds each ticket as it came, reads nothing and decides nothing. Give it a role of its own, named only in `add` and in a handler's roles: its token then adds items, and reads none of the app's data and no item, not even one it added. The deciding is an agent's, with the kind's `roles`: it claims each item, reads it, and calls the app's actions.
+- **A handler, for what needs no model.** `handler=` names one of the app's actions, which takes the item as its one argument besides `ctx`, typed `InboxItem`, imported from `cliquet`. Use one for what needs no judgement, such as copying a GitHub issue's new labels onto the app's copy of the issue, at no agent's cost. When a new item of its kind is added, Cliquet calls the handler at once, as the caller that added it, so its roles include every role in `add`. Its change is checked as any other. A kept call completes the item, even one that changes nothing, and a change it keeps names the item in its commit's `App-Completed` trailer. A refused one, or one whose code fails, leaves the item waiting for an agent, with the refusal on it. Only the inbox calls a handler: it is no caller's function, in a program or on a screen, and it never names its own kind in `completes`.
+- **`InboxItem`** has the item's `key`, `kind`, `source`, `id`, `subject`, `text`, `fields`, the names of its `files`, and `added`, when it was added, in the app's `timezone`.
+- **An action completes an item.** An agent lists the items with `cliquet.inbox()`, reads one whole with `cliquet.inbox_item(key="ticket:i-41")`, claims it with `cliquet.take_claim(keys=["ticket:i-41"])`, then calls the action that completes it. As for any kind, `completes` names a plain-text argument. It takes the item's number, the part of its key after the colon, such as `item="i-41"`: a whole key is refused. The rules check that write as any other, and its kept change is the item's outcome.
+- **Ignoring is an action too.** An item that leads to nothing, such as a ticket already answered, is completed by an action of the app, such as `ignore_ticket` with its reason. Why it was ignored is then the app's data, checked by its rules.
+- **An item's file.** An action's `File` argument takes a file of an item as `"inbox:ticket:i-41/contract.pdf"`, from a caller whose role is in the kind's `roles`. The action gets it as an upload, and the item keeps it: it is never used up.
+- **An effect keyed by the item.** When an item leads to a send, such as an acknowledgement to the customer, key the effect by the item's number: an effect `acknowledge_ticket` that takes `item: str` and is declared with `key="item"` asks for `acknowledge_ticket:i-41` once. A run that crashed, then takes the item up again, calls it again and gets `None`, and `cliquet.effects()` lists what that item already caused.
+- **Waiting.** An item nobody claimed that has waited longer than its kind's `wait` is on what needs you, with `source` `inbox`, for the kind's roles and the owner, with its subject as `what`. A claim that ends without completing an item drops it, as for any kind. The owner may dismiss an item, until it is claimed or its status changes.
+- **Undo.** Reverting the commit that completed an item puts it back to waiting, for an agent to claim. A handler doesn't run again.
+- **Kept for good.** Items live beside the claims and the outbox, never in the app's files, so a download doesn't hold them. They are kept for as long as the app exists, done ones too. A publish leaves them alone: a version without a kind hides its items until a version with it comes back.
+
+So a collector adds, a handler applies what needs no judgement, and an agent claims the rest and completes each with an action. The app's `instructions.md` says what each collects and which action completes which kind: see `docs("instructions", "When to tell agents to claim")`.
+
 ## Where each rule goes
 
 | The rule is about | Put it in | Example |
@@ -361,6 +429,7 @@ An agent reports every effect it performs, done or failed, before its claim ends
 | Who works on a record now | A kind of claim, named in the actions' `claims` | a routine moving B-0007 holds `booking:B-0007` until it is done |
 | When a piece of work is finished | The actions' `completes` | `record_findings` completes `investigation:r-12` |
 | Something sent outside, once | An effect, whose body records what the send means | `tell_customer` asks for `tell_customer:d-7` and writes `last_told` |
+| Something that arrived, before it enters the data | A kind of item of the inbox, and the action that completes it | a collector adds `ticket:i-41`; `open_request` turns it into a request |
 | What may be sent, and when | An invariant over that record | at most one message per account per week |
 
 A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
@@ -397,13 +466,14 @@ The reason: an agent sees each view as a tool, named after its function, with a 
 
 ## Who reads what
 
-Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own, except the key of a dropped item and an effect's key and arguments, as below. Each thing the app writes has its own readers:
+Cliquet shows the data only through the app's code: the queries and views each role may use, and what the app writes. It adds nothing from the data on its own, except the key of a dropped item and an effect's key and arguments, as below, and the inbox's items, which aren't data yet. Each thing the app writes has its own readers:
 
 - an action's result goes to the caller;
 - a refusal's message, from an action or an invariant, goes to any role that may call the action;
 - a claim shown from `ctx.claims` goes to whoever reads the query or the view that shows it: `by` is a person's login, and `token_name` their token's name. Cliquet's own refusal of a claimed key names who holds it only to the app's owner: anyone else reads "another run";
 - a dropped item's key, made of an argument's value, goes to the app's owner and to the roles of its kind, through `cliquet.needs_you` and `ctx.needs_you`. It names no person and no token;
 - an effect's key and arguments, which quote the data, and its agent's report go to the app's owner and to the effect's roles, through the program's answer, `cliquet.effects`, `cliquet.needs_you` and `ctx.effects`;
+- an inbox item, as it arrived, and why its handler refused it, go to the app's owner and to its kind's `roles`, through `cliquet.inbox`, `cliquet.inbox_item` and, its subject only, `cliquet.needs_you` and `ctx.needs_you`. The roles in `add` read only its key, its status and, as they add it, its handler's outcome;
 - `instructions.md` goes to every role.
 
 So each says only what those readers' roles may read through their queries. An invariant may name a place as `<file>:<line>: <message>`, such as `ledger.beancount:412: the entry doesn't balance`, and quote the entry it is about when every role that may write may also read it.
@@ -431,7 +501,7 @@ SQLite works, at a cost:
 
 ## Recipes
 
-**Importing from another system.** The agent fetches records with its own connector and passes them to one action. The action skips the records already stored, by their key in that system, so running an import twice is harmless. A query gives the point to resume from. An invariant still guards against duplicates.
+**Importing from another system.** When what arrives needs someone to read it and decide, such as tickets or emails, let it wait in the inbox: see `docs("app", "The inbox")`. When the records go in as they are, the agent fetches them with its own connector and passes them to one action. The action skips the records already stored, by their key in that system, so running an import twice is harmless. A query gives the point to resume from. An invariant still guards against duplicates.
 
 ```python
     recorded = {row["ref"] for row in _read(ORDERS)}
@@ -484,4 +554,5 @@ If a request needs one of these, tell the person it isn't possible yet and offer
 - **A screen that reaches the network or brings its own JavaScript.** Offer: a view that calls the app's queries and actions (see `docs("views")`).
 - **Code in several files.** A draft holds one module, `app.py`. Offer: keep it in `app.py`, or use a published package, listed in the block at the top.
 - **An external program,** such as `hledger`. Programs can't be declared. Offer: a Python library that does the same, listed in the block at the top.
+- **Items pushed to the app,** such as a webhook or an email address of its own. Offer: a collector, a script on a schedule that fetches what arrived and adds it to the inbox (see `docs("app", "The inbox")`).
 - **Records only one person may read,** such as "my spending". `ctx.caller.id` names the signed-in person, so an action can record who made a change, and a query or a view can show each person their own records. But everyone with a role reads the same data files, through every query that role may use: filtering by `ctx.caller.id` or `ctx.caller.token_id` hides records, it doesn't protect them. Offer: filter by `ctx.caller.id`, and tell the person that members can still reach each other's records through the other queries.

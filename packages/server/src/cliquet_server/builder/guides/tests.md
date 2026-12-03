@@ -118,6 +118,19 @@ When the app declares kinds of claim, show that a second run is refused. `given(
   ```
 
   Show too that a failed effect is claimed again with `connection.take_claim([key])`, that the app's invariants refuse a send they forbid, and that an undo of a change whose effect went out is refused. Views see the effects as `ctx.effects`.
+- **The inbox.** `connection.inbox_add(TICKET, "helpdesk", "4471", subject=..., text=..., fields=..., files={"contract.pdf": b"..."})` adds an item as `cliquet.inbox_add` does, with the files' bytes, and answers its `key`, `status`, `new` and `handler`. `connection.inbox(kind, status, subject, limit)` lists the items that connection may handle, and `connection.inbox_item(key)` reads one whole. A handler is reached only through `inbox_add`: calling it raises `TypeError`. An action's `File` argument takes `"inbox:<key>/<file name>"`, and `world.advance(...)` moves an item past its kind's `wait`. Show that a repeat adds nothing, that a handler applies its item or leaves it waiting with its refusal, and that the action an agent calls completes it:
+
+  ```python
+  added = collector.inbox_add(TICKET, "helpdesk", "4471", subject="Link expired")
+  assert not collector.inbox_add(TICKET, "helpdesk", "4471")["new"]
+  claimed = intake.take_claim([added["key"]])
+  claimed.call(
+      open_request, item=added["key"].partition(":")[2], customer="Acme", summary="Link expired"
+  ).expect_ok()
+  assert intake.inbox_item(added["key"])["status"] == "done"
+  ```
+
+  Show too that an item left waiting past its kind's `wait` is in `connection.needs_you()` for the kind's roles, and that the collector's role reads nothing but what `inbox_add` answers.
 
 ## Testing views
 
@@ -148,7 +161,7 @@ Test what a form does by calling its action, as for any other call.
 - With several roles: a role that may not use an action, a query or a view, with `Denied`.
 - The app with no data yet: `given(app, {}, now=NOW)`.
 - Each view, for each role that sees something different, with no data, and in each state its arguments can put it in.
-- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key. With actions that complete kinds: a claim that ends unfinished leaves its key in `connection.needs_you()`, and each completing action takes it off. With effects: a repeat asks for nothing new, an unreported effect turns ambiguous, a failed one is claimed again, and each rule over sends refuses.
+- With kinds of claim: a second run refused a key another holds, until when; the claim expiring and another run taking over; and each action that claims arguments refused on a held key. With actions that complete kinds: a claim that ends unfinished leaves its key in `connection.needs_you()`, and each completing action takes it off. With effects: a repeat asks for nothing new, an unreported effect turns ambiguous, a failed one is claimed again, and each rule over sends refuses. With an inbox: a repeat adds nothing, each handler applies an item and leaves a refused one waiting, and each completing action takes an item out of what waits.
 
 ## Running them
 
