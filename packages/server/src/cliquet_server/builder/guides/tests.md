@@ -105,7 +105,7 @@ When the app declares kinds of claim, show that a second run is refused. `given(
 - **The owner.** `owner.release_claim("request:r-12")` ends whoever's claim holds that key, for a run that is stuck.
 - **Transactions.** `transaction.take_claim(keys)` takes a claim that ends with the transaction.
 - **Queries and views** see the live claims as `ctx.claims`, through `query` and `view` as usual.
-- **What needs you.** When actions complete kinds, `connection.needs_you()` reads that connection's own list, as `cliquet.needs_you()` does in a program. Show that a run whose claim expires before it completes `request:r-12` leaves the key there for the kind's roles, and not for another role, and that a later completion, by a run or by an action that doesn't claim, takes it off. A kind no action completes, a plain lock, is never listed. Views see the list as `ctx.needs_you`.
+- **What needs you.** When actions complete kinds, `connection.needs_you()` reads that connection's own list, as `cliquet.needs_you()` answers it in a program: `[item["key"] for item in connection.needs_you()["items"]]`. The owner's `connection.dismiss(key)` takes an item off. Show that a run whose claim expires before it completes `request:r-12` leaves the key there for the kind's roles, and not for another role, and that a later completion, by a run or by an action that doesn't claim, takes it off. A kind no action completes, a plain lock, is never listed. Views see the list as `ctx.needs_you`.
 
 ## Testing views
 

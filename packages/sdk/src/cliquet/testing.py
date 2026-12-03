@@ -17,6 +17,13 @@ An app that declares kinds of claim can show a second run refused:
     with pytest.raises(Refused, match="claimed by another run"):
         run.take_claim(["request:r-12"])
     world.advance(minutes=30)  # the claim expires: another run may take it
+
+An app whose actions complete what is claimed lists what a run dropped, for the roles that can
+act on it, until a completion takes it off:
+
+    claimed = run.take_claim(["investigation:r-12"])
+    world.advance(minutes=30)  # the run crashed: its claim expires
+    assert [item["key"] for item in owner.needs_you()["items"]] == ["investigation:r-12"]
 """
 
 import copy
@@ -44,6 +51,7 @@ from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
 from cliquet.store import scratch_repository
+from cliquet.tools import NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
 
 if TYPE_CHECKING:
     from cliquet.screens import Screen
@@ -266,6 +274,27 @@ class Connection:
         self._claimable()
         self.world.runtime.release_claim(self.caller, key=key)
 
+    def needs_you(self, limit: int = NEEDS_YOU_LIMIT) -> dict[str, Any]:
+        """What needs this caller, as `cliquet.needs_you(limit)` answers it in a program:
+        `items`, each key a run claimed then dropped before it was completed, oldest first, at
+        most `limit`, itself at most 100, each with `source`, `key`, `roles`, `since` and
+        `what`; `more`, how many more there are; and `not_kept`, how many were dropped past the
+        most an app keeps. The owner sees every item, and anyone else those of their roles.
+        Raises `InvalidArguments` for a limit out of range."""
+        self._completing()
+        whole = isinstance(limit, int) and not isinstance(limit, bool)
+        if not whole or not 1 <= limit <= NEEDS_YOU_MOST:
+            raise InvalidArguments(f"limit must be a whole number from 1 to {NEEDS_YOU_MOST}.")
+        return self.world.runtime.needs_you(self.caller, limit=limit)
+
+    def dismiss(self, key: str) -> bool:
+        """Take the item of `key`, such as `investigation:r-12`, off what needs you, for work
+        nothing can complete, as the owner's `cliquet.dismiss(key)` does, with the count of its
+        kind's items not kept, and answer whether there was either. Raises `Denied` for anyone
+        but the app's owner."""
+        self._completing()
+        return self.world.runtime.dismiss(self.caller, key)
+
     def _passing[C: Connection](self, claimed: C) -> C:
         """`claimed`, a connection of this caller, making its calls where this one does: in
         its transaction, on its version of the data."""
@@ -278,6 +307,15 @@ class Connection:
             raise TypeError(
                 f"{self.world.app.name} declares no kind of claim, so it has no claims: "
                 "declare one with App.claimable, and name it in an action's claims."
+            )
+
+    def _completing(self) -> None:
+        """Raise `TypeError` when no action of the app completes anything, so nothing needs
+        anyone."""
+        if not any(action.completes for action in self.world.app.actions):
+            raise TypeError(
+                f"No action of {self.world.app.name} completes anything, so nothing needs you: "
+                "name the kinds an action finishes in its completes."
             )
 
 
