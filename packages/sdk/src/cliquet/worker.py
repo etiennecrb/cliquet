@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import chdir, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
+from cliquet.claim_rules import key_arguments
 from cliquet.context import ActionContext, Caller, Claim, InvariantContext, QueryContext
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described, shortened
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
@@ -99,14 +100,15 @@ class Changes:
     """The files a change touched: each file's new content, or None if it was removed.
 
     `result` is what the action returned, as JSON data: None for `-> None`, and for any
-    change that isn't an action's. `claimed` holds, for an action that claims arguments, the
-    value each of them has once validated, by its name in the schema, when it is text: the
-    value its key is made of, which may differ from the one the call sent. None for any other.
+    change that isn't an action's. `keyed` holds, for an action that claims or completes
+    arguments, the value each of them has once validated, by its name in the schema, when it
+    is text: the value its keys are made of, which may differ from the one the call sent. None
+    for any other.
     """
 
     files: dict[str, bytes | None]
     result: Any = None
-    claimed: dict[str, str] | None = None
+    keyed: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -198,10 +200,8 @@ class Worker:
         actions = self.manifest["actions"]
         self._no_result = {m["name"] for m in actions if m["output_schema"] is None}
         self._file_arguments = {m["name"]: m.get("file_argument") for m in actions}
-        # The arguments each action claims, by their names in its schema, with their kinds.
-        self._claims: dict[str, dict[str, str]] = {
-            m["name"]: m.get("claims") or {} for m in actions
-        }
+        # The arguments of each action whose values make keys, by their names in its schema.
+        self._keyed = {m["name"]: key_arguments(m) for m in actions}
         self._descriptions = {m["name"]: m["description"] for m in self.manifest["invariants"]}
         # The names of the app's actions, queries and views, by their list in the manifest.
         self.names = {
@@ -254,7 +254,7 @@ class Worker:
         invariants run. Raises `WrongArguments` for a file the call should bring and didn't,
         or one for an argument that isn't a file, and `AppError` when what it returns doesn't
         match its return annotation, or its JSON is longer than `MAX_RESULT`. Its changes give
-        the validated values of the arguments it claims (`Changes.claimed`).
+        the validated values of the arguments it claims or completes (`Changes.keyed`).
         """
         fn = self._functions[action]
         given = self._given(action, arguments, inputs or {})
@@ -271,10 +271,10 @@ class Worker:
             return result_json(fn, value, f"action {action}", bounded=True)
 
         changes = self._execute(caller, action, files, run)
-        kinds = self._claims[action]
-        if isinstance(changes, Refusal) or not kinds:
+        names = self._keyed[action]
+        if isinstance(changes, Refusal) or not names:
             return changes
-        return replace(changes, claimed=_claimed(parsed, kinds))
+        return replace(changes, keyed=_keyed(parsed, names))
 
     def _given(
         self, action: str, arguments: dict[str, Any], inputs: Mapping[str, Input]
@@ -495,13 +495,13 @@ class Worker:
         yield root
 
 
-def _claimed(parsed: BaseModel, kinds: Mapping[str, str]) -> dict[str, str]:
-    """The validated value of each argument in `kinds`, by its public name, as JSON, so an
+def _keyed(parsed: BaseModel, names: Collection[str]) -> dict[str, str]:
+    """The validated value of each argument in `names`, by its public name, as JSON, so an
     enum gives its value. One that isn't text makes no key, and isn't given."""
     values = {}
     for name, info in type(parsed).model_fields.items():
         public = _public(name, info)
-        if public in kinds:
+        if public in names:
             value = parsed.model_dump(mode="json", include={name})[name]
             if isinstance(value, str):
                 values[public] = value
@@ -889,8 +889,8 @@ def _change(result: Changes | Refusal) -> dict[str, Any]:
     if isinstance(result, Refusal):
         return {"refusal": _refusal(result)}
     answer = {"changes": _encode(result.files), "result": result.result}
-    if result.claimed is not None:
-        answer["claimed"] = result.claimed
+    if result.keyed is not None:
+        answer["keyed"] = result.keyed
     return answer
 
 

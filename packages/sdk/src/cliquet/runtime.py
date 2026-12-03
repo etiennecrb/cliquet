@@ -487,6 +487,9 @@ class _Claiming:
     """
 
     kinds: dict[str, str]
+    # The arguments whose values make keys, by their names in its schema: those it claims,
+    # and those it completes, which the engine gives the values of too.
+    keyed: list[str]
     arguments: dict[str, Any]
     passed: frozenset[str]
     given: frozenset[str] = frozenset()
@@ -1010,7 +1013,8 @@ class Runtime:
         kinds = self._actions[action].get("claims")
         if not kinds:
             return None
-        return _Claiming(kinds, arguments, passed, given)
+        keyed = claim_rules.key_arguments(self._actions[action])
+        return _Claiming(kinds, keyed, arguments, passed, given)
 
     def _check_claims(
         self,
@@ -2115,11 +2119,11 @@ class Runtime:
         unheld: list[str] = []
         if claiming is not None:
             if not claim_rules.validated_values_cover(
-                result.claimed, claiming.kinds, claiming.arguments
+                result.keyed, claiming.keyed, claiming.arguments
             ):
                 raise AppFailed(f"the engine gave no values for the arguments {label} claims")
-            assert result.claimed is not None
-            keys = claiming.keys(result.claimed)
+            assert result.keyed is not None
+            keys = claiming.keys(result.keyed)
             if live is None and (keys or claiming.given):
                 live = self.claims.live(now)
             refused = self._check_claims(caller, claiming, keys, live or [], now)

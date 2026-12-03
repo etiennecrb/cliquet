@@ -68,6 +68,20 @@ def remark(ctx: ActionContext, line: str, request: str = None) -> None:  # type:
     _write(line if request is None else f"{request}: {line}")
 
 
+@office.action(roles=["owner", "investigator"], completes={"request": REQUEST})
+def set_aside(ctx: ActionContext, request: RequestId, reason: str) -> None:
+    \"\"\"Set a request aside without investigating it, and say why.\"\"\"
+    _write(f"{request} set aside: {reason}")
+
+
+@office.action(
+    roles=["owner", "intake"], claims={"into": REQUEST}, completes={"duplicate": REQUEST}
+)
+def absorb(ctx: ActionContext, into: str, duplicate: RequestId) -> None:
+    \"\"\"Absorb a duplicate request into another, which finishes the duplicate's work.\"\"\"
+    _write(f"{duplicate} absorbed into {into}")
+
+
 @office.action(roles=["owner", "investigator", "intake"])
 def note(ctx: ActionContext, line: str) -> None:
     \"\"\"Add a line.\"\"\"
@@ -107,9 +121,7 @@ class Counted:
         self.actions += 1
         changes = self.engine.run_action(*args, **kwargs)
         return (
-            replace(changes, claimed=None)
-            if self.strip and isinstance(changes, Changes)
-            else changes
+            replace(changes, keyed=None) if self.strip and isinstance(changes, Changes) else changes
         )
 
 
@@ -443,10 +455,20 @@ def test_the_worker_process_gives_claimed_values_and_takes_claims(tmp_path: Path
     answer = handle(
         worker, folder, {"op": "call", "name": "record_findings", "arguments": arguments, **sent}
     )
-    assert answer["claimed"] == {"request": "r-12"}
-    assert "claimed" not in handle(
+    assert answer["keyed"] == {"request": "r-12"}
+    assert "keyed" not in handle(
         worker, folder, {"op": "call", "name": "note", "arguments": {"line": "x"}, **sent}
     )
+    # It gives those of the arguments an action completes too, claimed or not, once each.
+    arguments = {"request": " r-12", "reason": "a typo"}
+    answer = handle(
+        worker, folder, {"op": "call", "name": "set_aside", "arguments": arguments, **sent}
+    )
+    assert answer["keyed"] == {"request": "r-12"}
+    arguments = {"into": "r-1", "duplicate": " r-2"}
+    caller = {"id": "ines", "role": "intake"}
+    call = {"op": "call", "name": "absorb", "arguments": arguments, **sent, "caller": caller}
+    assert handle(worker, folder, call)["keyed"] == {"into": "r-1", "duplicate": "r-2"}
     until = "2026-11-10T19:00:00+01:00"
     claims = [
         {"key": "request:r-12", "by": "robin", "token_name": None, "until": until, "mine": True}
@@ -457,3 +479,18 @@ def test_the_worker_process_gives_claimed_values_and_takes_claims(tmp_path: Path
     }
     assert handle(worker, folder, asked) == {"result": []}
     worker.close()
+
+
+def test_a_call_that_completes_a_key_is_checked_only_on_those_it_claims(office: Office) -> None:
+    mine = office.take(INTAKE, "request:r-12")
+    office.take(RUN, "request:r-19")
+    # What an action completes is recorded, not guarded: another run's claim refuses nothing.
+    done = office.rt.call(
+        INTAKE, "absorb", {"into": "r-12", "duplicate": " r-19"}, claims=[mine.id]
+    )
+    assert isinstance(done, Committed)
+    assert done.relied == {mine.id: ["request:r-12"]} and done.unheld == []
+    # An action that completes and claims nothing runs on any key.
+    aside = office.rt.call(OTHER_TOKEN, "set_aside", {"request": "r-19", "reason": "a typo"})
+    assert isinstance(aside, Committed) and aside.relied == {}
+    assert log(office) == "r-19 absorbed into r-12\nr-19 set aside: a typo\n"
