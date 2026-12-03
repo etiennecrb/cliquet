@@ -24,7 +24,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, TypeAdapter, create_model
 
 from cliquet import __version__
-from cliquet.app import App, Claimable, ViewSpec
+from cliquet.app import ActionSpec, App, Claimable, Effect, ViewSpec
 from cliquet.checks import (
     check_clock,
     check_environment,
@@ -458,12 +458,8 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
     problems += check_environment(loaded.source, file)
     problems += check_tests(loaded.path.parent, app.files)
     claimables = _claimables(app, file, problems)
-    actions = [
-        _action(
-            app, spec.fn, spec.roles, spec.destructive, spec.claims, spec.completes, file, problems
-        )
-        for spec in app.actions
-    ]
+    actions = [_action(app, spec, file, problems) for spec in app.actions]
+    claimables += _effect_claimables(app, actions, file, problems)
     queries = [_query(app, spec.fn, spec.roles, file, problems) for spec in app.queries]
     invariants = [_invariant(spec.fn, spec.description, file, problems) for spec in app.invariants]
     views = [_view(app, spec.fn, spec.roles, file, problems, spec.title) for spec in app.views]
@@ -489,7 +485,8 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
         "queries": queries,
         "views": views,
     }
-    # Only an app that declares a kind has them: an app that claims nothing keeps its manifest.
+    # Only an app that declares a kind, or an effect, has them: an app that claims nothing
+    # keeps its manifest.
     if claimables:
         manifest["claimables"] = claimables
     return manifest
@@ -654,16 +651,8 @@ def _roles(
     return _effective_roles(app, roles)
 
 
-def _action(
-    app: App,
-    fn: Callable[..., Any],
-    roles: tuple[str, ...] | None,
-    destructive: bool,
-    claims: Mapping[str, Claimable] | None,
-    completes: object,
-    file: str,
-    problems: list[Problem],
-) -> dict[str, Any]:
+def _action(app: App, spec: ActionSpec, file: str, problems: list[Problem]) -> dict[str, Any]:
+    fn = spec.fn
     where = _where(fn, file)
     sig = _signature(fn, ActionContext, where, problems)
     schema, names = _input_schema(fn, sig, where, file, problems)
@@ -680,23 +669,101 @@ def _action(
     action = {
         "name": _name(fn),
         "description": _description(fn, where, problems),
-        "roles": _roles(app, roles, where, problems),
-        "destructive": destructive,
+        "roles": _roles(app, spec.roles, where, problems),
+        "destructive": spec.destructive,
         "input_schema": schema,
         "output_schema": output,
         # The argument that is a file the person uploads, by its name in the schema, or None.
         "file_argument": file_argument,
     }
-    claimed = _claims(app, claims, schema, names, where, problems)
+    claimed = _claims(app, spec.claims, schema, names, where, problems)
     # Only an action that claims something says so: an app that claims nothing keeps its
     # manifest.
     if claimed:
         action["claims"] = claimed
-    completed = _completes(app, completes, schema, names, where, problems)
+    completed = _completes(app, spec.completes, schema, names, where, problems)
     # Likewise, only an action that completes something says so.
     if completed:
         action["completes"] = completed
+    # And only an effect says it is one, with its key: the argument whose value names it.
+    if spec.effect is not None:
+        action["effect"] = {"key": _effect_key(spec.effect, schema, names, where, problems)}
     return action
+
+
+def _effect_key(
+    effect: Effect,
+    schema: dict[str, Any] | None,
+    names: dict[str, str],
+    where: str,
+    problems: list[Problem],
+) -> str | None:
+    """The name in its schema of the argument an effect's `key` names, by its Python name or
+    its alias, or None for one it doesn't have. It must be plain text."""
+    key, text = _schema_name(effect.key, schema, names)
+    if schema is not None and key is None:
+        message = (
+            f"key={effect.key!r} names no argument of it. Name the argument whose value names "
+            "the event, such as `decision` for `decision: str`."
+        )
+        problems.append(Problem(where, message))
+    elif key is not None and not text:
+        message = (
+            f"its key, `{effect.key}`, isn't plain text: an effect's key is its name and the "
+            "argument's value, such as tell_customer:d-7. Type it as `str`, a `Literal` or an "
+            "enum of strings, without None, or key it by another argument."
+        )
+        problems.append(Problem(where, message))
+    return key
+
+
+def _effect_claimables(
+    app: App, actions: list[dict[str, Any]], file: str, problems: list[Problem]
+) -> list[dict[str, Any]]:
+    """The claimable of each effect, named after it, for its roles, which the agent that asked
+    for it holds while it performs it, and which is claimed once. Its name is a plain word, as
+    a kind's, and none the app declares, and its length is within a claim's."""
+    declared = {kind.name for kind in app.claimables}
+    kinds = []
+    for spec, action in zip(app.actions, actions, strict=True):
+        if spec.effect is None:
+            continue
+        name, where = action["name"], _where(spec.fn, file)
+        problem = kind_name_problem(name)
+        if problem is not None:
+            message = (
+                f"an effect's name makes its keys, such as {name}:d-7, so it is a plain word: "
+                "lower-case letters, digits and _, starting with a letter. Rename the function."
+            )
+            problems.append(Problem(where, message))
+        if name in declared:
+            message = (
+                f"a kind of claim is named {name!r} too. Rename one: an effect's keys are its own."
+            )
+            problems.append(Problem(where, message))
+        minutes = spec.effect.minutes
+        # A kind's None is its default, but an effect's default is `App.effect`'s own.
+        problem = (
+            "minutes=None isn't a whole number of minutes. Give one, or leave it out."
+            if minutes is None
+            else lengths_problem(minutes, None)
+        )
+        if problem is not None:
+            problems.append(Problem(where, problem))
+            longest = None
+        else:
+            minutes, longest = lengths(minutes, None)
+        kinds.append(
+            {
+                "name": name,
+                "description": next(iter(action["description"].splitlines()), ""),
+                "roles": action["roles"],
+                "minutes": minutes,
+                "max_minutes": longest,
+                "once": True,
+            }
+        )
+    return kinds
 
 
 def _claimables(app: App, file: str, problems: list[Problem]) -> list[dict[str, Any]]:
@@ -823,16 +890,14 @@ def _key_argument(
 ) -> str | None:
     """The name in its schema of an argument that `claims` or `completes`, the `word`, names
     by its Python name or its alias, or None for one it doesn't have. It must be plain text."""
-    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
-    keys = {name: name for name in properties} | names
-    key = keys.get(argument) if isinstance(argument, str) else None
+    key, text = _schema_name(argument, schema, names)
     if schema is not None and key is None:
         message = (
             f"{word}={{{argument!r}: ...}} names no argument of it. Name the argument whose "
             "value is a key, such as `request` for `request: str`."
         )
         problems.append(Problem(where, message))
-    elif key is not None and not is_text_schema(properties[key], defs):
+    elif key is not None and not text:
         message = (
             f"it {word} `{argument}`, which isn't plain text: a key is its kind and the "
             "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
@@ -840,6 +905,18 @@ def _key_argument(
         )
         problems.append(Problem(where, message))
     return key
+
+
+def _schema_name(
+    argument: object, schema: dict[str, Any] | None, names: dict[str, str]
+) -> tuple[str | None, bool]:
+    """The name in its schema of the argument named `argument`, by its Python name or its
+    alias, or None for one it doesn't have; and whether it is plain text."""
+    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
+    key = None
+    if isinstance(argument, str):
+        key = ({name: name for name in properties} | names).get(argument)
+    return key, key is not None and is_text_schema(properties[key], defs)
 
 
 def _declared(app: App, kind: object) -> bool:

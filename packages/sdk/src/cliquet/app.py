@@ -67,6 +67,15 @@ class Claimable:
 
 
 @dataclass(frozen=True)
+class Effect:
+    """What makes an action an effect, as `App.effect` declares it: the argument whose value
+    names the event, by the name the app gave it, and how long the claim on it lasts."""
+
+    key: str
+    minutes: int
+
+
+@dataclass(frozen=True)
 class ActionSpec:
     fn: Callable[..., Any]
     roles: tuple[str, ...] | None
@@ -76,6 +85,8 @@ class ActionSpec:
     # The arguments whose keys a kept call completes, by the name the app gave each, and the
     # kinds it completes for each: one, or a list.
     completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None
+    # For an effect, its key and its claim's length: None for any other action.
+    effect: Effect | None = None
 
 
 @dataclass(frozen=True)
@@ -202,6 +213,37 @@ class App:
             return f
 
         return register(fn) if fn is not None else register
+
+    def effect(
+        self,
+        *,
+        roles: list[str] | None = None,
+        key: str,
+        minutes: int = 15,
+        claims: Mapping[str, Claimable] | None = None,
+        completes: Mapping[str, Claimable | Sequence[Claimable]] | None = None,
+    ) -> ActionDecorator:
+        """Register an effect: an action that also asks for something to happen outside, such
+        as an email sent, which an agent with the given roles performs, then reports.
+
+        Its body changes the data as an action's does, recording what the effect means for the
+        business, and every invariant checks it. `key` names the argument whose value names
+        the event, by its name or its alias, such as "decision": plain text, an id the app
+        already has, never the content. The effect's key is its name, a colon and that value,
+        such as `tell_customer:d-7`, and each key is asked for once. The agent that asked
+        holds a claim on it for `minutes`, from 1 minute to a day, while it performs it.
+        `claims` and `completes` are as an action's.
+        """
+
+        def register(f: Callable[..., Any]) -> Callable[..., Any]:
+            effect = Effect(key, minutes)
+            spec = ActionSpec(
+                f, None if roles is None else tuple(roles), False, claims, completes, effect
+            )
+            self.actions.append(spec)
+            return f
+
+        return register
 
     def claimable(
         self,
