@@ -89,6 +89,12 @@ class Committed:
     the last; for anything else `commits` is empty. `relied` holds the claims the call relied
     on, each with the keys the call named that it holds, and `unheld` the keys it named that
     nobody held. `completed` holds the keys its commit completes.
+
+    In an app with effects, `asked` holds the effects its commit asked for, each `{"key",
+    "effect", "arguments"}`, `answered` the keys of those it was answered without running,
+    asked already, and `freed` the keys an undo freed. `effects` is what a change kept on
+    HEAD, or a committed transaction, answers of its effects, as `Runtime.effect_answer`
+    gives each: None in an app without effects.
     """
 
     commit: str | None
@@ -99,6 +105,10 @@ class Committed:
     relied: dict[str, list[str]] = field(default_factory=dict)
     unheld: list[str] = field(default_factory=list)
     completed: list[str] = field(default_factory=list)
+    asked: list[dict[str, Any]] = field(default_factory=list)
+    answered: list[str] = field(default_factory=list)
+    freed: list[str] = field(default_factory=list)
+    effects: list[dict[str, Any]] | None = None
 
 
 type Outcome = Committed | Refusal

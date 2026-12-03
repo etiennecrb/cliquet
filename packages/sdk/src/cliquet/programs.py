@@ -18,6 +18,8 @@ from cliquet.tools import (
     CLAIMS_SCHEMA,
     CLIQUET,
     DATA_VERSION,
+    EFFECT_DONE,
+    EFFECT_FAILED,
     HISTORY,
     REMARK,
     REMARK_SCHEMA,
@@ -139,9 +141,11 @@ def answer(
     outcome: Executed | NotKept | Committed,
     read_only: bool,
     claims: list[dict[str, Any]] | None = None,
+    effects: list[dict[str, Any]] | None = None,
 ) -> Answered:
     """What a program that ran, or was replayed, answers. A replayed one in an app that
-    declares kinds of claim gives back the `claims` it took, live or ended."""
+    declares kinds of claim gives back the `claims` it took, live or ended, and in an app with
+    effects, the `effects` it asked for, as they are now."""
     if isinstance(outcome, NotKept):
         return Answered(None, not_kept(outcome), outcome.failed.printed)
     if isinstance(outcome, Committed):
@@ -154,6 +158,9 @@ def answer(
         if claims is not None:
             replayed["claims"] = claims
             text += " `claims` lists the claims it took, each with how it ended, if it did."
+        if effects is not None:
+            replayed["effects"] = effects
+            text += effects_text(effects)
         return Answered({**replayed, "replayed": True}, text)
     data = {"result": outcome.value, DATA_VERSION: outcome.version, "commit": outcome.commit}
     calls = len(outcome.calls)
@@ -178,6 +185,9 @@ def answer(
         text += f" It ran {outcome.runs} times, as the data changed while it ran."
         if outcome.printed:
             text += " What it printed is its last run's."
+    if outcome.effects is not None:
+        data["effects"] = outcome.effects
+        text += effects_text(outcome.effects)
     printed = outcome.printed
     if json_length(outcome.value) <= MAX_QUERY_ANSWER:
         return Answered(data, text, printed)
@@ -188,6 +198,34 @@ def answer(
     if outcome.commit is None and outcome.transaction is None and not outcome.acted:
         return Answered(None, f"{too_large} Nothing was kept.", printed)
     return Answered({**data, "result": None}, f"{text} {too_large}", printed)
+
+
+def effects_text(effects: list[dict[str, Any]]) -> str:
+    """What an answer says of the effects it lists, with a space before: perform each one
+    claimed for you, then report it, and leave those claimed by another run."""
+    mine = [one["key"] for one in effects if one["claim"] is not None]
+    theirs = [one for one in effects if one["claim"] is None and one["status"] == "claimed"]
+    text = ""
+    if mine:
+        text += (
+            f" `effects` lists {listed(mine)}, claimed for you: perform each, then report it "
+            f"with `{CLIQUET}.{EFFECT_DONE}(claim=..., result=...)`, or "
+            f"`{CLIQUET}.{EFFECT_FAILED}(claim=..., reason=...)` if nothing went out, before "
+            "its `until`."
+        )
+    if theirs:
+        keys = listed([one["key"] for one in theirs])
+        text += (
+            f" {keys} {'were' if len(theirs) > 1 else 'was'} asked for already, and another "
+            "run holds the claim: don't perform it."
+        )
+    others = [one["key"] for one in effects if one["claim"] is None and one not in theirs]
+    if others:
+        text += (
+            f" {listed(others)} {'were' if len(others) > 1 else 'was'} asked for already, so "
+            "nothing was asked again: `effects` says what became of each."
+        )
+    return text
 
 
 def not_kept(outcome: NotKept) -> str:

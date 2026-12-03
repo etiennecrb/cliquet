@@ -706,12 +706,16 @@ class AppServer:
             )
         if isinstance(outcome, Refusal):
             return _outcome(outcome, has_result=False)
-        claims = None
+        claims = effects = None
         if isinstance(outcome, Committed) and isinstance(request_id, str) and self._access.claims:
             # A replayed program gives back the claims it took, live or ended.
             taken = self.runtime.claims_of_request(self.caller, request_id)
             claims = [{**claim_answer(one), "ended": one.ended} for one in taken]
-        said = programs.answer(outcome, bool(read_only), claims)
+        if isinstance(outcome, Committed) and isinstance(request_id, str) and self._access.effects:
+            # And the effects it asked for, as they are now.
+            commit = outcome.commit or ""
+            effects = self.runtime.effects_of_request(self.caller, request_id, commit)
+        said = programs.answer(outcome, bool(read_only), claims, effects)
         # What it printed is text only: the structured answer keeps its shape.
         texts = [types.TextContent(type="text", text=one) for one in said.texts()]
         if said.data is None:
@@ -834,7 +838,7 @@ class AppServer:
 
     def _commit(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         t = arguments[TRANSACTION]
-        outcome = self.runtime.commit_transaction(self.caller, t)
+        outcome = self.runtime.commit_transaction(self.caller, t, self.agent)
         if not isinstance(outcome, Committed):
             return _outcome(outcome, has_result=False)
         # The same answer the first time and again: every commit it kept, so each can be undone,
@@ -843,6 +847,9 @@ class AppServer:
         structured: dict[str, Any] = {"commits": outcome.commits, "files": outcome.files}
         if outcome.commit is not None:
             structured[DATA_VERSION] = outcome.commit
+        if outcome.effects is not None:
+            structured["effects"] = outcome.effects
+            text += programs.effects_text(outcome.effects)
         return types.CallToolResult(content=_text(text), structured_content=structured)
 
     def _rollback(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
