@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -1163,7 +1163,7 @@ class Runtime:
         shown = self._shown_claimables(caller)
         store = self.claims.dropped
         found = {item.key: item for item in store.items(shown)}
-        pending, counted = self._unswept_drops(at)
+        pending, counted = _unswept_drops(self.claims, at)
         for item in pending:
             kept = found.get(item.key)
             if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
@@ -1173,19 +1173,14 @@ class Runtime:
         return {
             "items": [self._needs_you_item(item) for item in items[:limit]],
             "more": max(0, len(items) - limit),
-            "not_kept": self._not_kept(shown, counted),
+            "not_kept": _not_kept(self.claims, shown, counted),
         }
 
     def needs_you_count(self, caller: Caller, now: datetime | None = None) -> int:
         """How many items `needs_you` has for the caller, with those not kept, opening none of
         them. It takes no lock and writes nothing."""
         self._authorize(caller, None, "what needs you")
-        at = now or self._now()
-        shown = self._shown_claimables(caller)
-        store = self.claims.dropped
-        pending, counted = self._unswept_drops(at)
-        new = {item.key for item in pending if item.claimable in shown and not store.has(item.key)}
-        return store.count(shown) + len(new) + self._not_kept(shown, counted)
+        return _count(self.claims, self._shown_claimables(caller), now or self._now())
 
     def dismiss(self, caller: Caller, key: object) -> bool:
         """Forget a dropped item, by its key, for work nothing can complete, and the count of
@@ -1205,48 +1200,10 @@ class Runtime:
             return self.claims.dropped.remove(key, dismissed=True)
 
     def _shown_claimables(self, caller: Caller) -> set[str]:
-        """The claimables whose dropped items the caller sees: of those this version
-        completes, every one to the owner, else those their role may claim."""
-        if self.is_owner(caller) or not self.manifest["roles"]:
-            return set(self._completes)
-        return {
-            name
-            for name in self._completes
-            if caller.role in (self._kinds.get(name, {}).get("roles") or [])
-        }
-
-    def _unswept_drops(self, now: datetime) -> tuple[list[dr.Item], list[str]]:
-        """What the claims that ended by `now` but aren't swept yet drop, as the next sweep
-        keeps it: the items it keeps, a key kept already included, and the claimable of each
-        it only counts, past the most an app keeps."""
-        store = self.claims.dropped
-        total = store.total()
-        new: set[str] = set()
-        kept: list[dr.Item] = []
-        counted: list[str] = []
-        for record in self.claims.ended_unswept(now):
-            since = record.ended_at or record.until
-            for key in record.dropped(self._completes):
-                claimable = dr.claimable_of(key)
-                if claimable is None:
-                    continue
-                item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
-                if key in new or store.has(key):
-                    kept.append(item)
-                elif total >= claim_rules.MAX_DROPPED:
-                    counted.append(claimable)
-                else:
-                    total += 1
-                    new.add(key)
-                    kept.append(item)
-        return kept, counted
-
-    def _not_kept(self, shown: set[str], counted: list[str]) -> int:
-        """How many items of the `shown` claimables were dropped and not kept, with those the
-        next sweep only counts."""
-        counts = self.claims.dropped.not_kept()
-        return sum(counts.get(name, 0) for name in shown) + sum(
-            1 for name in counted if name in shown
+        """The claimables whose dropped items the caller sees (`_shown_claimables`)."""
+        every = self.is_owner(caller) or not self.manifest["roles"]
+        return _shown_claimables(
+            self._completes, self._kinds, self.manifest["roles"], every, [caller.role]
         )
 
     def _needs_you_item(self, item: dr.Item) -> dict[str, Any]:
@@ -1254,10 +1211,11 @@ class Runtime:
         query's `ctx.now`."""
         when = item.since_time().astimezone(self._zone).isoformat(timespec="seconds")
         how = _DROPPED_HOW.get(item.how, "its claim ended")
+        roles = _claimable_roles(self._kinds, item.claimable, self.manifest["roles"])
         return {
             "source": "claim",
             "key": item.key,
-            "roles": list(self._kinds.get(item.claimable, {}).get("roles") or []),
+            "roles": roles,
             "since": when,
             "what": f"{item.key} was dropped at {when}, when {how}, before it was completed: "
             "claim it again, or complete it.",
@@ -2681,6 +2639,109 @@ def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str
     if agent:
         trailers[AGENT] = agent
     return trailers
+
+
+def count_needs_you(
+    manifest: Mapping[str, Any],
+    data_dir: Path,
+    git_dir: Path,
+    *,
+    owner: bool,
+    roles: Collection[str],
+    now: datetime,
+) -> int | None:
+    """How many items what needs you has for the app's owner, or for a member holding `roles`,
+    as `Runtime.needs_you_count` counts them, from the app's files alone: those of its
+    repository, `git_dir`, beside its data, in `data_dir`, as its live version's `manifest`
+    reads them. So it runs no app code, and starts nothing. None for an app whose actions
+    complete nothing, which has no such list. It takes no lock and writes nothing."""
+    completes = frozenset(one for spec in manifest["actions"] for one in _completes(spec))
+    if not completes:
+        return None
+
+    @cache
+    def transactions() -> tx.Transactions:
+        # Only a claim taken in a transaction asks when it ended, so the store opens only then.
+        return tx.Transactions(GitStore(data_dir), "")
+
+    claims = cl.Claims(git_dir, lambda one, at: transactions().ended_at(one, at), completes)
+    kinds = {one["name"]: one for one in manifest.get("claimables", [])}
+    every = owner or not manifest["roles"]
+    shown = _shown_claimables(completes, kinds, manifest["roles"], every, roles)
+    return _count(claims, shown, now)
+
+
+def _shown_claimables(
+    completes: Collection[str],
+    kinds: Mapping[str, Mapping[str, Any]],
+    app_roles: Collection[str],
+    every: bool,
+    roles: Collection[str | None],
+) -> set[str]:
+    """The claimables whose dropped items a caller sees: of those the version `completes`,
+    `every` one to the owner, else those one of their `roles` may claim, as `kinds` says."""
+    if every:
+        return set(completes)
+    return {
+        name
+        for name in completes
+        if any(role in _claimable_roles(kinds, name, app_roles) for role in roles)
+    }
+
+
+def _claimable_roles(
+    kinds: Mapping[str, Mapping[str, Any]], name: str, app_roles: Collection[str]
+) -> list[str]:
+    """The roles that may claim the claimable `name`, as `kinds` declares it: every role of
+    the app, `app_roles`, for one declared with no roles, and none for one not declared."""
+    kind = kinds.get(name)
+    if kind is None:
+        return []
+    roles = kind.get("roles")
+    return list(app_roles if roles is None else roles)
+
+
+def _count(claims: cl.Claims, shown: set[str], now: datetime) -> int:
+    """How many items of the `shown` claimables need someone at `now`, with those not kept,
+    opening none of them."""
+    store = claims.dropped
+    pending, counted = _unswept_drops(claims, now)
+    new = {item.key for item in pending if item.claimable in shown and not store.has(item.key)}
+    return store.count(shown) + len(new) + _not_kept(claims, shown, counted)
+
+
+def _unswept_drops(claims: cl.Claims, now: datetime) -> tuple[list[dr.Item], list[str]]:
+    """What the claims that ended by `now` but aren't swept yet drop, as the next sweep keeps
+    it: the items it keeps, a key kept already included, and the claimable of each it only
+    counts, past the most an app keeps."""
+    store = claims.dropped
+    total = store.total()
+    new: set[str] = set()
+    kept: list[dr.Item] = []
+    counted: list[str] = []
+    for record in claims.ended_unswept(now):
+        since = record.ended_at or record.until
+        for key in record.dropped(claims.completes):
+            claimable = dr.claimable_of(key)
+            if claimable is None:
+                continue
+            item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
+            if key in new or store.has(key):
+                kept.append(item)
+            elif total >= claim_rules.MAX_DROPPED:
+                counted.append(claimable)
+            else:
+                total += 1
+                new.add(key)
+                kept.append(item)
+    return kept, counted
+
+
+def _not_kept(claims: cl.Claims, shown: set[str], counted: list[str]) -> int:
+    """How many items of the `shown` claimables were dropped and not kept, with those the
+    next sweep only counts."""
+    counts = claims.dropped.not_kept()
+    return sum(counts.get(name, 0) for name in shown) + sum(1 for name in counted if name in shown)
 
 
 def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
