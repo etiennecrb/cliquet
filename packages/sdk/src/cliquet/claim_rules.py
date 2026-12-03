@@ -22,6 +22,17 @@ MAX_KEYS = 50
 MAX_LIVE = 1000
 """The claims an app may hold live at once."""
 
+MAX_VALUE = 200
+"""The longest value of a key, after its kind and the colon."""
+
+KEY_VALUE_TEXT = (
+    f"1 to {MAX_VALUE} characters on one line, with no space at either end nor two in a row"
+)
+"""What a key's value may be, as an answer says it."""
+
+MAX_DROPPED = 1000
+"""The dropped items an app keeps: one more is only counted."""
+
 KIND_NAME = re.compile(r"[a-z][a-z0-9_]*")
 """A kind's name: a plain word, since a key is `<kind>:<value>`, such as `request:r-12`."""
 
@@ -76,6 +87,18 @@ def lengths(minutes: int | None, max_minutes: int | None) -> tuple[int, int]:
     if max_minutes is None:
         max_minutes = max(DEFAULT_MAX_MINUTES, minutes)
     return minutes, max_minutes
+
+
+def is_key_value(value: object) -> TypeIs[str]:
+    """Whether `value` may follow a kind and a colon in a key: `KEY_VALUE_TEXT`. A commit's
+    `App-Completed` trailer keeps such a value as it is, so whatever a claim holds can be
+    completed."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_VALUE
+        and value.isprintable()
+        and " ".join(value.split()) == value
+    )
 
 
 def key_arguments(action: Mapping[str, Any]) -> list[str]:

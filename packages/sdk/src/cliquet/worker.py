@@ -80,7 +80,7 @@ class Committed:
     lists in `commits` every commit it kept, oldest first, one per call, and `commit` is
     the last; for anything else `commits` is empty. `relied` holds the claims the call relied
     on, each with the keys the call named that it holds, and `unheld` the keys it named that
-    nobody held.
+    nobody held. `completed` holds the keys its commit completes.
     """
 
     commit: str | None
@@ -90,6 +90,7 @@ class Committed:
     commits: list[str] = field(default_factory=list)
     relied: dict[str, list[str]] = field(default_factory=dict)
     unheld: list[str] = field(default_factory=list)
+    completed: list[str] = field(default_factory=list)
 
 
 type Outcome = Committed | Refusal

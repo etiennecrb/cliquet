@@ -10,7 +10,7 @@ read writes nothing.
 import json
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -101,6 +101,9 @@ class Record:
     ended_at: str | None = None
     # The last commit a committed transaction kept: HEAD's history holds the others.
     commit: str | None = None
+    # Whether the keys a committed transaction's calls complete were counted completed: a
+    # commit stopped before, then answered again, counts them then, and only once.
+    counted: bool = False
 
     def add_call(
         self,
@@ -109,10 +112,12 @@ class Record:
         arguments: dict[str, Any],
         claims: dict[str, list[str]] | None = None,
         unheld: list[str] | None = None,
+        passed: Collection[str] = (),
     ) -> None:
-        """Remember a call that committed on the branch, the `claims` it relied on, and the
-        `unheld` keys it changed that nobody held. Its arguments are kept while they fit in
-        what an answer shows: once one call's don't, no later call keeps its own."""
+        """Remember a call that committed on the branch, the `claims` it relied on, the
+        `unheld` keys it changed that nobody held, and the claims a call that completes keys
+        `passed`. Its arguments are kept while they fit in what an answer shows: once one
+        call's don't, no later call keeps its own."""
         text = arguments_text(arguments)
         call: dict[str, Any] = {"action": action, "commit": commit}
         if fits([one.get("arguments") for one in self.calls], text):
@@ -121,6 +126,8 @@ class Record:
             call["claims"] = claims
         if unheld:
             call["unheld"] = unheld
+        if passed:
+            call["passed"] = sorted(passed)
         self.calls.append(call)
 
     def relied(self) -> dict[str, list[str]]:
@@ -131,6 +138,10 @@ class Record:
                 found.setdefault(claim, [])
                 found[claim] += [key for key in keys if key not in found[claim]]
         return found
+
+    def passed(self) -> set[str]:
+        """The claims its calls that complete keys passed."""
+        return {claim for call in self.calls for claim in call.get("passed", [])}
 
     def unheld(self) -> list[str]:
         """The keys its calls changed that nobody held then, each once."""
@@ -175,7 +186,11 @@ class Records:
 
     def save(self, record: Record) -> None:
         """Write a record in one step, so a crash leaves the old one or the new one."""
-        data = json.dumps(asdict(record), ensure_ascii=False).encode()
+        saved = asdict(record)
+        if not record.counted:
+            # As before completions, so an older version reads it.
+            del saved["counted"]
+        data = json.dumps(saved, ensure_ascii=False).encode()
         write_atomically(self.folder / f"{record.id}.json", data)
 
     def remove(self, record: Record) -> None:
@@ -400,9 +415,15 @@ class Transactions:
         return record
 
     def called(
-        self, record: Record, outcome: Outcome, action: str, arguments: dict[str, Any]
+        self,
+        record: Record,
+        outcome: Outcome,
+        action: str,
+        arguments: dict[str, Any],
+        passed: Collection[str] = (),
     ) -> None:
-        """Remember a call that committed on the transaction's branch, with its arguments.
+        """Remember a call that committed on the transaction's branch, with its arguments,
+        and the claims it `passed` if it completes keys.
 
         A replay counts when its commit is the transaction's own and the record doesn't list
         it: the first try committed, then stopped before the record said so.
@@ -415,7 +436,7 @@ class Transactions:
             entry = self.store.entry(outcome.commit)
             if entry is None or entry.transaction != record.id:
                 return
-        record.add_call(action, outcome.commit, arguments, outcome.relied, outcome.unheld)
+        record.add_call(action, outcome.commit, arguments, outcome.relied, outcome.unheld, passed)
         self.records.save(record)
 
     def drop_calls(

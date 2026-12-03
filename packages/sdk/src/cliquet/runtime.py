@@ -15,14 +15,16 @@ from collections import Counter
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from cliquet import claim_rules
 from cliquet import claims as cl
+from cliquet import dropped as dr
 from cliquet import transactions as tx
 from cliquet.context import Caller, Claim
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError
@@ -57,6 +59,7 @@ from cliquet.store import (
     CALLS,
     CLAIM,
     CODE,
+    COMPLETED,
     FULL_ID,
     NULL_ID,
     REMARK,
@@ -89,6 +92,8 @@ from cliquet.tools import (
     HISTORY,
     HISTORY_LIMIT,
     MAX_REMARK,
+    NEEDS_YOU_LIMIT,
+    NEEDS_YOU_MOST,
     PREFIX,
     RELEASE_CLAIM,
     RENEW_CLAIM,
@@ -312,6 +317,13 @@ READ_ONLY_CLAIMS = (
     "This program runs read_only, so it takes no lock, and {name} wasn't called: claims change "
     "under the app's lock. Run it without read_only."
 )
+# What a dropped item's `what` says of how its claim ended, by how it ended.
+_DROPPED_HOW = {
+    cl.RELEASED: "its claim was released",
+    cl.EXPIRED: "its claim expired",
+    cl.TRANSACTION_ENDED: "its claim ended with its transaction",
+    cl.RELEASED_BY_OWNER: "the app's owner released its claim",
+}
 # Why a program kept as one change can't release a claim its change relies on.
 RELIED_FIRST = (
     "This program changed data under claim {claim}, which is kept only when it ends, so "
@@ -454,6 +466,9 @@ class _ProgramRun:
     unheld: list[str] = field(default_factory=list)
     """The keys its calls that changed data named that nobody held: a run kept as one change
     keeps nothing once another run holds one."""
+    completed: list[str] = field(default_factory=list)
+    """The keys its calls complete, once its change is kept, or once it ends if it changed
+    nothing."""
 
     def rely(self, relied: dict[str, list[str]], unheld: list[str]) -> None:
         """Remember the claims a call that changed data relied on, and the keys it named that
@@ -462,6 +477,10 @@ class _ProgramRun:
             kept = self.relied.setdefault(claim, [])
             kept += [key for key in keys if key not in kept]
         self.unheld += [key for key in unheld if key not in self.unheld]
+
+    def complete(self, keys: list[str]) -> None:
+        """Remember the keys a call completes."""
+        self.completed += [key for key in keys if key not in self.completed]
 
     def act(self, name: str) -> None:
         """Remember a transaction function that took effect at once: from now on, the run
@@ -498,12 +517,51 @@ class _Claiming:
 
     def keys(self, values: Mapping[str, Any]) -> list[str]:
         """The keys the claimed arguments' `values` make, each `<kind>:<value>`: none for one
-        missing, or that isn't text, which the action's own check refuses."""
+        missing, or that isn't text, which the action's own check refuses, nor for one no key
+        may end with (`unkeyed`)."""
         return [
             f"{kind}:{values[name]}"
             for name, kind in self.kinds.items()
-            if isinstance(values.get(name), str)
+            if claim_rules.is_key_value(values.get(name))
         ]
+
+    def unkeyed(self, values: Mapping[str, Any]) -> Refusal | None:
+        """The refusal of a call whose claimed argument's validated text no key may end with,
+        so no claim could ever hold it: None when there is none."""
+        wrong = [
+            f"{name} {cl.shown(values[name])}"
+            for name in self.kinds
+            if isinstance(values.get(name), str) and not claim_rules.is_key_value(values[name])
+        ]
+        if not wrong:
+            return None
+        return Refusal(
+            message=f"{listed(wrong)} can't be claimed as given: a key's value is "
+            f"{claim_rules.KEY_VALUE_TEXT}. Nothing was changed: give it in that form."
+        )
+
+
+@dataclass
+class _Completing:
+    """What a call of an action that completes arguments completes: the claimables of each of
+    its completing arguments, by its name in its schema, the arguments whose values the engine
+    gives (`claim_rules.key_arguments`), its arguments as sent, and the claims it passes, from
+    which a completed key goes once its change is kept, when the caller took them."""
+
+    claimables: dict[str, list[str]]
+    keyed: list[str]
+    arguments: dict[str, Any]
+    passed: frozenset[str] = frozenset()
+
+    def keys(self, values: Mapping[str, Any]) -> list[str]:
+        """The keys the completing arguments' validated `values` make, each
+        `<claimable>:<value>`: none for one left out, or whose value no claim can hold."""
+        keys: list[str] = []
+        for name, claimables in self.claimables.items():
+            value = values.get(name)
+            if claim_rules.is_key_value(value):
+                keys += [f"{claimable}:{value}" for claimable in claimables]
+        return list(dict.fromkeys(keys))
 
 
 class Runtime:
@@ -556,8 +614,15 @@ class Runtime:
         self.transactions = tx.Transactions(self.store, self._app_blob)
         # The kinds of keys the app's agents may claim, by name, as the manifest declares them.
         self._kinds = {m["name"]: m for m in self.manifest.get("claimables", [])}
+        # The app's own zone, as a query's `ctx.now` is in.
+        zone = self.manifest.get("timezone") or "UTC"
+        self._zone: tzinfo = UTC if zone == "UTC" else ZoneInfo(zone)
+        # The claimables some action completes, whose keys a claim drops when it ends.
+        self._completes = frozenset(
+            claimable for spec in self._actions.values() for claimable in _completes(spec)
+        )
         # A claim taken in a transaction ends with it.
-        self.claims = cl.Claims(self.store.git_dir, self.transactions.ended_at)
+        self.claims = cl.Claims(self.store.git_dir, self.transactions.ended_at, self._completes)
 
     def new_version(self, engine: Engine) -> None:
         """Serve the version of the app that `engine` runs, on the same data, as the builder's
@@ -618,7 +683,9 @@ class Runtime:
 
         An action that claims arguments is refused, without running, on a key that a claim
         not among `claims`, the ids of those the caller took, holds; and so is one of `claims`
-        that isn't the caller's own, or ended (see `_check_claims`).
+        that isn't the caller's own, or ended (see `_check_claims`). One that completes
+        arguments completes their keys once its change is kept (`Claims.complete`): a key
+        leaves the caller's own claim among `claims`, and is marked on anyone else's.
         """
         spec = self._actions.get(action)
         if spec is None:
@@ -626,6 +693,7 @@ class Runtime:
         self._authorize(caller, spec["roles"], f"the action {action!r}")
         given = claim_ids(claims)
         claiming = self._claiming(action, arguments, given, given)
+        completing = self._completing(action, arguments, given)
         uploads = _Uploads(inputs or {})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
@@ -647,6 +715,7 @@ class Runtime:
                 unchanged_since=if_unchanged_since,
                 agent=agent,
                 claiming=claiming,
+                completing=completing,
             )
         finally:
             uploads.settle(outcome)
@@ -770,11 +839,16 @@ class Runtime:
         claim its calls relied on still holds their keys.
 
         Otherwise it ends, nothing is kept, and the refusal lists its calls. A committed
-        one lists every commit it kept. A transaction already ended answers as when it
-        ended, `replayed`.
+        one lists every commit it kept, and counts completed the keys its calls complete,
+        before the claims taken in it end. A transaction already ended answers as when it
+        ended, `replayed`: it counts them then only if they never were, as after a stop
+        between its commit and its claims, and never twice.
         """
         self._authorize(caller, self._writer_roles(), "transactions")
         with self._locked() as now:
+            if self._completes:
+                # Its claims still hold until it ends: what ended before is dropped first.
+                self.claims.sweep(now)
 
             def lost(record: tx.Record) -> str | None:
                 # A claim taken in the transaction is its own, and ends with it.
@@ -787,9 +861,33 @@ class Runtime:
                 return self._claims_lost(caller, relied, unheld, own, now=now)
 
             outcome = self.transactions.commit(caller.id, transaction, now, lost)
+            if self._completes and isinstance(outcome, Committed) and outcome.commit is not None:
+                self._complete_transaction(caller, transaction, outcome.commit, now)
             # Its claims end with it.
             self.claims.sweep(now)
             return outcome
+
+    def _complete_transaction(
+        self, caller: Caller, transaction: str, commit: str, now: datetime
+    ) -> None:
+        """Count completed the keys a committed transaction's calls complete, read from their
+        commits, while the claims taken in it still hold, once: its record says when it was.
+        The claims taken in it, and those its calls relied on or passed, are its caller's
+        own."""
+        record = self.transactions.records.load(transaction)
+        if record is None or record.counted:
+            return
+        entries = self.store.log(since=record.base, ref=commit)
+        keys = list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
+        ours = set(record.relied()) | record.passed()
+
+        def own(claim: cl.Record) -> bool:
+            mine = claim.transaction == record.id or claim.id in ours
+            return mine and claim.taken_by(caller.id, caller.token_id)
+
+        self.claims.complete(keys, own, now)
+        record.counted = True
+        self.transactions.records.save(record)
 
     def rollback(self, caller: Caller, transaction: str) -> None:
         """Drop a transaction: nothing it did is kept."""
@@ -1016,6 +1114,150 @@ class Runtime:
         keyed = claim_rules.key_arguments(self._actions[action])
         return _Claiming(kinds, keyed, arguments, passed, given)
 
+    # What needs you
+
+    def needs_you(
+        self, caller: Caller, now: datetime | None = None, limit: int = NEEDS_YOU_LIMIT
+    ) -> dict[str, Any]:
+        """What needs the caller, at `now`, by default the clock's: the keys claims dropped
+        before they were completed, of the claimables this version completes, oldest first,
+        at most `limit`, itself at most `NEEDS_YOU_MOST`. The owner sees every item, and
+        anyone else those of the claimables their role may claim. Each item has its `source`,
+        `key`, `roles`, `since` and `what` to do. `more` counts the items past `limit`, and
+        `not_kept` those dropped past the most an app keeps.
+
+        It takes no lock and writes nothing: a claim that ended but isn't swept yet counts as
+        the next sweep keeps it. It runs no app code."""
+        self._authorize(caller, None, "what needs you")
+        at = now or self._now()
+        shown = self._shown_claimables(caller)
+        store = self.claims.dropped
+        found = {item.key: item for item in store.items(shown)}
+        pending, counted = self._unswept_drops(at)
+        for item in pending:
+            kept = found.get(item.key)
+            if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
+                found[item.key] = item
+        items = sorted(found.values(), key=lambda item: (item.since_time(), item.key))
+        limit = max(1, min(limit, NEEDS_YOU_MOST))
+        return {
+            "items": [self._needs_you_item(item) for item in items[:limit]],
+            "more": max(0, len(items) - limit),
+            "not_kept": self._not_kept(shown, counted),
+        }
+
+    def needs_you_count(self, caller: Caller, now: datetime | None = None) -> int:
+        """How many items `needs_you` has for the caller, with those not kept, opening none of
+        them. It takes no lock and writes nothing."""
+        self._authorize(caller, None, "what needs you")
+        at = now or self._now()
+        shown = self._shown_claimables(caller)
+        store = self.claims.dropped
+        pending, counted = self._unswept_drops(at)
+        new = {item.key for item in pending if item.claimable in shown and not store.has(item.key)}
+        return store.count(shown) + len(new) + self._not_kept(shown, counted)
+
+    def dismiss(self, caller: Caller, key: object) -> bool:
+        """Forget a dropped item, by its key, for work nothing can complete, and the count of
+        its claimable's items dropped and not kept, which the owner read beside it: answer
+        whether either was there. Only the app's owner may: anyone else raises `Denied`. An
+        item of a claimable this version doesn't complete is hidden, and stays."""
+        self._authorize(caller, None, "what needs you")
+        if not self.is_owner(caller):
+            raise Denied("Only the app's owner may dismiss what needs you.")
+        if not isinstance(key, str):
+            raise InvalidArguments("key must be the key of an item, such as investigation:r-12.")
+        if dr.claimable_of(key) not in self._completes:
+            return False
+        with self._locked() as now:
+            # A claim that ended but isn't swept would drop it again.
+            self.claims.sweep(now)
+            return self.claims.dropped.remove(key, dismissed=True)
+
+    def _shown_claimables(self, caller: Caller) -> set[str]:
+        """The claimables whose dropped items the caller sees: of those this version
+        completes, every one to the owner, else those their role may claim."""
+        if self.is_owner(caller) or not self.manifest["roles"]:
+            return set(self._completes)
+        return {
+            name
+            for name in self._completes
+            if caller.role in (self._kinds.get(name, {}).get("roles") or [])
+        }
+
+    def _unswept_drops(self, now: datetime) -> tuple[list[dr.Item], list[str]]:
+        """What the claims that ended by `now` but aren't swept yet drop, as the next sweep
+        keeps it: the items it keeps, a key kept already included, and the claimable of each
+        it only counts, past the most an app keeps."""
+        store = self.claims.dropped
+        total = store.total()
+        new: set[str] = set()
+        kept: list[dr.Item] = []
+        counted: list[str] = []
+        for record in self.claims.ended_unswept(now):
+            since = record.ended_at or record.until
+            for key in record.dropped(self._completes):
+                claimable = dr.claimable_of(key)
+                if claimable is None:
+                    continue
+                item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
+                if key in new or store.has(key):
+                    kept.append(item)
+                elif total >= claim_rules.MAX_DROPPED:
+                    counted.append(claimable)
+                else:
+                    total += 1
+                    new.add(key)
+                    kept.append(item)
+        return kept, counted
+
+    def _not_kept(self, shown: set[str], counted: list[str]) -> int:
+        """How many items of the `shown` claimables were dropped and not kept, with those the
+        next sweep only counts."""
+        counts = self.claims.dropped.not_kept()
+        return sum(counts.get(name, 0) for name in shown) + sum(
+            1 for name in counted if name in shown
+        )
+
+    def _needs_you_item(self, item: dr.Item) -> dict[str, Any]:
+        """A dropped item as `needs_you` lists it: its times in the app's own zone, as a
+        query's `ctx.now`."""
+        when = item.since_time().astimezone(self._zone).isoformat(timespec="seconds")
+        how = _DROPPED_HOW.get(item.how, "its claim ended")
+        return {
+            "source": "claim",
+            "key": item.key,
+            "roles": list(self._kinds.get(item.claimable, {}).get("roles") or []),
+            "since": when,
+            "what": f"{item.key} was dropped at {when}, when {how}, before it was completed: "
+            "claim it again, or complete it.",
+        }
+
+    def _completing(
+        self, action: str, arguments: dict[str, Any], passed: frozenset[str]
+    ) -> _Completing | None:
+        """What a call of `action` completes, passing the claims `passed`: None for an action
+        that completes nothing."""
+        spec = self._actions[action]
+        claimables = _completes_by_argument(spec)
+        if not claimables:
+            return None
+        return _Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
+
+    def _complete(
+        self, caller: Caller, keys: list[str], passed: Collection[str], now: datetime
+    ) -> None:
+        """Count `keys` completed by a change kept now, under the write lock: what ended
+        before is dropped first. A claim among `passed` that the caller took lets go of them."""
+        if not keys:
+            return
+        self.claims.sweep(now)
+
+        def own(claim: cl.Record) -> bool:
+            return claim.id in passed and claim.taken_by(caller.id, caller.token_id)
+
+        self.claims.complete(keys, own, now)
+
     def _check_claims(
         self,
         caller: Caller,
@@ -1118,10 +1360,10 @@ class Runtime:
         ]
         for key in wanted:
             kind, colon, value = key.partition(":")
-            if not colon or not value or len(value) > cl.MAX_VALUE or not value.isprintable():
+            if not colon or not claim_rules.is_key_value(value):
                 raise InvalidArguments(
                     f"{cl.shown(key)} is not a key: write <kind>:<value>, {example}, with a "
-                    f"value of 1 to {cl.MAX_VALUE} characters on one line."
+                    f"value of {claim_rules.KEY_VALUE_TEXT}."
                 )
             if kind in yours:
                 continue
@@ -1449,6 +1691,7 @@ class Runtime:
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
         claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
+        completing = self._completing(name, arguments, run.claims.passed)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: _FileKey | None = None
@@ -1461,7 +1704,7 @@ class Runtime:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
             return self.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
-        outcome = self._program_write(caller, run, name, write, {}, arguments, claiming)
+        outcome = self._program_write(caller, run, name, write, {}, arguments, claiming, completing)
         if isinstance(outcome, Raised):
             return outcome
         if key is not None and outcome.commit is not None:
@@ -1562,6 +1805,7 @@ class Runtime:
         trailers: dict[str, str],
         arguments: dict[str, Any],
         claiming: _Claiming | None = None,
+        completing: _Completing | None = None,
     ) -> Committed | Raised:
         """Run a write on a program's branch, holding the write lock only meanwhile, or in its
         transaction, as a call in it is made, and remember it as one of its calls if it changed
@@ -1574,13 +1818,21 @@ class Runtime:
         if run.transaction is not None:
             lines = {**trailers, **run.trailers}
             outcome = self._write(
-                caller, label, write, lines, None, run.transaction, arguments, claiming=claiming
+                caller,
+                label,
+                write,
+                lines,
+                None,
+                run.transaction,
+                arguments,
+                claiming=claiming,
+                completing=completing,
             )
         else:
             with self._locked() as now:
                 self._check_base(run)
                 outcome = self._attempts(
-                    caller, label, now, write, trailers, None, run.ref, None, claiming
+                    caller, label, now, write, trailers, None, run.ref, None, claiming, completing
                 )
         if isinstance(outcome, Refusal):
             return Raised(REFUSED, outcome.message or str(outcome))
@@ -1588,6 +1840,8 @@ class Runtime:
             run.calls.append({"action": label, "arguments": arguments})
             run.commits.append(outcome.commit)
             run.rely(outcome.relied, outcome.unheld)
+        # A call that changed nothing completes its keys too, once the run ends.
+        run.complete(outcome.completed)
         return outcome
 
     def _program_claim(
@@ -1647,28 +1901,27 @@ class Runtime:
         claims its calls relied on. Raises `_DataMoved` if someone committed since, and is
         refused, keeping nothing, when a claim no longer holds the keys they relied on it for,
         or a claim the program didn't take holds a key they changed that nobody held.
-        A run that acted at once changed nothing of its own: it leaves the data as it is now."""
+        A run that acted at once changed nothing of its own: it leaves the data as it is now.
+
+        The keys its calls complete count once it is kept, and so do those of a run that
+        changed nothing, as long as it would not be refused: its work is done all the same."""
         value, printed = ended.value, ended.printed
         acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
         tip = None if run.ref is None else self.store.head(run.ref)
         files = [] if tip is None else self.store.changed(run.base, tip)
         if tip is None or not files:
+            if run.completed:
+                with self._locked() as now:
+                    if self._run_lost(caller, run, now) is None:
+                        self._complete(caller, run.completed, run.claims.passed, now)
             now = self.store.head() if acted else run.base
             version = data_version(now)
             return Executed(value, None, [], [], version, runs, acted=acted, printed=printed)
         calls = _kept_calls(run.calls)
         with self._locked() as now:
             self._check_base(run)
-            lost = None
-            if run.relied or run.unheld:
-                lost = self._claims_lost(
-                    caller,
-                    run.relied,
-                    run.unheld,
-                    lambda claim: claim.id in run.claims.passed,
-                    now=now,
-                )
+            lost = self._run_lost(caller, run, now)
             if lost is not None:
                 return Refusal(
                     message=f"{lost} Nothing the program changed was kept: take a claim again, "
@@ -1677,10 +1930,23 @@ class Runtime:
             self.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
-            message = _message(EXECUTE_ACTION, caller, lines)
+            message = _message(EXECUTE_ACTION, caller, lines, run.completed)
             commit = self.store.squash(run.base, tip, message, caller.id, now)
             self.store.advance(commit, run.base)
+            # Only once its change is kept. A stop before, or right after, leaves the keys to
+            # drop as never completed: an item someone completes or the owner dismisses, never
+            # work that looks done when it isn't.
+            self._complete(caller, run.completed, run.claims.passed, now)
         return Executed(value, commit, files, calls, commit, runs, printed=printed)
+
+    def _run_lost(self, caller: Caller, run: _ProgramRun, now: datetime) -> str | None:
+        """Why a program's run may no longer keep what it did (`_claims_lost`), under the
+        claims it passed: None while it may."""
+        if not run.relied and not run.unheld:
+            return None
+        return self._claims_lost(
+            caller, run.relied, run.unheld, lambda claim: claim.id in run.claims.passed, now=now
+        )
 
     def _check_base(self, run: _ProgramRun) -> None:
         """Raise `_DataMoved` if someone committed since a program's run began: never for a
@@ -1990,21 +2256,32 @@ class Runtime:
         unchanged_since: str | None = None,
         agent: str | None = None,
         claiming: _Claiming | None = None,
+        completing: _Completing | None = None,
     ) -> Outcome:
         trailers = {**(trailers or {}), **_trailers(request_id, remark, agent)}
         version = _version(unchanged_since)
         with self._locked() as now:
             if transaction is None:
                 return self._attempts(
-                    caller, label, now, run, trailers, request_id, "HEAD", version, claiming
+                    caller,
+                    label,
+                    now,
+                    run,
+                    trailers,
+                    request_id,
+                    "HEAD",
+                    version,
+                    claiming,
+                    completing,
                 )
             record = self.transactions.open(caller.id, transaction, now)
             trailers[TRANSACTION] = record.id
             ref = tx.ref(record.id)
             outcome = self._attempts(
-                caller, label, now, run, trailers, request_id, ref, version, claiming
+                caller, label, now, run, trailers, request_id, ref, version, claiming, completing
             )
-            self.transactions.called(record, outcome, label, arguments or {})
+            passed = () if completing is None else completing.passed
+            self.transactions.called(record, outcome, label, arguments or {}, passed)
             return outcome
 
     def _attempts(
@@ -2018,6 +2295,7 @@ class Runtime:
         ref: str,
         version: str | None,
         claiming: _Claiming | None = None,
+        completing: _Completing | None = None,
     ) -> Outcome:
         """Run a write on `ref`, again if someone committed meanwhile. Expects the locks.
 
@@ -2042,7 +2320,9 @@ class Runtime:
                     refused = self._check_claims(caller, claiming, keys, live or [], now)
                     if refused is not None:
                         return refused
-                return self._attempt(caller, label, now, run, trailers, ref, base, claiming, live)
+                return self._attempt(
+                    caller, label, now, run, trailers, ref, base, claiming, live, completing
+                )
             except Moved:
                 # Someone committed outside Cliquet meanwhile. Actions have no other
                 # effect than their commit, so running it again on the new state is safe.
@@ -2097,13 +2377,18 @@ class Runtime:
         base: str | None,
         claiming: _Claiming | None = None,
         live: list[cl.Record] | None = None,
+        completing: _Completing | None = None,
     ) -> Outcome:
         """Run a write on the data of `base`, the commit `ref` points at, and commit it on
         `ref`. Raises `Moved` if `ref` moved meanwhile.
 
         With `claiming`, the keys the action's validated arguments make are checked against
         the `live` claims, read once for the attempt, before anything is kept: a commit made
-        under claims carries their ids."""
+        under claims carries their ids. With `completing`, its commit carries the keys it
+        completes, which count at once on HEAD: elsewhere, once a program or a transaction
+        keeps it. A call that changes nothing has no commit, yet completes its keys all the
+        same on HEAD, and in a program kept as one change; in a transaction, it completes
+        nothing, as nothing of it is kept."""
         if ref == "HEAD":
             # It finishes a write cut off after its commit, which leaves HEAD where it is.
             self.store.check_clean()
@@ -2123,6 +2408,9 @@ class Runtime:
             ):
                 raise AppFailed(f"the engine gave no values for the arguments {label} claims")
             assert result.keyed is not None
+            refused = claiming.unkeyed(result.keyed)
+            if refused is not None:
+                return refused
             keys = claiming.keys(result.keyed)
             if live is None and (keys or claiming.given):
                 live = self.claims.live(now)
@@ -2131,16 +2419,38 @@ class Runtime:
                 return refused
             relied, unheld = claiming.relied, claiming.unheld
             trailers = with_claims(trailers, list(relied))
+        completed: list[str] = []
+        if completing is not None:
+            if not claim_rules.validated_values_cover(
+                result.keyed, completing.keyed, completing.arguments
+            ):
+                raise AppFailed(f"the engine gave no values for the arguments {label} completes")
+            assert result.keyed is not None
+            completed = completing.keys(result.keyed)
         if not result.files:
-            return Committed(None, [], result.result)
+            # Nothing to commit, but the work is done: on HEAD it counts at once, and in a
+            # program once its run ends. A transaction keeps nothing of it.
+            if ref == "HEAD" and completing is not None:
+                self._complete(caller, completed, completing.passed, now)
+            done = completed if ref == "HEAD" or ref.startswith(_PROGRAMS) else []
+            return Committed(None, [], result.result, completed=done)
         refused = _too_much_data(files, result.files)
         if refused is not None:
             return refused
         # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
         stored = UNDO if REVERTS in trailers else label
-        message = _message(stored, caller, {CODE: self._app_blob, **trailers})
+        message = _message(stored, caller, {CODE: self._app_blob, **trailers}, completed)
         commit = self.store.commit(base, result.files, message, caller.id, now, ref=ref)
-        return Committed(commit, list(result.files), result.result, relied=relied, unheld=unheld)
+        if ref == "HEAD" and completing is not None:
+            self._complete(caller, completed, completing.passed, now)
+        return Committed(
+            commit,
+            list(result.files),
+            result.result,
+            relied=relied,
+            unheld=unheld,
+            completed=completed,
+        )
 
     # Helpers
 
@@ -2253,11 +2563,12 @@ def _parse_time(since: object) -> datetime:
 def history_entry(entry: Entry) -> dict[str, Any]:
     """A change as `history` answers it. `app` is the blob id of the app.py that checked
     it: kept in git, not useful to a caller. `claim` is there only for a change made under a
-    claim, so an app that declares no kind of claim answers as before claims were."""
+    claim, and `completed` for one that completed keys, so an app that declares no kind of
+    claim answers as before claims were."""
     return {
         key: value
         for key, value in asdict(entry).items()
-        if key != "app" and not (key == "claim" and value is None)
+        if key != "app" and not (key in ("claim", "completed") and value is None)
     }
 
 
@@ -2313,6 +2624,24 @@ def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str
     if agent:
         trailers[AGENT] = agent
     return trailers
+
+
+def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
+    """An action's `completes`, as its manifest declares it: the claimables each of its
+    arguments completes, by its name in the schema. Read with care: it comes from a sandbox."""
+    completes = spec.get("completes")
+    if not isinstance(completes, dict):
+        return {}
+    return {
+        str(name): [one for one in claimables if isinstance(one, str)]
+        for name, claimables in completes.items()
+        if isinstance(claimables, list)
+    }
+
+
+def _completes(spec: Mapping[str, Any]) -> list[str]:
+    """The claimables an action completes, for any of its arguments."""
+    return [one for claimables in _completes_by_argument(spec).values() for one in claimables]
 
 
 def claim_ids(claims: object) -> frozenset[str]:
@@ -2406,10 +2735,15 @@ def _blob_id(content: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
 
 
-def _message(label: str, caller: Caller, trailers: dict[str, str]) -> str:
+def _message(
+    label: str, caller: Caller, trailers: dict[str, str], completed: Collection[str] = ()
+) -> str:
+    """A commit's message: its label, then its trailers, with an `App-Completed` for each key
+    it completes."""
     lines = {ACTION: label, CALLER: caller.id}
     if caller.role is not None:
         lines[ROLE] = caller.role
     lines.update(trailers)
-    body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in lines.items())
+    pairs = [*lines.items(), *((COMPLETED, key) for key in completed)]
+    body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in pairs)
     return f"{label}\n\n{body}\n"

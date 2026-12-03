@@ -96,16 +96,24 @@ class AppFunctions:
         return "".join(space.stubs or "" for space in self.namespaces)
 
 
-def _entry(*, claims: bool) -> dict[str, Any]:
+def _entry(*, claims: bool, completes: bool) -> dict[str, Any]:
     """The JSON schema of an entry of the history, as `history` answers it: an `Entry`
     without `app`, the blob of the code that checked it. Only an app that declares kinds of
-    claim has `claim`, the claims a change was made under."""
+    claim has `claim`, the claims a change was made under, and only one whose actions complete
+    some `completed`, the keys a change completed."""
     schema = TypeAdapter(Entry).json_schema(mode="serialization")
     del schema["properties"]["app"]
     schema["required"].remove("app")
     if not claims:
         del schema["properties"]["claim"]
+    if not completes:
+        del schema["properties"]["completed"]
     return {**schema, "title": "AppChange"}
+
+
+def _history(*, claims: bool, completes: bool) -> dict[str, Any]:
+    """The JSON schema of what `history` answers (`_entry`)."""
+    return {"type": "array", "items": _entry(claims=claims, completes=completes)}
 
 
 _OPTIONAL = {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -201,7 +209,7 @@ _COMMITTED: dict[str, Any] = {
 # The built-ins a program calls as functions, in their order, each with the JSON schema
 # of what it answers, and what a program is told of it, when the table's own words don't fit.
 _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
-    HISTORY: ({"type": "array", "items": _entry(claims=True)}, None),
+    HISTORY: (_history(claims=True, completes=True), None),
     CHANGES_SINCE: (_CHANGES, None),
     REVERT: (_UNDONE, None),
     BEGIN_TRANSACTION: (
@@ -223,8 +231,6 @@ _BUILT_INS: Final[dict[str, tuple[dict[str, Any] | None, str | None]]] = {
     RENEW_CLAIM: (_CLAIM, None),
     RELEASE_CLAIM: (_CLAIM, None),
 }
-# What `history` answers in an app that declares no kind of claim.
-_UNCLAIMED_HISTORY = {"type": "array", "items": _entry(claims=False)}
 # The transaction functions that act at once, outside a program's change.
 _AT_ONCE = (BEGIN_TRANSACTION, COMMIT_TRANSACTION, ROLLBACK_TRANSACTION)
 
@@ -343,8 +349,8 @@ class _Source:
             # Its description says only where the id comes from, as the function's does.
             arguments["properties"][TRANSACTION] = {"type": "string"}
         output, told = _BUILT_INS[name]
-        if name == HISTORY and not claims:
-            output = _UNCLAIMED_HISTORY
+        if name == HISTORY:
+            output = _history(claims=claims, completes=usable.completes)
         return cls(name, "builtin", arguments, output, told or tool.does, False)
 
     def answer(self, types: Types) -> PyType:

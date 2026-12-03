@@ -9,25 +9,31 @@ disk.
 A claim is live until its `until`, or until it is released. One taken in a transaction is
 live only while the transaction is open: what says when a transaction ended is the
 runtime's to give, so this module knows nothing of transactions.
+
+A kept change that completes a key takes it out of its caller's own claim, which ends once it
+holds none, and marks it `completed` on anyone else's. When a claim's end is made durable, each
+key it still holds that isn't completed, of a claimable the app completes, is kept as dropped
+(`cliquet.dropped`).
 """
 
 import json
 import re
 import secrets
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Collection
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypeIs
 
 from cliquet import claim_rules
+from cliquet.dropped import Dropped, claimable_of
 from cliquet.store import write_atomically
 from cliquet.worker import InvalidArguments, Refusal
 
 # An ended claim is kept this long, with how it ended, then forgotten.
 KEPT = timedelta(days=1)
 # The longest value of a key, after its kind and the colon.
-MAX_VALUE = 200
+MAX_VALUE = claim_rules.MAX_VALUE
 
 RELEASED = "released"
 EXPIRED = "expired"
@@ -90,6 +96,8 @@ class Record:
     ended: str | None = None
     # When it ended: an expired claim ended at its `until`.
     ended_at: str | None = None
+    # The keys it holds that a change of another run's completed: they are never dropped.
+    completed: list[str] = field(default_factory=list)
 
     def until_time(self) -> datetime:
         """When the claim ends unless it is renewed or released first."""
@@ -107,6 +115,13 @@ class Record:
     def ended_until(self) -> datetime:
         """When the record of an ended claim is removed."""
         return datetime.fromisoformat(self.ended_at or self.until) + KEPT
+
+    def dropped(self, completes: Collection[str]) -> list[str]:
+        """The keys it drops when it ends: those it holds that no change completed, of the
+        claimables in `completes`, those some action completes."""
+        return [
+            key for key in self.keys if key not in self.completed and claimable_of(key) in completes
+        ]
 
 
 class Records:
@@ -130,7 +145,11 @@ class Records:
         """Write a record in one step, so a crash leaves the old one or the new one. One that
         ended moves to the ended folder: written there first, so a stop between leaves both,
         and the ended one wins."""
-        data = json.dumps(asdict(record), ensure_ascii=False).encode()
+        saved = asdict(record)
+        if not record.completed:
+            # As before completions, so an older version reads it.
+            del saved["completed"]
+        data = json.dumps(saved, ensure_ascii=False).encode()
         name = f"{record.id}.json"
         if record.ended is None:
             write_atomically(self.folder / name, data)
@@ -184,13 +203,21 @@ def _read(path: Path) -> Record | None:
 class Claims:
     """The claims of one app, a record each in the app's repository.
 
-    `transaction_end` says when a transaction ended. The runtime holds its write lock around
-    every method that writes, and gives each the time it took the lock. `live`, `holder`,
-    `holds` and `of_request` write nothing, and take no lock.
+    `transaction_end` says when a transaction ended, and `completes` names the claimables some
+    action of the app completes, whose keys a claim drops when it ends. The runtime holds its
+    write lock around every method that writes, and gives each the time it took the lock.
+    `live`, `holder`, `holds`, `of_request` and `ended_unswept` write nothing, and take no lock.
     """
 
-    def __init__(self, git_dir: Path, transaction_end: TransactionEnd) -> None:
+    def __init__(
+        self,
+        git_dir: Path,
+        transaction_end: TransactionEnd,
+        completes: Collection[str] = frozenset(),
+    ) -> None:
         self.records = Records(git_dir)
+        self.dropped = Dropped(git_dir)
+        self.completes = frozenset(completes)
         self._transaction_end = transaction_end
 
     def live(self, now: datetime) -> list[Record]:
@@ -231,6 +258,37 @@ class Claims:
             and self._settled(record, now)
         ]
         return sorted(found, key=lambda record: record.began)
+
+    def ended_unswept(self, now: datetime) -> list[Record]:
+        """The claims that ended by `now` but aren't marked ended on disk yet, settled in
+        memory: those whose keys the next sweep drops."""
+        ends: dict[str, datetime | None] = {}
+        found = []
+        for record in self.records.live():
+            self._settled(record, now, ends)
+            if record.ended is not None:
+                found.append(record)
+        return found
+
+    def complete(self, keys: list[str], own: Callable[[Record], bool], now: datetime) -> None:
+        """Count `keys` completed by a kept change, at `now`, once a sweep settled every claim
+        then. A claim `own` says is its caller's lets go of each, and ends `RELEASED` once it
+        holds none; anyone else's keeps holding it, marked completed. Its dropped item goes."""
+        wanted = set(keys)
+        for record in self.records.live():
+            held = [key for key in record.keys if key in wanted]
+            if not held:
+                continue
+            if own(record):
+                record.keys = [key for key in record.keys if key not in wanted]
+                record.completed = [key for key in record.completed if key not in wanted]
+                if not record.keys:
+                    record.end(RELEASED, now)
+            else:
+                record.completed += [key for key in held if key not in record.completed]
+            self.records.save(record)
+        for key in keys:
+            self.dropped.remove(key)
 
     def sweep(self, now: datetime) -> list[Record]:
         """Settle every claim on disk, forget those ended more than `KEPT` ago, and return
@@ -329,6 +387,7 @@ class Claims:
         """End a claim `how`, now. One that ended already stays as it ended."""
         if record.ended is None:
             record.end(how, now)
+            self._drop(record)
             self.records.save(record)
         return record
 
@@ -356,14 +415,25 @@ class Claims:
         return record.ended is None or now < record.ended_until()
 
     def _settle(self, record: Record, now: datetime) -> bool:
-        """`_settled`, made durable: a record that ended is saved, one forgotten removed."""
+        """`_settled`, made durable: a record that ended is saved, one forgotten removed. The
+        keys a claim drops are kept first, so a stop between leaves the claim to end again,
+        never its keys lost."""
         ended = record.ended
-        if not self._settled(record, now):
+        kept = self._settled(record, now)
+        if record.ended != ended:
+            self._drop(record)
+        if not kept:
             self.records.remove(record)
             return False
         if record.ended != ended:
             self.records.save(record)
         return True
+
+    def _drop(self, record: Record) -> None:
+        """Keep as dropped the keys a claim that just ended drops."""
+        since = datetime.fromisoformat(record.ended_at or record.until)
+        for key in record.dropped(self.completes):
+            self.dropped.add(key, record.ended or EXPIRED, since)
 
 
 def held_text(key: str, record: Record, now: datetime, owner: bool) -> str:
