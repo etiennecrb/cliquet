@@ -1,9 +1,10 @@
 """What app functions receive as `ctx`: who is calling, and the time."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Self
 
 
 @dataclass(frozen=True)
@@ -51,15 +52,45 @@ class Claim:
 
 
 @dataclass(frozen=True)
+class NeedsYouItem:
+    """An item of what needs the caller, as a query or a view sees it: what it comes from,
+    `source`, `claim` for a key a claim dropped before it was completed, its `key`, such as
+    `investigation:r-12`, the `roles` it is for, `since` when, in the app's zone, and `what`
+    to do, one sentence."""
+
+    source: str
+    key: str
+    roles: tuple[str, ...]
+    since: datetime
+    what: str
+
+
+class NeedsYou(tuple[NeedsYouItem, ...]):
+    """What needs the caller, as a query or a view sees it: its items, oldest first, at most
+    100, `more`, how many more there are past them, and `not_kept`, how many were dropped past
+    the most an app keeps, and not kept."""
+
+    more: int
+    not_kept: int
+
+    def __new__(cls, items: Iterable[NeedsYouItem] = (), more: int = 0, not_kept: int = 0) -> Self:
+        listed = super().__new__(cls, items)
+        listed.more, listed.not_kept = more, not_kept
+        return listed
+
+
+@dataclass(frozen=True)
 class QueryContext:
     """Given to a query, and to a view. It runs on the current state, read-only.
 
     `claims` maps each live key of the app's claims to its `Claim`: empty in an app that
-    declares no kind of claim. The app decides, by role, what to show of them."""
+    declares no kind of claim. The app decides, by role, what to show of them. `needs_you` holds
+    what needs the caller (`NeedsYou`): empty in an app whose actions complete nothing."""
 
     caller: Caller
     now: datetime
     claims: Mapping[str, Claim] = field(default_factory=dict)
+    needs_you: NeedsYou = field(default_factory=NeedsYou)
 
     def __post_init__(self) -> None:
         _require_aware(self.now)

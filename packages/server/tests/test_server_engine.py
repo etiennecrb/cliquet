@@ -11,14 +11,14 @@ import httpx
 import pytest
 from mcp_types import TextContent
 
-from cliquet.context import Caller, Claim
+from cliquet.context import Caller, Claim, NeedsYou, NeedsYouItem
 from cliquet.errors import AppError, Denied, Problem, Refused, from_app
 from cliquet.icons import drawings
 from cliquet.limits import MAX_DATA
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import Committed, InvalidArguments, Refusal, Runtime
 from cliquet.scaffold import new_app
-from cliquet.worker import MAX_TRACEBACK, Changes, Checked
+from cliquet.worker import MAX_TRACEBACK, Changes, Checked, needs_you_of
 from cliquet_server.engine import MAX_RESULT, AppFailed, SandboxEngine, UnknownName
 from cliquet_server.executor import (
     MAX_ERROR,
@@ -366,6 +366,37 @@ def test_the_engine_sends_the_live_claims_only_when_there_are_some() -> None:
     }
     assert sent["claims"] == view["claims"] == [expected]
     assert "claims" not in empty
+
+
+def test_the_engine_sends_what_needs_the_caller_only_when_there_is_some() -> None:
+    since = datetime(2026, 11, 10, 18, 30, tzinfo=UTC)
+    item = NeedsYouItem("claim", "item:tea", ("staff",), since, "Claim it again.")
+    engine, fake = made([{"result": []}, {"result": []}, {"result": []}, {"result": {}}])
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, needs_you=NeedsYou([item], 2, 0))
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, needs_you=NeedsYou())
+    # Nothing listed, but some dropped and not kept: that is still said.
+    engine.query_json(OWNER, NOW, "stock", {}, {}, None, needs_you=NeedsYou((), 0, 3))
+    engine.view(OWNER, NOW, "overview", {}, {}, None, needs_you=NeedsYou([item], 2, 0))
+    sent, empty, uncounted, view = fake.requests
+    expected = {
+        "items": [
+            {
+                "source": "claim",
+                "key": "item:tea",
+                "roles": ["staff"],
+                "since": "2026-11-10T18:30:00+00:00",
+                "what": "Claim it again.",
+            }
+        ],
+        "more": 2,
+        "not_kept": 0,
+    }
+    assert sent["needs_you"] == view["needs_you"] == expected
+    assert "needs_you" not in empty
+    assert uncounted["needs_you"] == {"items": [], "more": 0, "not_kept": 3}
+    # The worker reads it back as it was.
+    read = needs_you_of(sent["needs_you"])
+    assert list(read) == [item] and (read.more, read.not_kept) == (2, 0)
 
 
 def test_a_migration_may_remove_a_file_the_repository_has() -> None:
