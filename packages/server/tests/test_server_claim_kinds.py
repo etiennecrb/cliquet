@@ -1,5 +1,5 @@
-"""The kinds of claim a manifest declares, and what its actions claim, checked again by the
-server: the manifest comes from the sandbox."""
+"""The kinds of claim a manifest declares, and what its actions claim or complete, checked
+again by the server: the manifest comes from the sandbox."""
 
 import base64
 import copy
@@ -27,7 +27,14 @@ MANIFEST: dict[str, Any] = {
             "roles": ["investigator", "intake"],
             "minutes": 30,
             "max_minutes": 120,
-        }
+        },
+        {
+            "name": "decision",
+            "description": "Deciding a request, by its id",
+            "roles": ["intake"],
+            "minutes": 30,
+            "max_minutes": 120,
+        },
     ],
     "actions": [
         {
@@ -38,6 +45,7 @@ MANIFEST: dict[str, Any] = {
                 "properties": {"request": REQUEST, "findings": {"type": "string"}},
             },
             "claims": {"request": "request"},
+            "completes": {"request": ["request"]},
         },
         {
             "name": "merge",
@@ -48,6 +56,12 @@ MANIFEST: dict[str, Any] = {
                 "$defs": {"Id": {"enum": ["r-1"], "type": "string"}},
             },
             "claims": {"into": "request"},
+        },
+        {
+            "name": "decide",
+            "roles": ["intake"],
+            "input_schema": {"type": "object", "properties": {"request": REQUEST}},
+            "completes": {"request": ["decision", "request"]},
         },
     ],
     "queries": [],
@@ -79,7 +93,7 @@ def test_a_manifest_with_good_kinds_is_kept() -> None:
 def test_a_manifest_from_before_claims_is_kept() -> None:
     old = {key: value for key, value in MANIFEST.items() if key != "claimables"}
     old["actions"] = [
-        {key: value for key, value in action.items() if key != "claims"}
+        {key: value for key, value in action.items() if key not in {"claims", "completes"}}
         for action in MANIFEST["actions"]
     ]
     assert built(old) == old
@@ -89,7 +103,8 @@ def test_a_manifest_from_before_claims_is_kept() -> None:
 def test_an_app_without_roles_has_kinds_anyone_may_claim() -> None:
     manifest = copy.deepcopy(MANIFEST)
     manifest["roles"] = []
-    manifest["claimables"][0]["roles"] = None
+    for kind in manifest["claimables"]:
+        kind["roles"] = None
     assert built(manifest) == manifest
 
 
@@ -100,11 +115,16 @@ def kind(**changes: Any) -> dict[str, Any]:
     return manifest
 
 
-def claims(action: int, value: Any) -> dict[str, Any]:
-    """`MANIFEST` with what one of its actions claims changed."""
+def claims(action: int, value: Any, key: str = "claims") -> dict[str, Any]:
+    """`MANIFEST` with what one of its actions claims, or another `key` of it, changed."""
     manifest = copy.deepcopy(MANIFEST)
-    manifest["actions"][action]["claims"] = value
+    manifest["actions"][action][key] = value
     return manifest
+
+
+def completes(action: int, value: Any) -> dict[str, Any]:
+    """`MANIFEST` with what one of its actions completes changed."""
+    return claims(action, value, "completes")
 
 
 @pytest.mark.parametrize(
@@ -136,6 +156,16 @@ def claims(action: int, value: Any) -> dict[str, Any]:
         (claims(0, {"request": ["request"]}), "claims 'request' as an undeclared kind"),
         (claims(0, {"ticket": "request"}), "claims 'ticket', which isn't plain text"),
         (claims(1, {"into": "request", "other": "request"}), "claims 'other', which isn't"),
+        (completes(2, ["request"]), "'decide' completes something that isn't an object"),
+        (completes(2, {}), "'decide' completes something that isn't an object, or nothing"),
+        (completes(2, {"request": "request"}), "isn't a sorted list of kinds, each once"),
+        (completes(2, {"request": []}), "isn't a sorted list of kinds, each once"),
+        (completes(2, {"request": [["request"]]}), "isn't a sorted list of kinds, each once"),
+        (completes(2, {"request": ["request", 1]}), "isn't a sorted list of kinds, each once"),
+        (completes(2, {"request": ["request", "decision"]}), "isn't a sorted list of kinds"),
+        (completes(2, {"request": ["request", "request"]}), "isn't a sorted list of kinds"),
+        (completes(2, {"request": ["report"]}), "completes 'request' as an undeclared kind"),
+        (completes(2, {"ticket": ["request"]}), "completes 'ticket', which isn't plain text"),
     ],
 )
 def test_a_bad_manifest_is_refused(manifest: dict[str, Any], problem: str) -> None:
@@ -144,8 +174,9 @@ def test_a_bad_manifest_is_refused(manifest: dict[str, Any], problem: str) -> No
 
 def test_an_action_can_t_claim_a_kind_declared_badly() -> None:
     problems = refused(kind(minutes=0))
-    assert len(problems) == 3
-    assert sum("as an undeclared kind" in problem for problem in problems) == 2
+    assert len(problems) == 5
+    # Two actions claim it, and two complete it.
+    assert sum("as an undeclared kind" in problem for problem in problems) == 4
 
 
 def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
@@ -166,13 +197,18 @@ def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
             desk = App("desk", files=["requests.csv"], roles=["intake", "owner"])
             REQUEST = desk.claimable("request", "A request, by its id", roles=["intake"])
             TEAM = desk.claimable("team", "A team", roles=["owner"], minutes=200)
+            DECISION = desk.claimable("decision", "Deciding a request", roles=["owner"])
 
 
             class Team(StrEnum):
                 SALES = "sales"
 
 
-            @desk.action(roles=["intake"], claims={"into": REQUEST, "duplicate_": REQUEST})
+            @desk.action(
+                roles=["intake"],
+                claims={"into": REQUEST, "duplicate_": REQUEST},
+                completes={"duplicate_": REQUEST},
+            )
             def merge(
                 ctx: ActionContext,
                 into: Literal["r-1", "r-2"],
@@ -184,10 +220,17 @@ def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
             @desk.action(roles=["owner"], claims={"team": TEAM})
             def rename(ctx: ActionContext, team: Team, name: str) -> None:
                 \"\"\"Rename a team.\"\"\"
+
+
+            @desk.action(roles=["owner"], completes={"request": [REQUEST, DECISION]})
+            def decide(ctx: ActionContext, request: Literal["r-1", "r-2"]) -> None:
+                \"\"\"Decide a request.\"\"\"
             """
         )
     )
     manifest = build_manifest(path, f"cliquet_test_{tmp_path.name}")
-    assert [kind["max_minutes"] for kind in manifest["claimables"]] == [120, 200]
+    assert [kind["max_minutes"] for kind in manifest["claimables"]] == [120, 200, 120]
     assert manifest["actions"][0]["claims"] == {"into": "request", "duplicate": "request"}
+    assert manifest["actions"][0]["completes"] == {"duplicate": ["request"]}
+    assert manifest["actions"][2]["completes"] == {"request": ["decision", "request"]}
     assert claim_problems(manifest) == []

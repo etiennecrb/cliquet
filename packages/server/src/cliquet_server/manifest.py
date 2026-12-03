@@ -80,10 +80,10 @@ def rule_texts(manifest: dict[str, Any]) -> list[str]:
 
 
 def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
-    """Why the kinds of claim a manifest declares, or what its actions claim, can't be, one
-    sentence each, or none. The SDK checked them, but the manifest comes from the sandbox, so
-    the server checks them again before it keeps a version. A manifest without them, such as
-    one from before claims, has none."""
+    """Why the kinds of claim a manifest declares, or what its actions claim or complete, can't
+    be, one sentence each, or none. The SDK checked them, but the manifest comes from the
+    sandbox, so the server checks them again before it keeps a version. A manifest without
+    them, such as one from before claims, has none."""
     kinds = manifest.get("claimables", [])
     if not isinstance(kinds, list):
         return ["the manifest's claimables aren't a list"]
@@ -100,9 +100,12 @@ def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
         problems.append("the manifest declares a kind of claim twice")
     actions = manifest.get("actions")
     for action in actions if isinstance(actions, list) else []:
-        problem = _claims_problem(action, set(names))
-        if problem is not None:
-            problems.append(problem)
+        for problem in (
+            _claims_problem(action, set(names)),
+            _completes_problem(action, set(names)),
+        ):
+            if problem is not None:
+                problems.append(problem)
     return problems
 
 
@@ -148,4 +151,38 @@ def _claims_problem(action: Any, kinds: set[str]) -> str | None:
             return f"the manifest's action {name!r} claims {argument!r}, which isn't plain text"
         if not isinstance(kind, str) or kind not in kinds:
             return f"the manifest's action {name!r} claims {argument!r} as an undeclared kind"
+    return None
+
+
+def _completes_problem(action: Any, kinds: set[str]) -> str | None:
+    """Why what an action from a manifest completes can't be, or None: each argument it names is
+    plain text, with a list of kinds the manifest declares, sorted and each once, as the SDK
+    writes it."""
+    completes = action.get("completes") if isinstance(action, dict) else None
+    if completes is None:
+        return None
+    name = action.get("name")
+    if not isinstance(completes, dict) or not completes:
+        return (
+            f"the manifest's action {name!r} completes something that isn't an object, or nothing"
+        )
+    schema = action.get("input_schema")
+    schema = schema if isinstance(schema, dict) else {}
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    for argument, completed in completes.items():
+        if not is_text_schema(properties.get(argument), schema.get("$defs")):
+            return f"the manifest's action {name!r} completes {argument!r}, which isn't plain text"
+        if not (
+            isinstance(completed, list)
+            and completed
+            and all(isinstance(kind, str) for kind in completed)
+            and completed == sorted(set(completed))
+        ):
+            return (
+                f"the manifest's action {name!r} completes {argument!r} as something that isn't "
+                "a sorted list of kinds, each once"
+            )
+        if not set(completed) <= kinds:
+            return f"the manifest's action {name!r} completes {argument!r} as an undeclared kind"
     return None
