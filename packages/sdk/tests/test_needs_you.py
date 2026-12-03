@@ -28,6 +28,7 @@ from cliquet.runtime import (
     NotKept,
     Refusal,
     Runtime,
+    count_needs_you,
     history_entry,
 )
 
@@ -165,6 +166,24 @@ class Uncompleting:
             "actions": [
                 {key: value for key, value in action.items() if key != "completes"}
                 for action in engine.manifest["actions"]
+            ],
+        }
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.engine, name)
+
+
+class Unroled:
+    """The app's engine, as a version whose investigations name no roles: any role's."""
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+        kinds = engine.manifest["claimables"]
+        self.manifest = {
+            **engine.manifest,
+            "claimables": [
+                {**kind, "roles": None} if kind["name"] == "investigation" else kind
+                for kind in kinds
             ],
         }
 
@@ -869,3 +888,99 @@ def test_an_app_that_completes_nothing_shows_nothing_needs_you(office: Office) -
     office.sweep()
     office.rt.new_version(Uncompleting(office.rt.engine))  # ty: ignore[invalid-argument-type]
     assert office.rt.query_json(OWNER, "waiting", {}) == ["0 more, 0 not kept"]
+
+
+def counted_from_files(office: Office, *, owner: bool = False, roles: list[str]) -> int | None:
+    """What needs you counts from the app's files alone, at the office's time."""
+    rt = office.rt
+    return count_needs_you(
+        rt.manifest,
+        rt.store.data_dir,
+        rt.store.git_dir,
+        owner=owner,
+        roles=roles,
+        now=office.clock[0],
+    )
+
+
+def test_the_files_alone_count_what_needs_you_as_the_runtime_does(office: Office) -> None:
+    assert counted_from_files(office, owner=True, roles=[]) == 0
+    office.take(RUN_A, "investigation:r-12")
+    office.take(PRODUCT, "decision:r-13")
+    # A claim taken in a transaction, still open, asks when it ended: it hasn't.
+    transaction = office.rt.begin(RUN_B)
+    office.take(RUN_B, "investigation:r-14", transaction=transaction)
+    office.at(31)
+    counted = Counted(office.rt.engine)
+    office.rt.engine = counted  # ty: ignore[invalid-assignment]
+    before = stored(office.rt)
+    for _ in range(2):
+        assert counted_from_files(office, owner=True, roles=[]) == 3
+        assert counted_from_files(office, roles=["investigator"]) == 2
+        assert office.rt.needs_you_count(RUN_A) == 2
+        # Someone holding two roles counts each item once.
+        assert counted_from_files(office, roles=["investigator", "product_owner"]) == 3
+        assert counted_from_files(office, roles=["reader"]) == 0
+        office.sweep()
+    assert counted.calls == 0
+    office.call(RUN_B, "record_findings", "r-12")
+    assert counted_from_files(office, owner=True, roles=[]) == 2
+    assert stored(office.rt) != before
+
+
+def test_a_claimable_that_names_no_roles_needs_every_role(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    office.rt.new_version(Unroled(office.rt.engine))  # ty: ignore[invalid-argument-type]
+    (item,) = office.rt.needs_you(READER)["items"]
+    assert item["roles"] == ["owner", "investigator", "product_owner", "editor", "reader"]
+    assert office.rt.needs_you_count(PRODUCT) == 1
+
+
+# An app with no roles: anyone may claim, and anyone sees every item.
+OPEN = (
+    HEADER
+    + """\
+\"\"\"Requests anyone investigates.\"\"\"
+
+from cliquet import ActionContext, App
+
+requests = App("requests", files=["log.txt"])
+INVESTIGATION = requests.claimable("investigation", "Investigating a request")
+
+
+@requests.action(claims={"request": INVESTIGATION}, completes={"request": INVESTIGATION})
+def record_findings(ctx: ActionContext, request: str) -> None:
+    \"\"\"Record what the investigation found.\"\"\"
+    with open("log.txt", "a") as f:
+        f.write(request + "\\n")
+"""
+)
+
+
+def test_an_app_with_no_roles_shows_every_item_to_anyone(tmp_path: Path) -> None:
+    clock = [NOW]
+    rt = make_app(tmp_path / "requests", OPEN, {"log.txt": ""}, owner="sam", clock=lambda: clock[0])
+    try:
+        anyone = Caller("robin", None)
+        rt.take_claim(anyone, ["investigation:r-12"])
+        clock[0] = NOW + timedelta(minutes=31)
+        (item,) = rt.needs_you(Caller("rae", None))["items"]
+        assert (item["key"], item["roles"]) == ("investigation:r-12", [])
+        assert rt.needs_you_count(anyone) == 1
+    finally:
+        rt.close()
+
+
+def test_the_files_count_a_claimable_that_names_no_roles_for_every_role(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    office.rt.new_version(Unroled(office.rt.engine))  # ty: ignore[invalid-argument-type]
+    assert counted_from_files(office, roles=["reader"]) == 1
+
+
+def test_the_files_of_an_app_that_completes_nothing_count_nothing(office: Office) -> None:
+    office.take(RUN_A, "investigation:r-12")
+    office.at(31)
+    office.rt.new_version(Uncompleting(office.rt.engine))  # ty: ignore[invalid-argument-type]
+    assert counted_from_files(office, owner=True, roles=[]) is None
