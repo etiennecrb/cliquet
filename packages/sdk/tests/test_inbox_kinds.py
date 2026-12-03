@@ -363,6 +363,8 @@ def test_a_kind_is_claimed_and_completed_as_a_kind_of_claim(write_app: WriteApp)
     m = load_app(path, module_name(path)).module
     world = given(m.desk, {"requests.csv": ""}, now=datetime(2026, 12, 3, 9, tzinfo=UTC))
     intake = world.connect("intake", id="robin")
+    collector = world.connect("collector", id="bot")
+    world.runtime.inbox_add(collector.caller, "ticket", "helpdesk", "T-9")
     claimed = intake.take_claim(["ticket:i-1"])
     assert claimed.keys == ["ticket:i-1"]
     claimed.call(m.open_request, ticket="i-1", summary="Blank page").expect_ok()

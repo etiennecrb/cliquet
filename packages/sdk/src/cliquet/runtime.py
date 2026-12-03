@@ -580,6 +580,13 @@ class _ProgramRun:
     freed: dict[str, str] = field(default_factory=dict)
     """The keys of the effects its undos freed, each with the commit that asked for it, once
     a run kept as one change is kept."""
+    reverted: list[str] = field(default_factory=list)
+    """The commits its undos reversed, whose inbox items a run kept as one change reopens
+    once it is kept."""
+    completions: list[tuple[str | None, list[str]]] = field(default_factory=list)
+    """The keys each of its calls completes, with the commit it made, None for one that
+    changed nothing: `completed` is theirs, but those an undo of one of its own calls takes
+    back."""
 
     def pending(self) -> set[str]:
         """The keys of the effects it asked for, not kept yet: asked again, it answers them."""
@@ -593,9 +600,17 @@ class _ProgramRun:
             kept += [key for key in keys if key not in kept]
         self.unheld += [key for key in unheld if key not in self.unheld]
 
-    def complete(self, keys: list[str]) -> None:
-        """Remember the keys a call completes."""
+    def complete(self, keys: list[str], commit: str | None = None) -> None:
+        """Remember the keys a call completes, with the commit it made."""
+        self.completions.append((commit, keys))
         self.completed += [key for key in keys if key not in self.completed]
+
+    def uncomplete(self, commit: str) -> None:
+        """Forget what the call that made `commit` completes, which an undo of it takes back:
+        a key another call kept completes stays completed."""
+        self.completions = [one for one in self.completions if one[0] != commit]
+        kept = (key for _, keys in self.completions for key in keys)
+        self.completed = list(dict.fromkeys(kept))
 
     def act(self, name: str) -> None:
         """Remember a function that took effect at once: from now on, the run reads the data
@@ -857,7 +872,9 @@ class Runtime:
         not among `claims`, the ids of those the caller took, holds; and so is one of `claims`
         that isn't the caller's own, or ended (see `_check_claims`). One that completes
         arguments completes their keys once its change is kept (`Claims.complete`): a key
-        leaves the caller's own claim among `claims`, and is marked on anyone else's.
+        leaves the caller's own claim among `claims`, and is marked on anyone else's. An
+        argument it claims or completes as an inbox item names it by its number, such as
+        `i-41`: anything else raises `InvalidArguments` (`_check_items`).
 
         An effect a call on its own asks for, as from a screen, waits, with no claim, for an
         agent to claim it with `take_claim`: nobody performs it for the caller. With
@@ -868,6 +885,7 @@ class Runtime:
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
         self._authorize(caller, spec["roles"], f"the action {action!r}")
+        self._check_items(spec, arguments)
         given = claim_ids(claims)
         claiming = self._claiming(action, arguments, given, given)
         completing = self._completing(action, arguments, given)
@@ -1086,7 +1104,8 @@ class Runtime:
             if self._effects and isinstance(outcome, Committed):
                 effects = self._transaction_effects(caller, transaction, outcome, now, agent)
                 outcome = replace(outcome, effects=effects)
-            if self._completes and isinstance(outcome, Committed) and outcome.commit is not None:
+            completes = self._completes or self._inbox
+            if completes and isinstance(outcome, Committed) and outcome.commit is not None:
                 self._complete_transaction(caller, transaction, outcome.commit, now)
             # Its claims end with it.
             self.claims.sweep(now)
@@ -1157,6 +1176,11 @@ class Runtime:
         entries = self.store.log(since=record.base, ref=commit)
         keys = list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
         ours = set(record.relied()) | record.passed()
+        # Its items, call by call, oldest first: each done with the commit that completed it.
+        for entry in reversed(entries):
+            if entry.reverts is not None:
+                self._reopen_items(entry.reverts, now)
+            self._items_completed(entry.completed or [], entry.commit, now)
 
         def own(claim: cl.Record) -> bool:
             mine = claim.transaction == record.id or claim.id in ours
@@ -1242,7 +1266,8 @@ class Runtime:
 
         An effect's key is claimed alone, outside any transaction, and only once its effect is
         waiting or failed: one never asked, done or ambiguous is refused
-        (`_unclaimable_effect`).
+        (`_unclaimable_effect`). An inbox item's key is claimed only while its item is due and
+        waiting: one there isn't, or not due yet, and one done are refused (`_unclaimable_item`).
 
         Raises `InvalidArguments` for keys or minutes of the wrong form, and `Denied` for a
         kind the caller's role may not claim.
@@ -1269,6 +1294,10 @@ class Runtime:
             state = None if effect is None else self.outbox.asked(self.store, effect)
             if effect is not None:
                 refused = _unclaimable_effect(effect, state, self.claims.holds, now)
+                if refused is not None:
+                    return refused
+            for key in wanted:
+                refused = self._unclaimable_item(key, now)
                 if refused is not None:
                     return refused
             record = self.claims.take(
@@ -1605,6 +1634,57 @@ class Runtime:
             parsed = ib.parse_key(key)
             if parsed is not None and parsed[0] in self._inbox:
                 self.inbox.complete(key, commit, now)
+
+    def _reopen_items(self, reverted: str, now: datetime) -> None:
+        """Put back to waiting the inbox items, of this version's kinds, that `reverted`
+        completed, once a kept undo reverses it: never one another commit completed, nor one
+        done with no change. Under the write lock."""
+        entry = self.store.entry(reverted)
+        for key in [] if entry is None else entry.completed or []:
+            parsed = ib.parse_key(key)
+            item = None if parsed is None or parsed[0] not in self._inbox else self.inbox.load(key)
+            if item is not None and item.done_commit == reverted:
+                self.inbox.reopen(key, now)
+
+    def _check_items(self, spec: Mapping[str, Any], arguments: Mapping[str, Any]) -> None:
+        """Raise `InvalidArguments` for an argument the action of `spec` claims or completes as
+        an item of an inbox kind whose value names no item, such as the item's whole key:
+        it would claim and complete nothing. An item is named by its key's part after the
+        colon, such as `i-41` for `ticket:i-41`."""
+        claims = spec.get("claims") or {}
+        kinds = {name: [kind] for name, kind in claims.items() if isinstance(kind, str)}
+        for name, completed in _completes_by_argument(spec).items():
+            kinds[name] = [*kinds.get(name, []), *completed]
+        for name, named in kinds.items():
+            value = arguments.get(name)
+            for kind in named:
+                if value is None or kind not in self._inbox or ib.parse_key(f"{kind}:{value}"):
+                    continue
+                told = f"{name} names an item of {kind} by its key's part after the colon"
+                if isinstance(value, str) and ib.parse_key(value) is not None:
+                    raise InvalidArguments(f"{told}: pass {value.partition(':')[2]}.")
+                raise InvalidArguments(
+                    f"{told}, such as i-41 for {kind}:i-41, not {cl.shown(value)}."
+                )
+
+    def _unclaimable_item(self, key: str, now: datetime) -> Refusal | None:
+        """Why the key of an item of this version's inbox can't be claimed at `now`: there is
+        no such item, or it isn't due yet, which reads the same, or it is done. None for one
+        waiting, and for a key of no inbox kind."""
+        parsed = ib.parse_key(key)
+        if parsed is None or parsed[0] not in self._inbox:
+            if key.partition(":")[0] in self._inbox:
+                told = "is no item of the inbox: an item's key is <kind>:i-<number>"
+                return Refusal(message=f"{key} {told}. Nothing was claimed.")
+            return None
+        item = self.inbox.load(key)
+        if item is None or not item.is_due(now):
+            told = f"is no item of the inbox waiting: see those that are with {CLIQUET}.{INBOX}()"
+        elif item.status == ib.DONE:
+            told = "is done: it is claimed again only once an undo of what completed it reopens it"
+        else:
+            return None
+        return Refusal(message=f"{key} {told}. Nothing was claimed.")
 
     def _check_claims(
         self,
@@ -2657,6 +2737,7 @@ class Runtime:
         claims the program was given and those it took."""
         spec = self._actions[name]
         self._authorize(caller, spec["roles"], f"the action {name!r}")
+        self._check_items(spec, arguments)
         claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
         completing = self._completing(name, arguments, run.claims.passed)
         asking = self._asking(name, arguments, run.pending(), run.freed)
@@ -2939,9 +3020,16 @@ class Runtime:
                         run.asked = [one for one in run.asked if one["key"] != key]
                     else:
                         run.freed[key] = commit
+                # An undo of one of its own calls takes back what that call completes, which
+                # nothing counted yet; of an earlier change, it reopens its items once kept.
+                reverted = trailers.get(REVERTS)
+                if reverted is not None and reverted in run.commits[:-1]:
+                    run.uncomplete(reverted)
+                elif reverted is not None:
+                    run.reverted.append(reverted)
         run.answered += [key for key in outcome.answered if key not in run.answered]
         # A call that changed nothing completes its keys too, once the run ends.
-        run.complete(outcome.completed)
+        run.complete(outcome.completed, outcome.commit)
         return outcome
 
     def _program_claim(
@@ -3045,6 +3133,8 @@ class Runtime:
             commit = self.store.squash(run.base, tip, message, caller.id, now)
             self.store.advance(commit, run.base)
             self.outbox.free(run.freed, now)
+            for reverted in run.reverted:
+                self._reopen_items(reverted, now)
             # Only once its change is kept. A stop before, or right after, leaves the keys to
             # drop as never completed: an item someone completes or the owner dismisses, never
             # work that looks done when it isn't.
@@ -3660,6 +3750,8 @@ class Runtime:
         effects = None
         if ref == "HEAD":
             self.outbox.free(freed, now)
+            if REVERTS in trailers:
+                self._reopen_items(trailers[REVERTS], now)
             # Its effects first, then the keys it completes, as a program keeps them: one it
             # completes too is done. A call on its own, as from a screen, has no agent to
             # perform what it asks: each effect waits, for an agent to claim, but in the test

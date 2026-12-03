@@ -809,7 +809,8 @@ def _inbox_instructions(access: Access) -> str:
         "Items wait in the app's inbox, outside its data, until one of its actions gives them "
         f"an outcome: list them with `{CLIQUET}.{INBOX}()`, read one with "
         f"`{CLIQUET}.{INBOX_ITEM}(key=...)`, claim it with `{CLIQUET}.{TAKE_CLAIM}(...)`, then "
-        "call the action that completes it."
+        "call the action that completes it, which takes the item by its key's part after the "
+        "colon, such as `i-41` for `ticket:i-41`."
     )
 
 
