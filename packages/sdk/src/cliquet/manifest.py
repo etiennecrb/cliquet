@@ -18,6 +18,7 @@ import unicodedata
 import weakref
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -25,7 +26,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, TypeAdapter, create_model
 
 from cliquet import __version__
-from cliquet.app import ActionSpec, App, Claimable, Effect, ViewSpec
+from cliquet.app import ActionSpec, App, Claimable, Effect, InboxKind, ViewSpec
 from cliquet.checks import (
     check_clock,
     check_environment,
@@ -34,8 +35,16 @@ from cliquet.checks import (
     check_result,
     check_tests,
 )
-from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths, lengths_problem
-from cliquet.context import SHOWN, ActionContext, InvariantContext, QueryContext
+from cliquet.claim_rules import (
+    DEFAULT_MAX_MINUTES,
+    DEFAULT_MINUTES,
+    is_text_schema,
+    is_wait_minutes,
+    kind_name_problem,
+    lengths,
+    lengths_problem,
+)
+from cliquet.context import SHOWN, ActionContext, InboxItem, InvariantContext, QueryContext
 from cliquet.errors import AppError, Problem
 from cliquet.files import holds_file, is_file_schema
 from cliquet.screens import Screen
@@ -461,6 +470,8 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
     claimables = _claimables(app, file, problems)
     actions = [_action(app, spec, file, problems) for spec in app.actions]
     claimables += _effect_claimables(app, actions, file, problems)
+    inbox, inbox_claimables = _inbox(app, actions, file, problems)
+    claimables += inbox_claimables
     queries = [_query(app, spec.fn, spec.roles, file, problems) for spec in app.queries]
     invariants = [_invariant(spec.fn, spec.description, file, problems) for spec in app.invariants]
     views = [_view(app, spec.fn, spec.roles, file, problems, spec.title) for spec in app.views]
@@ -486,8 +497,10 @@ def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
         "queries": queries,
         "views": views,
     }
-    # Only an app that declares a kind, or an effect, has them: an app that claims nothing
-    # keeps its manifest.
+    # Only an app that declares a kind of item has an inbox: an app with none keeps its manifest.
+    if inbox:
+        manifest["inbox"] = inbox
+    # Likewise, only an app that declares a kind, or an effect, or an inbox, has them.
     if claimables:
         manifest["claimables"] = claimables
         # Its queries and views list what they read of `SHOWN`, which only such an app builds:
@@ -949,6 +962,170 @@ def _claimables(app: App, file: str, problems: list[Problem]) -> list[dict[str, 
     return kinds
 
 
+def _inbox(
+    app: App, actions: list[dict[str, Any]], file: str, problems: list[Problem]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The kinds of item the app's inbox takes, as `App.inbox_kind` declared them, and the
+    claimable of each, for its roles, with a claim's default lengths. A kind's name is a plain
+    word, and no other kind's, nor an effect's."""
+    taken = {kind.name for kind in app.claimables}
+    effects = {_name(spec.fn) for spec in app.actions if spec.effect is not None}
+    kinds, claimables = [], []
+    for kind in app.inbox_kinds:
+        where = f"{file} inbox kind {kind.name!r}"
+        problem = kind_name_problem(kind.name)
+        if problem is not None:
+            problems.append(Problem(where, problem))
+        for other, names in (("a kind of claim", taken), ("an effect", effects)):
+            if kind.name in names:
+                message = f"{other} is named {kind.name!r} too. Rename one: its keys are its own."
+                problems.append(Problem(where, message))
+        if not isinstance(kind.description, str) or not kind.description.strip():
+            message = (
+                "describe what an item is in one line, for agents, such as "
+                '"A helpdesk ticket, as the helpdesk sent it"'
+            )
+            problems.append(Problem(where, message))
+        if not app.roles:
+            message = (
+                "the app declares no roles, and an inbox kind names who adds its items and who "
+                'handles them. Declare them in App(roles=[...]), such as ["collector", "intake"].'
+            )
+            problems.append(Problem(where, message))
+        add = _inbox_roles(app, "add", kind.add, where, problems)
+        roles = _inbox_roles(app, "roles", kind.roles, where, problems)
+        handler = _handler(app, kind, add, actions, where, problems)
+        kinds.append(
+            {
+                "name": kind.name,
+                "description": kind.description,
+                "add": add,
+                "roles": roles,
+                "wait_minutes": _wait_minutes(kind.wait, where, problems),
+                "handler": handler,
+            }
+        )
+        claimables.append(
+            {
+                "name": kind.name,
+                "description": kind.description,
+                "roles": roles,
+                "minutes": DEFAULT_MINUTES,
+                "max_minutes": DEFAULT_MAX_MINUTES,
+                "inbox": True,
+            }
+        )
+    names = [kind.name for kind in app.inbox_kinds if isinstance(kind.name, str)]
+    for name in sorted({name for name in names if names.count(name) > 1}):
+        problems.append(Problem(file, f"two kinds of item are named {name!r}. Rename one."))
+    return kinds, claimables
+
+
+def _inbox_roles(
+    app: App, word: str, roles: tuple[str, ...] | None, where: str, problems: list[Problem]
+) -> list[str]:
+    """The roles an inbox kind's `add` or `roles`, the `word`, names, in the app's order: at
+    least one, each declared, or none in an app without roles, which can have no inbox."""
+    if not app.roles:
+        return []  # the kind's own problem, said once
+    roles = roles or ()
+    if not roles:
+        message = f"{word}=[] names no role. Name at least one of {', '.join(app.roles)}."
+        problems.append(Problem(where, message))
+    for role in roles:
+        if role not in app.roles:
+            message = (
+                f"role {role!r} in {word}= is not declared in App (roles: {', '.join(app.roles)})"
+            )
+            problems.append(Problem(where, message))
+    return [role for role in app.roles if role in roles]
+
+
+def _wait_minutes(wait: object, where: str, problems: list[Problem]) -> int | None:
+    """How long an inbox kind's item waits before it needs someone, in whole minutes from 0 to
+    30 days, or None with a problem."""
+    minute = timedelta(minutes=1)
+    if isinstance(wait, timedelta) and not wait % minute and is_wait_minutes(wait // minute):
+        return wait // minute
+    message = (
+        f"wait={wait!r} isn't a whole number of minutes from 0 to 30 days. Give a timedelta "
+        "within those, such as timedelta(hours=4), or leave wait out for a day."
+    )
+    problems.append(Problem(where, message))
+    return None
+
+
+def _handler(
+    app: App,
+    kind: InboxKind,
+    add: list[str],
+    actions: list[dict[str, Any]],
+    where: str,
+    problems: list[Problem],
+) -> str | None:
+    """The name of an inbox kind's handler, or None when it has none: one of the app's actions,
+    not an effect, that takes the item alone, as `item: InboxItem`, may be called by every role
+    in `add`, since it runs as the caller that added one, and doesn't complete its own
+    kind, since its kept call completes the item already."""
+    if kind.handler is None:
+        return None
+    name = _name(kind.handler)
+    spec = app.find_action(kind.handler)
+    if spec is None:
+        message = (
+            f"handler={name} isn't one of this app's actions. Pass a function decorated with "
+            f"@{app.name}.action, or leave handler out."
+        )
+        problems.append(Problem(where, message))
+        return None
+    if spec.effect is not None:
+        message = (
+            f"handler={name} is an effect, which an agent performs outside. Pass an action that "
+            "applies the item to the data, or leave handler out."
+        )
+        problems.append(Problem(where, message))
+    action = next(one for one, of in zip(actions, app.actions, strict=True) if of is spec)
+    problem = _handler_argument_problem(spec.fn)
+    if problem is not None:
+        problems.append(Problem(where, f"handler={name} {problem}"))
+    missing = [role for role in add if role not in (action["roles"] or ())]
+    if missing:
+        message = (
+            f"handler={name} isn't for {', '.join(missing)}, which may add items, and a handler "
+            "runs as the caller that added the item. Give it those roles, or take them out of add."
+        )
+        problems.append(Problem(where, message))
+    if any(kind.name in kinds for kinds in action.get("completes", {}).values()):
+        message = (
+            f"handler={name} completes {kind.name}, its own kind: its kept call completes the "
+            "item already. Take the kind out of its completes."
+        )
+        problems.append(Problem(where, message))
+    return name
+
+
+def _handler_argument_problem(fn: Callable[..., Any]) -> str | None:
+    """Why an action can't take an inbox item, or None when it takes it alone, as
+    `item: InboxItem`, with no default. A signature that can't be read is the action's own
+    problem."""
+    try:
+        parameters = list(inspect.signature(fn, eval_str=True).parameters.values())[1:]
+    except Exception:
+        return None
+    if len(parameters) != 1:
+        return (
+            f"takes {len(parameters)} arguments besides ctx, and a handler takes the item alone. "
+            "Give it one, `item: InboxItem`, from cliquet."
+        )
+    (one,) = parameters
+    if one.annotation is not InboxItem or one.default is not one.empty:
+        return (
+            f"takes `{one.name}` as something else than the item. Annotate it "
+            f"`{one.name}: InboxItem`, from cliquet, with no default."
+        )
+    return None
+
+
 def _claims(
     app: App,
     claims: object,
@@ -1077,8 +1254,9 @@ def _schema_name(
 
 
 def _declared(app: App, kind: object) -> bool:
-    """Whether `kind` is one this app declared, by identity."""
-    return isinstance(kind, Claimable) and any(kind is declared for declared in app.claimables)
+    """Whether `kind` is one this app declared, a kind of claim or of item, by identity."""
+    declared = [*app.claimables, *app.inbox_kinds]
+    return isinstance(kind, Claimable) and any(kind is one for one in declared)
 
 
 def _effect(app: App, fn: object) -> bool:

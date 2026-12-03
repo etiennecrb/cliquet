@@ -4,6 +4,7 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import cache
 from typing import TYPE_CHECKING, Any, Concatenate, Protocol, overload
 from zoneinfo import available_timezones
@@ -64,6 +65,21 @@ class Claimable:
     roles: tuple[str, ...] | None
     minutes: int | None
     max_minutes: int | None
+
+
+@dataclass(frozen=True)
+class InboxKind(Claimable):
+    """A kind of item the app's inbox takes, such as a helpdesk's ticket, as `App.inbox_kind`
+    declares it. It is a kind of claim too, whose keys are its items', for its `roles`, so an
+    action names it in `claims` and `completes` as any kind.
+
+    `add` are the roles that may add its items, `wait` how long one waits before it needs
+    someone, and `handler`, when given, the app's action that applies each item as it arrives.
+    """
+
+    add: tuple[str, ...] = ()
+    wait: timedelta = timedelta(days=1)
+    handler: Callable[..., Any] | None = None
 
 
 type Completable = Claimable | Callable[..., Any]
@@ -167,6 +183,7 @@ class App:
         self.roles = tuple(roles or ())
         self.actions: list[ActionSpec] = []
         self.claimables: list[Claimable] = []
+        self.inbox_kinds: list[InboxKind] = []
         self.invariants: list[InvariantSpec] = []
         self.queries: list[QuerySpec] = []
         self.views: list[ViewSpec] = []
@@ -276,6 +293,32 @@ class App:
             name, description, None if roles is None else tuple(roles), minutes, max_minutes
         )
         self.claimables.append(kind)
+        return kind
+
+    def inbox_kind(
+        self,
+        name: str,
+        description: str,
+        *,
+        add: list[str],
+        roles: list[str],
+        wait: timedelta = timedelta(days=1),
+        handler: Callable[..., Any] | None = None,
+    ) -> InboxKind:
+        """Declare a kind of item the app's inbox takes: raw items, such as a helpdesk's
+        tickets, that wait there, outside the app's data, until one of its actions applies them.
+
+        `name` is a plain word, such as "ticket", and an item's key is the name, a colon and
+        `i-` with its number, such as `ticket:i-41`. `description` says what an item is, for
+        agents. `add` lists the roles that may add items, such as a collector's, and `roles`
+        those that may read, claim and complete them. An item still waiting after `wait`, from
+        0 to 30 days in whole minutes, needs someone. `handler` is one of the app's actions,
+        which takes the item as its one argument, `item: InboxItem`: it applies each item as it
+        arrives, as the caller that added it, and its kept call completes the item. Pass what
+        it returns to an action's `claims` and `completes`, as a kind of claim.
+        """
+        kind = InboxKind(name, description, tuple(roles), None, None, tuple(add), wait, handler)
+        self.inbox_kinds.append(kind)
         return kind
 
     def invariant(self, description: str) -> Callable[[Invariant], Invariant]:
