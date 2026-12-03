@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -896,9 +896,9 @@ class Runtime:
 
     def _shown_needs_you(self, caller: Caller, now: datetime) -> NeedsYou | None:
         """What needs the caller, as a query or a view of theirs sees it as `ctx.needs_you`:
-        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing,
-        which reads none."""
-        if not self._completes:
+        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing and
+        that has no effect, which reads none."""
+        if not self._completes and not self._effects:
             return None
         return needs_you_of(self.needs_you(caller, now, NEEDS_YOU_MOST))
 
@@ -1375,10 +1375,11 @@ class Runtime:
         self, caller: Caller, now: datetime | None = None, limit: int = NEEDS_YOU_LIMIT
     ) -> dict[str, Any]:
         """What needs the caller, at `now`, by default the clock's: the keys claims dropped
-        before they were completed, of the claimables this version completes, oldest first,
-        at most `limit`, itself at most `NEEDS_YOU_MOST`. The owner sees every item, and
-        anyone else those of the claimables their role may claim. Each item has its `source`,
-        `key`, `roles`, `since` and `what` to do. `more` counts the items past `limit`, and
+        before they were completed, of the claimables this version completes, and the effects
+        waiting, failed or ambiguous (`_effect_item`), oldest first, at most `limit`, itself at
+        most `NEEDS_YOU_MOST`. The owner sees every item, and anyone else those of the
+        claimables, and effects, their role may claim. Each item has its `source`, `key`,
+        `roles`, `since` and `what` to do. `more` counts the items past `limit`, and
         `not_kept` those dropped past the most an app keeps.
 
         It takes no lock and writes nothing: a claim that ended but isn't swept yet counts as
@@ -1393,10 +1394,20 @@ class Runtime:
             kept = found.get(item.key)
             if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
                 found[item.key] = item
-        items = sorted(found.values(), key=lambda item: (item.since_time(), item.key))
+        dropped = ((item.since_time(), item.key, item) for item in found.values())
+        effects = (
+            (_effect_since(state, status, self.claims), state.key, (state, status))
+            for state, status in self._needing_effects(caller, at)
+        )
+        items = sorted([*dropped, *effects], key=lambda item: item[:2])
         limit = max(1, min(limit, NEEDS_YOU_MOST))
         return {
-            "items": [self._needs_you_item(item) for item in items[:limit]],
+            "items": [
+                self._needs_you_item(item)
+                if isinstance(item, dr.Item)
+                else self._effect_item(*item, since)
+                for since, _, item in items[:limit]
+            ],
             "more": max(0, len(items) - limit),
             "not_kept": _not_kept(self.claims, shown, counted),
         }
@@ -1405,18 +1416,55 @@ class Runtime:
         """How many items `needs_you` has for the caller, with those not kept, opening none of
         them. It takes no lock and writes nothing."""
         self._authorize(caller, None, "what needs you")
-        return _count(self.claims, self._shown_claimables(caller), now or self._now())
+        at = now or self._now()
+        effects = len(self._needing_effects(caller, at))
+        return _count(self.claims, self._shown_claimables(caller), at) + effects
+
+    def _needing_effects(self, caller: Caller, now: datetime) -> list[tuple[fx.State, str]]:
+        """The effects that need the caller at `now`, each with its status, as `needs_you`
+        lists them (`_needing`)."""
+        if not self._effects:
+            return []
+        return _needing(self._shown_effects(caller), self.claims.holds, now)
+
+    def _effect_item(self, state: fx.State, status: str, since: datetime) -> dict[str, Any]:
+        """An effect as `needs_you` lists it, `since` its status began: its times in the app's
+        own zone, as a query's `ctx.now`."""
+        when = since.astimezone(self._zone).isoformat(timespec="seconds")
+        key = state.key
+        what = {
+            fx.WAITING: f"{key} was asked for at {when}, and nobody performs it: claim it with "
+            f"{CLIQUET}.{TAKE_CLAIM}, perform it, then report it, or undo the change that "
+            "asked for it.",
+            fx.FAILED: f"{key} was reported failed at {when}: {state.reason}. Claim it again "
+            f"with {CLIQUET}.{TAKE_CLAIM} to perform it, or undo the change that asked for it.",
+            fx.AMBIGUOUS: f"{key}'s claim ended at {when} without a report, so it may have gone "
+            f"out: check whether it was performed, then report it with "
+            f'{CLIQUET}.{EFFECT_DONE}(key="{key}") or {CLIQUET}.{EFFECT_FAILED}(key="{key}").',
+        }[status]
+        roles = _claimable_roles(self._kinds, state.effect, self.manifest["roles"])
+        return {"source": "effect", "key": key, "roles": roles, "since": when, "what": what}
 
     def dismiss(self, caller: Caller, key: object) -> bool:
         """Forget a dropped item, by its key, for work nothing can complete, and the count of
         its claimable's items dropped and not kept, which the owner read beside it: answer
         whether either was there. Only the app's owner may: anyone else raises `Denied`. An
-        item of a claimable this version doesn't complete is hidden, and stays."""
+        item of a claimable this version doesn't complete is hidden, and stays.
+
+        An effect's item is hidden, until its status changes: the effect stays as it is."""
         self._authorize(caller, None, "what needs you")
         if not self.is_owner(caller):
             raise Denied("Only the app's owner may dismiss what needs you.")
         if not isinstance(key, str):
             raise InvalidArguments("key must be the key of an item, such as investigation:r-12.")
+        if fx.effect_of(key) in self._effects:
+            with self._locked() as now:
+                state = self.outbox.load(key)
+                if state is None or not _needing([state], self.claims.holds, now):
+                    return False
+                state.dismissed = True
+                self.outbox.save(state)
+                return True
         if dr.claimable_of(key) not in self._completes:
             return False
         with self._locked() as now:
@@ -3393,9 +3441,11 @@ def count_needs_you(
     as `Runtime.needs_you_count` counts them, from the app's files alone: those of its
     repository, `git_dir`, beside its data, in `data_dir`, as its live version's `manifest`
     reads them. So it runs no app code, and starts nothing. None for an app whose actions
-    complete nothing, which has no such list. It takes no lock and writes nothing."""
+    complete nothing and that has no effect, which has no such list. It takes no lock and
+    writes nothing."""
     completes = frozenset(one for spec in manifest["actions"] for one in _completes(spec))
-    if not completes:
+    effects = {spec["name"] for spec in manifest["actions"] if _effect_key(spec)}
+    if not completes and not effects:
         return None
 
     @cache
@@ -3403,11 +3453,16 @@ def count_needs_you(
         # Only a claim taken in a transaction asks when it ended, so the store opens only then.
         return tx.Transactions(GitStore(data_dir), "")
 
-    claims = cl.Claims(git_dir, lambda one, at: transactions().ended_at(one, at), completes)
     kinds = {one["name"]: one for one in manifest.get("claimables", [])}
+    # An effect's claimable drops nothing: its outbox lists it (`Runtime._serve`).
+    drops = completes - {name for name, kind in kinds.items() if kind.get("once")}
+    claims = cl.Claims(git_dir, lambda one, at: transactions().ended_at(one, at), drops)
     every = owner or not manifest["roles"]
-    shown = _shown_claimables(completes, kinds, manifest["roles"], every, roles)
-    return _count(claims, shown, now)
+    shown = _shown_claimables(drops, kinds, manifest["roles"], every, roles)
+    # An effect is seen by its claimable's roles, as a dropped item.
+    seen = _shown_claimables(effects, kinds, manifest["roles"], every, roles)
+    states = [state for state in fx.Outbox(git_dir).every() if state.effect in seen]
+    return _count(claims, shown, now) + len(_needing(states, claims.holds, now))
 
 
 def _shown_claimables(
@@ -3494,6 +3549,29 @@ def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
         for name, claimables in completes.items()
         if isinstance(claimables, list)
     }
+
+
+def _needing(
+    states: Iterable[fx.State], holds: fx.Holds, now: datetime
+) -> list[tuple[fx.State, str]]:
+    """The effects of `states` that need someone at `now`, each with its status: waiting,
+    failed or ambiguous, and not dismissed since."""
+    found = ((state, fx.status(state, holds, now)) for state in states)
+    return [
+        (state, status) for state, status in found if status in fx.NEEDING and not state.dismissed
+    ]
+
+
+def _effect_since(state: fx.State, status: str, claims: cl.Claims) -> datetime:
+    """When an effect began to need someone: when it was asked, for one waiting, reported,
+    for one failed, and for one ambiguous, when its claim ended."""
+    if status == fx.WAITING:
+        return datetime.fromisoformat(state.asked)
+    if status == fx.FAILED:
+        return datetime.fromisoformat(state.changed)
+    record = None if state.claim is None else claims.records.load(state.claim)
+    ended = None if record is None else record.ended_at or record.until
+    return datetime.fromisoformat(ended or state.until or state.changed)
 
 
 def _branch_effects(

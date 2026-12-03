@@ -54,9 +54,9 @@ class Claim:
 @dataclass(frozen=True)
 class NeedsYouItem:
     """An item of what needs the caller, as a query or a view sees it: what it comes from,
-    `source`, `claim` for a key a claim dropped before it was completed, its `key`, such as
-    `investigation:r-12`, the `roles` it is for, `since` when, in the app's zone, and `what`
-    to do, one sentence."""
+    `source`, `claim` for a key a claim dropped before it was completed, or `effect` for an
+    effect waiting, failed or ambiguous, its `key`, such as `investigation:r-12`, the `roles`
+    it is for, `since` when, in the app's zone, and `what` to do, one sentence."""
 
     source: str
     key: str

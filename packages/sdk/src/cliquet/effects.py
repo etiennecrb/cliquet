@@ -39,6 +39,8 @@ STATUSES = (WAITING, CLAIMED, DONE, FAILED, AMBIGUOUS)
 """The statuses an effect is read with."""
 UNDOABLE = (WAITING, FAILED)
 """The statuses of an effect whose change may be undone: nothing of it went out."""
+NEEDING = (WAITING, FAILED, AMBIGUOUS)
+"""The statuses of an effect that needs someone: what needs you lists it."""
 
 MAX_RESULT = 10_000
 """The longest a reported result may be, as compact JSON, in bytes."""
