@@ -5,8 +5,14 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
-from cliquet.claim_rules import is_text_schema, kind_name_problem, lengths, lengths_problem
-from cliquet.context import SHOWN
+from cliquet.claim_rules import (
+    is_text_schema,
+    is_wait_minutes,
+    kind_name_problem,
+    lengths,
+    lengths_problem,
+)
+from cliquet.context import SHOWN, InboxItem
 from cliquet.manifest import title_problem
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
@@ -81,22 +87,25 @@ def rule_texts(manifest: dict[str, Any]) -> list[str]:
 
 
 def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
-    """Why the kinds of claim a manifest declares, what its actions claim or complete, or its
-    effects, can't be, one sentence each, or none. The SDK checked them, but the manifest comes
-    from the sandbox, so the server checks them again before it keeps a version. A manifest
-    without them, such as one from before claims, has none."""
+    """Why the kinds of claim a manifest declares, what its actions claim or complete, its
+    effects, or the kinds of item its inbox takes, can't be, one sentence each, or none. The
+    SDK checked them, but the manifest comes from the sandbox, so the server checks them again
+    before it keeps a version. A manifest without them, such as one from before claims, has
+    none."""
     kinds = manifest.get("claimables", [])
     if not isinstance(kinds, list):
         return ["the manifest's claimables aren't a list"]
     roles = manifest.get("roles")
     roles = roles if isinstance(roles, list) else []
-    problems, names, once = [], [], {}
+    problems, names, once, inbox = [], [], {}, {}
     for kind in kinds:
         problem = _kind_problem(kind, roles)
         if problem is None:
             names.append(kind["name"])
             if "once" in kind:
                 once[kind["name"]] = kind
+            if "inbox" in kind:
+                inbox[kind["name"]] = kind
         else:
             problems.append(problem)
     if len(set(names)) != len(names):
@@ -117,7 +126,7 @@ def claim_problems(manifest: Mapping[str, Any]) -> list[str]:
             problems.append(
                 f"the manifest's kind of claim {name!r} is claimed once, but no effect is named so"
             )
-    return problems
+    return problems + _inbox_problems(manifest, inbox, roles, actions)
 
 
 def reads_problems(manifest: Mapping[str, Any]) -> list[str]:
@@ -170,7 +179,114 @@ def _kind_problem(kind: Any, roles: list[Any]) -> str | None:
         return f"the manifest's kind of claim {name!r}: {problem or 'its lengths are missing'}"
     if "once" in kind and kind["once"] is not True:
         return f"the manifest's kind of claim {name!r} has a `once` that isn't true"
+    if "inbox" in kind and (kind["inbox"] is not True or "once" in kind):
+        return f"the manifest's kind of claim {name!r} has an `inbox` that isn't true alone"
     return None
+
+
+def _inbox_problems(
+    manifest: Mapping[str, Any],
+    claimables: Mapping[str, Any],
+    roles: list[Any],
+    actions: list[Any],
+) -> list[str]:
+    """Why the kinds of item a manifest's inbox declares can't be, one sentence each, or none:
+    each one has the claimable of its name marked `inbox`, `claimables`, with the same roles
+    and a claim's default lengths, and each such claimable has its kind. A manifest without an
+    inbox has no such claimable."""
+    kinds = manifest.get("inbox", [])
+    if not isinstance(kinds, list) or ("inbox" in manifest and not kinds):
+        return ["the manifest's inbox isn't a list of kinds of item"]
+    problems, names = [], []
+    for kind in kinds:
+        problem = _inbox_kind_problem(kind, claimables, roles, actions)
+        if problem is None:
+            names.append(kind["name"])
+        else:
+            problems.append(problem)
+    if len(set(names)) != len(names):
+        problems.append("the manifest declares a kind of item twice")
+    for name in claimables:
+        if name not in names:
+            problems.append(
+                f"the manifest's kind of claim {name!r} is an inbox's, but no kind of item is "
+                "named so"
+            )
+    return problems
+
+
+def _inbox_kind_problem(
+    kind: Any, claimables: Mapping[str, Any], roles: list[Any], actions: list[Any]
+) -> str | None:
+    """Why a kind of item from a manifest can't be, or None: a plain word, described, which
+    names at least one of the app's roles in `add` and in `roles`, has its claimable, waits
+    whole minutes up to 30 days, and has a handler fit for it, or none."""
+    if not isinstance(kind, dict):
+        return "the manifest's kinds of item must be objects"
+    name = kind.get("name")
+    if kind_name_problem(name) is not None:
+        return "the manifest names a kind of item with a name that isn't a plain word"
+    description = kind.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return f"the manifest's kind of item {name!r} has no description"
+    for word in ("add", "roles"):
+        named = kind.get(word)
+        if not (
+            isinstance(named, list)
+            and named
+            and all(isinstance(role, str) and role in roles for role in named)
+            and len(set(named)) == len(named)
+        ):
+            return f"the manifest's kind of item {name!r} has {word} that aren't the app's roles"
+    claimable = claimables.get(name)
+    if claimable is None:
+        return f"the manifest's kind of item {name!r} has no kind of claim of its own"
+    if claimable["roles"] != kind["roles"] or claimable["description"] != description:
+        return f"the manifest's kind of item {name!r} and its kind of claim differ"
+    if (claimable["minutes"], claimable["max_minutes"]) != lengths(None, None):
+        return f"the manifest's kind of item {name!r} has a kind of claim of other lengths"
+    if not is_wait_minutes(kind.get("wait_minutes")):
+        return f"the manifest's kind of item {name!r} waits other than 0 to 30 days in minutes"
+    return _handler_problem(kind, actions)
+
+
+def _handler_problem(kind: dict[str, Any], actions: list[Any]) -> str | None:
+    """Why the handler of a kind of item from a manifest can't be, or None: none, or an action
+    that isn't an effect, takes the item alone, as `InboxItem`, is for every role that adds
+    items, since it runs as the caller that added one, and doesn't complete its own kind."""
+    name, handler = kind["name"], kind.get("handler")
+    if handler is None:
+        return None
+    action = next(
+        (one for one in actions if isinstance(one, dict) and one.get("name") == handler), None
+    )
+    if action is None or _is_effect(action):
+        return f"the manifest's kind of item {name!r} is handled by something not an action"
+    schema = action.get("input_schema")
+    schema = schema if isinstance(schema, dict) else {}
+    properties = schema.get("properties")
+    defs = schema.get("$defs")
+    if not (
+        isinstance(properties, dict)
+        and list(properties.values()) == [{"$ref": "#/$defs/InboxItem"}]
+        and isinstance(defs, dict)
+        and defs.get("InboxItem") == InboxItem.model_json_schema()
+    ):
+        return f"the manifest's kind of item {name!r} has a handler that doesn't take the item"
+    may = action.get("roles")
+    if not isinstance(may, list) or not set(kind["add"]) <= set(may):
+        return f"the manifest's kind of item {name!r} has a handler not for every role that adds"
+    if _completes_kind(action, name):
+        return f"the manifest's kind of item {name!r} has a handler that completes it"
+    return None
+
+
+def _completes_kind(action: dict[str, Any], kind: object) -> bool:
+    """Whether an action from a manifest completes the kind named `kind`, for any argument."""
+    completes = action.get("completes")
+    return isinstance(completes, dict) and any(
+        isinstance(kinds, list) and kind in kinds for kinds in completes.values()
+    )
 
 
 def _claims_problem(action: Any, kinds: set[str], effects: set[str]) -> str | None:
@@ -251,10 +367,7 @@ def _effect_problem(action: Any, once: Mapping[str, Any]) -> str | None:
     key = effect.get("key")
     if not _is_text_argument(action, key):
         return f"the manifest's effect {name!r} is keyed by {key!r}, which isn't plain text"
-    completes = action.get("completes")
-    if isinstance(completes, dict) and any(
-        isinstance(kinds, list) and name in kinds for kinds in completes.values()
-    ):
+    if _completes_kind(action, name):
         return f"the manifest's effect {name!r} completes itself"
     kind = once.get(name) if isinstance(name, str) else None
     if kind is None:

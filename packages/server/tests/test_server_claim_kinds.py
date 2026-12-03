@@ -1,5 +1,5 @@
-"""The kinds of claim a manifest declares, and what its actions claim or complete, checked
-again by the server: the manifest comes from the sandbox."""
+"""The kinds of claim a manifest declares, what its actions claim or complete, and its inbox,
+checked again by the server: the manifest comes from the sandbox."""
 
 import base64
 import copy
@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from cliquet.context import InboxItem
 from cliquet.manifest import build_manifest
 from cliquet_server.executor import BuildProblems, SandboxClient
 from cliquet_server.manifest import claim_problems
@@ -328,6 +329,185 @@ def test_what_the_sdk_writes_passes(tmp_path: Path) -> None:
     assert manifest["actions"][0]["claims"] == {"into": "request", "duplicate": "request"}
     assert manifest["actions"][0]["completes"] == {"duplicate": ["request"]}
     assert manifest["actions"][2]["completes"] == {"request": ["decision", "request"]}
+    assert claim_problems(manifest) == []
+
+
+# `MANIFEST` with an inbox: tickets that a collector adds and intake handles, and status
+# changes that a handler applies as the collector.
+TICKET = {"name": "ticket", "description": "A helpdesk ticket", "add": ["collector"]}
+STATUS = {"name": "status", "description": "A ticket's status change", "add": ["collector"]}
+INBOX: dict[str, Any] = {
+    **MANIFEST,
+    "roles": [*MANIFEST["roles"], "collector"],
+    "inbox": [
+        {**TICKET, "roles": ["intake"], "wait_minutes": 1440, "handler": None},
+        {**STATUS, "roles": ["intake"], "wait_minutes": 0, "handler": "copy_status"},
+    ],
+    "claimables": [
+        *MANIFEST["claimables"],
+        *(
+            {
+                "name": one["name"],
+                "description": one["description"],
+                "roles": ["intake"],
+                "minutes": 30,
+                "max_minutes": 120,
+                "inbox": True,
+            }
+            for one in (TICKET, STATUS)
+        ),
+    ],
+    "actions": [
+        *MANIFEST["actions"],
+        {
+            "name": "copy_status",
+            "roles": ["intake", "collector"],
+            "input_schema": {
+                "type": "object",
+                "properties": {"item": {"$ref": "#/$defs/InboxItem"}},
+                "$defs": {"InboxItem": InboxItem.model_json_schema()},
+            },
+        },
+        {
+            "name": "open_request",
+            "roles": ["intake"],
+            "input_schema": {"type": "object", "properties": {"ticket": {"type": "string"}}},
+            "claims": {"ticket": "ticket"},
+            "completes": {"ticket": ["ticket"]},
+        },
+    ],
+}
+
+
+def inbox(at: int = 1, kind: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
+    """`INBOX` with its kind of item `at`, and that kind's claimable, changed: a key set to
+    None is left out."""
+    manifest = copy.deepcopy(INBOX)
+    claimable = manifest["claimables"][len(MANIFEST["claimables"]) + at]
+    for holder, changed in ((manifest["inbox"][at], changes), (claimable, kind)):
+        for key, value in (changed or {}).items():
+            if value is None:
+                del holder[key]
+            else:
+                holder[key] = value
+    return manifest
+
+
+def handler(**changes: Any) -> dict[str, Any]:
+    """`INBOX` with its handler's action changed."""
+    manifest = copy.deepcopy(INBOX)
+    manifest["actions"][-2].update(changes)
+    return manifest
+
+
+def test_a_manifest_with_an_inbox_is_kept() -> None:
+    assert built(INBOX) == INBOX
+    assert built(inbox(wait_minutes=30 * 24 * 60)) == inbox(wait_minutes=30 * 24 * 60)
+
+
+@pytest.mark.parametrize(
+    ("manifest", "problem"),
+    [
+        ({**INBOX, "inbox": "ticket"}, "the manifest's inbox isn't a list of kinds of item"),
+        ({**INBOX, "inbox": []}, "the manifest's inbox isn't a list of kinds of item"),
+        ({**INBOX, "inbox": [*INBOX["inbox"], "x"]}, "kinds of item must be objects"),
+        (
+            {**INBOX, "inbox": INBOX["inbox"] * 2},
+            "the manifest declares a kind of item twice",
+        ),
+        (inbox(name="status-x"), "a kind of item with a name that isn't a plain word"),
+        (inbox(description=" "), "'status' has no description"),
+        (inbox(add=[]), "'status' has add that aren't the app's roles"),
+        (inbox(add=["robot"]), "'status' has add that aren't the app's roles"),
+        (inbox(add="collector"), "'status' has add that aren't the app's roles"),
+        (inbox(add=["collector", "collector"]), "has add that aren't the app's roles"),
+        (inbox(roles=None), "'status' has roles that aren't the app's roles"),
+        (inbox(roles=["boss"]), "'status' has roles that aren't the app's roles"),
+        (inbox(wait_minutes=-1), "'status' waits other than 0 to 30 days in minutes"),
+        (inbox(wait_minutes=30 * 24 * 60 + 1), "waits other than 0 to 30 days"),
+        (inbox(wait_minutes=True), "waits other than 0 to 30 days"),
+        (inbox(wait_minutes=1.5), "waits other than 0 to 30 days"),
+        (inbox(wait_minutes=None), "waits other than 0 to 30 days"),
+        (inbox(roles=["investigator", "intake"]), "'status' and its kind of claim differ"),
+        (inbox(kind={"description": "Other"}), "'status' and its kind of claim differ"),
+        (inbox(kind={"max_minutes": 60}), "'status' has a kind of claim of other lengths"),
+        (inbox(kind={"inbox": None}), "'status' has no kind of claim of its own"),
+        (inbox(kind={"inbox": False}), "'status' has an `inbox` that isn't true alone"),
+        (inbox(kind={"once": True}), "'status' has an `inbox` that isn't true alone"),
+        (inbox(name="state"), "'status' is an inbox's, but no kind of item is named so"),
+        (
+            {key: value for key, value in INBOX.items() if key != "inbox"},
+            "'ticket' is an inbox's, but no kind of item is named so",
+        ),
+        (inbox(handler="nothing"), "'status' is handled by something not an action"),
+        (inbox(handler="decide"), "'status' has a handler that doesn't take the item"),
+        (handler(effect={"key": "item"}), "'status' is handled by something not an action"),
+        (
+            handler(input_schema={"type": "object", "properties": {"item": {"type": "object"}}}),
+            "'status' has a handler that doesn't take the item",
+        ),
+        (
+            handler(
+                input_schema={
+                    "type": "object",
+                    "properties": {"item": {"$ref": "#/$defs/InboxItem"}},
+                    "$defs": {"InboxItem": {"type": "object"}},
+                }
+            ),
+            "'status' has a handler that doesn't take the item",
+        ),
+        (handler(roles=["intake"]), "'status' has a handler not for every role that adds"),
+        (handler(roles=None), "'status' has a handler not for every role that adds"),
+        (handler(completes={"item": ["status"]}), "'status' has a handler that completes it"),
+    ],
+)
+def test_a_bad_inbox_is_refused(manifest: dict[str, Any], problem: str) -> None:
+    assert any(problem in one for one in refused(manifest))
+
+
+def test_what_the_sdk_writes_of_an_inbox_passes(tmp_path: Path) -> None:
+    path = tmp_path / "desk.py"
+    path.write_text(
+        textwrap.dedent(
+            """\
+            # /// script
+            # dependencies = ["cliquet-sdk>=0.0.1,<0.1"]
+            # ///
+            \"\"\"Customer requests, from a helpdesk's tickets.\"\"\"
+
+            from datetime import timedelta
+
+            from cliquet import ActionContext, App, InboxItem
+
+            desk = App("desk", files=["requests.csv"], roles=["collector", "intake"])
+
+
+            @desk.action(roles=["collector"])
+            def copy_status(ctx: ActionContext, item: InboxItem) -> None:
+                \"\"\"Copy a ticket's new status onto its request.\"\"\"
+
+
+            TICKET = desk.inbox_kind(
+                "ticket", "A helpdesk ticket", add=["collector"], roles=["intake"]
+            )
+            STATUS = desk.inbox_kind(
+                "status",
+                "A ticket's status change",
+                add=["collector"],
+                roles=["intake"],
+                wait=timedelta(hours=1),
+                handler=copy_status,
+            )
+
+
+            @desk.action(roles=["intake"], claims={"ticket": TICKET}, completes={"ticket": TICKET})
+            def open_request(ctx: ActionContext, ticket: str) -> None:
+                \"\"\"Turn a ticket into a request.\"\"\"
+            """
+        )
+    )
+    manifest = build_manifest(path, f"cliquet_test_{tmp_path.name}")
+    assert [kind["handler"] for kind in manifest["inbox"]] == [None, "copy_status"]
     assert claim_problems(manifest) == []
 
 
