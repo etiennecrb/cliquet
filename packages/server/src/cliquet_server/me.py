@@ -520,7 +520,7 @@ class Me:
             raise Refusal(over.told(person.login == info.login))
         if how == RUN:
             # A program runs in the person's own sandbox, on their own month's time, and a
-            # little past it, to end a transaction.
+            # little past it, to end a transaction or a claim.
             own = self.apps.over_budget(person.login, PROGRAM_GRACE)
             if own is not None:
                 raise Refusal(own.told(True))
