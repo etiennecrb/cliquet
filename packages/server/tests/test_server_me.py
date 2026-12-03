@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from cliquet.claims import Record
 from cliquet.context import Caller
 from cliquet.mcp_server import compact
+from cliquet.runtime import Committed
 from cliquet.scaffold import write_template
 from cliquet.screens import text as shown_text
 from cliquet.views import MIME_TYPE, renderer_html, renderer_uri
@@ -499,6 +500,45 @@ def test_list_apps_counts_what_needs_each_person_without_a_start(
     asked = unreachable(server, monkeypatch)
     assert counts() == {"etienne": 2, "sam": 0}
     assert asked == []
+
+
+# An effect added to the stock example, which staff perform: the shop completes nothing.
+TOLD = b"""
+
+@shop.effect(roles=["staff"], key="note")
+def thank_supplier(ctx: ActionContext, note: str) -> None:
+    \"\"\"Email a supplier thanks for a delivery, by its note.\"\"\"
+    _move(ctx, "TEA-SEN", 0, "thanks", note)
+"""
+
+
+def test_list_apps_counts_the_effects_that_need_each_person(
+    server: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sam(server)
+    apps = server.state.apps
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += TOLD
+    apps.publish("etienne", "shop", code, note="Thanks")
+
+    def counts() -> dict[str, Any]:
+        listed = {
+            login: call(server, login, LIST, {}).structured_content for login in ("etienne", "sam")
+        }
+        return {login: data["apps"][0].get("needs_you") for login, data in listed.items() if data}
+
+    assert counts() == {"etienne": 0, "sam": 0}
+    # sam's run asks for it and holds its claim: it needs nobody.
+    live = anyio.run(lambda: apps.started("etienne", "shop"))
+    asked = live.runtime.call(Caller("sam", "staff"), "thank_supplier", {"note": "n-7"})
+    assert isinstance(asked, Committed) and asked.effects
+    assert counts() == {"etienne": 0, "sam": 0}
+    # The owner stops it unreported: it is ambiguous, for the owner and the staff, read from
+    # the app's files with no sandbox asked.
+    live.runtime.release_claim(Caller("etienne", "owner"), key="thank_supplier:n-7")
+    asked_sandbox = unreachable(server, monkeypatch)
+    assert counts() == {"etienne": 1, "sam": 1}
+    assert asked_sandbox == []
 
 
 def test_a_listed_view_keeps_its_title() -> None:

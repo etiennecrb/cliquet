@@ -462,11 +462,11 @@ class Me:
     async def _count_needs_you(
         self, row: dict[str, Any], info: AppInfo, *, owner: bool, roles: list[str]
     ) -> None:
-        """Give `row`, of an app whose actions complete something, `needs_you`: how many items
-        of what needs you it has for its owner, or for a member holding `roles`. It reads the
-        app's files and its kept manifest, so it starts nothing: an app whose manifest isn't
-        kept yet goes without, as one that completes nothing, and so does one whose files
-        can't be read, which leaves the rest of the list as it is."""
+        """Give `row`, of an app whose actions complete something or that has an effect,
+        `needs_you`: how many items of what needs you it has for its owner, or for a member
+        holding `roles`. It reads the app's files and its kept manifest, so it starts nothing:
+        an app whose manifest isn't kept yet goes without, as one that completes nothing, and
+        so does one whose files can't be read, which leaves the rest of the list as it is."""
         try:
             count = await anyio.to_thread.run_sync(
                 partial(self._needs_you, info, owner=owner, roles=roles)
@@ -656,8 +656,9 @@ def make_me(
             "List the apps the person may use: their own and those shared with them that they "
             "accepted, each with its owner, its description, the person's roles and its web "
             "page, and for their own, whether it is published and its draft changed. An app "
-            "whose actions complete claimed work gives needs_you, how many items of what needs "
-            "the person it has: tell them, and read them with cliquet.needs_you(). Then the "
+            "whose actions complete claimed work, or that has effects, gives needs_you, how many "
+            "items of what needs the person it has: tell them, and read them with "
+            "cliquet.needs_you(). Then the "
             "shares waiting for them to accept, with only their name, owner and role."
         ),
     )
