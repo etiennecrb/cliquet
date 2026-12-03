@@ -364,13 +364,21 @@ class _Source:
 
     @classmethod
     def of(cls, spec: dict[str, Any], kind: FunctionKind) -> _Source:
-        """An action's or a query's, from its manifest: it takes only its own arguments."""
+        """An action's or a query's, from its manifest: it takes only its own arguments. An
+        effect's description names its key."""
+        description = spec.get("description") or ""
+        key = (spec.get("effect") or {}).get("key")
+        if key is not None:
+            description += (
+                f"\n\nAn effect: it asks for something outside, once per key "
+                f"{spec['name']}:<{key}>."
+            )
         return cls(
             spec["name"],
             kind,
             spec["input_schema"],
             spec.get("output_schema"),
-            spec.get("description") or "",
+            description,
             bool(spec.get("destructive")),
         )
 
