@@ -323,3 +323,20 @@ def test_a_server_reports_and_lists_effects(office: Office) -> None:
     assert AppServer(office.rt, ACCOUNT_OWNER).call_built_in("effects", {}).is_error
     again = server.call_built_in("effect_failed", {"claim": claim, "reason": "no"})
     assert again.is_error
+
+
+def test_a_view_sees_the_done_by_when_they_were_done(office: Office) -> None:
+    office.rt.call(ACCOUNT_OWNER, "approve_message", {"draft": "m-12"})
+    first = office.claimed("d-7")
+    office.at(1)
+    second = office.claimed("d-9")
+    # Reported in the other order: the latest done comes first, whenever it was asked.
+    office.at(2)
+    office.rt.report(RUN_A, fx.DONE, second, result=None)
+    office.at(3)
+    office.rt.report(RUN_A, fx.DONE, first, result=None)
+    viewed = office.rt.effects_for_view(OWNER)
+    assert [(one["key"], one["since"]) for one in viewed] == [
+        (KEY, "2026-11-10T18:33:00+01:00"),
+        ("tell_customer:d-9", "2026-11-10T18:32:00+01:00"),
+    ]

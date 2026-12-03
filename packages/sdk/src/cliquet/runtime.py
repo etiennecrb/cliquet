@@ -1427,7 +1427,7 @@ class Runtime:
         lists them (`_needing`)."""
         if not self._effects:
             return []
-        return _needing(self._shown_effects(caller), self.claims.holds, now)
+        return _needing(self._shown_effects(caller, done=False), self.claims.holds, now)
 
     def _effect_item(self, state: fx.State, status: str, since: datetime) -> dict[str, Any]:
         """An effect as `needs_you` lists it, `since` its status began: its times in the app's
@@ -1696,19 +1696,21 @@ class Runtime:
     def effects_for_view(self, caller: Caller, now: datetime | None = None) -> list[dict[str, Any]]:
         """The effects a query or a view of the caller's sees, as `effect_listed` gives them,
         with `since` when their status began, such as when one was reported done: the oldest
-        `EFFECTS_MOST` not done, oldest first, then the latest `EFFECTS_MOST` done, newest
-        first. It takes no lock, writes nothing and runs no app code."""
+        `EFFECTS_MOST` not done, by when asked, oldest first, then the latest `EFFECTS_MOST`
+        done, by when done, newest first. It takes no lock, writes nothing and runs no app
+        code."""
         at = now or self._now()
+        states = self._shown_effects(caller)
+        done = [state for state in states if state.status == fx.DONE]
+        waiting = [state for state in states if state.status != fx.DONE]
+        waiting.sort(key=lambda state: (datetime.fromisoformat(state.asked), state.key))
+        done.sort(key=lambda state: (datetime.fromisoformat(state.changed), state.key))
         listed = []
-        for state in self._shown_effects(caller):
+        for state in waiting[:EFFECTS_MOST] + done[::-1][:EFFECTS_MOST]:
             one = self.effect_listed(state, at)
             one["since"] = _effect_began(state, one["status"], self.claims)
             listed.append(one)
-        done = [one for one in listed if one["status"] == fx.DONE]
-        waiting = [one for one in listed if one["status"] != fx.DONE]
-        waiting.sort(key=lambda one: (one["asked"], one["key"]))
-        done.sort(key=lambda one: (one["asked"], one["key"]), reverse=True)
-        return waiting[:EFFECTS_MOST] + done[:EFFECTS_MOST]
+        return listed
 
     def effect_listed(self, state: fx.State, now: datetime) -> dict[str, Any]:
         """An effect as `effects` lists it: as `effect_answer` gives it, without its claim,
@@ -1805,22 +1807,24 @@ class Runtime:
         """The state of `key` if it is one of the app's effects' and has one."""
         return self.outbox.load(key) if fx.effect_of(key) in self._effects else None
 
-    def _shown_effects(self, caller: Caller) -> list[fx.State]:
-        """The effects the caller may see, freed ones aside."""
-        if not self._effects:
-            return []
-        return [
-            state
-            for state in self.outbox.every()
-            if state.status != fx.FREED and self._sees_effect(caller, state)
-        ]
+    def _shown_effects(self, caller: Caller, done: bool = True) -> list[fx.State]:
+        """The effects the caller may see: the open ones, and with `done`, the latest
+        `RECENT` done of each effect, never every one kept. Those of an effect this version
+        no longer has are hidden while it runs, and stay."""
+        seen = [effect for effect in self._effects if self._sees(caller, effect)]
+        states = self.outbox.open(seen) + (self.outbox.done(seen) if done else [])
+        return [state for state in states if state.status != fx.FREED]
 
     def _sees_effect(self, caller: Caller, state: fx.State) -> bool:
-        """Whether the caller may see an effect, whose arguments quote the data: the app's
-        owner sees every one, and anyone else those of the effects their role may claim."""
+        """Whether the caller may see an effect, whose arguments quote the data (`_sees`)."""
+        return state.effect in self._effects and self._sees(caller, state.effect)
+
+    def _sees(self, caller: Caller, effect: str) -> bool:
+        """Whether the caller may see the effects of `effect`: the app's owner sees every one,
+        and anyone else those of the effects their role may claim."""
         if self.is_owner(caller) or not self.manifest["roles"]:
             return True
-        return caller.role in _claimable_roles(self._kinds, state.effect, self.manifest["roles"])
+        return caller.role in _claimable_roles(self._kinds, effect, self.manifest["roles"])
 
     def _effects_completed(self, keys: Collection[str], now: datetime) -> None:
         """Mark done the effects of `keys` that a kept change completed, under the write
@@ -3086,6 +3090,7 @@ class Runtime:
                     caller, label, now, run, trailers, ref, base, claiming, live, completing, asking
                 )
             except Moved:
+                self.outbox.forget()
                 # Someone committed outside Cliquet meanwhile. Actions have no other
                 # effect than their commit, so running it again on the new state is safe.
                 if attempt == _ATTEMPTS:
@@ -3267,6 +3272,8 @@ class Runtime:
         held: a write is dated when it lands, since dated while it waited, it could land after
         a check made since that date."""
         with self._write_lock, self.store.write_lock():
+            # What the history said of keys never asked may be stale once another write ran.
+            self.outbox.forget()
             yield self._now()
 
     def _now(self) -> datetime:
@@ -3468,7 +3475,7 @@ def count_needs_you(
     shown = _shown_claimables(drops, kinds, manifest["roles"], every, roles)
     # An effect is seen by its claimable's roles, as a dropped item.
     seen = _shown_claimables(effects, kinds, manifest["roles"], every, roles)
-    states = [state for state in fx.Outbox(git_dir).every() if state.effect in seen]
+    states = fx.Outbox(git_dir).open(seen)
     return _count(claims, shown, now) + len(_needing(states, claims.holds, now))
 
 

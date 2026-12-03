@@ -1,8 +1,11 @@
 """The outbox alone: each effect's state, settled from the trailers of the history when a
 write was cut off before it wrote one."""
 
+import json
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -78,6 +81,7 @@ def test_a_freed_key_is_freed_and_asked_again_is_waiting(store: GitStore) -> Non
     assert other is not None and other.status == fx.WAITING
     # Asked again, then cut off before its state was written: the freed state is older.
     again = commit(store, "told again", asked("tell_customer:d-7", {"decision": "d-7"}))
+    outbox.forget()
     state = outbox.asked(store, "tell_customer:d-7")
     assert state is not None
     assert (state.status, state.commit, state.arguments) == (fx.WAITING, again, {"decision": "d-7"})
@@ -92,7 +96,7 @@ def test_a_key_never_asked_is_not_asked_and_writes_nothing(store: GitStore) -> N
     # Found by its own key, lazily, with no settle first.
     state = outbox.asked(store, "tell_customer:d-7")
     assert state is not None and state.status == fx.WAITING
-    assert [one.key for one in outbox.every()] == ["tell_customer:d-7"]
+    assert [one.key for one in outbox.open(["tell_customer"])] == ["tell_customer:d-7"]
 
 
 def test_ambiguous_is_computed_from_the_claim(store: GitStore) -> None:
@@ -108,3 +112,62 @@ def test_ambiguous_is_computed_from_the_claim(store: GitStore) -> None:
     assert fx.status(state, holds, NOW) == fx.AMBIGUOUS
     state.set(fx.FAILED, NOW, reason="mailbox full")
     assert fx.status(state, holds, NOW) == fx.FAILED
+
+
+def test_a_done_state_is_closed_and_heads_its_effect_s_index(store: GitStore) -> None:
+    made = commit(store, "told", asked("tell_customer:d-7"), asked("tell_customer:d-8"))
+    outbox = fx.Outbox(store.git_dir)
+    outbox.settle(store)
+    for minutes, key in enumerate(["tell_customer:d-8", "tell_customer:d-7"]):
+        state = outbox.load(key)
+        assert state is not None
+        state.set(fx.DONE, NOW + timedelta(minutes=minutes), result={"message_id": key})
+        outbox.save(state)
+    # What reads the outbox opens the open states and the latest done, never every state.
+    assert outbox.open(["tell_customer"]) == []
+    done = outbox.done(["tell_customer"])
+    assert [state.key for state in done] == ["tell_customer:d-7", "tell_customer:d-8"]
+    path = outbox.path("tell_customer:d-7")
+    assert path is not None and path.parent.name == "closed"
+    # A stop between writing the closed state and removing the open one: the later wins.
+    stale = fx.asked_state("tell_customer:d-7", "tell_customer", TOLD, made, NOW)
+    open_path = path.parent.parent / "open" / path.name
+    open_path.parent.mkdir(exist_ok=True)
+    open_path.write_text(json.dumps(asdict(stale)))
+    loaded = outbox.load("tell_customer:d-7")
+    assert loaded is not None and loaded.status == fx.DONE
+
+
+def test_the_index_keeps_the_latest_done(store: GitStore) -> None:
+    outbox = fx.Outbox(store.git_dir)
+    for number in range(fx.RECENT + 5):
+        key = f"tell_customer:d-{number}"
+        state = fx.asked_state(key, "tell_customer", TOLD, "0" * 40, NOW)
+        state.set(fx.DONE, NOW + timedelta(minutes=number))
+        outbox.save(state)
+    done = outbox.done(["tell_customer"])
+    assert len(done) == fx.RECENT
+    assert done[0].key == f"tell_customer:d-{fx.RECENT + 4}"
+
+
+def test_a_key_never_asked_is_read_from_the_history_once_per_write(
+    store: GitStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(store, "told", asked("tell_customer:d-7"))
+    outbox = fx.Outbox(store.git_dir)
+    scans = []
+    log = store.log
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        scans.append(kwargs.get("grep"))
+        return log(*args, **kwargs)
+
+    monkeypatch.setattr(store, "log", counted)
+    for _ in range(3):
+        assert outbox.asked(store, "tell_customer:d-8") is None
+    assert len(scans) == 1
+    # Asked meanwhile outside Cliquet: the next write forgets, and finds it.
+    commit(store, "told", asked("tell_customer:d-8"))
+    outbox.forget()
+    state = outbox.asked(store, "tell_customer:d-8")
+    assert state is not None and state.status == fx.WAITING
