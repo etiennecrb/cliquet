@@ -1334,9 +1334,8 @@ class Runtime:
             )
             if isinstance(record, cl.Record):
                 # Claimed, an item dismissed from what needs you is no longer.
-                for key in wanted:
-                    if key.partition(":")[0] in self._inbox:
-                        self.inbox.dismiss(key, False)
+                for key in filter(self._item_kind, wanted):
+                    self.inbox.dismiss(key, False)
             if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
                 # Claimed again: its state names the claim, once the claim is written.
                 state.set(fx.CLAIMED, now, claim=record.id, until=record.until)
@@ -1562,7 +1561,7 @@ class Runtime:
         dropped."""
         if not self._inbox:
             return []
-        kinds = {name: self._inbox[name] for name in self._handled_kinds(caller)}
+        kinds = {name: self._inbox[name] for name in self._inbox_kinds(caller)}
         return _needing_items(self.inbox, kinds, self.claims, now, dropped)
 
     def _inbox_entry(self, item: ib.Item) -> dict[str, Any]:
@@ -1625,8 +1624,7 @@ class Runtime:
                 state.dismissed = True
                 self.outbox.save(state)
                 return True
-        parsed = ib.parse_key(key)
-        spec = None if parsed is None else self._inbox.get(parsed[0])
+        spec = self._item_kind(key)
         if spec is not None:
             with self._locked() as now:
                 self.claims.sweep(now)
@@ -1703,19 +1701,16 @@ class Runtime:
     def _items_completed(self, keys: Collection[str], commit: str | None, now: datetime) -> None:
         """Mark done the waiting inbox items of `keys`, of this version's kinds, that a kept
         change completed, as `commit`, under the write lock."""
-        for key in keys:
-            parsed = ib.parse_key(key)
-            if parsed is not None and parsed[0] in self._inbox:
-                self.inbox.complete(key, commit, now)
+        for key in filter(self._item_kind, keys):
+            self.inbox.complete(key, commit, now)
 
     def _reopen_items(self, reverted: str, now: datetime) -> None:
         """Put back to waiting the inbox items, of this version's kinds, that `reverted`
         completed, once a kept undo reverses it: never one another commit completed, nor one
         done with no change. Under the write lock."""
         entry = self.store.entry(reverted)
-        for key in [] if entry is None else entry.completed or []:
-            parsed = ib.parse_key(key)
-            item = None if parsed is None or parsed[0] not in self._inbox else self.inbox.load(key)
+        for key in filter(self._item_kind, [] if entry is None else entry.completed or []):
+            item = self.inbox.load(key)
             if item is not None and item.done_commit == reverted:
                 self.inbox.reopen(key, now)
 
@@ -1731,7 +1726,7 @@ class Runtime:
         for name, named in kinds.items():
             value = arguments.get(name)
             for kind in named:
-                if value is None or kind not in self._inbox or ib.parse_key(f"{kind}:{value}"):
+                if value is None or kind not in self._inbox or self._item_kind(f"{kind}:{value}"):
                     continue
                 told = f"{name} names an item of {kind} by its key's part after the colon"
                 if isinstance(value, str) and ib.parse_key(value) is not None:
@@ -1740,12 +1735,17 @@ class Runtime:
                     f"{told}, such as i-41 for {kind}:i-41, not {cl.shown(value)}."
                 )
 
+    def _item_kind(self, key: object) -> dict[str, Any] | None:
+        """The kind of item, of this version, whose item `key` names: None for anything else,
+        such as a key of a kind a new version removed."""
+        parsed = ib.parse_key(key) if isinstance(key, str) else None
+        return None if parsed is None else self._inbox.get(parsed[0])
+
     def _unclaimable_item(self, key: str, now: datetime) -> Refusal | None:
         """Why the key of an item of this version's inbox can't be claimed at `now`: there is
         no such item, or it isn't due yet, which reads the same, or it is done. None for one
         waiting, and for a key of no inbox kind."""
-        parsed = ib.parse_key(key)
-        if parsed is None or parsed[0] not in self._inbox:
+        if self._item_kind(key) is None:
             if key.partition(":")[0] in self._inbox:
                 told = "is no item of the inbox: an item's key is <kind>:i-<number>"
                 return Refusal(message=f"{key} {told}. Nothing was claimed.")
@@ -2323,6 +2323,23 @@ class Runtime:
             status = self._item_status(item.key, self._held(now))
             return {"key": item.key, "status": status, "new": new, "handler": handled}
 
+    def inbox_add_tool(
+        self, caller: Caller, arguments: Mapping[str, Any], agent: str | None
+    ) -> dict[str, Any]:
+        """`inbox_add` with the tool's checked `arguments`, its files each in base64, as a
+        program or an agent's tool call gives them. Raises as `inbox_add` does."""
+        return self.inbox_add(
+            caller,
+            arguments["kind"],
+            arguments["source"],
+            arguments["id"],
+            arguments.get("subject", ""),
+            arguments.get("text", ""),
+            arguments.get("fields"),
+            inbox_files(arguments.get("files")),
+            agent=agent,
+        )
+
     def _handle(
         self, caller: Caller, item: ib.Item, handler: str, now: datetime, agent: str | None
     ) -> dict[str, Any]:
@@ -2419,7 +2436,7 @@ class Runtime:
         if subject is not None and not isinstance(subject, str):
             raise InvalidArguments("subject must be a string: an item's subject, exactly.")
         if kind is None:
-            kinds = self._handled_kinds(caller)
+            kinds = self._inbox_kinds(caller)
         else:
             kinds = [self._inbox_kind(caller, kind, "roles")["name"]]
         now = self._now()
@@ -2462,8 +2479,7 @@ class Runtime:
     ) -> ib.Item | None:
         """The item of `key` if the caller may read it: of a kind of this version that its
         role handles, or with `owner`, any for the app's owner, and due. None otherwise."""
-        parsed = ib.parse_key(key) if isinstance(key, str) else None
-        spec = None if parsed is None else self._inbox.get(parsed[0])
+        spec = self._item_kind(key)
         if spec is None:
             return None
         if not (owner and self.is_owner(caller)) and caller.role not in spec["roles"]:
@@ -2475,8 +2491,7 @@ class Runtime:
         """The kind of item named `kind`, if the caller's role is among its `word`, `add` or
         `roles`, or it is the app's owner. Raises `Denied` otherwise, the same for a kind the
         app lacks, so a member isn't told which kinds the app has."""
-        owner = self.is_owner(caller)
-        yours = [name for name, spec in self._inbox.items() if owner or caller.role in spec[word]]
+        yours = self._inbox_kinds(caller, word)
         if kind in yours:
             return self._inbox[str(kind)]
         what = "add" if word == "add" else "handle"
@@ -2484,11 +2499,11 @@ class Runtime:
             f"{cl.shown(kind)} is not a kind of item you may {what}: {listed(yours) or 'none'}."
         )
 
-    def _handled_kinds(self, caller: Caller) -> list[str]:
-        """The kinds of item the caller may handle: those its role handles, or every one for
-        the app's owner."""
+    def _inbox_kinds(self, caller: Caller, word: str = "roles") -> list[str]:
+        """The kinds of item whose `word`, `add` or `roles`, holds the caller's role: those it
+        may add, or handle, by default. Every one for the app's owner."""
         owner = self.is_owner(caller)
-        return [name for name, spec in self._inbox.items() if owner or caller.role in spec["roles"]]
+        return [name for name, spec in self._inbox.items() if owner or caller.role in spec[word]]
 
     def _held(self, now: datetime) -> set[str]:
         """The keys a live claim holds at `now`."""
@@ -2992,17 +3007,7 @@ class Runtime:
             return Raised(DENIED, READ_ONLY_INBOX)
         if run.one_change and run.calls:
             return Raised(DENIED, CHANGED_FIRST.format(name=name))
-        added = self.inbox_add(
-            caller,
-            given["kind"],
-            given["source"],
-            given["id"],
-            given.get("subject", ""),
-            given.get("text", ""),
-            given.get("fields"),
-            inbox_files(given.get("files")),
-            agent=run.claims.agent,
-        )
+        added = self.inbox_add_tool(caller, given, run.claims.agent)
         if run.one_change:
             # It took effect at once: the run is never run again, and changes no data after it.
             run.act(name)

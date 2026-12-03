@@ -276,9 +276,8 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
     effects = any(isinstance(spec.get("effect"), dict) for spec in manifest.get("actions", []))
     inbox = manifest.get("inbox", [])
     # A kind's handler is called by the inbox alone, as the caller that added an item.
-    actions = {
-        name: spec for name, spec in usable("actions").items() if name not in handlers(manifest)
-    }
+    handled = handlers(manifest)
+    actions = {name: spec for name, spec in usable("actions").items() if name not in handled}
 
     def inbox_kinds(word: str) -> dict[str, dict[str, Any]]:
         return {kind["name"]: kind for kind in inbox if owner or role in kind[word]}
