@@ -152,6 +152,9 @@ RENEW_CLAIM = "renew_claim"
 RELEASE_CLAIM = "release_claim"
 NEEDS_YOU = "needs_you"
 DISMISS = "dismiss"
+EFFECT_DONE = "effect_done"
+EFFECT_FAILED = "effect_failed"
+EFFECTS = "effects"
 # What renewing and releasing a claim take, its id.
 CLAIM_ID = "claim"
 # The claims a program is given, taken in earlier programs: every call it makes passes them.
@@ -219,7 +222,8 @@ class Access:
     """What a caller's role may use of the app's actions, queries and views, by name, with
     their manifest, and the kinds of claim it may take. `claims` says whether the app declares
     any kind, `completes` whether any of its actions completes one, so that it lists what was
-    dropped, and `owner` whether the caller is the app's owner, who may release any claim."""
+    dropped, `effects` whether any of its actions is an effect, so that it has an outbox, and
+    `owner` whether the caller is the app's owner, who may release any claim."""
 
     actions: dict[str, dict[str, Any]]
     queries: dict[str, dict[str, Any]]
@@ -228,6 +232,7 @@ class Access:
     claims: bool = False
     owner: bool = False
     completes: bool = False
+    effects: bool = False
 
     @property
     def writes(self) -> bool:
@@ -256,8 +261,16 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
     claims = bool(manifest.get("claimables"))
     # Of every action, not only the role's: a role that only reads may act on what was dropped.
     completes = any(spec.get("completes") for spec in manifest.get("actions", []))
+    effects = any(isinstance(spec.get("effect"), dict) for spec in manifest.get("actions", []))
     return Access(
-        usable("actions"), usable("queries"), usable("views"), kinds, claims, owner, completes
+        usable("actions"),
+        usable("queries"),
+        usable("views"),
+        kinds,
+        claims,
+        owner,
+        completes,
+        effects,
     )
 
 
