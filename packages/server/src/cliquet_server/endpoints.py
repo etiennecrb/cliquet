@@ -51,6 +51,7 @@ from cliquet_server.limiter import Limits, admitted, logged, why
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import (
     GRACE_TOLD,
+    HANDLER_HELD,
     PROGRAM_GRACE,
     OverBudget,
     call_runs_app_code,
@@ -397,6 +398,7 @@ class Registry:
                 files=self.inputs.for_app(login, name),
                 interpreter=programs,
                 person=who,
+                handlers_held=programs.handlers_held,
             )
             self._servers[key] = server
             self._used[key] = self.monotonic()
@@ -613,7 +615,7 @@ class OwnerBudget:
     once the month's sandbox time that holds it is used, as the call's tool was refused. A
     program admitted on the grace past its sender's own time has every such call refused.
     The program goes on, so it may still read the history, end a transaction and release
-    a claim."""
+    a claim. An item it adds is kept, and its kind's handler held (`handlers_held`)."""
 
     def __init__(
         self, programs: Interpreter, apps: Apps, login: str, told: Callable[[OverBudget], None]
@@ -636,6 +638,20 @@ class OwnerBudget:
             return answer(call)
 
         return self.programs.run(person, program, answered)
+
+    def handlers_held(self, person: str | None) -> str | None:
+        """Why a kind's handler, which runs in the owner's sandbox, may not run now on an item
+        a program of `person`'s adds, or the app's page with None: `HANDLER_HELD` once the
+        month's sandbox time of `person`'s, or of the owner's, is used, each read as `run`
+        reads it. The owner is told as of a refused call. Asked as the item is added, so a
+        program that began with time left may find its sender's used by then."""
+        if person is not None and self.apps.over_budget(person) is not None:
+            return HANDLER_HELD
+        over = self.apps.over_budget(self.login)
+        if over is None:
+            return None
+        self.told(over)
+        return HANDLER_HELD
 
 
 class AppEndpoint:

@@ -370,6 +370,10 @@ form .input, form .select, form .file-input { width: 100%; }
 .preview-banner { margin: 1rem 1rem 0; }
 .app-empty { display: flex; flex-direction: column; gap: 0.75rem; padding: 2rem 1rem 0; }
 .app-empty h1 { font-size: 1.25rem; }
+/* The inbox panel, under the screen, for a role that may add items: a form in one column. */
+.inbox-panel { margin: 1.5rem 1rem 0; scroll-margin-top: 4rem; }
+.inbox-form { display: flex; flex-direction: column; gap: 0.25rem; }
+.inbox-form :is(.input, .select, .textarea, .file-input) { width: 100%; }
 @media (width < 480px) {
   .connect-label { display: none; }
   .connect-button { width: 2.5rem; }

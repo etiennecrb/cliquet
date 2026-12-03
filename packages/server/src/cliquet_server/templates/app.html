@@ -88,6 +88,53 @@
     {% include "connect.html" %}
   </section>
   {% endif %}
+  {% if inbox %}
+  {# A role that may add items to the app's inbox gets a form for it, which works without JavaScript. #}
+  {% set panel = inbox.panel %}
+  <section class="card card-border inbox-panel" id="{{ inbox.id }}" aria-labelledby="inbox-title">
+    <div class="card-body">
+      <h2 class="card-title" id="inbox-title">Add to the inbox</h2>
+      <p class="text-base-content/70">Send {{ title }} a note or files. They wait in its inbox
+        until an agent takes them in, or the app applies them at once.</p>
+      {% if panel.said %}
+      <div class="alert{% if panel.failed %} alert-error{% else %} alert-success{% endif %}" role="{% if panel.failed %}alert{% else %}status{% endif %}">
+        <span>{{ panel.said }}</span>
+      </div>
+      {% endif %}
+      <form class="inbox-form" method="post" action="{{ inbox.action }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if inbox.kinds|length == 1 %}
+        {% set only = inbox.kinds[0] %}
+        <input type="hidden" name="kind" value="{{ only.name }}">
+        <p class="text-sm">Adds {{ only.name }}: {{ only.description.rstrip(".") }}.</p>
+        {% else %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-kind">Kind</label>
+          <select class="select" id="inbox-kind" name="kind" required>
+            {% for one in inbox.kinds %}
+            <option value="{{ one.name }}"{% if one.name == panel.kind %} selected{% endif %}>{{ one.name }}: {{ one.description }}</option>
+            {% endfor %}
+          </select>
+        </fieldset>
+        {% endif %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-subject">Subject</label>
+          <input class="input" id="inbox-subject" name="subject" type="text" value="{{ panel.subject }}">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-text">Note</label>
+          <textarea class="textarea" id="inbox-text" name="text" rows="4">{{ panel.text }}</textarea>
+        </fieldset>
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-files">Files</label>
+          <input class="file-input" id="inbox-files" name="files" type="file" multiple aria-describedby="inbox-files-limit">
+          <p class="label" id="inbox-files-limit">At most {{ inbox.files }} files, of {{ inbox.file_size }} each.</p>
+        </fieldset>
+        <div><button class="btn btn-primary" type="submit">Add</button></div>
+      </form>
+    </div>
+  </section>
+  {% endif %}
 </main>
 {% endblock %}
 {% block scripts %}

@@ -25,7 +25,7 @@ from cliquet_server.settings import Settings
 from cliquet_server.web_sign_in import CHOOSE_LOGIN_PATH, WebAuth
 
 from .account import AccountPage
-from .app_pages import WEB_MANIFEST, AppPages
+from .app_pages import INBOX_PATH, MAX_INBOX_UPLOAD, WEB_MANIFEST, AppPages
 from .build import TOO_LARGE, UPLOAD_PATH, DraftPages, Upload
 from .common import Site
 from .console import Console
@@ -34,7 +34,15 @@ from .download import Download
 from .icon import AppIcon, send_validated
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
 
-__all__ = ["FILE_UPLOAD_PATH", "MAX_FILE_UPLOAD", "TOO_LARGE", "UPLOAD_PATH", "web_routes"]
+__all__ = [
+    "FILE_UPLOAD_PATH",
+    "INBOX_PATH",
+    "MAX_FILE_UPLOAD",
+    "MAX_INBOX_UPLOAD",
+    "TOO_LARGE",
+    "UPLOAD_PATH",
+    "web_routes",
+]
 
 type _Endpoint = Callable[[Request], Awaitable[Response]]
 
@@ -89,8 +97,9 @@ def web_routes(
     accounts: Accounts,
     first_try: bool,
 ) -> list[BaseRoute]:
-    """The web app's routes: sign-in, the console, the account page, each app's own pages,
-    the upload pages of the files people upload for an action, and the static files.
+    """The web app's routes: sign-in, the console, the account page, each app's own pages
+    with their inbox panel, the upload pages of the files people upload for an action, and
+    the static files.
 
     With the builder, the owner of a draft also sees its preview under /build. With
     `first_try`, the server is one that `cliquet-server start` serves.
@@ -177,6 +186,7 @@ def web_routes(
         page(f"/apps/{{login}}/{{app}}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
         page("/apps/{login}/{app}/{role}/screen", pages.screen),
         Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
+        Route(INBOX_PATH, pages.inbox_add, methods=["POST"]),
         *(_mark(file) for file in FILES),
         Route("/static/tokens.css", _tokens, methods=["GET"]),
         Mount("/static", StaticFiles(directory=STATIC), name="static"),

@@ -1,5 +1,6 @@
 """Each owner's sandbox time per month, and the budgets that refuse a call past it."""
 
+import json
 import logging
 import math
 import re
@@ -14,7 +15,7 @@ from sqlalchemy.exc import OperationalError
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from cliquet import views
+from cliquet import Caller, views
 from cliquet.execution import Call
 from cliquet_server.app import create_app
 from cliquet_server.db import Database, Right
@@ -22,6 +23,7 @@ from cliquet_server.executor import LocalExecutor, SandboxClient
 from cliquet_server.me import RUN, SHOW
 from cliquet_server.sandbox_time import (
     GRACE_TOLD,
+    HANDLER_HELD,
     PROGRAM_GRACE,
     SandboxTime,
     call_runs_app_code,
@@ -38,6 +40,9 @@ from .server_helpers import (
     app_token,
     call,
     csrf_for,
+    member,
+    program,
+    program_value,
     running,
     signed_in,
     text,
@@ -45,8 +50,10 @@ from .server_helpers import (
     unexpected,
     with_accent,
 )
+from .test_server_inbox_page import DESK
 
 BASE = "http://127.0.0.1:8800"
+INTAKE_IDA = Caller("ida", "intake")
 # When November 2026's budgets reset.
 RESET = datetime(2026, 12, 1, tzinfo=UTC)
 OWNER_WORDS = (
@@ -353,11 +360,9 @@ def test_a_file_s_reference_and_the_renderer_never_reach_the_sandbox() -> None:
     outside = (
         *("history", "begin_transaction", "commit_transaction", "needs_you", "dismiss"),
         *("take_claim", "renew_claim", "release_claim", "effect_done", "effects"),
-        *("inbox", "inbox_item"),
+        *("inbox", "inbox_item", "inbox_add"),
     )
     assert not any(call_runs_app_code(call("cliquet", name)) for name in outside)
-    # Adding an item may run its kind's handler.
-    assert call_runs_app_code(call("cliquet", "inbox_add"))
     # An app's own query named like a built-in runs its code.
     assert call_runs_app_code(call("app", "history"))
 
@@ -591,6 +596,53 @@ def test_past_an_owner_s_budget_a_program_still_takes_renews_and_releases_a_clai
         assert not answer.is_error, text(answer)
         assert answer.structured_content is not None
         assert answer.structured_content["result"] == [["delivery:n-7"], True]
+
+
+# A program that adds a status, whose kind's handler logs it, and a note, of a kind with none.
+ADDS = (
+    'added = [cliquet.inbox_add(kind=kind, source="desk", id=who, subject="open")'
+    ' for kind in ("status", "note")]\n'
+    '[[one["status"], one["new"], one["handler"]] for one in added]'
+)
+
+
+def test_past_an_owner_s_budget_an_item_is_added_and_its_handler_held(
+    capped: Starlette, clock: Clock, tmp_path: Path
+) -> None:
+    folder = tmp_path / "desk"
+    (folder / "data").mkdir(parents=True)
+    (folder / "app.py").write_text(DESK)
+    (folder / "data" / "log.json").write_text('{"statuses": []}')
+    apps = capped.state.apps
+    apps.import_folder(folder, "etienne", "desk")
+    database = apps.database
+    sam = database.person_for(
+        "https://example.eu.auth0.com/", "auth0|sam", "sam@example.com", "sam", NOW
+    )
+    member(database, sam, "etienne", "desk", "clerk")
+    desk = {"app": "etienne/desk", "remark": "Adds"}
+    # With time left, the handler logs the status at once.
+    ran = program_value(program(capped, "sam", ADDS.replace("who", '"0"'), role="clerk", **desk))
+    assert [ran[0][2]["kept"], ran[1][2]] == [True, None]
+    spend(meter_of(capped), clock, "etienne", 600)
+    # Past it, a member's item and the owner's, on the grace past their own, are kept, and
+    # the handler is held, its item waiting for an agent with why.
+    held = {"kept": False, "commit": None, "refusal": HANDLER_HELD}
+    for who, role in (("sam", "clerk"), ("etienne", "reader")):
+        answer = program(capped, who, ADDS.replace("who", f'"{who}"'), role=role, **desk)
+        assert program_value(answer) == [["waiting", True, held], ["waiting", True, None]]
+    live = apps.current("etienne", "desk")
+    assert live is not None
+    runtime = live.runtime
+    listed = runtime.inbox_list(INTAKE_IDA, "status")
+    assert [(one["id"], one["refusal"]) for one in listed] == [
+        ("sam", HANDLER_HELD),
+        ("etienne", HANDLER_HELD),
+    ]
+    assert json.loads((runtime.store.data_dir / "log.json").read_text()) == {"statuses": ["open"]}
+    # The owner sees why among the app's errors, once an hour.
+    (kept,) = database.errors("etienne", "desk", clock.now)
+    assert kept.text.endswith(f"was refused at the app's address: {OWNER_WORDS}")
 
 
 def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(

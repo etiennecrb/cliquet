@@ -40,6 +40,7 @@ from cliquet.tools import (
     EXECUTE,
     HISTORY,
     INBOX,
+    INBOX_ADD,
     INBOX_ITEM,
     NEEDS_YOU,
     RELEASE_CLAIM,
@@ -70,15 +71,21 @@ PROGRAM_GRACE = 300.0
 GRACE_TOLD = (
     "Your sandbox time for this month is used: this program may only read the history and what "
     "needs you, commit or roll back a transaction, take, renew or release a claim, report an "
-    "effect, and read the inbox."
+    "effect, and read and add to the inbox, whose handlers don't run."
+)
+# What an item keeps when its kind's handler can't run as it is added, the month's sandbox
+# time used: every reader of the item reads it, the owner's, the program's sender's or the
+# whole server's alike.
+HANDLER_HELD = (
+    "The month's sandbox time is used, so its kind's handler didn't run: it waits for an agent."
 )
 
 
 # The functions a program calls that never run the app's code: the history, and its
 # transactions, which an agent must still end once the month's sandbox time is used, its
 # claims, which it must still release, what needs you, the effects, whose reports an agent
-# must still make, and the inbox's items, which it reads. Adding an item may run its kind's
-# handler, so it is not among them.
+# must still make, and the inbox, whose items it reads and adds: an item is kept whatever the
+# time left, and its kind's handler, the app's code, is held then (`HANDLER_HELD`).
 _OUTSIDE = frozenset(
     {
         HISTORY,
@@ -95,6 +102,7 @@ _OUTSIDE = frozenset(
         EFFECT_FAILED,
         EFFECTS,
         INBOX,
+        INBOX_ADD,
         INBOX_ITEM,
     }
 )

@@ -39,7 +39,9 @@ from cliquet_server.settings import LOCAL_NAMES, Settings, is_local
 from cliquet_server.sign_in import LockedOut
 from cliquet_server.web import (
     FILE_UPLOAD_PATH,
+    INBOX_PATH,
     MAX_FILE_UPLOAD,
+    MAX_INBOX_UPLOAD,
     TOO_LARGE,
     UPLOAD_PATH,
     web_routes,
@@ -143,11 +145,15 @@ def _host_name(scope: Scope) -> str | None:
         return None
 
 
-# The routes whose body may pass `MAX_BODY`: the upload pages, a draft's and a reference's,
-# whose file Starlette spools to disk.
-BODY_LIMITS = {UPLOAD_PATH: MAX_UPLOAD, FILE_UPLOAD_PATH: MAX_FILE_UPLOAD}
+# The routes whose body may pass `MAX_BODY`: the upload pages, a draft's and a reference's, and
+# an app page's inbox panel, whose files Starlette spools to disk.
+BODY_LIMITS = {
+    UPLOAD_PATH: MAX_UPLOAD,
+    FILE_UPLOAD_PATH: MAX_FILE_UPLOAD,
+    INBOX_PATH: MAX_INBOX_UPLOAD,
+}
 # The routes that say themselves, on a page, that a body is over their limit.
-OWN_REFUSALS = frozenset({UPLOAD_PATH, FILE_UPLOAD_PATH})
+OWN_REFUSALS = frozenset({UPLOAD_PATH, FILE_UPLOAD_PATH, INBOX_PATH})
 # An app's address, for an agent that runs on its own: it refuses with JSON-RPC errors.
 APP_ADDRESS = "/apps/{login}/{app}/mcp"
 _AT_APP_ADDRESS = compile_path(APP_ADDRESS)[0]
