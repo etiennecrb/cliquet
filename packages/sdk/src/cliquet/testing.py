@@ -34,6 +34,15 @@ effect unreported turns ambiguous:
     world.advance(minutes=15)  # the run crashed: its claim ends unreported
     assert run.effects()[0]["status"] == "ambiguous"
     run.effect_done(key=effect["key"], result={"checked": "the sent mail"})
+
+An app with an inbox shows an item added once, applied by its kind's handler, and claimed and
+completed by an agent:
+
+    added = collector.inbox_add(TICKET, "helpdesk", "4471", subject="Link expired")
+    assert not collector.inbox_add(TICKET, "helpdesk", "4471")["new"]
+    claimed = intake.take_claim([added["key"]])
+    claimed.call(open_request, ticket=added["key"].partition(":")[2]).expect_ok()
+    assert intake.inbox_item(added["key"])["status"] == "done"
 """
 
 import copy
@@ -42,7 +51,7 @@ import json
 import sys
 import tempfile
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
@@ -53,7 +62,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from cliquet import claims as cl
-from cliquet.app import App, Invariant
+from cliquet.app import App, InboxKind, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
 from cliquet.effects import DONE, FAILED
 from cliquet.errors import Denied, Refused, shortened
@@ -62,7 +71,14 @@ from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
 from cliquet.store import scratch_repository
-from cliquet.tools import EFFECTS_LIMIT, INBOX_FILE, NEEDS_YOU_LIMIT, NEEDS_YOU_MOST
+from cliquet.tools import (
+    EFFECTS_LIMIT,
+    INBOX_FILE,
+    INBOX_LIMIT,
+    INBOX_STATUSES,
+    NEEDS_YOU_LIMIT,
+    NEEDS_YOU_MOST,
+)
 
 if TYPE_CHECKING:
     from cliquet.screens import Screen
@@ -177,11 +193,19 @@ class Connection:
     ) -> Outcome[R]:
         """Run an action through the runtime. Raises `Denied` if the role may not.
 
-        A file argument takes the file's bytes, or a `Path` to a file the test wrote: the
-        action gets it as it gets a file the person uploads. A call passes the connection's
-        claims, from `take_claim` or `with_claim`."""
+        A file argument takes the file's bytes, a `Path` to a file the test wrote, or an
+        inbox item's file, `"inbox:<key>/<file name>"`: the action gets it as it gets a file
+        the person uploads. A call passes the connection's claims, from `take_claim` or
+        `with_claim`. A kind's handler is called by the inbox alone: `inbox_add` an item."""
         if self.world.app.find_action(action) is None:
             raise TypeError(f"{action!r} is not an action of {self.world.app.name}")
+        handled = [kind.name for kind in self.world.app.inbox_kinds if kind.handler is action]
+        if handled:
+            raise TypeError(
+                f"{getattr(action, '__name__', action)} is the handler of the kind "
+                f"{handled[0]}: only the inbox calls it, as no caller may. Add an item with "
+                "inbox_add, which calls it."
+            )
         arguments = _arguments(action, args, kwargs)
         name = getattr(action, "__name__", "")
         (spec,) = [a for a in self.world.runtime.manifest["actions"] if a["name"] == name]
@@ -300,10 +324,11 @@ class Connection:
 
     def needs_you(self, limit: int = NEEDS_YOU_LIMIT) -> dict[str, Any]:
         """What needs this caller, as `cliquet.needs_you(limit)` answers it in a program:
-        `items`, each key a run claimed then dropped before it was completed, or effect waiting,
-        failed or ambiguous, oldest first, at most `limit`, itself at most 100, each with
-        `source`, `key`, `roles`, `since` and `what`; `more`, how many more there are; and
-        `not_kept`, how many were dropped past the most an app keeps. The owner sees every
+        `items`, each key a run claimed then dropped before it was completed, effect waiting,
+        failed or ambiguous, or inbox item waiting past its kind's wait, oldest first, at
+        most `limit`, itself at most 100, each with `source`, `key`, `roles`, `since` and
+        `what`; `more`, how many more there are; and `not_kept`, how many were dropped past
+        the most an app keeps. The owner sees every
         item, and anyone else those of their roles.
         Raises `InvalidArguments` for a limit out of range."""
         self._completing()
@@ -316,7 +341,8 @@ class Connection:
         """Take the item of `key`, such as `investigation:r-12`, off what needs you, for work
         nothing can complete, as the owner's `cliquet.dismiss(key)` does, with the count of its
         kind's items not kept, and answer whether there was either: an effect's, until its
-        status changes. Raises `Denied` for anyone but the app's owner."""
+        status changes, and an inbox item's, until it is claimed or its status changes. Raises
+        `Denied` for anyone but the app's owner."""
         self._completing()
         return self.world.runtime.dismiss(self.caller, key)
 
@@ -353,6 +379,55 @@ class Connection:
         self._effecting()
         return self.world.runtime.effects(self.caller, status, limit)
 
+    def inbox_add(
+        self,
+        kind: InboxKind | str,
+        source: str,
+        id: str,
+        subject: str = "",
+        text: str = "",
+        fields: dict[str, Any] | None = None,
+        files: Mapping[str, bytes] | None = None,
+    ) -> dict[str, Any]:
+        """Add an item to the app's inbox, as `cliquet.inbox_add(...)` does, once per kind,
+        `source` and `id`, with `files` by name, their bytes at most 2.5 MB in all. It answers
+        the item's `key`, its `status`, whether it is `new`, and `handler`: for a new item of
+        a kind with a handler, which the inbox ran at once as this caller, whether its change
+        was `kept`, its `commit`, or its `refusal`, which stays on the item; else None. A
+        repeat answers the item kept, never its content, and runs nothing.
+
+        Raises `Denied` for a kind this caller's role may not add to, and `Refused` past the
+        inbox's limits."""
+        self._inboxing()
+        name = kind.name if isinstance(kind, InboxKind) else kind
+        agent = self.world._token_names.get(self.caller.token_id or "")
+        return self.world.runtime.inbox_add(
+            self.caller, name, source, id, subject, text, fields, files, agent=agent
+        )
+
+    def inbox(
+        self,
+        kind: InboxKind | str | None = None,
+        status: str = INBOX_STATUSES[0],
+        subject: str | None = None,
+        limit: int = INBOX_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """The items of the kinds this caller handles, as `cliquet.inbox(...)` lists them:
+        `waiting` and `claimed` the longest waiting first, `done` the latest first, of `kind`
+        and `subject` when given, at most `limit`, itself at most 100. Each has its `key`,
+        `kind`, `source`, `id`, `subject`, its `files`' names, `added`, `status` and
+        `refusal`. Raises `Denied` for a kind this caller's role doesn't handle."""
+        self._inboxing()
+        name = kind.name if isinstance(kind, InboxKind) else kind
+        return self.world.runtime.inbox_list(self.caller, name, status, subject, limit)
+
+    def inbox_item(self, key: str) -> dict[str, Any]:
+        """The item of `key`, whole, as `cliquet.inbox_item(key)` answers it: as `inbox`
+        lists it, with its `text`, `fields`, its `files`' names and sizes, and once done,
+        `done_at` and its `commit`. Raises `Denied` for an item this caller may not read."""
+        self._inboxing()
+        return self.world.runtime.inbox_item(self.caller, key)
+
     def _passing[C: Connection](self, claimed: C) -> C:
         """`claimed`, a connection of this caller, making its calls where this one does: in
         its transaction, on its version of the data."""
@@ -360,10 +435,10 @@ class Connection:
         return claimed
 
     def _claimable(self) -> None:
-        """Raise `TypeError` when the app declares no kind of claim and no effect, each of
-        which is one, so has no claims."""
+        """Raise `TypeError` when the app declares no kind of claim, no effect and no kind
+        of item, each of which is one, so has no claims."""
         app = self.world.app
-        if not app.claimables and not _has_effect(app):
+        if not app.claimables and not _has_effect(app) and not app.inbox_kinds:
             raise TypeError(
                 f"{app.name} declares no kind of claim, so it has no claims: declare one with "
                 "App.claimable, and name it in an action's claims."
@@ -377,11 +452,20 @@ class Connection:
                 "one with App.effect."
             )
 
+    def _inboxing(self) -> None:
+        """Raise `TypeError` when the app declares no kind of item, so has no inbox."""
+        if not self.world.app.inbox_kinds:
+            raise TypeError(
+                f"{self.world.app.name} declares no kind of item, so it has no inbox: declare "
+                "one with App.inbox_kind."
+            )
+
     def _completing(self) -> None:
-        """Raise `TypeError` when no action of the app completes anything and it has no
-        effect, so nothing needs anyone."""
+        """Raise `TypeError` when no action of the app completes anything, it has no effect
+        and no inbox, so nothing needs anyone."""
         app = self.world.app
-        if not _has_effect(app) and not any(action.completes for action in app.actions):
+        completes = any(action.completes for action in app.actions)
+        if not _has_effect(app) and not completes and not app.inbox_kinds:
             raise TypeError(
                 f"No action of {self.world.app.name} completes anything, so nothing needs you: "
                 "name the kinds an action finishes in its completes."
@@ -497,7 +581,8 @@ class World:
         return self._clock[0]
 
     def advance(self, *, days: float = 0, hours: float = 0, minutes: float = 0) -> datetime:
-        """Move the clock forward, so that a claim can end on time, and return the new time."""
+        """Move the clock forward, so that a claim can end on time, an inbox item wait past
+        its kind's wait or fall due, and return the new time."""
         step = timedelta(days=days, hours=hours, minutes=minutes)
         if step < timedelta(0):
             raise ValueError("The clock only moves forward: give a positive time.")
