@@ -15,7 +15,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, it gives the count of items that [need you](../agents.md#what-needs-you) |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you) |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |

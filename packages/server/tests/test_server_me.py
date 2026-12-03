@@ -9,6 +9,8 @@ from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
+from cliquet.claims import Record
+from cliquet.context import Caller
 from cliquet.mcp_server import compact
 from cliquet.scaffold import write_template
 from cliquet.screens import text as shown_text
@@ -451,6 +453,52 @@ def test_describe_app_lists_the_kinds_a_role_may_claim(server: Starlette) -> Non
     told = owner.structured_content["functions"]
     assert "cliquet.take_claim(keys" not in told and "cliquet.release_claim(" in told
     assert "As the app's owner, you may release anyone's claim" in told
+
+
+# A kind of claim added to the stock example that an action completes, which the owner claims.
+COMPLETED = b"""
+
+DELIVERIES = shop.claimable("delivery", "A delivery, by its supplier's note", roles=["owner"])
+
+
+@shop.action(roles=["owner"], completes={"note": DELIVERIES})
+def check_delivery(ctx: ActionContext, note: str) -> None:
+    \"\"\"Say a delivery was checked against its supplier's note.\"\"\"
+"""
+
+
+def test_list_apps_counts_what_needs_each_person_without_a_start(
+    server: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sam(server)
+    apps = server.state.apps
+
+    def counts() -> dict[str, Any]:
+        listed = {
+            login: call(server, login, LIST, {}).structured_content for login in ("etienne", "sam")
+        }
+        return {
+            login: data["apps"][0].get("needs_you", "left out")
+            for login, data in listed.items()
+            if data is not None
+        }
+
+    # An app whose actions complete nothing has no count.
+    assert counts() == {"etienne": "left out", "sam": "left out"}
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += COMPLETED
+    apps.publish("etienne", "shop", code, note="Deliveries")
+    assert counts() == {"etienne": 0, "sam": 0}
+    # The owner claims a delivery, and lets it go unfinished: it is dropped.
+    owner = Caller("etienne", "owner")
+    live = anyio.run(lambda: apps.started("etienne", "shop"))
+    taken = live.runtime.take_claim(owner, ["delivery:n-7", "delivery:n-8"])
+    assert isinstance(taken, Record)
+    live.runtime.release_claim(owner, taken.id)
+    # The staff can't claim a delivery, so it isn't theirs; and no sandbox is asked.
+    asked = unreachable(server, monkeypatch)
+    assert counts() == {"etienne": 2, "sam": 0}
+    assert asked == []
 
 
 def test_a_listed_view_keeps_its_title() -> None:

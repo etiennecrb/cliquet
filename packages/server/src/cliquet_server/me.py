@@ -33,6 +33,7 @@ from pydantic import Field
 from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
 from cliquet.mcp_server import REFERENCE_WORKS, AppServer, compact, from_the_author, relayed
+from cliquet.runtime import count_needs_you
 from cliquet.tools import (
     EXECUTE,
     REMARK,
@@ -442,7 +443,9 @@ class Me:
             row["problem"] = f"It can't be started: {why}"
         if info.login != person.login:
             row["roles"] = member
+            await self._count_needs_you(row, info, owner=False, roles=member)
             return row
+        await self._count_needs_you(row, info, owner=True, roles=[])
         # The owner holds every role, kept at publish: a list starts only an app published
         # before they were, and never waits for it, as it names the apps the person may open.
         try:
@@ -455,6 +458,40 @@ class Me:
         except UnknownApp:
             row["problem"] = "It isn't published."
         return row
+
+    async def _count_needs_you(
+        self, row: dict[str, Any], info: AppInfo, *, owner: bool, roles: list[str]
+    ) -> None:
+        """Give `row`, of an app whose actions complete something, `needs_you`: how many items
+        of what needs you it has for its owner, or for a member holding `roles`. It reads the
+        app's files and its kept manifest, so it starts nothing: an app whose manifest isn't
+        kept yet goes without, as one that completes nothing, and so does one whose files
+        can't be read, which leaves the rest of the list as it is."""
+        try:
+            count = await anyio.to_thread.run_sync(
+                partial(self._needs_you, info, owner=owner, roles=roles)
+            )
+        except Exception as error:
+            report_unexpected(error, f"what needs you in {info.login}/{info.name}")
+            return
+        if count is not None:
+            row["needs_you"] = count
+
+    def _needs_you(self, info: AppInfo, *, owner: bool, roles: list[str]) -> int | None:
+        """How many items of what needs you the app has for its owner, or for a member holding
+        `roles` (`_count_needs_you`)."""
+        manifest = self.apps.kept_manifest(info.login, info.name)
+        if manifest is None:
+            return None
+        folder = self.apps.repo(info.login, info.name).folder
+        return count_needs_you(
+            manifest,
+            folder / "data",
+            folder / ".git",
+            owner=owner,
+            roles=roles,
+            now=self.apps.now(),
+        )
 
     async def _relay(
         self,
@@ -618,7 +655,9 @@ def make_me(
         description=(
             "List the apps the person may use: their own and those shared with them that they "
             "accepted, each with its owner, its description, the person's roles and its web "
-            "page, and for their own, whether it is published and its draft changed. Then the "
+            "page, and for their own, whether it is published and its draft changed. An app "
+            "whose actions complete claimed work gives needs_you, how many items of what needs "
+            "the person it has: tell them, and read them with cliquet.needs_you(). Then the "
             "shares waiting for them to accept, with only their name, owner and role."
         ),
     )
