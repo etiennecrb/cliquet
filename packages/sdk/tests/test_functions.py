@@ -411,3 +411,27 @@ def test_a_list_of_records_built_before_the_call_runs() -> None:
     program = Program(code, functions.namespaces, Limits(seconds=5, memory=64 << 20, calls=10))
     assert MontyInterpreter().run("sam", program, answer) == Finished(None)
     assert [call.arguments["lines"] for call in calls] == [json.loads(lines)]
+
+
+def test_an_effect_is_offered_as_an_action_that_names_its_key(write_app: WriteApp) -> None:
+    path = write_app(
+        '''
+        """Decisions, whose customers are told."""
+
+        from cliquet import ActionContext, App
+
+        desk = App("desk", files=["decisions.csv"])
+
+
+        @desk.effect(key="decision")
+        def tell_customer(ctx: ActionContext, decision: str, draft: str) -> None:
+            """Email a decision's customer the drafted message about it."""
+        '''
+    )
+    functions = app_functions(build_manifest(path, module_name(path)), None)
+    assert functions.functions["tell_customer"].kind == "action"
+    assert (
+        "app.tell_customer(decision: str, draft: str) -> None  # action\n"
+        "    Email a decision's customer the drafted message about it.\n\n"
+        "    An effect: it asks for something outside, once per key tell_customer:<decision>."
+    ) in functions.text
