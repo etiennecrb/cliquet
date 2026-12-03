@@ -815,15 +815,23 @@ def _inbox_instructions(access: Access) -> str:
 
 
 def _needs_you_instructions(access: Access) -> str:
-    """What the instructions say of `needs_you`: what it lists in this app."""
+    """What the instructions say of `needs_you`: each source it lists in this app."""
+    waiting = [
+        what
+        for what, has in (("the effects", access.effects), ("the inbox items", access.inbox))
+        if has
+    ]
+    sources = ["what was dropped before it was completed"] if access.completes else []
+    sources += waiting
+    if waiting:
+        sources[-1] += " that need someone"
+    see = f"{listed(sources)} with `{CLIQUET}.{NEEDS_YOU}()`."
     if access.completes:
         return (
             "Complete what you claim, done or set aside, and never release what you didn't "
-            f"finish: see what was dropped before it was completed with "
-            f"`{CLIQUET}.{NEEDS_YOU}()`."
+            f"finish: see {see}"
         )
-    what = "the effects" if access.effects else "the inbox items"
-    return f"See {what} that need someone with `{CLIQUET}.{NEEDS_YOU}()`."
+    return f"See {see}"
 
 
 def _begin_instructions(access: Access) -> str:
