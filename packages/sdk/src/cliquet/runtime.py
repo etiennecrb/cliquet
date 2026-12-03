@@ -223,6 +223,8 @@ class Executed:
     effects: list[dict[str, Any]] | None = None
     """In an app with effects, those it asked for, each with its claim, then those it was
     answered without asking, as `Runtime.effect_answer` gives them: None in any other."""
+    answered: tuple[str, ...] = ()
+    """The keys of `effects` it was answered without asking: asked already."""
 
 
 @dataclass(frozen=True)
@@ -629,13 +631,16 @@ class _Asking:
     """What a call of an effect asks for: the effect, by its name, the argument its key is
     made of, the arguments whose values the engine gives (`claim_rules.key_arguments`), its
     arguments as sent, and the keys `pending` in the change it is part of, which it answers if
-    it asks again."""
+    it asks again, and those `freed` by an undo in that change, which it may ask again."""
 
     effect: str
     argument: str
     keyed: list[str]
     arguments: dict[str, Any]
     pending: set[str] = field(default_factory=set)
+    freed: set[str] = field(default_factory=set)
+    # Whether a call on its own, kept on HEAD, claims what it asks for its caller.
+    claim: bool = False
 
     def key(self, values: Mapping[str, Any]) -> str | None:
         """The key the argument's `values` make, `<effect>:<value>`: None for one no key may
@@ -791,6 +796,7 @@ class Runtime:
         agent: str | None = None,
         inputs: Mapping[str, Upload] | None = None,
         claims: list[str] | None = None,
+        claim_effects: bool = False,
     ) -> Outcome:
         """Run an action as `caller`, then commit the change or refuse it.
 
@@ -813,6 +819,11 @@ class Runtime:
         that isn't the caller's own, or ended (see `_check_claims`). One that completes
         arguments completes their keys once its change is kept (`Claims.complete`): a key
         leaves the caller's own claim among `claims`, and is marked on anyone else's.
+
+        An effect a call on its own asks for, as from a screen, waits, with no claim, for an
+        agent to claim it with `take_claim`: nobody performs it for the caller. With
+        `claim_effects`, as the test harness asks, it is claimed for the caller, as a program
+        claims it.
         """
         spec = self._actions.get(action)
         if spec is None:
@@ -822,6 +833,8 @@ class Runtime:
         claiming = self._claiming(action, arguments, given, given)
         completing = self._completing(action, arguments, given)
         asking = self._asking(action, arguments)
+        if asking is not None:
+            asking.claim = claim_effects
         uploads = _Uploads(inputs or {})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
@@ -1023,11 +1036,12 @@ class Runtime:
                 return self._claims_lost(caller, relied, unheld, own, now=now)
 
             outcome = self.transactions.commit(caller.id, transaction, now, lost)
-            if self._completes and isinstance(outcome, Committed) and outcome.commit is not None:
-                self._complete_transaction(caller, transaction, outcome.commit, now)
+            # Its effects first, so one its calls complete too is done, and never claimed.
             if self._effects and isinstance(outcome, Committed):
                 effects = self._transaction_effects(caller, transaction, outcome, now, agent)
                 outcome = replace(outcome, effects=effects)
+            if self._completes and isinstance(outcome, Committed) and outcome.commit is not None:
+                self._complete_transaction(caller, transaction, outcome.commit, now)
             # Its claims end with it.
             self.claims.sweep(now)
             return outcome
@@ -1048,7 +1062,10 @@ class Runtime:
         entries = self.store.log(since=record.base, ref=tx.ref(record.id))
         asked, freed = _branch_effects(entries)
         effects = [one for _, one in asked]
-        return self._effects_refused(caller, effects, now) or self._undo_refused(freed, now)
+        completed = {key for entry in entries for key in entry.completed or []}
+        return self._effects_refused(
+            caller, effects, now, freed=freed, completed=completed
+        ) or self._undo_refused(freed, now)
 
     def _transaction_effects(
         self,
@@ -1068,10 +1085,11 @@ class Runtime:
         asked, freed = _branch_effects(entries)
         if not outcome.replayed:
             self.outbox.free(freed, now)
+            completed = {key for entry in entries for key in entry.completed or []}
             return [
                 answer
                 for commit, one in asked
-                for answer in self._ask(caller, commit, [one], now, agent)
+                for answer in self._ask(caller, commit, [one], now, agent, completed=completed)
             ]
         found = []
         for commit, one in asked:
@@ -1361,15 +1379,20 @@ class Runtime:
         return _Claiming(kinds, keyed, arguments, passed, given)
 
     def _asking(
-        self, action: str, arguments: dict[str, Any], pending: Collection[str] = ()
+        self,
+        action: str,
+        arguments: dict[str, Any],
+        pending: Collection[str] = (),
+        freed: Collection[str] = (),
     ) -> _Asking | None:
         """What a call of `action` asks for, in a change where the keys `pending` are asked
-        already: None for an action that isn't an effect."""
+        already, and those `freed` were freed: None for an action that isn't an effect."""
         spec = self._effects.get(action)
         argument = None if spec is None else _effect_key(spec)
         if spec is None or argument is None:
             return None
-        return _Asking(action, argument, claim_rules.key_arguments(spec), arguments, set(pending))
+        keyed = claim_rules.key_arguments(spec)
+        return _Asking(action, argument, keyed, arguments, set(pending), set(freed))
 
     # What needs you
 
@@ -1741,10 +1764,13 @@ class Runtime:
         By `claim`, the live claim the caller took with the same token, which holds it: done
         completes its key, failed lets it be claimed again, and either ends the claim. By
         `key`, only once it is ambiguous, for anyone its effect's roles may claim, or the
-        app's owner, who checked what happened. Raises `NoSuchClaim` or `ClaimEnded` for a
-        claim the caller can't report by, `Denied` for an effect the caller may not see,
-        `Refused` for one its status can't take the report, and `InvalidArguments` for a
-        result past `MAX_RESULT` or a reason that isn't one line within `MAX_REASON`."""
+        app's owner, who checked what happened. One another change completed while its claim
+        held stays done: its holder's report ends the claim, and a done one keeps its result.
+
+        Raises `NoSuchClaim` or `ClaimEnded` for a claim the caller can't report by, `Denied`
+        for an effect the caller may not see, `Refused` for one its status can't take the
+        report, and `InvalidArguments` for a result past `MAX_RESULT` or a reason that isn't
+        one line within `MAX_REASON`."""
         self._authorize(caller, None, "effects")
         if (claim is None) == (key is None):
             raise InvalidArguments(
@@ -1756,7 +1782,13 @@ class Runtime:
                 record, state = self._reported_by_claim(caller, claim, now)
             else:
                 record, state = None, self._reported_by_key(caller, key, now)
-            state.set(status, now, result=result, reason=reason)
+            if state.status == fx.DONE:
+                # Another change completed it while its claim held: done it stays, with the
+                # result its holder reports, if any.
+                if status == fx.DONE:
+                    state.result = result
+            else:
+                state.set(status, now, result=result, reason=reason)
             # The report first: a stop before the claim ends leaves the effect reported. The
             # claim ends released, keeping its key, so a report again by it is told it ended.
             self.outbox.save(state)
@@ -1776,7 +1808,9 @@ class Runtime:
                 f"Claim {record.id} holds no effect now: report an effect with the claim its "
                 f"change, or {CLIQUET}.{TAKE_CLAIM}, gave you."
             )
-        if state.status != fx.CLAIMED:
+        # Done by another change while the claim held: its holder still reports, and ends it.
+        completed = state.status == fx.DONE and record.ended is None
+        if state.status != fx.CLAIMED and not completed:
             raise Refused(f"{state.key} was reported {state.status} already: nothing changed.")
         if record.ended is not None:
             raise cl.ClaimEnded(
@@ -1844,7 +1878,8 @@ class Runtime:
         found = []
         for one in [] if entry is None else entry.effects or []:
             state = self.outbox.load(one["key"])
-            if state is not None and state.commit == commit:
+            # One undone since is no effect of it any more.
+            if state is not None and state.commit == commit and state.status != fx.FREED:
                 found.append(self._effect_now(caller, state, now, request_id))
         return found
 
@@ -1863,8 +1898,11 @@ class Runtime:
 
     def _is_asked(self, asking: _Asking, key: str) -> bool:
         """Whether `key` was asked already: by the change the call is part of, or kept and not
-        freed since. It settles a state its write didn't write (`Outbox.asked`): hold the lock."""
-        return key in asking.pending or self.outbox.asked(self.store, key) is not None
+        freed since, by that change or before. It settles a state its write didn't write
+        (`Outbox.asked`): hold the lock."""
+        if key in asking.pending:
+            return True
+        return key not in asking.freed and self.outbox.asked(self.store, key) is not None
 
     def _answered_effect(self, key: str, ref: str, now: datetime) -> Committed:
         """What a call of an effect asked already answers, without running: on HEAD, the
@@ -1875,10 +1913,12 @@ class Runtime:
         )
         return Committed(None, [], None, answered=[key], effects=effects)
 
-    def _branch_asked(self, record: tx.Record) -> set[str]:
-        """The keys of the effects an open transaction's calls asked for, and didn't undo."""
+    def _branch_asked(self, record: tx.Record) -> tuple[set[str], set[str]]:
+        """The keys of the effects an open transaction's calls asked for, and didn't undo, and
+        those its undos freed."""
         entries = self.store.log(since=record.base, ref=tx.ref(record.id))
-        return {one["key"] for _, one in _branch_effects(entries)[0]}
+        asked, freed = _branch_effects(entries)
+        return {one["key"] for _, one in asked}, set(freed)
 
     def _freed_by(self, commit: str) -> dict[str, str]:
         """The keys an undo of `commit` frees, each with `commit`: those of the effects it
@@ -1906,14 +1946,27 @@ class Runtime:
         return Refusal(message=UNDO_ASKED.format(effects=listed(blocked)))
 
     def _effects_refused(
-        self, caller: Caller, asked: list[dict[str, Any]], now: datetime
+        self,
+        caller: Caller,
+        asked: list[dict[str, Any]],
+        now: datetime,
+        *,
+        claim: bool = True,
+        freed: Collection[str] = (),
+        completed: Collection[str] = (),
     ) -> Refusal | None:
         """The refusal of a change about to be kept, under the write lock, that asks for
-        effects it can't: one another change asked for meanwhile, or more than the app's live
-        claims leave room for, or a key another claim holds, so that each is claimed once
-        kept. None when it may be kept."""
+        effects it can't: one another change asked for meanwhile, or, with `claim`, more than
+        the app's live claims leave room for, or a key another claim holds, so that each is
+        claimed once kept. A key the change frees first, among `freed`, may be asked again,
+        and one it completes, among `completed`, is never claimed. None when it may be
+        kept."""
         keys = [one["key"] for one in asked]
-        again = [key for key in keys if self.outbox.asked(self.store, key) is not None]
+        again = [
+            key
+            for key in keys
+            if key not in freed and self.outbox.asked(self.store, key) is not None
+        ]
         if again:
             many = len(again) > 1
             return Refusal(
@@ -1924,7 +1977,8 @@ class Runtime:
                     it_is="they are" if many else "it is",
                 )
             )
-        if not keys:
+        keys = [key for key in keys if key not in completed]
+        if not keys or not claim:
             return None
         live = self.claims.live(now)
         if len(live) + len(keys) > claim_rules.MAX_LIVE:
@@ -1950,18 +2004,27 @@ class Runtime:
         now: datetime,
         token_name: str | None = None,
         request_id: str | None = None,
+        *,
+        completed: Collection[str] = (),
+        claim: bool = True,
     ) -> list[dict[str, Any]]:
         """Ask for the effects a change kept now as `commit`, under the write lock: a claim on
         each key for the caller, for its effect's minutes, then its state. Answer each as
         `effect_answer`, with its claim. A refusal checked before (`_effects_refused`) never
-        leaves one unclaimed, but if one were, it would be waiting, never asked twice."""
+        leaves one unclaimed, but if one were, it would be waiting, never asked twice.
+
+        One the change completes too, among `completed`, is done at once, with no claim:
+        nobody performs it. Without `claim`, as for a call on its own, each is left waiting,
+        for an agent to claim."""
         answers = []
         for one in asked:
             key, effect = one["key"], one["effect"]
             state = fx.asked_state(key, effect, one["arguments"], commit, now)
             kind = self._kinds.get(effect)
             taken = None
-            if kind is not None:
+            if key in completed:
+                state.set(fx.DONE, now)
+            elif kind is not None and claim:
                 taken = self.claims.take(
                     [key],
                     now + timedelta(minutes=kind["minutes"]),
@@ -1974,18 +2037,22 @@ class Runtime:
                     transaction=None,
                     owner=self.is_owner(caller),
                 )
-            claim = taken.id if isinstance(taken, cl.Record) else None
+            held = taken.id if isinstance(taken, cl.Record) else None
             if isinstance(taken, cl.Record):
                 state.set(fx.CLAIMED, now, claim=taken.id, until=taken.until)
             self.outbox.save(state)
-            answers.append(self.effect_answer(state, now, claim))
+            answers.append(self.effect_answer(state, now, held))
         return answers
 
     def _listed_effects(self, keys: Collection[str], now: datetime) -> list[dict[str, Any]]:
         """The effects of `keys` as they are now, as a program's answer lists those it was
         answered without asking: with no claim."""
         found = (self.outbox.load(key) for key in keys)
-        return [self.effect_answer(state, now) for state in found if state is not None]
+        return [
+            self.effect_answer(state, now)
+            for state in found
+            if state is not None and state.status != fx.FREED
+        ]
 
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
@@ -2133,7 +2200,6 @@ class Runtime:
                     return NotKept(ended, run.calls, acted=acted)
                 if read_only:
                     version = data_version(base)
-                    effects = self._run_effects(run)
                     return Executed(
                         ended.value,
                         None,
@@ -2142,7 +2208,7 @@ class Runtime:
                         version,
                         runs,
                         printed=ended.printed,
-                        effects=effects,
+                        **self._run_effects(run),
                     )
                 done = self._keep(caller, run, ended, trailers, runs)
                 if isinstance(done, Executed) and done.commit is not None:
@@ -2223,7 +2289,7 @@ class Runtime:
             1,
             transaction,
             printed=ended.printed,
-            effects=self._run_effects(run),
+            **self._run_effects(run),
         )
 
     def answer(self, caller: Caller, call: Call) -> Answer:
@@ -2307,7 +2373,7 @@ class Runtime:
         self._authorize(caller, spec["roles"], f"the action {name!r}")
         claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
         completing = self._completing(name, arguments, run.claims.passed)
-        asking = self._asking(name, arguments, run.pending())
+        asking = self._asking(name, arguments, run.pending(), run.freed)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: _FileKey | None = None
@@ -2626,7 +2692,7 @@ class Runtime:
             version = data_version(at)
             effects = self._run_effects(run)
             return Executed(
-                value, None, [], [], version, runs, acted=acted, printed=printed, effects=effects
+                value, None, [], [], version, runs, acted=acted, printed=printed, **effects
             )
         calls = _kept_calls(run.calls)
         with self._locked() as now:
@@ -2637,9 +2703,9 @@ class Runtime:
                     message=f"{lost} Nothing the program changed was kept: take a claim again, "
                     "then run it again."
                 )
-            refused = self._effects_refused(caller, run.asked, now) or self._undo_refused(
-                run.freed, now
-            )
+            refused = self._effects_refused(
+                caller, run.asked, now, freed=run.freed, completed=run.completed
+            ) or self._undo_refused(run.freed, now)
             if refused is not None:
                 return refused
             self.store.check_clean()
@@ -2652,26 +2718,36 @@ class Runtime:
             # Only once its change is kept. A stop before, or right after, leaves the keys to
             # drop as never completed: an item someone completes or the owner dismisses, never
             # work that looks done when it isn't.
-            self._complete(caller, run.completed, run.claims.passed, now)
-            # Then its effects, each claimed, then its state written: a stop before leaves
-            # them waiting, settled from the commit's trailers.
+            # First its effects, each claimed, then its state written: a stop before leaves
+            # them waiting, settled from the commit's trailers. One it completes too is done.
             asked = self._ask(
-                caller, commit, run.asked, now, run.claims.agent, run.claims.request_id
+                caller,
+                commit,
+                run.asked,
+                now,
+                run.claims.agent,
+                run.claims.request_id,
+                completed=run.completed,
             )
+            self._complete(caller, run.completed, run.claims.passed, now)
         effects = self._run_effects(run, asked)
-        return Executed(value, commit, files, calls, commit, runs, printed=printed, effects=effects)
+        return Executed(value, commit, files, calls, commit, runs, printed=printed, **effects)
 
     def _run_effects(
         self, run: _ProgramRun, asked: list[dict[str, Any]] | None = None
-    ) -> list[dict[str, Any]] | None:
-        """What a program's answer lists of its effects: those it asked for, as `_ask`
-        answered them, then those it was answered without asking. None in an app without
-        effects."""
+    ) -> dict[str, Any]:
+        """What a program's answer lists of its effects, as `Executed` takes them: `effects`,
+        those it asked for, as `_ask` answered them, then those it was answered without
+        asking, whose keys are `answered`. No `effects` in an app without effects."""
         if not self._effects:
-            return None
+            return {"effects": None}
         pending = run.pending()
         answered = [key for key in run.answered if key not in pending]
-        return [*(asked or []), *self._listed_effects(answered, self._now())]
+        listed = self._listed_effects(answered, self._now())
+        return {
+            "effects": [*(asked or []), *listed],
+            "answered": tuple(one["key"] for one in listed),
+        }
 
     def _run_lost(self, caller: Caller, run: _ProgramRun, now: datetime) -> str | None:
         """Why a program's run may no longer keep what it did (`_claims_lost`), under the
@@ -3025,7 +3101,9 @@ class Runtime:
             ref = tx.ref(record.id)
             if asking is not None:
                 # What the transaction's own calls asked for is asked once it is committed.
-                asking.pending |= self._branch_asked(record)
+                asked, freed = self._branch_asked(record)
+                asking.pending |= asked
+                asking.freed |= freed
             outcome = self._attempts(
                 caller,
                 label,
@@ -3220,9 +3298,11 @@ class Runtime:
                 return self._answered_effect(key, ref, now)
             if not result.files:
                 return Refusal(message=NO_RECORD.format(name=label))
-            asked = [{"key": key, "effect": asking.effect, "arguments": asking.arguments}]
+            # Recorded with its key's argument as validated, as its key is.
+            arguments = {**asking.arguments, asking.argument: result.keyed[asking.argument]}
+            asked = [{"key": key, "effect": asking.effect, "arguments": arguments}]
             if ref == "HEAD":
-                refused = self._effects_refused(caller, asked, now)
+                refused = self._effects_refused(caller, asked, now, claim=asking.claim)
                 if refused is not None:
                     return refused
         if not result.files:
@@ -3250,8 +3330,11 @@ class Runtime:
             if completing is not None:
                 self._complete(caller, completed, completing.passed, now)
             if self._effects:
+                # A call on its own, as from a screen, has no agent to perform what it asks:
+                # each effect waits, for an agent to claim, but in the test harness.
                 agent, request = trailers.get(AGENT), trailers.get(REQUEST)
-                effects = self._ask(caller, commit, asked, now, agent, request)
+                claim = asking is not None and asking.claim
+                effects = self._ask(caller, commit, asked, now, agent, request, claim=claim)
         return Committed(
             commit,
             list(result.files),

@@ -918,6 +918,11 @@ class AppServer:
             reason=arguments.get("reason"),
         )
         text = f"Reported {effect['key']} {status}."
+        if effect["status"] != status:
+            text = (
+                f"{effect['key']} is {effect['status']}: another change completed it while you "
+                "held its claim, so it stays done. Your claim ended."
+            )
         return types.CallToolResult(content=_text(text), structured_content=effect)
 
     def _effects(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
@@ -1056,10 +1061,15 @@ def _outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
         text += f"changing {files}."
         if has_result:
             text += " Its result was given the first time only."
+    elif outcome.commit is None and outcome.answered:
+        # An effect asked for already: its body didn't run.
+        text = "Nothing was changed."
     elif outcome.commit is None:
         text = "Done. Nothing needed to change."
     else:
         text = f"Done. Committed {outcome.commit[:12]}, changing {files}."
+    if outcome.effects:
+        text += programs.effects_text(outcome.effects, outcome.answered)
     result = outcome.result if has_result else None
     if result is not None:
         text += f" The action answered: {json.dumps(result, ensure_ascii=False)}"

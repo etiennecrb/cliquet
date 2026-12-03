@@ -105,6 +105,7 @@ In an app with effects (see `docs("app", "Effects")`), say which effects the age
 - **One effect per program:** "Call `app.tell_customer(...)` in a program of its own." An effect blocks undoing the program's other calls.
 - **Never release an effect's claim:** report it instead. A claim on an effect that ends unreported, released or expired, leaves it ambiguous.
 - **Retry a waiting or failed effect, never an ambiguous one:** "Claim a waiting or failed effect with `cliquet.take_claim(keys=["tell_customer:d-7"])`, then send it. For an ambiguous one, look for the message in the sent mail, then report it by its key."
+- **Claim what a screen asked for:** an effect asked from a screen waits, with no claim: "Claim each waiting effect with `cliquet.take_claim(keys=[...])`, then send it."
 - **Find what you asked before:** "Start each run with `cliquet.effects(status="waiting")` and `cliquet.needs_you()`."
 
 Say how long the work takes when it is longer than the kind's `minutes`, so the agent asks for more or renews its claim. Leave claims out of work done in one program, such as moving one booking a person asked for: it runs again on the new data if someone changes the data meanwhile. Its call on a claimed key is refused, and says until when.

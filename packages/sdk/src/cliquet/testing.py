@@ -194,6 +194,8 @@ class Connection:
             if_unchanged_since=self._unchanged,
             inputs=inputs,
             claims=list(self._claims),
+            # As an agent's program does: what it asks for is claimed for it.
+            claim_effects=True,
         )
         return self.world._record(outcome, _rebuilder(action, spec["output_schema"] is not None))
 

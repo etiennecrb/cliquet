@@ -5,6 +5,7 @@ An app's endpoint lists it, and the person's endpoint relays its own `execute` t
 say the same and answer the same.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -26,6 +27,7 @@ from cliquet.tools import (
     REQUEST_ID,
     REQUEST_ID_SCHEMA,
     REVERT,
+    TAKE_CLAIM,
     TRANSACTION,
     TRANSACTION_CALLS,
     TRANSACTION_SCHEMA,
@@ -187,7 +189,7 @@ def answer(
             text += " What it printed is its last run's."
     if outcome.effects is not None:
         data["effects"] = outcome.effects
-        text += effects_text(outcome.effects)
+        text += effects_text(outcome.effects, outcome.answered)
     printed = outcome.printed
     if json_length(outcome.value) <= MAX_QUERY_ANSWER:
         return Answered(data, text, printed)
@@ -200,11 +202,19 @@ def answer(
     return Answered({**data, "result": None}, f"{text} {too_large}", printed)
 
 
-def effects_text(effects: list[dict[str, Any]]) -> str:
+def effects_text(effects: list[dict[str, Any]], answered: Collection[str] = ()) -> str:
     """What an answer says of the effects it lists, with a space before: perform each one
-    claimed for you, then report it, and leave those claimed by another run."""
+    claimed for you, then report it; leave those another run holds; one asked now that waits
+    is for an agent to claim. Those of `answered` were asked for already, and not again."""
     mine = [one["key"] for one in effects if one["claim"] is not None]
-    theirs = [one for one in effects if one["claim"] is None and one["status"] == "claimed"]
+    held = [one["key"] for one in effects if one["claim"] is None and one["status"] == "claimed"]
+    waiting = [
+        one["key"]
+        for one in effects
+        if one["key"] not in answered and one["claim"] is None and one["status"] == "waiting"
+    ]
+    told = {*mine, *held, *waiting}
+    others = [one for one in effects if one["key"] not in told]
     text = ""
     if mine:
         text += (
@@ -213,19 +223,31 @@ def effects_text(effects: list[dict[str, Any]]) -> str:
             f"`{CLIQUET}.{EFFECT_FAILED}(claim=..., reason=...)` if nothing went out, before "
             "its `until`."
         )
-    if theirs:
-        keys = listed([one["key"] for one in theirs])
+    if held:
         text += (
-            f" {keys} {'were' if len(theirs) > 1 else 'was'} asked for already, and another "
-            "run holds the claim: don't perform it."
+            f" {listed(held)} {_were(held)} asked for already, and another run holds the claim: "
+            "don't perform it."
         )
-    others = [one["key"] for one in effects if one["claim"] is None and one not in theirs]
-    if others:
+    if waiting:
         text += (
-            f" {listed(others)} {'were' if len(others) > 1 else 'was'} asked for already, so "
+            f" {listed(waiting)} {_were(waiting)} asked for, and nobody holds a claim on it: an "
+            f"agent claims it with `{CLIQUET}.{TAKE_CLAIM}(keys=[...])`, performs it, then "
+            "reports it."
+        )
+    again = [one for one in others if one["key"] in answered]
+    if again:
+        text += (
+            f" {listed([one['key'] for one in again])} {_were(again)} asked for already, so "
             "nothing was asked again: `effects` says what became of each."
         )
+    for one in others:
+        if one["key"] not in answered:
+            text += f" {one['key']} is {one['status']}."
     return text
+
+
+def _were(items: Collection[Any]) -> str:
+    return "were" if len(items) > 1 else "was"
 
 
 def not_kept(outcome: NotKept) -> str:
