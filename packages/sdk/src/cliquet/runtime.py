@@ -404,6 +404,17 @@ NO_ROOM = (
     "effects this change asks for couldn't be claimed, and nothing was kept. Release the "
     "claims whose work is done, or wait for some to end, then run it again."
 )
+# What an undo of a change whose effects may have gone out is refused with.
+UNDO_ASKED = (
+    "This change asked for {effects}: an effect is undone only while it is waiting, or once it "
+    "was reported failed, since what went out can't be taken back. Nothing was undone."
+)
+# What an undo of an undo that freed effects' keys is refused with.
+UNDO_FREED = (
+    "This change undid one that asked for {keys}, and freed {them}: undoing it would bring back "
+    "what {they} recorded without asking for {them} again, so nothing was undone. Ask for "
+    "{them} again by calling the effect."
+)
 # Why a program in a transaction has no request id: it isn't one change to find by its id.
 NO_REQUEST_IN_TRANSACTION = (
     f"{REQUEST_ID} can't be given with {TRANSACTION_ARGUMENT}: a program in a transaction "
@@ -533,8 +544,9 @@ class _ProgramRun:
     kept, each `{"key", "effect", "arguments"}`."""
     answered: list[str] = field(default_factory=list)
     """The keys of the effects its calls were answered without running: asked already."""
-    freed: list[str] = field(default_factory=list)
-    """The keys of the effects its undos freed, once a run kept as one change is kept."""
+    freed: dict[str, str] = field(default_factory=dict)
+    """The keys of the effects its undos freed, each with the commit that asked for it, once
+    a run kept as one change is kept."""
 
     def pending(self) -> set[str]:
         """The keys of the effects it asked for, not kept yet: asked again, it answers them."""
@@ -1029,8 +1041,9 @@ class Runtime:
         if self.transactions.ended_at(record.id, now) is not None:
             return None
         entries = self.store.log(since=record.base, ref=tx.ref(record.id))
-        asked = [one for entry in reversed(entries) for one in entry.effects or []]
-        return self._effects_refused(caller, asked, now)
+        asked, freed = _branch_effects(entries)
+        effects = [one for _, one in asked]
+        return self._effects_refused(caller, effects, now) or self._undo_refused(freed, now)
 
     def _transaction_effects(
         self,
@@ -1047,20 +1060,22 @@ class Runtime:
         if record is None or outcome.commit is None:
             return []
         entries = self.store.log(since=record.base, ref=outcome.commit)
+        asked, freed = _branch_effects(entries)
         if not outcome.replayed:
-            answers = []
-            for entry in reversed(entries):
-                answers += self._ask(caller, entry.commit, entry.effects or [], now, agent)
-            return answers
+            self.outbox.free(freed, now)
+            return [
+                answer
+                for commit, one in asked
+                for answer in self._ask(caller, commit, [one], now, agent)
+            ]
         found = []
-        for entry in reversed(entries):
-            for one in entry.effects or []:
-                state = self.outbox.asked(self.store, one["key"])
-                if state is None or state.commit != entry.commit:
-                    continue
-                claim = None if state.claim is None else self.claims.records.load(state.claim)
-                mine = claim is not None and claim.taken_by(caller.id, caller.token_id)
-                found.append(self.effect_answer(state, now, state.claim if mine else None))
+        for commit, one in asked:
+            state = self.outbox.asked(self.store, one["key"])
+            if state is None or state.commit != commit:
+                continue
+            claim = None if state.claim is None else self.claims.records.load(state.claim)
+            mine = claim is not None and claim.taken_by(caller.id, caller.token_id)
+            found.append(self.effect_answer(state, now, state.claim if mine else None))
         return found
 
     def _complete_transaction(
@@ -1796,9 +1811,34 @@ class Runtime:
         return Committed(None, [], None, answered=[key], effects=effects)
 
     def _branch_asked(self, record: tx.Record) -> set[str]:
-        """The keys of the effects an open transaction's calls asked for."""
+        """The keys of the effects an open transaction's calls asked for, and didn't undo."""
         entries = self.store.log(since=record.base, ref=tx.ref(record.id))
-        return {one["key"] for entry in entries for one in entry.effects or []}
+        return {one["key"] for _, one in _branch_effects(entries)[0]}
+
+    def _freed_by(self, commit: str) -> dict[str, str]:
+        """The keys an undo of `commit` frees, each with `commit`: those of the effects it
+        asked for, but for one asked again since by another commit. It settles a state its
+        write didn't write (`Outbox.asked`): hold the lock."""
+        entry = self.store.entry(commit)
+        asked = [] if entry is None else entry.effects or []
+        found = {one["key"]: self.outbox.asked(self.store, one["key"]) for one in asked}
+        return {
+            key: commit for key, state in found.items() if state is None or state.commit == commit
+        }
+
+    def _undo_refused(self, freed: Mapping[str, str], now: datetime) -> Refusal | None:
+        """The refusal of an undo, under the write lock, that would free effects it can't:
+        any but one waiting, or reported failed, may have gone out, and can't be taken back.
+        `freed` holds each key with the commit that asked for it. None when it may be kept."""
+        blocked = []
+        for key, commit in freed.items():
+            state = self.outbox.asked(self.store, key)
+            status = None if state is None else fx.status(state, self.claims.holds, now)
+            if state is not None and state.commit == commit and status not in fx.UNDOABLE:
+                blocked.append(f"{key}, which is {status}")
+        if not blocked:
+            return None
+        return Refusal(message=UNDO_ASKED.format(effects=listed(blocked)))
 
     def _effects_refused(
         self, caller: Caller, asked: list[dict[str, Any]], now: datetime
@@ -2430,9 +2470,14 @@ class Runtime:
             run.commits.append(outcome.commit)
             run.rely(outcome.relied, outcome.unheld)
             if run.one_change:
-                # Asked for, and freed, once the run is kept.
+                # Asked for, and freed, once the run is kept. An undo of one of its own calls
+                # takes back what that call asked for: the run never asks for it.
                 run.asked += outcome.asked
-                run.freed += [key for key in outcome.freed if key not in run.freed]
+                for key, commit in outcome.freed.items():
+                    if commit in run.commits:
+                        run.asked = [one for one in run.asked if one["key"] != key]
+                    else:
+                        run.freed[key] = commit
         run.answered += [key for key in outcome.answered if key not in run.answered]
         # A call that changed nothing completes its keys too, once the run ends.
         run.complete(outcome.completed)
@@ -2527,15 +2572,18 @@ class Runtime:
                     message=f"{lost} Nothing the program changed was kept: take a claim again, "
                     "then run it again."
                 )
-            refused = self._effects_refused(caller, run.asked, now)
+            refused = self._effects_refused(caller, run.asked, now) or self._undo_refused(
+                run.freed, now
+            )
             if refused is not None:
                 return refused
             self.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
-            message = _message(EXECUTE_ACTION, caller, lines, run.completed, run.asked)
+            message = _message(EXECUTE_ACTION, caller, lines, run.completed, run.asked, run.freed)
             commit = self.store.squash(run.base, tip, message, caller.id, now)
             self.store.advance(commit, run.base)
+            self.outbox.free(run.freed, now)
             # Only once its change is kept. A stop before, or right after, leaves the keys to
             # drop as never completed: an item someone completes or the owner dismisses, never
             # work that looks done when it isn't.
@@ -2784,6 +2832,11 @@ class Runtime:
         The caller undoes their own changes, and the app's owner anyone's; either way only
         with a role that may call the change's action. With a `transaction`, the change is
         one of its branch's history, and the undo a call of the transaction.
+
+        A change that asked for effects is undone only while each is waiting or was reported
+        failed, and its undo frees their keys, to be asked again: anything else may have gone
+        out, and the refusal names it. An undo that freed keys is never undone: the refusal
+        names them, to be asked for again.
         """
         self._authorize(caller, None, "the history")
         run, trailers, arguments = self._undo(caller, commit, self._state(caller, transaction))
@@ -2810,16 +2863,24 @@ class Runtime:
         if entry is None:
             if self._whose(caller):
                 raise Denied("You can only undo your own changes.")
-            listed = f"Call {CLIQUET}.{HISTORY}() for the commits you may undo."
+            hint = f"Call {CLIQUET}.{HISTORY}() for the commits you may undo."
             if visible is None:
-                raise StoreError(f"{commit} is not in this app's history. {listed}")
-            raise StoreError(f"{commit} didn't change this app's data. {listed}")
+                raise StoreError(f"{commit} is not in this app's history. {hint}")
+            raise StoreError(f"{commit} didn't change this app's data. {hint}")
         self._authorize(caller, self._undo_roles(entry), f"undoing {entry.action or 'this change'}")
         parent = self.store.parent(entry.commit)
         before = self.store.read_declared(parent, self._files)
         after = self.store.read_declared(entry.commit, self._files)
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
+            if entry.freed:
+                many = len(entry.freed) > 1
+                told = UNDO_FREED.format(
+                    keys=listed(entry.freed),
+                    them="them" if many else "it",
+                    they="they" if many else "it",
+                )
+                return Refusal(message=told)
             return self.engine.apply(
                 caller, REVERT_ACTION, files, undo_files(files, before, after, entry.commit)
             )
@@ -3040,7 +3101,11 @@ class Runtime:
         With `asking`, a call of an effect whose key, as validated, was asked already answers
         it, and nothing of its run is kept. One that changed no data is refused: no commit
         would carry it. Its commit carries the effect, which is asked at once on HEAD, with a
-        claim for the caller: elsewhere, once a program or a transaction keeps it."""
+        claim for the caller: elsewhere, once a program or a transaction keeps it.
+
+        An undo of a change that asked for effects is refused unless each is waiting or was
+        reported failed (`_undo_refused`). Its commit frees their keys, at once on HEAD:
+        elsewhere, once a program or a transaction keeps it."""
         if ref == "HEAD":
             # It finishes a write cut off after its commit, which leaves HEAD where it is.
             self.store.check_clean()
@@ -3110,13 +3175,18 @@ class Runtime:
         refused = _too_much_data(files, result.files)
         if refused is not None:
             return refused
+        freed = {} if REVERTS not in trailers else self._freed_by(trailers[REVERTS])
+        refused = self._undo_refused(freed, now)
+        if refused is not None:
+            return refused
         # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
         stored = UNDO if REVERTS in trailers else label
         lines = {CODE: self._app_blob, **trailers}
-        message = _message(stored, caller, lines, completed, asked)
+        message = _message(stored, caller, lines, completed, asked, freed)
         commit = self.store.commit(base, result.files, message, caller.id, now, ref=ref)
         effects = None
         if ref == "HEAD":
+            self.outbox.free(freed, now)
             if completing is not None:
                 self._complete(caller, completed, completing.passed, now)
             if self._effects:
@@ -3130,6 +3200,7 @@ class Runtime:
             unheld=unheld,
             completed=completed,
             asked=asked,
+            freed=freed,
             effects=effects,
         )
 
@@ -3423,6 +3494,26 @@ def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
         for name, claimables in completes.items()
         if isinstance(claimables, list)
     }
+
+
+def _branch_effects(
+    entries: list[Entry],
+) -> tuple[list[tuple[str, dict[str, Any]]], dict[str, str]]:
+    """The effects a branch's commits, newest first as `GitStore.log` reads them, ask for,
+    oldest first, each with the commit that asks for it, and the keys their undos free, each
+    with the commit that asked for it. An undo of one of the branch's own commits takes back
+    what it asked for: the branch neither asks for it nor frees it."""
+    asked: dict[str, tuple[str, dict[str, Any]]] = {}
+    freed: dict[str, str] = {}
+    for entry in reversed(entries):
+        for one in entry.effects or []:
+            asked[one["key"]] = (entry.commit, one)
+        for key in entry.freed or []:
+            if key in asked and asked[key][0] == entry.reverts:
+                del asked[key]
+            elif entry.reverts is not None:
+                freed[key] = entry.reverts
+    return list(asked.values()), freed
 
 
 def _newest_first(state: fx.State) -> tuple[float, str]:
