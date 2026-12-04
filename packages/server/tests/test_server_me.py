@@ -28,6 +28,7 @@ from cliquet_server.me import (
     DESCRIBE,
     INSTRUCTIONS,
     LIST,
+    OPEN_PAGE,
     RUN,
     SCREEN,
     SHOW,
@@ -272,7 +273,12 @@ def test_list_apps(server: Starlette) -> None:
     assert data == {
         "apps": [],
         "waiting": [{"app": "etienne/shop", "owner": "etienne", "role": "owner"}],
+        "console": "http://127.0.0.1:8800/",
     }
+    # The answer, which every host gives the model, says what the pages are for: a host that
+    # never gives it the server's instructions, such as Hermes, still has it.
+    assert OPEN_PAGE in text(waiting)
+    assert "or the console when they asked what they have" in text(waiting)
     assert "Stock for a small tea shop" not in text(waiting)
     assert "Tea shop" not in text(waiting)
     assert "only if they ask you to" in text(waiting)
@@ -775,6 +781,9 @@ def test_a_screen_s_calls_go_through_screen_call(server: Starlette) -> None:
     plain = call(server, "sam", SHOW, {"app": "etienne/shop", "view": "till"})
     assert plain.structured_content is None
     assert "this client doesn't draw MCP Apps" in text(plain)
+    # With the view's page, as the role asked for, and what to do with it.
+    page = "http://127.0.0.1:8800/apps/etienne/shop/staff?view=till"
+    assert text(plain).endswith(f"The person uses it on its page, {page}. {OPEN_PAGE}")
     assert text(call(server, "sam", SHOW, {"app": "etienne/shop", "view": "stock"})) == (
         "stock is one of the app's functions, not a view: call it as `app.stock(...)` in a "
         "program, with execute."
