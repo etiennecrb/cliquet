@@ -307,7 +307,13 @@ def create_app(
     # The person's own endpoint, for every app they may use, and for building when they may.
     me_auth = EndpointAuth(app_auth, "/me")
     me_app = make_me(
-        apps, registry, settings, auth=me_auth, limits=limits, builder=builder
+        apps,
+        registry,
+        settings,
+        auth=me_auth,
+        limits=limits,
+        builder=builder,
+        webhook_calls=webhook_calls,
     ).http_app(path="/mcp")
 
     remote = settings.allow_remote_dev_login and not is_local(settings.base_url)

@@ -67,6 +67,7 @@ from cliquet_server.me import RUN, SCREEN, SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 from cliquet_server.sprites import SpritesApi, SpritesExecutor
+from cliquet_server.webhook_calls import WebhookCalls
 
 # What would load something from the network into a page: an address in src or href, an
 # @import, or an address in url().
@@ -480,12 +481,21 @@ def me_server(
     *,
     auth: AuthProvider | None = None,
     limits: Limits | None = None,
+    webhook_calls: WebhookCalls | None = None,
 ) -> FastMCP:
     """The person's endpoint with the builder's tools, as the server makes it, for a client in
     memory: with no token, it is the development login, who builds."""
     builder = builder or Builder(apps, apps.settings)
     registry = Registry(apps, limits)
-    return make_me(apps, registry, apps.settings, auth=auth, limits=limits, builder=builder)
+    return make_me(
+        apps,
+        registry,
+        apps.settings,
+        auth=auth,
+        limits=limits,
+        builder=builder,
+        webhook_calls=webhook_calls,
+    )
 
 
 def tools(server: Starlette, *made: tuple[str, dict[str, Any]]) -> list[types.CallToolResult]:
@@ -493,7 +503,8 @@ def tools(server: Starlette, *made: tuple[str, dict[str, Any]]) -> list[types.Ca
     who builds: each answer, a refusal too."""
 
     async def main() -> list[types.CallToolResult]:
-        async with BuilderClient(me_server(server.state.apps)) as client:
+        endpoint = me_server(server.state.apps, webhook_calls=server.state.webhook_calls)
+        async with BuilderClient(endpoint) as client:
             return [
                 await client.call_tool(name, arguments, raise_on_error=False)
                 for name, arguments in made

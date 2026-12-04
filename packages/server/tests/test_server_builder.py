@@ -218,6 +218,9 @@ TOOLS = {
     "issue_token",
     "list_tokens",
     "revoke_token",
+    "create_webhook",
+    "list_webhooks",
+    "delete_webhook",
 }
 
 
@@ -282,9 +285,10 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # The person's tools are everyone's, a user's who never builds too: about 6.2 KB, of which
 # ask_for_app_file is 0.65 KB and execute 2.5 KB.
 MAX_ME_TOOLS_SIZE = 7_400
-# The builder's tools that a model calls, besides the person's: about 8.2 KB, of which
-# build_app is 2.6 KB with the arguments of each edit and the list of the builder's functions.
-MAX_BUILDER_TOOLS_SIZE = 8_400
+# The builder's tools that a model calls, besides the person's: about 9.7 KB, of which
+# build_app is 2.6 KB with the arguments of each edit and the list of the builder's functions,
+# and the webhooks' three 1.4 KB.
+MAX_BUILDER_TOOLS_SIZE = 9_900
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:
@@ -315,6 +319,7 @@ WHAT_TOOLS_DO = {
     "ask_for_data_file": "reads",
     "docs": "reads",
     "list_tokens": "reads",
+    "list_webhooks": "reads",
     # This lays out the draft's view, which prepares the draft and writes its app.py.lock.
     "preview_app": "writes",
     # This changes only the preview, a throwaway copy.
@@ -325,6 +330,8 @@ WHAT_TOOLS_DO = {
     "share_app": "writes",
     "create_token": "writes",
     "issue_token": "writes",
+    # This has an app call a runner's address, which delete_webhook stops.
+    "create_webhook": "writes",
     # This writes the draft's files, then runs a program that may publish the draft, whose
     # migration may rewrite the live data, or delete an app never published.
     "build_app": "destroys",
@@ -332,13 +339,21 @@ WHAT_TOOLS_DO = {
     # These take back access the person gave.
     "revoke_share": "destroys",
     "revoke_token": "destroys",
+    "delete_webhook": "destroys",
 }
 
 
 # The tools that change something whose call, made again with the same arguments, changes
 # nothing more: it does the same again, or is refused, as a second delete is. A host may make
 # such a call again, such as after a timeout.
-IDEMPOTENT = {"delete_app", "preview_app", "share_app", "revoke_share", "revoke_token"}
+IDEMPOTENT = {
+    "delete_app",
+    "preview_app",
+    "share_app",
+    "revoke_share",
+    "revoke_token",
+    "delete_webhook",
+}
 
 # What a host shows the person for each tool, such as in the prompt that asks them to allow it.
 TITLES = {
@@ -355,6 +370,9 @@ TITLES = {
     "issue_token": "Create a token from the panel",
     "list_tokens": "List your tokens",
     "revoke_token": "Revoke a token",
+    "create_webhook": "Create a webhook",
+    "list_webhooks": "List an app's webhooks",
+    "delete_webhook": "Delete a webhook",
 }
 
 
