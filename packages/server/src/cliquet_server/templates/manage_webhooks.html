@@ -1,0 +1,87 @@
+{% extends "manage.html" %}
+{% from "parts.html" import copy_field %}
+{% block tab %}
+{% set base = "/manage/" ~ login ~ "/" ~ name %}
+<section class="stack-lg" id="webhooks">
+  {% if webhooks.notice %}
+  <div class="alert{% if webhooks.refused %} alert-error{% endif %}" role="status"><span>{{ webhooks.notice }}</span></div>
+  {% endif %}
+
+  {% if webhooks.made %}
+  {% set made = webhooks.made %}
+  <section class="card card-border new-token" id="new-webhook" aria-labelledby="new-webhook-title" tabindex="-1">
+    <div class="card-body">
+      <h2 class="card-title" id="new-webhook-title">Your new webhook's secret</h2>
+      <p class="text-base-content/70">{{ title }} calls {{ made.url }} when it has work{% if made.role %} for {{ made.role }}{% endif %}.
+        Copy its secret now: Cliquet keeps none, and won't show it again.</p>
+      {{ copy_field("webhook-secret", made.secret, "The webhook's secret") }}
+      <p>Give it to the runner. For a Hermes route:</p>
+      {{ copy_field("webhook-hermes", made.command, "The command that gives it to a Hermes route") }}
+      <p class="text-base-content/70"><small>{% for part in made.holds %}{% if loop.index0 is odd %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}</small></p>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card card-border" aria-labelledby="add-webhook-title">
+    <div class="card-body">
+      <h2 class="card-title" id="add-webhook-title">Add a webhook</h2>
+      <p class="text-base-content/70">{{ title }} calls a runner's address when a role has work, so the runner needn't ask
+        again and again. A call says how much work waits, never what it is. An app has {{ webhooks.most }} webhooks at most.</p>
+      {% if webhooks.cannot %}
+      <p>{{ webhooks.cannot }}</p>
+      {% else %}
+      <form class="share-form" method="post" action="{{ base }}/webhooks">
+        <input type="hidden" name="csrf" value="{{ webhooks.csrf }}">
+        {% if webhooks.roles %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="webhook-role">Role</label>
+          <select class="select" id="webhook-role" name="role" required>
+            {% set one = webhooks.roles|length == 1 %}
+            {% if not one %}<option value="" disabled{% if not webhooks.role %} selected{% endif %}>Choose a role</option>{% endif %}
+            {% for role in webhooks.roles %}
+            <option value="{{ role }}"{% if one or role == webhooks.role %} selected{% endif %}>{{ role }}</option>
+            {% endfor %}
+          </select>
+        </fieldset>
+        {% endif %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="webhook-url">Runner's address</label>
+          <input class="input" id="webhook-url" name="url" type="url" required value="{{ webhooks.url }}"
+                 placeholder="https://runner.example.com/webhooks/intake">
+        </fieldset>
+        <button class="btn btn-primary" type="submit">Add</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card card-border" aria-labelledby="webhooks-title">
+    <div class="card-body">
+      <h2 class="card-title" id="webhooks-title">Webhooks</h2>
+      {% if webhooks.rows %}
+      <ul class="list" id="webhook-list">
+        {% for hook in webhooks.rows %}
+        <li class="list-row">
+          <div class="list-col-grow row-text">
+            <span><code>{{ hook.url }}</code></span>
+            <small class="text-base-content/70">{% if hook.skipped %}{{ hook.status }}{% if hook.called %} · last called {{ hook.called }}{% endif %}{% elif hook.called %}Last called {{ hook.called }}: {{ hook.status }}{% elif hook.status %}{{ hook.status }}{% else %}Not called yet{% endif %}{% if hook.failing %} · failing since {{ hook.failing }}{% endif %} · <code>{{ hook.id }}</code></small>
+          </div>
+          <div class="row-end">
+            {% if hook.role %}<span class="badge badge-ghost">{{ hook.role }}</span>{% endif %}
+            {% if hook.failing %}<span class="badge badge-soft badge-error">Failing</span>{% endif %}
+            <form method="post" action="{{ base }}/webhooks/{{ hook.id }}/delete"
+                  data-confirm="Delete the webhook to {{ hook.url }}? Its runner is called no more.">
+              <input type="hidden" name="csrf" value="{{ webhooks.csrf }}">
+              <button class="btn btn-sm row-button" type="submit">Delete<span class="sr-only"> the webhook to {{ hook.url }}</span></button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-base-content/70">No webhook yet: runners find their work by asking.</p>
+      {% endif %}
+    </div>
+  </section>
+</section>
+{% endblock %}
