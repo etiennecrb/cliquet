@@ -78,7 +78,7 @@ Cliquet signs you out and shows **Your account is deleted**. From that moment, n
 
 | Removed | Kept |
 | --- | --- |
-| Every app you own, published or draft, with its data, history, preview and errors | Your login: nobody else can take it, since it appears in apps' history |
+| Every app you own, published or draft, with its data, history, preview, errors and webhooks | Your login: nobody else can take it, since it appears in apps' history |
 | Your apps' code in the sandbox | Your login in the history of other people's apps you changed, which is never rewritten |
 | Your API tokens | Your login in the errors other people's apps kept from your calls, for up to 30 days |
 | Your access to apps shared with you, and the shares waiting for you | Your identity at the sign-in service, and the server's backups, for a while |

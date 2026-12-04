@@ -146,13 +146,14 @@ The app on your home screen shows only the screens, with their tabs. To switch r
 
 ## Manage your app
 
-In the console, click your app to open its page. **Open the app** opens its screens, and six tabs manage it:
+In the console, click your app to open its page. **Open the app** opens its screens, and seven tabs manage it:
 
 | Tab | What it holds |
 | --- | --- |
 | **Overview** | Recent changes, the app's data files with **Download the app**, its roles, its URLs for agents, and **Delete this app** |
 | **Screens** | Each screen, as each role sees it |
 | **Sharing** | Who may use the app, and the form to share it: see [Roles and sharing](sharing.md) |
+| **Webhooks** | The addresses Cliquet calls when a role has work, each with how its last call went, and the form to add one: see [Webhooks](agents.md#webhooks) |
 | **Tools and rules** | The app's actions, queries, screens and rules, for each role |
 | **History** | Every change to the data, and every version: see [History and undo](history.md) |
 | **Errors** | The calls that failed, which only you can read: see [Errors](guides/architecture.md#errors) |
