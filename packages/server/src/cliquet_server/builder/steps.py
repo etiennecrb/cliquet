@@ -181,7 +181,8 @@ def read_change(
 
 @_step(
     "the app",
-    "Read one error of the live app, with its traceback: a call its code failed, or a start.",
+    "Read one error of the live app whole: a call its code failed, with its traceback, a start, "
+    "or a webhook's call given up.",
 )
 def read_error(
     builder: Builder,

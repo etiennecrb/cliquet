@@ -625,8 +625,9 @@ class Console:
         return await self.site.console(request, person, "manage_tools.html", context)
 
     async def errors(self, request: Request) -> Response:
-        """The calls the app's code failed and its failed starts, kept for its owner: the
-        recent ones, newest first. From the database only: the app may not start."""
+        """The calls the app's code failed, its failed starts and its webhooks' calls given up,
+        kept for its owner: the recent ones, newest first. From the database only: the app may
+        not start."""
         found = await self.site.owner_of(request)
         if isinstance(found, Response):
             return found
@@ -645,8 +646,9 @@ class Console:
         return await self.site.console(request, person, "manage_errors.html", context)
 
     async def error(self, request: Request) -> Response:
-        """One call the app's code failed, or one failed start, found by the error's id, with
-        its whole text. From the database only: the app may not start."""
+        """One call the app's code failed, one failed start, or one call a webhook gave up,
+        found by the error's id, with its whole text. From the database only: the app may not
+        start."""
         found = await self.site.owner_of(request)
         if isinstance(found, Response):
             return found

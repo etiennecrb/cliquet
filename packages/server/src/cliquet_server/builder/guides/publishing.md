@@ -69,6 +69,7 @@ Cliquet keeps each of these errors for the owner, with its id and when it happen
 
 - A failed call keeps who called which function or view with which role, and the error's text with its traceback. It never keeps the call's arguments. Its `during` is `call`.
 - A failed start has no caller and no function. Its text says why, and where `app.py` raised, if it did. Its `during` is `start`. A start that fails again the same way within a day keeps no new error.
+- A webhook's call given up keeps the role it called about, and says which runner it gave up on, and why. Its `during` is `webhook`.
 
 An error is kept 30 days, and an app keeps its last 200, with 20 failed starts at most.
 
