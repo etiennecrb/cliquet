@@ -6,12 +6,13 @@ import contextlib
 import hashlib
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
 import anyio
+import mcp_types as types
 from anyio.abc import TaskGroup, TaskStatus
 from mcp.server.streamable_http import MCP_SESSION_ID_HEADER
 from mcp.server.streamable_http_manager import (
@@ -230,6 +231,58 @@ class _Served:
     busy: int = 0
 
 
+class NudgingServer(AppServer):
+    """An app's server that calls `nudge` once each of its calls ends, whatever it answers,
+    since one may have changed the app's work: added an item to its inbox, kept a change, or
+    asked for an effect. Every way to call an app goes through one of these three: its own
+    endpoint, the person's, its page's screens and inbox panel, and the console's undo."""
+
+    def __init__(self, *args: Any, nudge: Callable[[], None], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._nudge = nudge
+
+    def call(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        draws_screens: bool = False,
+        *,
+        advice: Callable[[str, str], str] | None = None,
+        added: dict[str, Any] | None = None,
+    ) -> types.CallToolResult:
+        """`AppServer.call`, then the nudge."""
+        try:
+            return super().call(name, arguments, draws_screens, advice=advice, added=added)
+        finally:
+            self._nudge()
+
+    def call_built_in(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        advice: Callable[[str, str], str] | None = None,
+    ) -> types.CallToolResult:
+        """`AppServer.call_built_in`, then the nudge."""
+        try:
+            return super().call_built_in(name, arguments, advice=advice)
+        finally:
+            self._nudge()
+
+    def inbox_add_from_page(
+        self, kind: str, subject: str, text: str, files: Mapping[str, bytes]
+    ) -> dict[str, Any] | str:
+        """`AppServer.inbox_add_from_page`, then the nudge."""
+        try:
+            return super().inbox_add_from_page(kind, subject, text, files)
+        finally:
+            self._nudge()
+
+
+def _no_nudge(login: str, name: str) -> None:
+    """Nudge nothing: a registry with no webhooks' calls to tell."""
+
+
 class Registry:
     """The apps' servers and MCP endpoints, one per app, role, caller and token, made when
     first asked for, and dropped once their app changes or after `IDLE_FOR` unused. A change
@@ -239,8 +292,16 @@ class Registry:
     waits for its own app, never for another's.
     """
 
-    def __init__(self, apps: Apps, limits: Limits | None = None) -> None:
+    def __init__(
+        self,
+        apps: Apps,
+        limits: Limits | None = None,
+        nudge: Callable[[str, str], None] = _no_nudge,
+    ) -> None:
+        """`nudge` is told the app's login and name once each call of one of its servers
+        ends, for its webhooks' calls (`NudgingServer`)."""
         self._apps = apps
+        self._nudge = nudge
         self._programs = CallerSandbox(apps, PROGRAM_GRACE)
         # The references to the files people upload for an action, for every app's servers.
         settings = apps.settings
@@ -379,7 +440,7 @@ class Registry:
             told = partial(tell_over, self.limits, keep, caller, tools.EXECUTE, calling, counted)
             told_held = partial(tell_held, self.limits, keep, caller, calling, counted)
             programs = OwnerBudget(self._programs, self._apps, login, told, told_held)
-            server = AppServer(
+            server = NudgingServer(
                 live.runtime,
                 caller,
                 live.instructions,
@@ -393,6 +454,7 @@ class Registry:
                 interpreter=programs,
                 person=who,
                 handlers_held=programs.handlers_held,
+                nudge=partial(self._nudge, login, name),
             )
             self._servers[key] = server
             self._used[key] = self.monotonic()
