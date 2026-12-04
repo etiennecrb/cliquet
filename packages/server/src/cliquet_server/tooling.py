@@ -28,8 +28,8 @@ def idempotent(hints: ToolAnnotations) -> ToolAnnotations:
 # `describe_app`.
 ONLY_THE_PERSON = (
     "Only the person decides who gets in. Accept or decline a share, share an app or revoke a "
-    "share, and create or revoke a token only when the person asks for it in this conversation, "
-    "and say first what you will do."
+    "share, create or revoke a token, and create or delete a webhook only when the person asks "
+    "for it in this conversation, and say first what you will do."
 )
 # The same, short, in each tool that hands out or takes back access: a model reads every
 # tool's description in every conversation.
