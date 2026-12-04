@@ -31,7 +31,7 @@ from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
 from cliquet_server.app_auth import filled_tokens_link
 from cliquet_server.apps import Apps
-from cliquet_server.arguments import App, Refusal, Role, chosen_role
+from cliquet_server.arguments import App, Refusal, Role
 from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
@@ -40,7 +40,7 @@ from cliquet_server.db import AppInfo, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import role_label, why_not_started
 from cliquet_server.executor import SandboxError
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
-from cliquet_server.webhook_calls import WebhookCalls, checked_in_time
+from cliquet_server.webhook_calls import WebhookCalls, forget_webhook, how_to_give, make_webhook
 
 SHARE_APP, REVOKE_SHARE = "share_app", "revoke_share"
 CREATE_TOKEN, LIST_TOKENS, REVOKE_TOKEN = "create_token", "list_tokens", "revoke_token"
@@ -370,56 +370,22 @@ def add_access_tools(
         ] = None,
     ) -> CallToolResult:
         info = await _owned(app)
-        login, name = info.login, info.name
-        named = f"{login}/{name}"
-        key = webhooks.webhook_key(served.settings)
-        if isinstance(key, webhooks.Refusal):
-            raise ToolError(key.message)
-        if info.published_at is None:
-            raise ToolError(f"{named} isn't published yet: publish it before you add a webhook.")
-        try:
-            declared = await served.declared_roles(login, name)
-        except SandboxError as error:
-            # Its roles aren't kept yet, and it can't start to read them.
-            why = why_not_started(error, login, login, name)
-            raise ToolError(f"{named} can't be started: {why}") from None
-        chosen = chosen_role(named, role, declared)
-        given = url.strip()
-        resolve = webhooks.system_resolve if calls is None else calls.resolve
-        checked = await checked_in_time(given, served.settings, resolve)
-        if isinstance(checked, webhooks.Refusal):
-            raise ToolError(checked.message)
         maker = api_token()
-        made = await anyio.to_thread.run_sync(
-            partial(
-                served.database.add_webhook,
-                login,
-                name,
-                None if chosen == "-" else chosen,
-                given,
-                served.now(),
-                made_by=None if maker is None else maker.name,
-            )
+        made = await make_webhook(
+            served, calls, info, role, url, made_by=None if maker is None else maker.name
         )
-        if calls is not None:
-            calls.refresh(login, name)
-        secret = webhooks.webhook_secret(key, made.id, made.generation)
-        whose = "" if made.role is None else f" for {made.role}"
+        hook, secret = made.webhook, made.secret
+        named = f"{info.login}/{info.name}"
+        whose = "" if hook.role is None else f" for {hook.role}"
         text = (
-            f"Made the webhook {made.id}: {named} calls {given} when it has work{whose}. This is "
-            f"the only time its secret is shown: {secret}\n\n"
-            "Give it to the runner. For a Hermes route: `hermes webhook subscribe <route> "
-            f"--secret {secret}`. Calls are signed as Standard Webhooks signs them, the scheme "
-            "Hermes checks. Each is a POST of JSON: `type` cliquet.work, `app`, `role`, "
-            "`waiting` and `new`, how many items, `sent_at` and `text`, one line the runner "
-            "can take as its prompt. A call never holds what the work is: the runner claims it "
-            "with its own token."
+            f"Made the webhook {hook.id}: {named} calls {hook.url} when it has work{whose}. "
+            f"This is the only time its secret is shown: {secret}\n\n{how_to_give(secret)}"
         )
         data = {
-            "webhook_id": made.id,
+            "webhook_id": hook.id,
             "app": named,
-            "role": made.role,
-            "url": given,
+            "role": hook.role,
+            "url": hook.url,
             "secret": secret,
         }
         return answer(text, data)
@@ -476,15 +442,12 @@ def add_access_tools(
             raise ToolError(
                 f"That is a webhook's secret, not its id: pass its wh_ id, from {LIST_WEBHOOKS}."
             )
-        database = served.database
-        gone = await anyio.to_thread.run_sync(database.delete_webhook, info.login, info.name, given)
+        gone = await forget_webhook(served, calls, info.login, info.name, given)
         if not gone:
             raise ToolError(
                 f"{named} has no webhook with the id {given!r}: call {LIST_WEBHOOKS} for its "
                 "webhooks' ids."
             )
-        if calls is not None:
-            calls.refresh(info.login, info.name)
         text = f"Deleted the webhook {given}: its runner is called no more about {named}."
         return answer(text, {"app": named, "webhook_id": given})
 

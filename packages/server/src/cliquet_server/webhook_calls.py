@@ -26,6 +26,7 @@ from collections import defaultdict
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import anyio
 import httpx
@@ -36,7 +37,11 @@ from cliquet.errors import new_error_id, report_unexpected
 from cliquet.runtime import role_work
 from cliquet_server.app_errors import keeper
 from cliquet_server.apps import Apps
-from cliquet_server.db import WebhookInfo
+from cliquet_server.arguments import Refusal as Refused
+from cliquet_server.arguments import chosen_role
+from cliquet_server.db import AppInfo, WebhookInfo
+from cliquet_server.endpoints import why_not_started
+from cliquet_server.executor import SandboxError
 from cliquet_server.settings import Settings
 from cliquet_server.webhooks import (
     TIMEOUT,
@@ -469,6 +474,89 @@ class WebhookCalls:
         keep = keeper(self.apps, hook.login, hook.app)
         caller = Caller(hook.login, hook.role, None)
         await anyio.to_thread.run_sync(keep, caller, TOOL, new_error_id(), text)
+
+
+# What a call holds, as the owner is told when a webhook is made: in an MCP tool's answer and
+# on the console's Webhooks tab.
+CALLS_HOLD = (
+    "Calls are signed as Standard Webhooks signs them, the scheme Hermes checks. Each is a POST "
+    "of JSON: `type` cliquet.work, `app`, `role`, `waiting` and `new`, how many items, `sent_at` "
+    "and `text`, one line the runner can take as its prompt. A call never holds what the work "
+    "is: the runner claims it with its own token."
+)
+
+
+def hermes_command(secret: str) -> str:
+    """The command that gives a webhook's `secret` to a Hermes route."""
+    return f"hermes webhook subscribe <route> --secret {secret}"
+
+
+def how_to_give(secret: str) -> str:
+    """How the owner gives a new webhook's `secret` to its runner, and what its calls hold."""
+    return f"Give it to the runner. For a Hermes route: `{hermes_command(secret)}`. {CALLS_HOLD}"
+
+
+@dataclass(frozen=True)
+class Made:
+    """A webhook just made, with its secret, which is shown this once."""
+
+    webhook: WebhookInfo
+    secret: str
+
+
+async def make_webhook(
+    apps: Apps,
+    calls: WebhookCalls | None,
+    info: AppInfo,
+    role: str | None,
+    url: str,
+    *,
+    made_by: str | None = None,
+) -> Made:
+    """Make a webhook of the owner's app `info`, calling `url` about the work of `role`, left
+    out in an app with one role or none, and tell `calls` of it. Checks that the server can
+    sign its calls, that the app is published and declares the role, and that the address is
+    one a webhook may call, with `calls`'s resolver. Raises `arguments.Refusal`, or
+    `ValueError` for what the database refuses, such as `MAX_WEBHOOKS`."""
+    login, name = info.login, info.name
+    named = f"{login}/{name}"
+    key = webhook_key(apps.settings)
+    if isinstance(key, Refusal):
+        raise Refused(key.message)
+    if info.published_at is None:
+        raise Refused(f"{named} isn't published yet: publish it before you add a webhook.")
+    try:
+        declared = await apps.declared_roles(login, name)
+    except SandboxError as error:
+        # Its roles aren't kept yet, and it can't start to read them.
+        why = why_not_started(error, login, login, name)
+        raise Refused(f"{named} can't be started: {why}") from None
+    chosen = chosen_role(named, role, declared)
+    given = url.strip()
+    resolve = system_resolve if calls is None else calls.resolve
+    checked = await checked_in_time(given, apps.settings, resolve)
+    if isinstance(checked, Refusal):
+        raise Refused(checked.message)
+    add = apps.database.add_webhook
+    made = await anyio.to_thread.run_sync(
+        partial(
+            add, login, name, None if chosen == "-" else chosen, given, apps.now(), made_by=made_by
+        )
+    )
+    if calls is not None:
+        calls.refresh(login, name)
+    return Made(made, webhook_secret(key, made.id, made.generation))
+
+
+async def forget_webhook(
+    apps: Apps, calls: WebhookCalls | None, login: str, name: str, webhook_id: str
+) -> bool:
+    """Delete the owner's app's webhook `webhook_id`, tell `calls`, and say whether there was
+    one."""
+    gone = await anyio.to_thread.run_sync(apps.database.delete_webhook, login, name, webhook_id)
+    if gone and calls is not None:
+        calls.refresh(login, name)
+    return gone
 
 
 async def checked_in_time(url: str, settings: Settings, resolve: Resolver) -> Checked | Refusal:
