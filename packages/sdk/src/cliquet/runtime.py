@@ -1538,13 +1538,8 @@ class Runtime:
         self._authorize(caller, None, "what needs you")
         at = now or self._now()
         shown = self._shown_claimables(caller)
-        store = self.claims.dropped
-        found = {item.key: item for item in store.items(shown)}
         pending, counted = _unswept_drops(self.claims, at)
-        for item in pending:
-            kept = found.get(item.key)
-            if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
-                found[item.key] = item
+        found = _dropped_items(self.claims.dropped, shown, pending)
         dropped = ((item.since_time(), item.key, item) for item in found.values())
         effects = (
             (_effect_since(state, status, self.claims), state.key, (state, status))
@@ -4151,21 +4146,48 @@ def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str
     return trailers
 
 
-def count_needs_you(
-    manifest: Mapping[str, Any],
-    data_dir: Path,
-    git_dir: Path,
-    *,
-    owner: bool,
-    roles: Collection[str],
-    now: datetime,
-) -> int | None:
-    """How many items what needs you has for the app's owner, or for a member holding `roles`,
-    as `Runtime.needs_you_count` counts them, from the app's files alone: those of its
-    repository, `git_dir`, beside its data, in `data_dir`, as its live version's `manifest`
-    reads them. So it runs no app code, and starts nothing. None for an app whose actions
-    complete nothing, with no effect and no inbox, which has no such list. It takes no lock and
-    writes nothing."""
+@dataclass(frozen=True)
+class _AppFiles:
+    """What an app's files say of its claims, effects and inbox, as its live version's
+    manifest reads them, with no app code: what `count_needs_you` and `role_work` read."""
+
+    manifest: Mapping[str, Any]
+    git_dir: Path
+    # The actions that are effects, and the inbox's kinds by name, with their spec.
+    effects: set[str]
+    inbox: dict[str, Mapping[str, Any]]
+    # The claimables by name, with their spec, and those whose keys a claim drops when it
+    # ends: those some action completes, but an effect's.
+    kinds: dict[str, Mapping[str, Any]]
+    drops: frozenset[str]
+    claims: cl.Claims
+
+    def shown(self, every: bool, roles: Collection[str | None]) -> set[str]:
+        """The claimables whose dropped items a caller sees (`_shown_claimables`)."""
+        return _shown_claimables(self.drops, self.kinds, self.manifest["roles"], every, roles)
+
+    def handled(self, every: bool, roles: Collection[str | None]) -> dict[str, Mapping[str, Any]]:
+        """The inbox's kinds a caller handles: `every` one, or those one of `roles` does."""
+        return {
+            name: spec
+            for name, spec in self.inbox.items()
+            if every or set(roles) & {*spec["roles"]}
+        }
+
+    def needing_effects(
+        self, every: bool, roles: Collection[str | None], now: datetime
+    ) -> list[tuple[fx.State, str]]:
+        """The effects a caller sees that need someone at `now` (`_needing`)."""
+        # An effect is seen by its claimable's roles, as a dropped item.
+        seen = _shown_claimables(self.effects, self.kinds, self.manifest["roles"], every, roles)
+        states = fx.Outbox(self.git_dir).open(seen)
+        return _needing(states, self.claims.holds, now)
+
+
+def _app_files(manifest: Mapping[str, Any], data_dir: Path, git_dir: Path) -> _AppFiles | None:
+    """What an app's files say of its claims, effects and inbox: those of its repository,
+    `git_dir`, beside its data, in `data_dir`, as its live version's `manifest` reads them.
+    None for an app whose actions complete nothing, with no effect and no inbox."""
     completes = frozenset(one for spec in manifest["actions"] for one in _completes(spec))
     effects = {spec["name"] for spec in manifest["actions"] if _effect_key(spec)}
     inbox = {spec["name"]: spec for spec in manifest.get("inbox", [])}
@@ -4181,15 +4203,71 @@ def count_needs_you(
     # An effect's claimable drops nothing: its outbox lists it (`Runtime._serve`).
     drops = completes - {name for name, kind in kinds.items() if kind.get("once")}
     claims = cl.Claims(git_dir, lambda one, at: transactions().ended_at(one, at), drops)
+    return _AppFiles(manifest, git_dir, effects, inbox, kinds, drops, claims)
+
+
+def count_needs_you(
+    manifest: Mapping[str, Any],
+    data_dir: Path,
+    git_dir: Path,
+    *,
+    owner: bool,
+    roles: Collection[str],
+    now: datetime,
+) -> int | None:
+    """How many items what needs you has for the app's owner, or for a member holding `roles`,
+    as `Runtime.needs_you_count` counts them, from the app's files alone: those of its
+    repository, `git_dir`, beside its data, in `data_dir`, as its live version's `manifest`
+    reads them. So it runs no app code, and starts nothing. None for an app whose actions
+    complete nothing, with no effect and no inbox, which has no such list. It takes no lock and
+    writes nothing."""
+    app = _app_files(manifest, data_dir, git_dir)
+    if app is None:
+        return None
     every = owner or not manifest["roles"]
-    shown = _shown_claimables(drops, kinds, manifest["roles"], every, roles)
-    # An effect is seen by its claimable's roles, as a dropped item.
-    seen = _shown_claimables(effects, kinds, manifest["roles"], every, roles)
-    states = fx.Outbox(git_dir).open(seen)
+    claims = app.claims
+    effects = app.needing_effects(every, roles, now)
     # An inbox item is seen by its kind's roles.
-    handled = {name: spec for name, spec in inbox.items() if every or set(roles) & {*spec["roles"]}}
-    items = _needing_items(ib.Inbox(git_dir), handled, claims, now, _dropped(claims, now))
-    return _count(claims, shown, now) + len(_needing(states, claims.holds, now)) + len(items)
+    items = _needing_items(
+        ib.Inbox(git_dir), app.handled(every, roles), claims, now, _dropped(claims, now)
+    )
+    return _count(claims, app.shown(every, roles), now) + len(effects) + len(items)
+
+
+def role_work(
+    manifest: Mapping[str, Any],
+    data_dir: Path,
+    git_dir: Path,
+    *,
+    role: str | None,
+    now: datetime,
+) -> frozenset[str]:
+    """The keys of the work a runner of `role` could take at `now`, read from the app's files
+    alone as `count_needs_you` reads them: so it runs no app code, takes no lock and writes
+    nothing. `role` is None only for an app that declares no roles, whose work is all of it;
+    a role the app doesn't declare has none.
+
+    The work is held by no live claim, and not dismissed by the owner: the inbox items
+    waiting and due, at once rather than past their kind's wait, of the kinds `role` handles;
+    the effects waiting, failed or ambiguous whose claimable `role` may claim; and the keys a
+    claim dropped when it ended, neither completed nor dismissed since, of the claimables
+    `role` may claim. Those dropped past the most an app keeps have no key, and aren't in it.
+    """
+    app = _app_files(manifest, data_dir, git_dir)
+    if app is None:
+        return frozenset()
+    every = role is None and not manifest["roles"]
+    roles = [role]
+    claims = app.claims
+    # Work from its first minute, not past its kind's wait as what needs you lists it.
+    kinds = {name: {**spec, "wait_minutes": 0} for name, spec in app.handled(every, roles).items()}
+    items = _needing_items(ib.Inbox(git_dir), kinds, claims, now, lambda _: False)
+    effects = app.needing_effects(every, roles, now)
+    pending = _unswept_drops(claims, now)[0]
+    dropped = _dropped_items(claims.dropped, app.shown(every, roles), pending)
+    held = {key for record in claims.live(now) for key in record.keys}
+    keys = {item.key for item in items} | {state.key for state, _ in effects} | set(dropped)
+    return frozenset(keys - held)
 
 
 def _needing_items(
@@ -4257,6 +4335,20 @@ def _count(claims: cl.Claims, shown: set[str], now: datetime) -> int:
     pending, counted = _unswept_drops(claims, now)
     new = {item.key for item in pending if item.claimable in shown and not store.has(item.key)}
     return store.count(shown) + len(new) + _not_kept(claims, shown, counted)
+
+
+def _dropped_items(
+    store: dr.Dropped, shown: set[str], pending: Iterable[dr.Item]
+) -> dict[str, dr.Item]:
+    """The items of the `shown` claimables that claims dropped, by key: those `store` keeps,
+    and those `pending`, which the next sweep keeps (`_unswept_drops`), each with the earlier
+    of its two times. Those past the most an app keeps have no key, and aren't in it."""
+    found = {item.key: item for item in store.items(shown)}
+    for item in pending:
+        kept = found.get(item.key)
+        if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
+            found[item.key] = item
+    return found
 
 
 def _unswept_drops(claims: cl.Claims, now: datetime) -> tuple[list[dr.Item], list[str]]:
