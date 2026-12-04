@@ -35,7 +35,7 @@ from anyio.abc import TaskGroup
 from cliquet.context import Caller
 from cliquet.errors import new_error_id, report_unexpected
 from cliquet.runtime import role_work
-from cliquet_server.app_errors import keeper
+from cliquet_server.app_errors import WEBHOOK_TOOL, keeper
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import Refusal as Refused
 from cliquet_server.arguments import chosen_role
@@ -72,8 +72,6 @@ RETRIES = (
 )
 # How often the owner is told of a webhook's calls given up, at most.
 TOLD_EVERY = timedelta(hours=1)
-# The tool a given-up call is kept under among the app's errors.
-TOOL = "webhook"
 # The statuses a runner answers that are worth another try, besides every 5xx.
 _TRY_AGAIN = frozenset({408, 429})
 # The shortest wait of the loop between two passes, in seconds, so that it never spins on a
@@ -465,15 +463,17 @@ class WebhookCalls:
             return
         self._told[hook.id] = now
         role = "" if hook.role is None else f" for {hook.role}"
-        after = "" if tries == 1 else f", after {tries} tries"
+        host = httpx.URL(hook.url).host
+        times = "1 try" if tries == 1 else f"{tries} tries"
         text = (
-            f"The webhook {hook.id}{role} gave up a call of {hook.url}: {status}{after}. Its "
-            "runner still finds its work in the inbox and in what needs you. Check that the "
-            "runner is up and its address is right, or delete the webhook."
+            f"The webhook{role} at {host} gave up after {times}: {status}. Its runner still "
+            f"finds its work in the inbox and in what needs you. Check that the runner is up and "
+            f"that {hook.url} is its address, or delete the webhook {hook.id} on the app's "
+            "Webhooks tab."
         )
         keep = keeper(self.apps, hook.login, hook.app)
         caller = Caller(hook.login, hook.role, None)
-        await anyio.to_thread.run_sync(keep, caller, TOOL, new_error_id(), text)
+        await anyio.to_thread.run_sync(keep, caller, WEBHOOK_TOOL, new_error_id(), text)
 
 
 # What a call holds, as the owner is told when a webhook is made: in an MCP tool's answer and

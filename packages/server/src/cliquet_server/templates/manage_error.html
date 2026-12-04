@@ -5,6 +5,8 @@
     <h2 class="card-title" id="error-title">Error <code>{{ error.id }}</code></h2>
     {% if error.during == "start" %}
     <p class="text-base-content/70">{{ error.when }}: the app couldn't be started, so nobody could use it: its pages and its calls said it can't be started. Only you read this: it may quote the app's code or data.</p>
+    {% elif error.during == "webhook" %}
+    <p class="text-base-content/70">{{ error.when }}: a webhook{% if error.role %} for <span class="badge badge-ghost">{{ error.role }}</span>{% endif %} gave up a call to its runner. The app's code didn't fail, and nothing was lost. Only you read this.</p>
     {% else %}
     <p class="text-base-content/70">{{ error.when }}: {{ error.caller }}{% if error.role %} <span class="badge badge-ghost">{{ error.role }}</span>{% endif %} called <code>{{ error.tool }}</code>, and the app's code failed. Only you read this: it may quote the app's data.</p>
     {% endif %}

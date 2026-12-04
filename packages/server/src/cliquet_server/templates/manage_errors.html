@@ -3,7 +3,7 @@
 <section class="card card-border" aria-labelledby="errors-title">
   <div class="card-body">
     <h2 class="card-title" id="errors-title">Errors</h2>
-    <p class="text-base-content/70">The calls the app's code failed, newest first: who called which tool, with which role. And the times the app couldn't be started. Only you read them. Each is kept {{ kept_days }} days, and the app's last {{ kept_most }} at most.</p>
+    <p class="text-base-content/70">The calls the app's code failed, newest first: who called which tool, with which role. And the times the app couldn't be started, or a webhook gave up a call. Only you read them. Each is kept {{ kept_days }} days, and the app's last {{ kept_most }} at most.</p>
     {% if errors %}
     <div class="table-scroll">
       <table class="table">
@@ -14,6 +14,8 @@
           <td class="nowrap">{{ error.when }}</td>
           {% if error.during == "start" %}
           <td colspan="2">The app's start</td>
+          {% elif error.during == "webhook" %}
+          <td colspan="2">A webhook{% if error.role %} for <span class="badge badge-ghost">{{ error.role }}</span>{% endif %}</td>
           {% else %}
           <td>{{ error.caller }}{% if error.role %} <span class="badge badge-ghost">{{ error.role }}</span>{% endif %}</td>
           <td><code>{{ error.tool }}</code></td>

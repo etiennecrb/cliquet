@@ -16,6 +16,10 @@ from cliquet_server.db import ERRORS_KEPT, ERRORS_KEPT_FOR, ErrorInfo
 
 _log = logging.getLogger(__name__)
 
+# The tool a webhook's call given up is kept under: `app_` names Cliquet's own, so no function
+# of an app has it.
+WEBHOOK_TOOL = "app_webhook"
+
 
 def keeper(apps: Apps, login: str, name: str) -> KeepError:
     """What keeps the errors of the code of `login`'s published app `name` for its owner, as
@@ -43,9 +47,16 @@ def where_kept(error_id: str) -> str:
 
 def _call(error: ErrorInfo) -> dict[str, Any]:
     """What failed: the error's id, when, and who called which tool with which role, or the
-    app's start, which had no caller."""
+    app's start, which had no caller, or a webhook's call, of the role it calls about."""
     if error.start:
         return {"id": error.id, "when": error.at.isoformat(), "during": "start"}
+    if error.tool == WEBHOOK_TOOL:
+        return {
+            "id": error.id,
+            "when": error.at.isoformat(),
+            "during": "webhook",
+            "role": error.role,
+        }
     return {
         "id": error.id,
         "when": error.at.isoformat(),
