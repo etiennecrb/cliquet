@@ -48,6 +48,8 @@ from cliquet_server.web import (
 )
 from cliquet_server.web.common import content_length
 from cliquet_server.web_sign_in import WebAuth
+from cliquet_server.webhook_calls import WebhookCalls
+from cliquet_server.webhooks import Resolver, system_resolve
 
 logger = logging.getLogger(__name__)
 
@@ -270,12 +272,15 @@ def create_app(
     clock: Callable[[], datetime] | None = None,
     limits: Limits | None = None,
     oidc_transport: httpx.AsyncBaseTransport | None = None,
+    webhook_transport: httpx.AsyncBaseTransport | None = None,
+    webhook_resolve: Resolver = system_resolve,
     first_try: bool = False,
 ) -> Starlette:
     """The server as an ASGI app. `limits`, made from the settings by default, says what one
     caller can make it do, `oidc_transport`, the network by default, reaches the sign-in
-    provider, and `first_try` says that `cliquet-server start` serves it, which
-    `cliquet-server mcp` reaches and starts."""
+    provider, `webhook_transport` and `webhook_resolve`, the network and the system's
+    resolver by default, reach the runners webhooks call, and `first_try` says that
+    `cliquet-server start` serves it, which `cliquet-server mcp` reaches and starts."""
     database = open_database(settings.data_dir, settings.database_url)
     made_executor = executor is None
     used = make_executor(settings, database) if executor is None else executor
@@ -285,7 +290,9 @@ def create_app(
     # An error kept for an owner goes after 30 days, in an app that fails no more too.
     database.drop_old_errors(apps.now())
     limits = Limits.of(settings) if limits is None else limits
-    registry = Registry(apps, limits)
+    # Each app's webhooks, called when a role has work: nudged after each call of an app.
+    webhook_calls = WebhookCalls(apps, transport=webhook_transport, resolve=webhook_resolve)
+    registry = Registry(apps, limits, nudge=webhook_calls.nudge)
     provider = Provider(settings, oidc_transport) if settings.auth == "oidc" else None
     builder = Builder(apps, settings) if builder_enabled(settings) else None
     accounts = Accounts(apps, builder, registry.inputs)
@@ -319,6 +326,8 @@ def create_app(
                 if meter is not None:
                     meter.start()
                 await stack.enter_async_context(me_app.lifespan(me_app))
+                # Stopped before the database closes, its calls in flight with it.
+                await stack.enter_async_context(webhook_calls.running())
                 if provider is not None:
                     # Never in the way of the start: the provider may be slow or down.
                     group = await stack.enter_async_context(anyio.create_task_group())
@@ -377,6 +386,7 @@ def create_app(
     app.state.executor = used
     app.state.apps = apps
     app.state.registry = registry
+    app.state.webhook_calls = webhook_calls
     app.state.limits = limits
     app.state.builder = builder
     app.state.accounts = accounts
