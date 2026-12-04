@@ -45,6 +45,8 @@ When the person asks for one, such as a worker you set up, give it `agent_url` a
 
 `list_tokens()` lists the person's tokens, each with its `token_id`, when it expires and the token that made it. `revoke_token(token_id)` stops one at once, with the tokens it made. Create or revoke a token only when the person asks for it.
 
+A worker that would check the app for work over and over can be called instead, when a role has work: `create_webhook(app, url, role)` has the app call the worker's `https://` address, such as a Hermes route's, and its answer gives the secret the calls are signed with, once, and how to give it to Hermes. A call says only which app and role have work and how much: the worker then claims it with its token. `list_webhooks(app)` gives each webhook's last outcome, and `delete_webhook(app, webhook_id)` stops one. Only the app's owner sets its webhooks, and only when the person asks for one.
+
 The owner downloads the app, with its data and its whole history, as a zip file from `download_url`: a browser link that `builder.overview()` and `builder.publish(remark)` give.
 
 `builder.overview()` lists the latest changes to the data, each with its `commit`. `builder.read_change(commit)` shows what one did to each data file, as a diff, as the History tab shows it to the owner. Only the owner reads it, since a diff quotes the data.

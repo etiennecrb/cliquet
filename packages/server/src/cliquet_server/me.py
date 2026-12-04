@@ -98,6 +98,7 @@ from cliquet_server.tooling import (
     answer,
     idempotent,
 )
+from cliquet_server.webhook_calls import WebhookCalls
 
 LIST, DESCRIBE, SHOW, ACCEPT, DECLINE, RUN = (
     "list_apps",
@@ -630,10 +631,12 @@ def make_me(
     auth: AuthProvider | None = None,
     limits: Limits | None = None,
     builder: Builder | None = None,
+    webhook_calls: WebhookCalls | None = None,
 ) -> FastMCP:
     """The person's endpoint: Cliquet's MCP server for every app a person may use, and, with
     `builder`, the builder's tools for those who may build. With `limits`, each person's calls
-    are counted, the builder's apart, and their runs in their sandbox."""
+    are counted, the builder's apart, and their runs in their sandbox. `webhook_calls` is told
+    of the webhooks the owner's tools make and delete, and checks their addresses."""
 
     person = partial(caller, apps)
     mcp = FastMCP(
@@ -861,7 +864,7 @@ def make_me(
     # The builder's tools, for a builder, after the person's.
     built = frozenset[str]()
     if builder is not None:
-        built = add_builder(mcp, apps, builder, limits) | add_access_tools(mcp, apps)
+        built = add_builder(mcp, apps, builder, limits) | add_access_tools(mcp, apps, webhook_calls)
         mcp.add_middleware(BuildersOnly(apps, built, BUILDER_INSTRUCTIONS))
     if limits is not None:
         elsewhere = dict.fromkeys(built, "the builder")
