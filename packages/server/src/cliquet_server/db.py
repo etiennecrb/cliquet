@@ -1314,6 +1314,8 @@ class Database:
             raise ValueError(f"A token works for {api_tokens.lifetimes()}: choose one.")
         token = api_tokens.new_token()
         with self._sessions.begin() as session:
+            # So that the tokens counted are all there are.
+            _hold(session, _Person, person_id)
             # In the same transaction as the new token: one made while its maker is revoked
             # never outlives it.
             parent = _maker(session, person_id, made_by, now) if made_by is not None else None
@@ -1460,9 +1462,8 @@ class Database:
         already = f"{login}/{name} already calls this address{named}: use the webhook it has."
         with self._sessions.begin() as session:
             app = _owned_app(session, login, name)
-            # Written first, the app's row holds back another add until this one ends, in any
-            # process, so that the webhooks counted are all there are.
-            session.execute(update(_App).where(_App.id == app.id).values(id=_App.id))
+            # So that the webhooks counted are all there are.
+            _hold(session, _App, app.id)
             rows = session.scalars(select(_Webhook).where(_Webhook.app_id == app.id)).all()
             if any(row.role == role and row.url == url for row in rows):
                 raise ValueError(already)
@@ -1965,6 +1966,13 @@ def _ownerless(session: Session, name: str) -> _Sandbox | None:
     assigned = select(_SandboxOwner.owner_id).where(_SandboxOwner.sandbox_id == _Sandbox.id)
     query = select(_Sandbox).where(_Sandbox.name == name, ~assigned.exists())
     return session.scalars(query.order_by(_Sandbox.id).limit(1)).first()
+
+
+def _hold(session: Session, table: type[_App] | type[_Person], row_id: int) -> None:
+    """Write the row `row_id` of `table` first in the session's transaction: it holds back any
+    other transaction that does the same, in any process, until this one ends, so that what
+    it counts next is all there is."""
+    session.execute(update(table).where(table.id == row_id).values(id=table.id))
 
 
 def _aware(value: datetime) -> None:
