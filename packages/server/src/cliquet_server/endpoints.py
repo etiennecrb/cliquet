@@ -375,16 +375,10 @@ class Registry:
             # The errors of the app's code are kept for its owner, whoever the caller is.
             keep = keeper(self._apps, login, name)
             admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)
-            told = partial(
-                tell_over,
-                self.limits,
-                keep,
-                caller,
-                tools.EXECUTE,
-                _who(caller, agent),
-                app_key(login, name),
-            )
-            programs = OwnerBudget(self._programs, self._apps, login, told)
+            calling, counted = _who(caller, agent), app_key(login, name)
+            told = partial(tell_over, self.limits, keep, caller, tools.EXECUTE, calling, counted)
+            told_held = partial(tell_held, self.limits, keep, caller, calling, counted)
+            programs = OwnerBudget(self._programs, self._apps, login, told, told_held)
             server = AppServer(
                 live.runtime,
                 caller,
@@ -610,17 +604,41 @@ def tell_over(
         keep(caller, tool, new_error_id(), f"{who} was refused at the app's address: {over}")
 
 
+def tell_held(
+    limits: Limits | None,
+    keep: KeepError,
+    caller: Caller,
+    who: str,
+    key: str,
+    item: str,
+    over: OverBudget,
+) -> None:
+    """Keep a handler held past the owner's sandbox time as an error of the app, once an hour,
+    so its owner sees why an item added, by a program or from the app's page, waits for an
+    agent: nothing was refused. The whole server's is no owner's to see."""
+    if not over.server and limits is not None and limits.told.first(f"held {key}"):
+        said = f"{who} added {item}, and its kind's handler was held: {over}"
+        keep(caller, tools.INBOX_ADD, new_error_id(), said)
+
+
 class OwnerBudget:
     """Runs an app's programs, and refuses each call one makes into the app's owner's sandbox
     once the month's sandbox time that holds it is used, as the call's tool was refused. A
     program admitted on the grace past its sender's own time has every such call refused.
     The program goes on, so it may still read the history, end a transaction and release
-    a claim. An item it adds is kept, and its kind's handler held (`handlers_held`)."""
+    a claim. An item it adds is kept, and its kind's handler held (`handlers_held`), which
+    `told_held` tells the owner of, with the item's key, as `told` tells them of a refusal."""
 
     def __init__(
-        self, programs: Interpreter, apps: Apps, login: str, told: Callable[[OverBudget], None]
+        self,
+        programs: Interpreter,
+        apps: Apps,
+        login: str,
+        told: Callable[[OverBudget], None],
+        told_held: Callable[[str, OverBudget], None],
     ) -> None:
         self.programs, self.apps, self.login, self.told = programs, apps, login, told
+        self.told_held = told_held
 
     def run(self, person: str, program: Program, answer: Callable[[Call], Answer]) -> Ended:
         """Run `program` for `person`, answering each call with `answer` unless refused."""
@@ -639,18 +657,18 @@ class OwnerBudget:
 
         return self.programs.run(person, program, answered)
 
-    def handlers_held(self, person: str | None) -> str | None:
-        """Why a kind's handler, which runs in the owner's sandbox, may not run now on an item
-        a program of `person`'s adds, or the app's page with None: `HANDLER_HELD` once the
-        month's sandbox time of `person`'s, or of the owner's, is used, each read as `run`
-        reads it. The owner is told as of a refused call. Asked as the item is added, so a
-        program that began with time left may find its sender's used by then."""
+    def handlers_held(self, person: str | None, item: str) -> str | None:
+        """Why a kind's handler, which runs in the owner's sandbox, may not run now on the item
+        of key `item` a program of `person`'s adds, or the app's page with None: `HANDLER_HELD`
+        once the month's sandbox time of `person`'s, or of the owner's, is used, each read as
+        `run` reads it. The owner is told of the handler held (`told_held`). Asked as the item
+        is added, so a program that began with time left may find its sender's used by then."""
         if person is not None and self.apps.over_budget(person) is not None:
             return HANDLER_HELD
         over = self.apps.over_budget(self.login)
         if over is None:
             return None
-        self.told(over)
+        self.told_held(item, over)
         return HANDLER_HELD
 
 

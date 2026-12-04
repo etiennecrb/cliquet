@@ -113,10 +113,10 @@ def test_a_program_s_inbox_add_acts_at_once(desk: Desk) -> None:
 
 
 def test_a_handler_held_leaves_its_item_waiting_with_why(desk: Desk) -> None:
-    asked: list[str | None] = []
+    asked: list[tuple[str | None, str]] = []
 
-    def held(person: str | None) -> str:
-        asked.append(person)
+    def held(person: str | None, key: str) -> str:
+        asked.append((person, key))
         return f"Held for {person}."
 
     def add(app: Any, cliquet: Any) -> Any:
@@ -137,7 +137,7 @@ def test_a_handler_held_leaves_its_item_waiting_with_why(desk: Desk) -> None:
     assert isinstance(added, dict) and added["handler"]["refusal"] == "Held for None."
     nobody = Handling(partial(held, "nobody"))
     assert desk.add(caller=COLLECTOR, handling=nobody)["handler"] is None
-    assert asked == [COLLECTOR.id, None]
+    assert asked == [(COLLECTOR.id, "status:i-1"), (None, "status:i-2")]
     (one, two) = desk.rt.inbox_list(INTAKE, kind="status")
     assert (one["refusal"], two["refusal"]) == (f"Held for {COLLECTOR.id}.", "Held for None.")
     assert desk.rt.store.head() == head

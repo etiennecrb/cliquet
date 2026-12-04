@@ -34,6 +34,7 @@ from cliquet_server.endpoints import (
 )
 from cliquet_server.manifest import accent, language
 from cliquet_server.pages import problem, render
+from cliquet_server.sandbox_time import HANDLER_HELD
 
 from .build import TOO_LARGE
 from .common import (
@@ -190,6 +191,11 @@ def _added_text(server: AppServer, key: str) -> str | None:
     if item.status != WAITING:
         return f"{added} The app applied it."
     if item.refusal is not None:
+        if item.refusal["message"] == HANDLER_HELD:
+            return (
+                f"{added} It waits for an agent: the month's sandbox time is used, so the app "
+                "didn't apply it."
+            )
         return (
             f"{added} The app didn't apply it, so it waits for an agent: {item.refusal['message']}"
         )
@@ -294,8 +300,9 @@ class AppPages:
                 files = {str(file.filename): await file.read() for file in chosen}
         except HTTPException:
             return await refused(_TOO_MUCH, 400)
-        key, who = app_key(login, name), person.login
-        with self.site.screen_call(key, f"{login}/{name}", who, login) as over:
+        # Past the month's sandbox time the item is still added: the app's server holds its
+        # kind's handler, the app's code, and keeps why on the item.
+        with self.site.counted(app_key(login, name), f"{login}/{name}", person.login) as over:
             if over is not None:
                 return await refused(refusal_text(over), 429, given)
             add = partial(server.inbox_add_from_page, given.kind, given.subject, given.text, files)

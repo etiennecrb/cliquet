@@ -221,11 +221,11 @@ class TooLarge(Exception):
 @dataclass(frozen=True)
 class Handling:
     """What a server tells the inbox of the handlers it runs as items are added: `held`, asked
-    for a new item of a kind with a handler, says why none may run now, such as the month's
-    sandbox time used, and `failed` keeps the error of one that failed for the app's owner,
+    with the key of a new item of a kind with a handler, says why none may run now, such as the
+    month's sandbox time used, and `failed` keeps the error of one that failed for the app's owner,
     with its id and its text and traceback, as a server's `keep_error` does."""
 
-    held: Callable[[], str | None] | None = None
+    held: Callable[[str], str | None] | None = None
     failed: Callable[[str, str], object] | None = None
 
 
@@ -2359,7 +2359,7 @@ class Runtime:
             handled = None
             if new and spec.get("handler") in self._handlers:
                 asked = None if handling is None else handling.held
-                why = None if asked is None else asked()
+                why = None if asked is None else asked(item.key)
                 if why is not None:
                     handled = self._handler_refused(item, why, now)
                 else:

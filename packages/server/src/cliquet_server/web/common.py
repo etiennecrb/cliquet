@@ -81,6 +81,15 @@ class Site:
             headers = {"Retry-After": str(over.retry_after)}
             yield JSONResponse({"error": over.told(who == owner)}, 429, headers)
             return
+        with self.counted(key, what, who) as refused:
+            yield refused
+
+    @contextlib.contextmanager
+    def counted(self, key: str, what: str, who: str) -> Generator[JSONResponse | None]:
+        """Run the block as one call of an app's page, made by `who`, counted for `key`,
+        yielding None, or yield the 429 that refuses it when `what` got too many calls: the
+        sandbox time isn't checked, as for the inbox panel's add, whose kind's handler the
+        app's server holds instead (`OwnerBudget.handlers_held`)."""
         limits = self.limits
         if limits is None:
             yield None
