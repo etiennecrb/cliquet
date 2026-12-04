@@ -19,7 +19,7 @@ from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings
 from cliquet_server.webhooks import SECRET_PREFIX, webhook_secret
 
-from .server_helpers import APPS, NOW, act_as, csrf_for, member, signed_in
+from .server_helpers import APPS, NOW, act_as, csrf_for, failing_build, member, signed_in
 from .test_server_webhook_calls import KEY, RUNNER, resolve
 
 TAB = "/manage/etienne/shop/webhooks"
@@ -156,6 +156,79 @@ def test_the_owner_deletes_a_webhook(
     assert server.state.apps.database.webhooks("etienne", "shop") == []
     # Only the delete that took one away.
     assert refreshed == [("etienne", "shop")]
+
+
+def test_the_owner_deletes_a_webhook_of_an_app_that_can_t_start(
+    server: Starlette,
+    owner: TestClient,
+    refreshed: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    apps = server.state.apps
+    hook = apps.database.add_webhook("etienne", "shop", "staff", RUNNER, NOW)
+    apps.forget("etienne", "shop")
+
+    with failing_build(apps, "shop", monkeypatch) as failed:
+        tab = owner.get(TAB)
+        deleted = delete(server, owner, hook.id)
+        after = owner.get(deleted.headers["location"])
+        # Only the add needs the live app: it says why it can't be started.
+        added = add(server, owner, url=f"{RUNNER}/2")
+        # Then the tab says so too, and offers no add that would fail again.
+        failing = owner.get(TAB)
+
+    # Neither the tab nor the delete starts the app.
+    assert tab.status_code == 200 and RUNNER in tab.text
+    assert f'action="{TAB}"' in tab.text
+    assert deleted.status_code == 303
+    assert notice(after) == "Webhook deleted. Its runner is called no more."
+    assert apps.database.webhooks("etienne", "shop") == []
+    assert refreshed == [("etienne", "shop")]
+    assert added.status_code == 503 and "the sandbox is away" in added.text
+    assert failing.status_code == 200
+    assert "etienne/shop can&#39;t be started: the sandbox is away" in failing.text
+    assert f'action="{TAB}"' not in failing.text
+    assert len(failed) == 1
+
+
+def test_the_tab_says_why_it_adds_none_while_the_app_s_roles_can_t_be_read(
+    server: Starlette, owner: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = server.state.apps
+    hook = apps.database.add_webhook("etienne", "shop", "staff", RUNNER, NOW)
+    apps.forget("etienne", "shop")
+    # As for an app published before its roles were kept.
+    monkeypatch.setattr(apps.database, "kept_roles", lambda login, name: None)
+
+    with failing_build(apps, "shop", monkeypatch) as failed:
+        tab = owner.get(TAB)
+
+    # It doesn't start the app to read them.
+    assert failed == [] and apps.current("etienne", "shop") is None
+    assert tab.status_code == 200
+    assert "Cliquet doesn&#39;t know etienne/shop&#39;s roles yet" in tab.text
+    assert f'action="{TAB}"' not in tab.text and f"{TAB}/{hook.id}/delete" in tab.text
+
+
+def test_the_tab_reads_the_roles_of_the_app_as_it_runs(
+    server: Starlette, owner: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = server.state.apps
+    monkeypatch.setattr(apps.database, "kept_roles", lambda login, name: None)
+    owner.get("/apps/etienne/shop")
+    assert apps.current("etienne", "shop") is not None
+
+    tab = owner.get(TAB)
+
+    assert f'action="{TAB}"' in tab.text and 'value="staff"' in tab.text
+
+
+def test_the_tab_of_an_app_that_isn_t_published_is_missing(
+    server: Starlette, owner: TestClient
+) -> None:
+    page = owner.get("/manage/etienne/nothing/webhooks")
+
+    assert page.status_code == 404
 
 
 def test_a_refused_webhook_says_why_on_the_page(

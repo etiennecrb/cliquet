@@ -37,7 +37,7 @@ from cliquet_server.db import (
     may,
 )
 from cliquet_server.diffs import change_entry
-from cliquet_server.endpoints import Registry, app_key, role_label, role_of
+from cliquet_server.endpoints import Registry, app_key, role_label, role_of, why_not_started
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
 from cliquet_server.pages import problem, render
@@ -672,21 +672,24 @@ class Console:
 
     async def webhooks_tab(self, request: Request) -> Response:
         """The app's webhooks, with how each one's last call went, and the form that adds
-        one."""
-        found = await self.site.owned(request)
+        one. It never starts the app: an owner deletes a webhook of one that can't start."""
+        found = await self.site.owner_of(request)
         if isinstance(found, Response):
             return found
-        person, live = found
+        person, info = found
         notice = _WEBHOOK_NOTICES.get(request.query_params.get("notice") or "", "")
-        return await self._webhooks_page(request, person, live, notice=notice)
+        return await self._webhooks_page(request, person, info, notice=notice)
 
     async def add_webhook(self, request: Request) -> Response:
         """Add a webhook, and show its secret this once. A refused one comes back as the
         owner filled it, with why."""
-        posted = await self._owned_form(request)
-        if isinstance(posted, Response):
-            return posted
-        person, live, form = posted
+        found = await self.site.owned(request)
+        if isinstance(found, Response):
+            return found
+        person, live = found
+        form = await self._form(request)
+        if isinstance(form, Response):
+            return form
         role = form_value(form.get("role")) or None
         url = form_value(form.get("url"))
         roles = list(live.runtime.manifest["roles"])
@@ -699,7 +702,7 @@ class Console:
             made = await make_webhook(self.apps, calls, live.info, role, url)
         except (ValueError, Refusal) as error:
             return await self._webhooks_page(
-                request, person, live, notice=str(error), refused=True, role=role, url=url
+                request, person, live.info, notice=str(error), refused=True, role=role, url=url
             )
         hook = made.webhook
         shown = {
@@ -710,36 +713,36 @@ class Console:
             # Its words, each `code` part between two backticks.
             "holds": CALLS_HOLD.split("`"),
         }
-        return await self._webhooks_page(request, person, live, made=shown)
+        return await self._webhooks_page(request, person, live.info, made=shown)
 
     async def delete_webhook(self, request: Request) -> Response:
-        """Delete one of the app's webhooks: its runner is called no more."""
-        posted = await self._owned_form(request)
-        if isinstance(posted, Response):
-            return posted
-        _person, live, _form = posted
-        login, name = live.info.login, live.info.name
+        """Delete one of the app's webhooks: its runner is called no more. It never starts the
+        app, as the MCP tool doesn't."""
+        found = await self.site.owner_of(request)
+        if isinstance(found, Response):
+            return found
+        form = await self._form(request)
+        if isinstance(form, Response):
+            return form
+        _person, info = found
+        login, name = info.login, info.name
         calls = request.app.state.webhook_calls
         gone = await forget_webhook(self.apps, calls, login, name, request.path_params["webhook"])
         notice = "deleted" if gone else "missing"
         return RedirectResponse(f"/manage/{login}/{name}/webhooks?notice={notice}", 303)
 
-    async def _owned_form(self, request: Request) -> tuple[PersonInfo, Live, FormData] | Response:
-        """The signed-in owner, their app, started, and the form they sent with its token, or
-        the page that refuses them."""
-        found = await self.site.owned(request)
-        if isinstance(found, Response):
-            return found
+    async def _form(self, request: Request) -> FormData | Response:
+        """The form the owner sent, with its token, or the page that refuses it."""
         form = await request.form()
         if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
             return form_expired(request)
-        return *found, form
+        return form
 
     async def _webhooks_page(
         self,
         request: Request,
         person: PersonInfo,
-        live: Live,
+        info: AppInfo,
         *,
         notice: str = "",
         refused: bool = False,
@@ -747,19 +750,39 @@ class Console:
         role: str | None = None,
         url: str = "",
     ) -> Response:
-        """The Webhooks tab: 400 for a refused form, which it shows again as it was sent."""
-        login, name = live.info.login, live.info.name
+        """The Webhooks tab: 400 for a refused form, which it shows again as it was sent. It
+        never starts the app: while its last start failed, or its roles aren't known without
+        starting it, it lists and deletes its webhooks, and says why it adds none."""
+        login, name = info.login, info.name
         hooks = await anyio.to_thread.run_sync(self.apps.database.webhooks, login, name)
         key = webhook_key(self.settings)
-        context = manage_context(live, "webhooks")
+        cannot = key.message if isinstance(key, WebhookRefusal) else None
+        # As kept at each publish and start, else from the app as it runs: never started here.
+        roles = await anyio.to_thread.run_sync(self.apps.database.kept_roles, login, name)
+        live = self.apps.current(login, name)
+        if roles is None and live is not None:
+            roles = list(live.runtime.manifest["roles"])
+        failed = self.apps.failed(login, name)
+        if failed is not None:
+            # Its add would start it, and fail again.
+            why = why_not_started(failed, login, login, name)
+            cannot = cannot or f"{login}/{name} can't be started: {why}"
+        elif roles is None:
+            # Published before its roles were kept, and not started since.
+            cannot = cannot or (
+                f"Cliquet doesn't know {login}/{name}'s roles yet: open the app, then come "
+                "back to add a webhook."
+            )
+        # The header from the app as it runs, else from its record.
+        context = manage_context(live or info, "webhooks")
         context["webhooks"] = {
             "csrf": self.auth.csrf_token(request) or "",
             "notice": notice[:300],
             "refused": refused,
             "made": made,
-            "cannot": key.message if isinstance(key, WebhookRefusal) else None,
+            "cannot": cannot,
             "most": MAX_WEBHOOKS,
-            "roles": list(live.runtime.manifest["roles"]),
+            "roles": roles or [],
             "role": role,
             "url": url,
             "rows": [_webhook_row(hook) for hook in hooks],
