@@ -18,6 +18,7 @@ The server reads each setting from an environment variable, once, when it starts
 | `CLIQUET_WEBSITE_URL` | Same as `CLIQUET_BASE_URL` | | The website each MCP server names to its clients | [Access to the server](operations.md#access-to-the-server) |
 | `CLIQUET_DATABASE_URL` | `sqlite:///<CLIQUET_DATA_DIR>/server.db` | | The server's database, as a SQLAlchemy address. The image includes SQLite's driver only | |
 | `CLIQUET_PRIVACY_URL` | Unset | | Your privacy notice's address, which the console links to. Unset, it shows no link | [Privacy notice](operations.md#privacy-notice) |
+| `CLIQUET_WEBHOOK_PRIVATE` | `0` | | `1` lets a webhook call a private, loopback or link-local address, or one over plain HTTP, for runners on your own network | |
 
 ## Sign-in
 

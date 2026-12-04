@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     allow_remote_local_executor: bool = False
     # Whether every new person may build, from their sign-up, not only the server's first.
     grant_build_on_sign_up: bool = False
+    # Whether a webhook may call a private, loopback or link-local address, or one over plain
+    # HTTP: for a self-hoster whose runners are on their own network. See `webhooks`.
+    webhook_private: bool = False
     secret_key: SecretStr | None = None
     sprites_token: SecretStr | None = None
     sprites_prefix: str = DEFAULT_PREFIX
@@ -171,6 +174,7 @@ class Settings(BaseSettings):
         "allow_remote_dev_login",
         "allow_remote_local_executor",
         "grant_build_on_sign_up",
+        "webhook_private",
         mode="before",
     )
     @classmethod
@@ -387,6 +391,7 @@ class Settings(BaseSettings):
             "allow_remote_dev_login": env.get("CLIQUET_ALLOW_REMOTE_DEV_LOGIN") or "",
             "allow_remote_local_executor": env.get("CLIQUET_ALLOW_REMOTE_LOCAL_EXECUTOR") or "",
             "grant_build_on_sign_up": env.get("CLIQUET_GRANT_BUILD_ON_SIGN_UP") or "",
+            "webhook_private": env.get("CLIQUET_WEBHOOK_PRIVATE") or "",
             "secret_key": _optional(env, "CLIQUET_SECRET_KEY"),
             "sprites_token": _optional(env, "CLIQUET_SPRITES_TOKEN"),
             "sprites_prefix": env.get("CLIQUET_SPRITES_PREFIX") or DEFAULT_PREFIX,

@@ -197,6 +197,14 @@ def test_a_public_local_executor_is_refused() -> None:
         Settings.from_env({"CLIQUET_ALLOW_REMOTE_LOCAL_EXECUTOR": "maybe"})
 
 
+def test_webhooks_call_only_public_https_addresses_unless_allowed() -> None:
+    assert Settings.from_env({}).webhook_private is False
+    assert Settings.from_env({"CLIQUET_WEBHOOK_PRIVATE": "1"}).webhook_private is True
+    assert Settings.from_env({"CLIQUET_WEBHOOK_PRIVATE": "0"}).webhook_private is False
+    with pytest.raises(SettingsError, match="CLIQUET_WEBHOOK_PRIVATE must be 1 or 0"):
+        Settings.from_env({"CLIQUET_WEBHOOK_PRIVATE": "maybe"})
+
+
 def test_healthz(settings: Settings) -> None:
     response = TestClient(create_app(settings)).get("/healthz")
     assert response.status_code == 200
