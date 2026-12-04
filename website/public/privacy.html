@@ -66,7 +66,7 @@
     <p>This notice is for the Cliquet service at <a href="https://app.cliquet.dev">app.cliquet.dev</a>,
       a free beta that anyone may sign up for. The website, cliquet.dev, only counts its page views, with no cookies: see its
       <a href="/legal">legal notice</a>.</p>
-    <p>Last updated: 3 December 2026</p>
+    <p>Last updated: 4 December 2026</p>
 
     <h2>Who keeps your data</h2>
     <p>Étienne Corbillé keeps it, as the controller. He is a private person, acting in a personal
@@ -106,6 +106,11 @@
         and token id of whoever added it, and when. It keeps its status, the commit that
         completed it, and why the app refused it, if it did. This is so nothing that arrived
         is lost, and so each item's outcome can be traced.</li>
+      <li>The webhooks an app's owner sets, so that the app calls their agents when there is
+        work: each one's address, its role, the name of the token that made it, if one did,
+        when it was made, and when its last call went, how it went, and since when its calls
+        fail. Its secret is never kept. A call carries none of the app's data: only the app's
+        name, with its owner's login, the role, and how much work waits, never what it is.</li>
       <li>The emails you invite to an app, so the person invited can accept.</li>
       <li>When you last used your apps, so your sandbox can start ahead of time.</li>
       <li>How long your apps' code ran each month, so that each account, and the whole
@@ -128,6 +133,8 @@
       <li>Okta's Auth0 signs people in, on a tenant in the EU.</li>
       <li>Resend sends the sign-in emails, such as the one that verifies your email, from
         Cliquet's own address. It receives your email address and the email.</li>
+      <li>The address an app's owner sets as a webhook receives its calls: the app's name,
+        with its owner's login, a role, and how much work waits.</li>
     </ul>
     <p>Fly.io, Okta and Resend are US companies. Transfers to them rely on the EU–US Data Privacy
       Framework or the EU's standard contractual clauses.</p>
@@ -148,6 +155,7 @@
         never sent twice.</li>
       <li>An inbox item, with its files, for as long as the app exists, done or not, so the
         same item is never taken twice.</li>
+      <li>A webhook, until its owner deletes it, or the app.</li>
       <li>How long your apps' code ran, for the current month and the one before. It stays
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
@@ -165,6 +173,7 @@
       <li>An effect is seen by the app's owner and by the roles that may perform it.</li>
       <li>An inbox item is seen by the app's owner and by the roles that handle its kind. Whoever
         adds one sees only its key and status after that.</li>
+      <li>An app's webhooks are seen by its owner only.</li>
       <li>A token limited to one app and one role reaches only that.</li>
     </ul>
     <p>The operator of the server can technically read every app on it. He looks only to fix a
