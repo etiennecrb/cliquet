@@ -19,12 +19,13 @@ from starlette.testclient import TestClient
 from cliquet import Caller
 from cliquet import claims as cl
 from cliquet_server.app import create_app
+from cliquet_server.app_errors import WEBHOOK_TOOL
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, WebhookInfo
 from cliquet_server.endpoints import Registry
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings
-from cliquet_server.webhook_calls import TOOL, WebhookCalls, call_body
+from cliquet_server.webhook_calls import WebhookCalls, call_body
 from cliquet_server.webhooks import webhook_secret
 
 from .server_helpers import NOW, program, program_value
@@ -145,7 +146,7 @@ class Desk:
     def errors(self) -> list[str]:
         """The texts of the errors kept for the desk's owner, oldest first."""
         kept = self.database.errors("etienne", "desk", self.clock[0], 100)
-        assert all(one.tool == TOOL for one in kept)
+        assert all(one.tool == WEBHOOK_TOOL for one in kept)
         return [one.text for one in reversed(kept)]
 
 
@@ -349,7 +350,7 @@ def test_a_failed_call_is_tried_again_under_its_id_then_given_up_and_told(desk: 
     assert (failed.last_status, failed.failing_since) == ("503", NOW)
     (told,) = desk.errors()
     assert told.startswith(
-        f"The webhook {desk.hook.id} for intake gave up a call of {RUNNER}: 503, after 5 tries."
+        "The webhook for intake at runner.example.com gave up after 5 tries: 503. "
     )
     assert "ACME" not in told and "ticket" not in told
 
@@ -395,7 +396,7 @@ def test_a_client_error_is_given_up_at_once_but_a_timeout_or_408_tried_again(des
     requests = desk.runner.requests
     assert len(requests) == 5
     (told,) = desk.errors()
-    assert ": 410, after 4 tries." in told
+    assert "gave up after 4 tries: 410." in told
     # Given up: the item passed its 10 minutes meanwhile, so a new call says it still waits.
     ids = [request.headers["webhook-id"] for request in requests]
     assert ids[:4] == [ids[0]] * 4 and ids[4] != ids[0]
@@ -480,8 +481,11 @@ def test_a_call_to_a_private_address_is_refused_and_recorded(desk: Desk) -> None
     (found,) = desk.database.webhooks("etienne", "desk")
     assert (found.id, found.last_status) == (inside.id, "refused: private address")
     (told,) = desk.errors()
-    assert told.startswith(f"The webhook {inside.id} for intake gave up a call of ")
-    assert ": refused: private address." in told
+    assert told.startswith(
+        "The webhook for intake at inside.example.com gave up after 1 try: "
+        "refused: private address."
+    )
+    assert inside.id in told
 
 
 def test_a_host_unknown_at_call_time_is_tried_again(desk: Desk) -> None:

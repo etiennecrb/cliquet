@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet_server.app import create_app
+from cliquet_server.app_errors import WEBHOOK_TOOL, summary
 from cliquet_server.db import MAX_WEBHOOKS
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings
@@ -248,3 +249,31 @@ def test_only_the_owner_sees_or_changes_the_webhooks(
         assert RUNNER not in page.text
     assert database.webhooks("etienne", "shop") == [hook]
     assert refreshed == []
+
+
+def test_a_webhook_s_call_given_up_is_its_own_kind_of_error(
+    server: Starlette, owner: TestClient
+) -> None:
+    told = (
+        "The webhook for staff at runner.example.com gave up after 5 tries: 503. Its runner "
+        "still finds its work in the inbox and in what needs you."
+    )
+    database = server.state.apps.database
+    database.keep_error("etienne", "shop", "e-1", NOW, "etienne", "staff", WEBHOOK_TOOL, told)
+    (kept,) = database.errors("etienne", "shop", NOW)
+
+    listed = owner.get("/manage/etienne/shop/errors").text
+    page = owner.get("/manage/etienne/shop/errors/e-1").text
+
+    assert summary(kept) == {
+        "id": "e-1",
+        "when": NOW.isoformat(),
+        "during": "webhook",
+        "role": "staff",
+        "line": told,
+    }
+    row = listed.split("<tbody>")[1].split("</tr>")[0]
+    assert 'A webhook for <span class="badge badge-ghost">staff</span>' in row
+    assert WEBHOOK_TOOL not in row and told in row
+    assert "gave up a call to its runner. The app's code didn't fail" in page
+    assert "called <code>" not in page and told in page
