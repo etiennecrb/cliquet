@@ -278,7 +278,7 @@ An item keeps its subject, its text, its fields, at most 5 files, and who added 
 
 ### Add an item yourself
 
-When your role may add items of a kind, the app's screens, which **Open the app** opens, show **Add to the inbox**. Choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The panel then says which.
+When your role may add items of a kind, the app's screens, which **Open the app** opens, show **Add to the inbox**. Choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The panel then says which. Once the app owner's [sandbox time](guides/account.md#the-account-tab) is used, the item is still added, but its handler doesn't run: it waits for an agent, and the panel says why.
 
 ## API tokens
 

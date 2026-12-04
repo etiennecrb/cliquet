@@ -50,7 +50,7 @@ from .server_helpers import (
     unexpected,
     with_accent,
 )
-from .test_server_inbox_page import DESK
+from .test_server_inbox_page import DESK, add, as_member
 
 BASE = "http://127.0.0.1:8800"
 INTAKE_IDA = Caller("ida", "intake")
@@ -640,9 +640,51 @@ def test_past_an_owner_s_budget_an_item_is_added_and_its_handler_held(
         ("etienne", HANDLER_HELD),
     ]
     assert json.loads((runtime.store.data_dir / "log.json").read_text()) == {"statuses": ["open"]}
-    # The owner sees why among the app's errors, once an hour.
+    # The owner sees why among the app's errors, once an hour, as no refusal.
     (kept,) = database.errors("etienne", "desk", clock.now)
-    assert kept.text.endswith(f"was refused at the app's address: {OWNER_WORDS}")
+    assert re.fullmatch(
+        f"sam.* added status:i-2, and its kind's handler was held: {re.escape(OWNER_WORDS)}",
+        kept.text,
+    ), kept.text
+
+
+def test_past_an_owner_s_budget_the_page_adds_an_item_and_holds_its_handler(
+    capped: Starlette, clock: Clock, tmp_path: Path
+) -> None:
+    folder = tmp_path / "desk"
+    (folder / "data").mkdir(parents=True)
+    (folder / "app.py").write_text(DESK)
+    (folder / "data" / "log.json").write_text('{"statuses": []}')
+    apps = capped.state.apps
+    apps.import_folder(folder, "etienne", "desk")
+    with signed_in(capped) as client:
+        csrf = as_member(capped, client, "sam", "clerk")
+        # The app starts with time left, as its page opens.
+        assert client.get("/apps/etienne/desk/clerk").status_code == 200
+        spend(meter_of(capped), clock, "etienne", 600)
+        said = {}
+        for kind in ("status", "note"):
+            sent = add(client, "clerk", csrf, kind=kind, subject="open")
+            assert sent.status_code == 303, kind
+            said[kind] = client.get(sent.headers["location"]).text
+        live = apps.current("etienne", "desk")
+        assert live is not None
+        runtime = live.runtime
+
+    assert (
+        "Added to the inbox as status:i-1. It waits for an agent: the month&#39;s sandbox time "
+        "is used, so the app didn&#39;t apply it."
+    ) in said["status"]
+    assert "Added to the inbox as note:i-1. It waits for an agent." in said["note"]
+    listed = runtime.inbox_list(INTAKE_IDA)
+    assert sorted((one["key"], one["refusal"]) for one in listed) == [
+        ("note:i-1", None),
+        ("status:i-1", HANDLER_HELD),
+    ]
+    assert json.loads((runtime.store.data_dir / "log.json").read_text()) == {"statuses": []}
+    # The owner sees why among the app's errors, once an hour, as no refusal.
+    (kept,) = apps.database.errors("etienne", "desk", clock.now)
+    assert kept.text == f"sam added status:i-1, and its kind's handler was held: {OWNER_WORDS}"
 
 
 def test_past_an_owner_s_budget_the_console_neither_restores_nor_builds(

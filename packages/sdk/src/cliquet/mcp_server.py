@@ -130,7 +130,7 @@ class AppServer:
         files: Inputs | None = None,
         interpreter: Interpreter | None = None,
         person: str | None = None,
-        handlers_held: Callable[[str | None], str | None] | None = None,
+        handlers_held: Callable[[str | None, str], str | None] | None = None,
     ) -> None:
         """Serve `runtime` for `caller`. A server that keeps the errors of the app's code for
         the app's owner gives `keep_error`. `interpreter` runs the programs `execute` takes,
@@ -143,7 +143,8 @@ class AppServer:
         `serverInfo`. `files` keeps the references to the files the person uploads for an
         action: a server without it takes no file. `handlers_held` says why a kind's handler
         may not run now on an item added, by a program `person` sent, or with None, by the
-        server's own page: the item keeps it as its refusal (`Runtime.inbox_add`)."""
+        server's own page, and the item's key: the item keeps it as its refusal
+        (`Runtime.inbox_add`)."""
         self.runtime = runtime
         self.files = files
         self.interpreter = interpreter

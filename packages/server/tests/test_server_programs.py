@@ -507,7 +507,9 @@ def test_only_a_program_admitted_past_its_sender_s_time_has_its_actions_refused(
             over["sam"] = OverBudget("used", "used by sam", 60, server=False)
             return Finished([first, answer(sale)])
 
-    budget = OwnerBudget(Interpreter(), cast(Apps, apps), "etienne", lambda over: None)
+    budget = OwnerBudget(
+        Interpreter(), cast(Apps, apps), "etienne", lambda over: None, lambda item, over: None
+    )
     program = Program("", (Namespace("app", None),), Limits(5, 64 << 20, 5))
 
     def answer(made: Call) -> Answer:
