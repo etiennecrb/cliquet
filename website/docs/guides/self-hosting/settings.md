@@ -18,7 +18,7 @@ The server reads each setting from an environment variable, once, when it starts
 | `CLIQUET_WEBSITE_URL` | Same as `CLIQUET_BASE_URL` | | The website each MCP server names to its clients | [Access to the server](operations.md#access-to-the-server) |
 | `CLIQUET_DATABASE_URL` | `sqlite:///<CLIQUET_DATA_DIR>/server.db` | | The server's database, as a SQLAlchemy address. The image includes SQLite's driver only | |
 | `CLIQUET_PRIVACY_URL` | Unset | | Your privacy notice's address, which the console links to. Unset, it shows no link | [Privacy notice](operations.md#privacy-notice) |
-| `CLIQUET_WEBHOOK_PRIVATE` | `0` | | `1` lets a webhook call a private, loopback or link-local address, or one over plain HTTP, for runners on your own network | |
+| `CLIQUET_WEBHOOK_PRIVATE` | `0` | | `1` lets a webhook call a private, loopback or link-local address, or one over plain HTTP, for runners on your own network | [Webhooks](../../agents.md#webhooks) |
 
 ## Sign-in
 
@@ -29,7 +29,7 @@ The server reads each setting from an environment variable, once, when it starts
 | `CLIQUET_OIDC_CLIENT_ID` | Unset | | The application's client ID at the provider | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_OIDC_CLIENT_SECRET` | Unset | Yes | The application's client secret at the provider | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_OIDC_AUDIENCE` | `<CLIQUET_BASE_URL>/me/mcp` | | The audience of the access tokens `/me/mcp` takes. Set it only when your provider can't use that URL as an API's identifier | [MCP clients](sign-in.md#mcp-clients) |
-| `CLIQUET_SECRET_KEY` | Unset | Yes | At least 32 characters, which sign the session cookies. `oidc` needs it. Unset, each start makes a new one, which signs everyone out | [Set up Auth0](sign-in.md#set-up-auth0) |
+| `CLIQUET_SECRET_KEY` | Unset | Yes | At least 32 characters, which sign the session cookies and make each webhook's secret. `oidc` and webhooks need it. Unset, each start makes a new one for the cookies, which signs everyone out, and no webhook can be made. Changed, every webhook's secret changes too | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_GRANT_BUILD_ON_SIGN_UP` | `0` | | `1` gives every new person the right to build as they choose their login, not only the server's first | [The right to build](operations.md#the-right-to-build) |
 | `CLIQUET_SIGN_UP_PARAMS` | Unset | | What your server's `/signup` adds to the provider's sign-in request, so that it opens on its sign-up form, such as `screen_hint=signup` for Auth0. Unset, `/signup` is the same as `/login` | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_VERIFY_EMAIL_DAYS` | 7 | | The days a person whose email isn't verified has to verify it, from when they choose their login. Then they use nothing until they do | [Unverified emails](sign-in.md#unverified-emails) |

@@ -86,6 +86,8 @@ An app's [effects](../agents.md#effects), the sends its agents perform outside, 
 
 An app's [inbox](../agents.md#inbox) is the outbox's mirror: what arrived, such as emails, waits there before it enters the app. Each item is kept as it came, beside the claims, never in the data, and the app's rules never see it. It enters the data only through an action, its kind's handler or one an agent calls, whose commit names the item in an `App-Completed` trailer. Items are kept for as long as the app exists.
 
+An app's [webhooks](../agents.md#webhooks) call a routine's runner when one of its roles has work. Cliquet finds the work in the app's files, without its code, and a call says only how much there is: the runner then claims it with its own token. Calls are signed with a secret Cliquet makes from its own key, and stores nowhere.
+
 Once an app is published, its data changes only through its actions, or through a *migration*: a short script that comes with a new version and updates the data to its new shape.
 
 ## The sandbox

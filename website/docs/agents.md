@@ -1,6 +1,6 @@
 ---
 icon: lucide/plug
-description: "Connect Claude, ChatGPT or any MCP client to Cliquet, and give routines an API token."
+description: "Connect Claude, ChatGPT or any MCP client to Cliquet, give routines an API token, and wake them with a webhook."
 ---
 
 # Connect your agents
@@ -223,7 +223,7 @@ It answers 20 `items` at most, the oldest first, and `more`, how many more there
 
 - **Finishing takes it off.** Once a change that completes the key is kept, by any run or from a screen, claimed or not, the item leaves the list. A completion also takes its key out of the claim that holds it, and a claim with nothing left ends.
 - **Done or set aside.** Both are completions, each an action of the app, such as `move` for a booking moved and one that leaves a booking where it is, with the reason. So agents claim before they work, complete what they finish, and never release what they didn't finish: released unfinished, it is dropped.
-- **Who sees it.** The owner sees every item, and everyone else the items for their roles, since a key quotes the app's data. `list_apps` gives each app's count of items for you, as `needs_you`, so your assistant can tell you. Cliquet sends no notifications: your assistant is the channel. The app's screens can show the list too.
+- **Who sees it.** The owner sees every item, and everyone else the items for their roles, since a key quotes the app's data. `list_apps` gives each app's count of items for you, as `needs_you`, so your assistant can tell you. Cliquet sends people no notifications: your assistant is the channel. A [webhook](#webhooks) wakes a routine instead. The app's screens can show the list too.
 - **Dismiss what can't be finished.** For work nothing can complete any more, such as a booking number mistyped in a claim, the owner can dismiss its item. Ask your assistant, for example "Booking B-0102 doesn't exist: dismiss it from what needs me in the meeting rooms." It calls `cliquet.dismiss(key="booking:B-0102")`.
 - **A lock is never dropped.** A kind of claim that no action completes only guards writes, such as the week's report on the rooms while it is written.
 
@@ -279,6 +279,145 @@ An item keeps its subject, its text, its fields, at most 5 files, and who added 
 ### Add an item yourself
 
 When your role may add items of a kind, the app's screens, which **Open the app** opens, show **Add to the inbox**. Choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The panel then says which. Once the app owner's [sandbox time](guides/account.md#the-account-tab) is used, the item is still added, but its handler doesn't run: it waits for an agent, and the panel says why.
+
+## Webhooks
+
+A routine that waits for work would check the app over and over, and pay for a process, sometimes a model, each time it finds nothing. An app can call it instead, with a *webhook*: an address Cliquet calls when one of its roles has work. What takes the call and starts the routine is its *runner*, such as a Hermes agent on a server your team runs.
+
+Say an admin's routine handles the front desk's requests in the meeting rooms' [inbox](#inbox). With a webhook for the role `admin`, Cliquet calls its runner when a request arrives, and the routine runs only then.
+
+### Make a webhook
+
+Only the app's owner makes its webhooks, one for each role a runner works as. Ask your assistant, such as "Call https://hermes.example.com/webhooks/rooms-admin when the meeting rooms have work for admin." It calls `create_webhook`, with the app, the role and the address. Or add one on the app's **Webhooks** tab in the console.
+
+Either way, you get the webhook's id, such as `wh_3f9c…`, and its *secret*, such as `whsec_…`. Give the secret to the runner, which checks with it that each call comes from Cliquet. It is shown only this once: Cliquet makes it from the server's own secret key and the webhook's id, and stores it nowhere. For a new secret, delete the webhook and make another.
+
+- **Published apps.** An app gets webhooks once it is published, at most 10, and one for each address and role. In an app without roles, a webhook has no role.
+- **Public HTTPS only.** The address starts with `https://`, holds no user name or password, and its host is at a public address, never a private, loopback, link-local or reserved one. Cliquet checks it when the webhook is made and again before each call, then connects to the address it checked, and follows no redirect. A runner that serves plain HTTP needs TLS in front of it, as [Wake a Hermes agent](#wake-a-hermes-agent) shows. A self-hosted server may allow private addresses, and plain HTTP, with [`CLIQUET_WEBHOOK_PRIVATE`](guides/self-hosting/settings.md#server).
+- **Its last call.** `list_webhooks` and the **Webhooks** tab give each webhook's role, address, and how its last call went, such as `200`, `timeout` or `refused: private address`, with since when its calls fail. Never its secret.
+- **Delete one.** Ask your assistant, which calls `delete_webhook`, or delete it on the **Webhooks** tab. Its runner is called no more. Deleting the app deletes its webhooks.
+
+Your assistant makes or deletes a webhook only when you ask it to, as for a share or a token.
+
+### The work that calls it
+
+A role's work is what a runner of that role could take now, which no claim holds:
+
+- an [inbox](#inbox) item waiting, of a kind the role handles, from the moment it is added;
+- an [effect](#effects) waiting, failed or ambiguous, that the role may perform, such as one a person asked for from a screen;
+- work a [claim](#claims) left unfinished when it ended, of a kind the role may claim.
+
+Cliquet reads it from the app's files, as it reads [what needs you](#what-needs-you), so finding work runs none of the app's code.
+
+### When Cliquet calls
+
+Cliquet checks each app with a webhook every 15 seconds, and at once after an item is added or a change is kept.
+
+- **New work.** A call goes out when work appears that wasn't there at the last check, including work a claim left when it ended.
+- **Merged.** A webhook is called at most once a minute, and what appears meanwhile goes in the next call. Five requests within a minute make two calls at most: one for the first, and one for the rest.
+- **Reminders.** Work still waiting is called about again 10 minutes after it was first seen, then after an hour, and no more.
+- **Nothing waiting, no call.** A runner that waits costs nothing, model included.
+- **After a restart** of the server, the work waiting counts as new once.
+
+A call the runner doesn't answer with a `2xx` status has failed:
+
+- **Tried again**, with the same delivery id, after 30 seconds, 2 minutes, 10 minutes and an hour, when it gets no answer within 10 seconds, can't connect, fails TLS or finds no host, or when the runner answers `408`, `429` or a `5xx`. A `Retry-After` header may make a wait longer, up to an hour.
+- **Given up at once** on any other answer, a redirect or a `404` included, or when the address is refused.
+- **One at a time.** While a call is tried again, no other goes out to that webhook. The next one counts what is new since.
+
+A call given up is the webhook's last status, and the app's **Errors** tab tells you, at most once an hour for each webhook.
+
+### A call is a signal
+
+A call says which app and role have work, and how much, but never what it is. The runner then claims the work with its own [API token](#api-tokens), as any routine does.
+
+So a runner never needs a call to get its work right. One that missed a call, because it was down, still finds its work with `cliquet.inbox()`, `cliquet.effects()` and `cliquet.needs_you()`. A routine that also runs on a slow schedule, such as once a day, picks up what a lost call missed.
+
+Each call is a `POST` of a few hundred bytes of JSON:
+
+```json
+{
+  "type": "cliquet.work",
+  "app": "sam/meeting-rooms",
+  "role": "admin",
+  "waiting": 3,
+  "new": 2,
+  "sent_at": "2026-12-04T09:15:00+00:00",
+  "text": "sam/meeting-rooms has 2 new items for admin"
+}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `type` | Always `cliquet.work` |
+| `app` | The app, as its owner's login and its name |
+| `role` | The role that has work, or `null` in an app without roles |
+| `waiting` | How many items of work wait now |
+| `new` | How many are new since the last call. `0` for a reminder |
+| `sent_at` | When the call was made, in UTC |
+| `text` | One line the runner can take as its prompt, as above. With nothing new, such as `sam/meeting-rooms still has 3 items waiting for admin`. In an app without roles, it names no role |
+
+Each call is signed twice with the webhook's secret, so a runner checks whichever it knows:
+
+| Header | What it holds |
+| --- | --- |
+| `webhook-id` | The delivery id, such as `msg_5d1e…`, new for each call and the same on its retries |
+| `webhook-timestamp` | When this try was sent, in Unix seconds |
+| `webhook-signature` | [Standard Webhooks](https://www.standardwebhooks.com/)' signature: `v1,` and the base64 HMAC-SHA256 of `<id>.<timestamp>.<body>`, keyed by the secret's base64 part after `whsec_`, decoded |
+| `X-Webhook-Timestamp` | The same time, for Hermes |
+| `X-Webhook-Signature-V2` | Hermes's generic signature: the hex HMAC-SHA256 of `<timestamp>.<body>`, keyed by the whole secret as text |
+| `Content-Type` | `application/json` |
+
+A runner refuses a call whose signature doesn't match, or whose timestamp is more than 5 minutes off, and runs only once for a delivery id. A Standard Webhooks library checks all three.
+
+### Wake a Hermes agent
+
+[Hermes](https://github.com/NousResearch/hermes-agent) takes webhooks on routes, each with its own secret and prompt, and runs an agent for each call. It serves them over plain HTTP, on port 8644, so put a reverse proxy with TLS in front of it, such as [Caddy](https://caddyserver.com/), which gets a certificate by itself. This sets up a route for the meeting rooms' admin, at `hermes.example.com`, a name that points at the Hermes server.
+
+<div class="steps" markdown>
+
+1. **Turn on Hermes's webhooks.** In `~/.hermes/config.yaml`, have them listen only on the server itself, and restart the gateway:
+
+    ```yaml
+    platforms:
+      webhook:
+        enabled: true
+        extra:
+          host: 127.0.0.1
+          port: 8644
+    ```
+
+2. **Put Caddy in front.** In Caddy's `Caddyfile`, send `hermes.example.com` to Hermes, then reload Caddy:
+
+    ```text
+    hermes.example.com {
+        reverse_proxy 127.0.0.1:8644
+    }
+    ```
+
+    Each route is then at `https://hermes.example.com/webhooks/<route>`.
+
+3. **Make the webhook.** Ask your assistant: "Call https://hermes.example.com/webhooks/rooms-admin when the meeting rooms have work for admin." Copy the secret it shows.
+
+    If work already waits, Cliquet calls at once, before the route exists. Hermes answers `404`, and the **Errors** tab says the call was given up. The next new work, or the reminder 10 minutes later, calls again.
+
+4. **Make the route.** On the Hermes server, give the route the same name and the secret:
+
+    ```bash
+    hermes webhook subscribe rooms-admin \
+      --secret 'whsec_…' \
+      --events cliquet.work \
+      --prompt "{text}. Handle the requests waiting in the meeting rooms' inbox." \
+      --description "Cliquet: the meeting rooms' admin work"
+    ```
+
+    The route is live at once. It checks the calls' Standard Webhooks signature, and its prompt starts with the call's `text`.
+
+5. **Give the agent the app.** The agent reaches the meeting rooms at the app's own URL, with an [API token](#api-tokens) limited to the app, as `admin`. Hermes gives a webhook's run few tools by default: check in [Hermes's webhook docs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/messaging/webhooks.md) that the route's run reaches the app.
+
+</div>
+
+Add an item to the inbox: within seconds, Hermes's log shows the call, and `list_webhooks` gives its last status, `200`. Hermes answers `404` both for a route it doesn't have and for a signature that doesn't match: check the route's name and its secret. Hermes keeps each delivery id for an hour, so a call tried again after it went through runs no second agent.
 
 ## API tokens
 

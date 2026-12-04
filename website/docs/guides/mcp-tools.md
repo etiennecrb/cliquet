@@ -47,6 +47,9 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `create_token` | Makes an [API token](../agents.md#api-tokens) limited to apps, for an agent that runs on its own, for 7, 30, 90 or 365 days: 90 by default. Signed in, you make it yourself, in a panel in the conversation or from the link it gives, and your assistant never sees it |
 | `list_tokens` | Lists your API tokens: where each works, when it was made, last used and expires, and which token made it |
 | `revoke_token` | Revokes one of your API tokens, and the tokens it made, at once |
+| `create_webhook` | Has one of your published apps call a runner's `https://` address when a role has work: a [webhook](../agents.md#webhooks). Its answer gives the webhook's id and the secret its calls are signed with, shown this once, and how to give it to Hermes. Agents call it only when you ask |
+| `list_webhooks` | Lists an app's webhooks: each one's role, address, who made it and when, and how its last call went. Never a secret |
+| `delete_webhook` | Deletes one of an app's webhooks, by its `wh_` id: its runner is called no more. Agents call it only when you ask |
 
 ### The builder's functions
 
