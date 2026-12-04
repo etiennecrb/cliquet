@@ -14,6 +14,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
+from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet import Caller
@@ -28,7 +29,7 @@ from cliquet_server.settings import Settings
 from cliquet_server.webhook_calls import WebhookCalls, call_body
 from cliquet_server.webhooks import webhook_secret
 
-from .server_helpers import NOW, program, program_value
+from .server_helpers import NOW, csrf_for, program, program_value, signed_in
 from .test_server_webhooks import _hermes_standard, _hermes_v2
 
 KEY = "k" * 40
@@ -41,11 +42,33 @@ DESK = (
     + '''\
 """Tickets from a helpdesk, for the intake team."""
 
-from cliquet import App, QueryContext
+import json
+
+from cliquet import ActionContext, App, QueryContext, Screen
 
 desk = App("desk", files=["log.json"], roles=["clerk", "intake"])
 
 TICKET = desk.inbox_kind("ticket", "A customer's ticket.", add=["clerk"], roles=["intake"])
+
+
+@desk.effect(roles=["clerk"], key="ticket")
+def call_back(ctx: ActionContext, ticket: str) -> None:
+    """Phone a ticket's customer back."""
+    with open("log.json") as f:
+        log = json.load(f)
+    log[ticket] = "call back"
+    with open("log.json", "w") as f:
+        json.dump(log, f)
+
+
+CALL_BACK = """<form data-call="call_back" data-args='{{ {"ticket": "t-7"} | tojson }}'>
+<button>Call back</button></form>"""
+
+
+@desk.view(roles=["clerk"])
+def callbacks(ctx: QueryContext) -> Screen:
+    """A clerk's button that asks for a ticket's customer to be called back."""
+    return Screen(CALL_BACK)
 
 
 @desk.query(roles=["clerk", "intake"])
@@ -698,9 +721,32 @@ def test_a_call_s_text_says_how_much_is_new_or_still_waiting() -> None:
     assert json.loads(call_body("sam/support", None, 1, 0, NOW))["role"] is None
 
 
-def test_an_item_a_program_adds_calls_the_runner(
-    settings: Settings, executor: LocalExecutor, tmp_path: Path
-) -> None:
+class Served:
+    """The whole server, with etienne's desk, a webhook for each of its roles, the fixed clock
+    and the fake runner behind the fake network."""
+
+    def __init__(self, server: Starlette, runner: Runner, hooks: dict[str, WebhookInfo]) -> None:
+        self.server, self.runner, self.hooks = server, runner, hooks
+
+    def called(self) -> tuple[str, dict[str, Any]]:
+        """The one call made, once it is: the role it is about, as its webhook's signature
+        says, and its body."""
+        assert self.runner.called.wait(timeout=30)
+        (request,) = self.runner.requests
+        body = json.loads(request.content)
+        secret = webhook_secret(KEY.encode(), self.hooks[body["role"]].id, 1)
+        headers = request.headers
+        assert _hermes_v2(
+            request.content,
+            secret,
+            headers["X-Webhook-Timestamp"],
+            headers["X-Webhook-Signature-V2"],
+        )
+        return body["role"], body
+
+
+@pytest.fixture
+def served(settings: Settings, executor: LocalExecutor, tmp_path: Path) -> Served:
     runner = Runner()
     server = create_app(
         settings,
@@ -711,26 +757,51 @@ def test_an_item_a_program_adds_calls_the_runner(
     )
     apps = server.state.apps
     apps.import_folder(desk_folder(tmp_path), "etienne", "desk", email="etienne@example.com")
-    hook = apps.database.add_webhook("etienne", "desk", "intake", RUNNER, NOW)
+    add = apps.database.add_webhook
+    hooks = {role: add("etienne", "desk", role, RUNNER, NOW) for role in ("clerk", "intake")}
+    return Served(server, runner, hooks)
 
-    with TestClient(server):
+
+def test_an_item_a_program_adds_calls_the_runner(served: Served) -> None:
+    with TestClient(served.server):
         added = program(
-            server,
+            served.server,
             "etienne",
             'cliquet.inbox_add(kind="ticket", source="helpdesk", id="7", subject="Hello")',
             app="etienne/desk",
             role="clerk",
         )
         assert program_value(added)["key"] == "ticket:i-1"
-        assert runner.called.wait(timeout=30)
+        role, body = served.called()
 
-    (request,) = runner.requests
-    assert json.loads(request.content)["new"] == 1
-    secret = webhook_secret(KEY.encode(), hook.id, 1)
-    headers = request.headers
-    assert _hermes_v2(
-        request.content, secret, headers["X-Webhook-Timestamp"], headers["X-Webhook-Signature-V2"]
-    )
+    assert (role, body["new"]) == ("intake", 1)
+
+
+def test_an_effect_a_screen_asks_for_calls_the_runner_of_its_role(served: Served) -> None:
+    called = {"kind": "action", "name": "call_back", "arguments": {"ticket": "t-7"}}
+    body = {"method": "tools/call", "params": {"name": "screen_call", "arguments": called}}
+    with signed_in(served.server) as client:
+        # A person's click, outside a program: the effect waits for an agent to claim it.
+        answer = client.post("/apps/etienne/desk/clerk/rpc", json=body).json()
+        assert not answer["isError"], answer
+        role, said = served.called()
+
+    assert (role, said["new"]) == ("clerk", 1)
+    runtime = served.server.state.apps.live("etienne", "desk").runtime
+    (effect,) = runtime.effects(Caller("cleo", "clerk"))
+    assert (effect["key"], effect["status"]) == ("call_back:t-7", "waiting")
+
+
+def test_an_item_added_from_the_app_s_page_calls_the_runner(served: Served) -> None:
+    with signed_in(served.server) as client:
+        form = {"csrf": csrf_for(served.server, client), "kind": "ticket", "subject": SUBJECT}
+        added = client.post(
+            "/apps/etienne/desk/clerk/inbox?view=", data=form, follow_redirects=False
+        )
+        assert added.status_code == 303, added.text
+        role, said = served.called()
+
+    assert (role, said["new"]) == ("intake", 1)
 
 
 def test_each_call_of_an_app_s_server_nudges_its_webhooks(desk: Desk) -> None:
