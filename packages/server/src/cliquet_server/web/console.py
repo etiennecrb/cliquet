@@ -1,5 +1,6 @@
 """The console: the home page with its guide to building an app, the settings' Assistants and
-API tokens tabs, and the pages where an owner manages an app, its sharing forms included."""
+API tokens tabs, and the pages where an owner manages an app, its sharing and webhooks forms
+included."""
 
 from collections import Counter
 from datetime import datetime, timedelta
@@ -24,6 +25,7 @@ from cliquet_server.builder import Builder, BuilderError, builder_enabled
 from cliquet_server.db import (
     ERRORS_KEPT,
     ERRORS_KEPT_FOR,
+    MAX_WEBHOOKS,
     AppInfo,
     Database,
     ErrorInfo,
@@ -31,6 +33,7 @@ from cliquet_server.db import (
     Right,
     TokenInfo,
     TokenLimit,
+    WebhookInfo,
     may,
 )
 from cliquet_server.diffs import change_entry
@@ -41,6 +44,15 @@ from cliquet_server.pages import problem, render
 from cliquet_server.repos import is_publish
 from cliquet_server.settings import is_local
 from cliquet_server.web_sign_in import WebAuth
+from cliquet_server.webhook_calls import (
+    CALLS_HOLD,
+    SKIPPED,
+    forget_webhook,
+    hermes_command,
+    make_webhook,
+)
+from cliquet_server.webhooks import Refusal as WebhookRefusal
+from cliquet_server.webhooks import webhook_key
 
 from .changes import change_page, latest_changes, versions
 from .common import (
@@ -658,6 +670,105 @@ class Console:
         context["error"] = {**_error_row(kept), "text": kept.text}
         return await self.site.console(request, person, "manage_error.html", context)
 
+    async def webhooks_tab(self, request: Request) -> Response:
+        """The app's webhooks, with how each one's last call went, and the form that adds
+        one."""
+        found = await self.site.owned(request)
+        if isinstance(found, Response):
+            return found
+        person, live = found
+        notice = _WEBHOOK_NOTICES.get(request.query_params.get("notice") or "", "")
+        return await self._webhooks_page(request, person, live, notice=notice)
+
+    async def add_webhook(self, request: Request) -> Response:
+        """Add a webhook, and show its secret this once. A refused one comes back as the
+        owner filled it, with why."""
+        posted = await self._owned_form(request)
+        if isinstance(posted, Response):
+            return posted
+        person, live, form = posted
+        role = form_value(form.get("role")) or None
+        url = form_value(form.get("url"))
+        roles = list(live.runtime.manifest["roles"])
+        try:
+            if roles and role is not None and role not in roles:
+                # Only from a form older than the version live now.
+                named = f"{live.info.login}/{live.info.name}"
+                raise Refusal(f"{named} has no role {role} now: choose one of its roles.")
+            calls = request.app.state.webhook_calls
+            made = await make_webhook(self.apps, calls, live.info, role, url)
+        except (ValueError, Refusal) as error:
+            return await self._webhooks_page(
+                request, person, live, notice=str(error), refused=True, role=role, url=url
+            )
+        hook = made.webhook
+        shown = {
+            "url": hook.url,
+            "role": hook.role,
+            "secret": made.secret,
+            "command": hermes_command(made.secret),
+            # Its words, each `code` part between two backticks.
+            "holds": CALLS_HOLD.split("`"),
+        }
+        return await self._webhooks_page(request, person, live, made=shown)
+
+    async def delete_webhook(self, request: Request) -> Response:
+        """Delete one of the app's webhooks: its runner is called no more."""
+        posted = await self._owned_form(request)
+        if isinstance(posted, Response):
+            return posted
+        _person, live, _form = posted
+        login, name = live.info.login, live.info.name
+        calls = request.app.state.webhook_calls
+        gone = await forget_webhook(self.apps, calls, login, name, request.path_params["webhook"])
+        notice = "deleted" if gone else "missing"
+        return RedirectResponse(f"/manage/{login}/{name}/webhooks?notice={notice}", 303)
+
+    async def _owned_form(self, request: Request) -> tuple[PersonInfo, Live, FormData] | Response:
+        """The signed-in owner, their app, started, and the form they sent with its token, or
+        the page that refuses them."""
+        found = await self.site.owned(request)
+        if isinstance(found, Response):
+            return found
+        form = await request.form()
+        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
+            return form_expired(request)
+        return *found, form
+
+    async def _webhooks_page(
+        self,
+        request: Request,
+        person: PersonInfo,
+        live: Live,
+        *,
+        notice: str = "",
+        refused: bool = False,
+        made: dict[str, Any] | None = None,
+        role: str | None = None,
+        url: str = "",
+    ) -> Response:
+        """The Webhooks tab: 400 for a refused form, which it shows again as it was sent."""
+        login, name = live.info.login, live.info.name
+        hooks = await anyio.to_thread.run_sync(self.apps.database.webhooks, login, name)
+        key = webhook_key(self.settings)
+        context = manage_context(live, "webhooks")
+        context["webhooks"] = {
+            "csrf": self.auth.csrf_token(request) or "",
+            "notice": notice[:300],
+            "refused": refused,
+            "made": made,
+            "cannot": key.message if isinstance(key, WebhookRefusal) else None,
+            "most": MAX_WEBHOOKS,
+            "roles": list(live.runtime.manifest["roles"]),
+            "role": role,
+            "url": url,
+            "rows": [_webhook_row(hook) for hook in hooks],
+        }
+        page = await self.site.console(request, person, "manage_webhooks.html", context)
+        if refused:
+            page.status_code = 400
+        return page
+
     async def share(self, request: Request) -> Response:
         """Share the app with an email address, as one role."""
 
@@ -761,6 +872,11 @@ _LIFETIMES = {str(days): f"{days} days" for days in api_tokens.LIFETIMES} | {_NE
 # How soon a token's expiry is marked on the Tokens page: a 7-day token from the start.
 _SOON = timedelta(days=7)
 _CHOOSE = "Choose where the token works: everywhere, or a role in each app it is for."
+# What the Webhooks tab says after a delete: a fixed sentence for each code.
+_WEBHOOK_NOTICES = {
+    "deleted": "Webhook deleted. Its runner is called no more.",
+    "missing": "There is no such webhook.",
+}
 _TOKEN_NOTICES = {
     "revoked": "Token revoked. It no longer works.",
     "missing": "There is no such token.",
@@ -937,6 +1053,26 @@ def _person(who: str, email: str | None, role: str, status: str, remove: str) ->
 def _said(code: str) -> Said:
     """A change that was made: its notice code and fixed sentence."""
     return code, _SHARING_NOTICES[code]
+
+
+def _webhook_row(hook: WebhookInfo) -> dict[str, Any]:
+    """One webhook, as the Webhooks tab lists it: never its secret."""
+    status = hook.last_status or ""
+    return {
+        "id": hook.id,
+        "role": hook.role,
+        "url": hook.url,
+        "status": status,
+        # Its status says why it isn't called, and its last call went before.
+        "skipped": status.startswith(SKIPPED),
+        "called": _readable(hook.last_called_at),
+        "failing": _readable(hook.failing_since),
+    }
+
+
+def _readable(at: datetime | None) -> str:
+    """A time as a page shows it, or nothing."""
+    return "" if at is None else readable_time(at.isoformat())
 
 
 def _error_row(error: ErrorInfo) -> dict[str, Any]:
