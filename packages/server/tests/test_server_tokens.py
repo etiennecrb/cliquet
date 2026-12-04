@@ -1,5 +1,6 @@
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 import anyio
@@ -97,6 +98,41 @@ def test_a_person_has_at_most_fifty_tokens(database: Database) -> None:
         database.create_token(sam.id, f"token {number}", NOW)
     with pytest.raises(ValueError, match="You have 50 tokens, the most there may be"):
         database.create_token(sam.id, "one more", NOW)
+
+
+def test_tokens_made_at_once_never_pass_the_most_nor_repeat(database: Database) -> None:
+    sam = database.person_for(ISSUER, "auth0|sam", "sam@example.com", "sam", NOW)
+    ann = database.person_for(ISSUER, "auth0|ann", "ann@example.com", "ann", NOW)
+    for number in range(tokens.MAX_TOKENS - 1):
+        database.create_token(sam.id, f"token {number}", NOW)
+    # Sixteen requests at the same moment: one more fits, and one name once.
+    makes = [(sam.id, f"more {number}") for number in range(8)] + [(ann.id, "laptop")] * 8
+    start = threading.Barrier(len(makes))
+    refused: list[str] = []
+
+    def make(person_id: int, name: str) -> None:
+        start.wait()
+        try:
+            database.create_token(person_id, name, NOW)
+        except ValueError as error:
+            refused.append(str(error))
+
+    threads = [threading.Thread(target=make, args=one) for one in makes]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(database.tokens(sam.id)) == tokens.MAX_TOKENS
+    assert [one.name for one in database.tokens(ann.id)] == ["laptop"]
+    assert sorted(refused) == sorted(
+        ["You already have a token named 'laptop': choose another name."] * 7
+        + [
+            f"You have {tokens.MAX_TOKENS} tokens, the most there may be. "
+            "Revoke one you no longer use first."
+        ]
+        * 7
+    )
 
 
 def test_a_token_works_for_its_days(database: Database) -> None:
