@@ -6,6 +6,7 @@ nothing outside holds a database session.
 
 import json
 import re
+import secrets
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     PrimaryKeyConstraint,
     String,
@@ -28,6 +30,8 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    text,
+    update,
 )
 from sqlalchemy.engine import Dialect
 from sqlalchemy.exc import IntegrityError
@@ -68,6 +72,11 @@ STARTS_KEPT = 20
 SAME_START_FOR = timedelta(days=1)
 # How many times an owner is assigned again when another process took their seat meanwhile.
 SEAT_TRIES = 5
+# The webhooks one app may have, and the longest address one may call.
+MAX_WEBHOOKS = 10
+MAX_WEBHOOK_URL = 2000
+# The longest status a webhook keeps of its last call, such as `200` or `timeout`.
+MAX_WEBHOOK_STATUS = 200
 
 
 class LoginRefused(ValueError):
@@ -330,6 +339,31 @@ class ErrorInfo:
         return self.tool is None
 
 
+@dataclass(frozen=True)
+class WebhookInfo:
+    """A webhook: the runner's address Cliquet calls when one role of an app has work, as its
+    owner reads it. Never its secret, which `webhooks.webhook_secret` derives from `id` and
+    `generation` each time it is needed."""
+
+    # Public, such as `wh_` and 16 hex digits.
+    id: str
+    login: str
+    app: str
+    # The role whose work it calls about: None in an app without roles.
+    role: str | None
+    url: str
+    generation: int
+    # The name of the token that made it, or None when its owner made it without one.
+    made_by: str | None
+    created_at: datetime
+    # Its last call, as `Database.record_webhook_call` keeps it: when it went, its short status,
+    # such as `200`, `timeout` or `refused: private address`, and since when its calls fail,
+    # None while the last one went through.
+    last_called_at: datetime | None
+    last_status: str | None
+    failing_since: datetime | None
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -549,6 +583,47 @@ class _SandboxTime(Base):
     seconds: Mapped[int] = mapped_column(Integer)
 
 
+class _Webhook(Base):
+    """A runner's address that Cliquet calls when one role of an app has work. Its secret is
+    derived from the server's secret key, its public id and its generation, and kept nowhere."""
+
+    __tablename__ = "webhooks"
+    # One per address for each role. An app without roles has none, and a unique constraint
+    # would let a null role repeat, so each case has its own index.
+    __table_args__ = (
+        Index(
+            "webhooks_app_id_role_url_key",
+            "app_id",
+            "role",
+            "url",
+            unique=True,
+            sqlite_where=text("role IS NOT NULL"),
+            postgresql_where=text("role IS NOT NULL"),
+        ),
+        Index(
+            "webhooks_app_id_url_key",
+            "app_id",
+            "url",
+            unique=True,
+            sqlite_where=text("role IS NULL"),
+            postgresql_where=text("role IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(20), unique=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("apps.id", name="webhooks_app_id_fkey"))
+    role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    url: Mapped[str] = mapped_column(String(MAX_WEBHOOK_URL))
+    # Which secret it has: a new generation would give it a new one.
+    generation: Mapped[int] = mapped_column(Integer, default=1)
+    made_by: Mapped[str | None] = mapped_column(String(api_tokens.MAX_NAME), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_called_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(MAX_WEBHOOK_STATUS), nullable=True)
+    failing_since: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
 # The people whose account wasn't deleted: the only ones a lookup finds.
 _LIVE = _Person.deleted_at.is_(None)
 
@@ -720,6 +795,7 @@ class Database:
                 session.execute(delete(_AppError).where(_AppError.app_id == row.id))
                 session.execute(delete(_AppRoles).where(_AppRoles.app_id == row.id))
                 session.execute(delete(_AppManifest).where(_AppManifest.app_id == row.id))
+                session.execute(delete(_Webhook).where(_Webhook.app_id == row.id))
                 session.delete(row)
 
     def person_for(
@@ -1354,6 +1430,116 @@ class Database:
                 row.last_used_at = now
             return _person_info(person), limits, api_tokens.ApiToken(row.name, row.public_id)
 
+    def add_webhook(
+        self,
+        login: str,
+        name: str,
+        role: str | None,
+        url: str,
+        now: datetime,
+        *,
+        made_by: str | None = None,
+    ) -> WebhookInfo:
+        """Add a webhook to the owner's app, calling `url` about the work of `role`, None in an
+        app without roles, at its first generation. The caller checks the role against the
+        live app and the address with `webhooks.check_url`. Raises `ValueError` when there is
+        no such app, it has `MAX_WEBHOOKS` already, one calls `url` for `role` already, or the
+        address is longer than `MAX_WEBHOOK_URL` or isn't ASCII."""
+        _aware(now)
+        if len(url) > MAX_WEBHOOK_URL:
+            raise ValueError(
+                f"A webhook's address is at most {MAX_WEBHOOK_URL} characters: use a shorter one."
+            )
+        if not url.isascii():
+            # So that its index's row stays within what Postgres allows.
+            raise ValueError(
+                "A webhook's address is plain ASCII: percent-encode its path, and write its host "
+                "in punycode, as xn--…"
+            )
+        named = "" if role is None else f" for {role}"
+        already = f"{login}/{name} already calls this address{named}: use the webhook it has."
+        with self._sessions.begin() as session:
+            app = _owned_app(session, login, name)
+            # Written first, the app's row holds back another add until this one ends, in any
+            # process, so that the webhooks counted are all there are.
+            session.execute(update(_App).where(_App.id == app.id).values(id=_App.id))
+            rows = session.scalars(select(_Webhook).where(_Webhook.app_id == app.id)).all()
+            if any(row.role == role and row.url == url for row in rows):
+                raise ValueError(already)
+            if len(rows) >= MAX_WEBHOOKS:
+                raise ValueError(
+                    f"{login}/{name} has {MAX_WEBHOOKS} webhooks, the most an app may have. "
+                    "Delete one it no longer needs first."
+                )
+            row = _Webhook(
+                public_id=new_webhook_id(),
+                app_id=app.id,
+                role=role,
+                url=url,
+                generation=1,
+                made_by=made_by,
+                created_at=now,
+            )
+            session.add(row)
+            try:
+                session.flush()
+            except IntegrityError:
+                # The same, added by another request at the same moment.
+                raise ValueError(already) from None
+            return _webhook_info(row, login, name)
+
+    def webhooks(self, login: str, name: str) -> list[WebhookInfo]:
+        """The webhooks of the owner's app, oldest first: none when there is no such app."""
+        with self._sessions.begin() as session:
+            return _webhooks(session, _Person.login == login, _App.name == name)
+
+    def all_webhooks(self) -> list[WebhookInfo]:
+        """Every webhook of every app whose owner's account is open, by app, then oldest
+        first."""
+        with self._sessions.begin() as session:
+            return _webhooks(session)
+
+    def delete_webhook(self, login: str, name: str, webhook_id: str) -> bool:
+        """Delete the owner's app's webhook with this public id, and say whether there was
+        one."""
+        with self._sessions.begin() as session:
+            row = _webhook_row(session, login, name, webhook_id)
+            if row is not None:
+                session.delete(row)
+            return row is not None
+
+    def record_webhook_call(
+        self,
+        login: str,
+        name: str,
+        webhook_id: str,
+        at: datetime,
+        status: str,
+        *,
+        ok: bool,
+        called: bool = True,
+    ) -> WebhookInfo | None:
+        """Keep the outcome of a webhook's call, made `at`: its short `status`, cut to
+        `MAX_WEBHOOK_STATUS` characters, and since when its calls fail, from the first that
+        isn't `ok` until one is. Without `called`, the status says why it isn't called, and
+        as nothing was sent, it isn't failing and its last call stays as it was. The webhook
+        as it is now, or None when it is gone, deleted while it was called."""
+        _aware(at)
+        with self._sessions.begin() as session:
+            row = _webhook_row(session, login, name, webhook_id)
+            if row is None:
+                return None
+            row.last_status = status[:MAX_WEBHOOK_STATUS]
+            if not called:
+                row.failing_since = None
+                return _webhook_info(row, login, name)
+            row.last_called_at = at
+            if ok:
+                row.failing_since = None
+            elif row.failing_since is None:
+                row.failing_since = at
+            return _webhook_info(row, login, name)
+
     def keep_error(
         self,
         login: str,
@@ -1967,6 +2153,8 @@ def _close(session: Session, person: _Person, now: datetime) -> Forgotten:
     session.execute(delete(_Share).where(_Share.app_id.in_(owned)))
     session.execute(delete(_Invitation).where(_Invitation.app_id.in_(owned)))
     session.execute(delete(_TokenLimit).where(_TokenLimit.app_id.in_(owned)))
+    # Nobody's runner is called about apps on their way out.
+    session.execute(delete(_Webhook).where(_Webhook.app_id.in_(owned)))
     person.issuer = person.subject = person.email = None
     person.rights = "[]"
     person.apps_last_used_at = None
@@ -2251,3 +2439,44 @@ def _add_invitation(session: Session, app: _App, email: str, role: str, now: dat
     )
     if found is None:
         session.add(_Invitation(app_id=app.id, email=email, role=role, created_at=now))
+
+
+def new_webhook_id() -> str:
+    """A new webhook's public id: random, so it tells nothing of the others."""
+    return f"wh_{secrets.token_hex(8)}"
+
+
+def _webhook_row(session: Session, login: str, name: str, webhook_id: str) -> _Webhook | None:
+    return session.scalar(
+        select(_Webhook)
+        .join(_App, _Webhook.app_id == _App.id)
+        .join(_Person, _App.owner_id == _Person.id)
+        .where(_Person.login == login, _App.name == name, _Webhook.public_id == webhook_id)
+    )
+
+
+def _webhooks(session: Session, *where: Any) -> list[WebhookInfo]:
+    rows = session.execute(
+        select(_Webhook, _Person.login, _App.name)
+        .join(_App, _Webhook.app_id == _App.id)
+        .join(_Person, _App.owner_id == _Person.id)
+        .where(_LIVE, *where)
+        .order_by(_Person.login, _App.name, _Webhook.created_at, _Webhook.id)
+    ).all()
+    return [_webhook_info(row, login, name) for row, login, name in rows]
+
+
+def _webhook_info(row: _Webhook, login: str, name: str) -> WebhookInfo:
+    return WebhookInfo(
+        row.public_id,
+        login,
+        name,
+        row.role,
+        row.url,
+        row.generation,
+        row.made_by,
+        row.created_at,
+        row.last_called_at,
+        row.last_status,
+        row.failing_since,
+    )

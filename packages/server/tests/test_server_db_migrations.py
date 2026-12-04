@@ -617,3 +617,61 @@ def test_going_back_to_one_owner_each_keeps_one_owner_of_a_shared_sandbox(url: s
     finally:
         database.close()
     assert _revision(url) == HEAD
+
+
+def test_no_app_has_a_webhook_when_webhooks_are_first_kept(url: str) -> None:
+    _with_an_app(url)
+    # Back to before webhooks were kept.
+    _sql(url, "drop table webhooks")
+    _sql(url, "update alembic_version set version_num = 'e2f6a0b47c19'")
+    database = Database(url)
+    try:
+        assert database.all_webhooks() == []
+        made = database.add_webhook("sam", "shop", "owner", "https://runner.example.com", NOW)
+        assert database.webhooks("sam", "shop") == [made]
+    finally:
+        database.close()
+    assert _revision(url) == HEAD
+
+
+def test_the_revision_keeps_one_webhook_per_address_for_each_role(url: str) -> None:
+    _with_an_app(url)
+    # Back to before webhooks were kept: the revision makes the table and its indexes.
+    _sql(url, "drop table webhooks")
+    _sql(url, "update alembic_version set version_num = 'e2f6a0b47c19'")
+    Database(url).close()
+    insert = (
+        "insert into webhooks (public_id, app_id, role, url, generation, created_at) values "
+        "('wh_{number}', (select id from apps), {role}, 'https://runner.example.com', 1, "
+        "'2026-01-01')"
+    )
+    # Two requests at once, past the checks of each: the second is refused, with a role or
+    # without one.
+    for number, role in enumerate(("'owner'", "null")):
+        _sql(url, insert.format(number=number, role=role))
+        with pytest.raises(sqlite3.IntegrityError):
+            _sql(url, insert.format(number=number + 10, role=role))
+    # Another role may share the address.
+    _sql(url, insert.format(number=20, role="'clerk'"))
+    assert _sql(url, "select count(*) from webhooks") == [(3,)]
+
+
+def test_going_back_before_webhooks_drops_them(url: str) -> None:
+    _with_an_app(url)
+    database = Database(url)
+    try:
+        database.add_webhook("sam", "shop", "owner", "https://runner.example.com", NOW)
+    finally:
+        database.close()
+    engine = migration_engine(url)
+    try:
+        with engine.begin() as connection:
+            command.downgrade(_config(SCRIPTS, connection), "e2f6a0b47c19")
+    finally:
+        engine.dispose()
+    assert _revision(url) == "e2f6a0b47c19"
+    assert _sql(url, "select name from sqlite_master where name = 'webhooks'") == []
+    # And forward again, with none.
+    _has_the_app(url)
+    assert _revision(url) == HEAD
+    assert _sql(url, "select count(*) from webhooks") == [(0,)]
