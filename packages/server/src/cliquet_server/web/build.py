@@ -103,6 +103,11 @@ class DraftPages:
             "console_href": _console_href(info),
             "running": True,
             "notice": notice,
+            # A role that adds or handles a kind of the draft's inbox: the preview has no inbox
+            # panel, nor passes an item's file.
+            "inbox": any(
+                role in (*kind["add"], *kind["roles"]) for kind in session.manifest.get("inbox", [])
+            ),
             "role": role,
             "roles": session.roles,
         }
