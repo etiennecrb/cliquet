@@ -20,6 +20,7 @@ from cliquet.tools import (
     ASK_FOR_FILE,
     BUILT_IN,
     CLIQUET,
+    INBOX_FILE,
     PREFIX,
     REQUEST_ID,
     SCREEN_CALL,
@@ -512,7 +513,15 @@ def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
     argument = actions.get(name, {}).get("file_argument") if own else None
     # The tool, but for the draft's own function of its name.
     asks = name.removeprefix(PREFIX) == ASK_FOR_FILE and not own
-    if asks or (argument is not None and arguments.get(argument) is not None):
+    file = arguments.get(argument) if argument is not None else None
+    if isinstance(file, str) and file.startswith(INBOX_FILE):
+        return (
+            f"A preview can't pass an inbox item's file to an action, so {shown} wasn't "
+            "called. Try it in the app's tests, with builder.test(), adding the item by "
+            "`connection.inbox_add(..., files=...)` then passing `inbox:<key>/<file name>`, "
+            "or on the live app once published."
+        )
+    if asks or file is not None:
         return (
             f"The preview takes no file, so {shown} wasn't called. Try it in the app's "
             "tests, where `call` takes a file's bytes or a Path, with builder.test()."

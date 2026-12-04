@@ -704,3 +704,24 @@ def test_a_draft_s_own_function_named_like_a_tool_is_called_on_the_preview() -> 
     plain = {"actions": [], "queries": [], "views": []}
     told = _not_a_function(plain, Call("app", "ask_for_file", {"action": "x"}, 1))
     assert told is not None and told.startswith("The preview takes no file")
+
+
+def test_a_preview_says_it_can_t_pass_an_inbox_item_s_file() -> None:
+    manifest = {
+        "actions": [{"name": "attach", "file_argument": "contract"}],
+        "queries": [],
+        "views": [],
+    }
+    item = Call("app", "attach", {"contract": "inbox:ticket:i-41/contract.pdf"}, 1)
+    assert _not_a_function(manifest, item) == (
+        "A preview can't pass an inbox item's file to an action, so app.attach wasn't called. "
+        "Try it in the app's tests, with builder.test(), adding the item by "
+        "`connection.inbox_add(..., files=...)` then passing `inbox:<key>/<file name>`, or on "
+        "the live app once published."
+    )
+    # Any other file is refused as before.
+    upload = Call("app", "attach", {"contract": "upload:3f2a"}, 1)
+    assert _not_a_function(manifest, upload) == (
+        "The preview takes no file, so app.attach wasn't called. Try it in the app's tests, "
+        "where `call` takes a file's bytes or a Path, with builder.test()."
+    )

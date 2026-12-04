@@ -660,6 +660,29 @@ def test_the_preview_page_follows_the_draft(server) -> None:
     assert broken.get("isError") is not True, broken
 
 
+# Where a preview of a draft with an inbox says what it can't do with one.
+NO_INBOX = "A preview has no inbox panel, and can't pass an inbox item's file to an action."
+
+
+def test_the_preview_page_says_it_can_t_pass_an_inbox_item_s_file(server) -> None:
+    builder = server.state.builder
+
+    with signed_in(server) as client:
+        builder.start_preview("etienne", "shop")
+        without = client.get("/build/shop/preview/staff").text
+        source = builder.read_file("etienne", "shop", "app.py")["text"]
+        kind = '\nNOTE = shop.inbox_kind("note", "A note.", add=["staff"], roles=["staff"])\n'
+        builder.write_file("etienne", "shop", "app.py", source + kind)
+        page = client.get("/build/shop/preview/staff").text
+        # A role in neither the kind's add nor its roles meets no inbox.
+        other = client.get("/build/shop/preview/owner").text
+
+    assert NO_INBOX not in without
+    assert NO_INBOX in page
+    assert BANNER in other and NO_INBOX not in other
+    assert "try them on the live app once published" in page
+
+
 def test_the_preview_link_opens_the_draft_s_first_role(server) -> None:
     builder = server.state.builder
 
