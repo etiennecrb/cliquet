@@ -314,7 +314,7 @@ def test_the_console_s_secondary_text_reads_on_every_surface() -> None:
 def test_the_wordmark_and_icon_are_the_websites(server) -> None:
     with TestClient(server) as client:
         page = client.get("/nowhere").text
-    assert "<title>Not found · cliquet.dev</title>" in page
+    assert "<title>Not found - cliquet.dev</title>" in page
     assert '<span class="tld">.dev</span>' in page
     # The mark's links are the website's, at the root, as a crawler and a client look for them.
     assert '<link rel="icon" href="/favicon.ico" sizes="48x48">' in page

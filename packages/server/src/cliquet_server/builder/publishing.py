@@ -567,7 +567,7 @@ def _page_links(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -
     name = (title(manifest) or label(app)).replace("[", "\\[").replace("]", "\\]")
     links = [f"[{name}]({addresses['web_url']})"]
     if manifest["roles"]:
-        links += [f"[{name} · {role}]({url})" for role, url in addresses["web_urls"].items()]
+        links += [f"[{name} - {role}]({url})" for role, url in addresses["web_urls"].items()]
     return ", ".join(links)
 
 

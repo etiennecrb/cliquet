@@ -717,7 +717,7 @@ def test_the_starting_page_opens_the_app_once_it_started(
         apps.forget("etienne", "shop")
         with blocked_build(apps, "shop", monkeypatch) as blocked:
             browser.visit(f"{address}/apps/etienne/shop/staff", 390)
-            assert browser.evaluate("document.title") == "The app is starting · cliquet.dev"
+            assert browser.evaluate("document.title") == "The app is starting - cliquet.dev"
             assert blocked.building.wait(timeout=30)
             blocked.release()
             # The page asks again until the app has started, then opens the app's own page.

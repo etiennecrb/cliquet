@@ -1,6 +1,6 @@
 {% extends "settings.html" %}
 {% from "parts.html" import mark, roles_badges, send_email as send_email_form %}
-{% block title %}Account · Settings · cliquet.dev{% endblock %}
+{% block title %}Account - Settings - cliquet.dev{% endblock %}
 {% block tab %}
 <p class="text-base-content/70">You are signed in as <strong>{{ person.login }}</strong>{% if person.email %}, with {{ person.email }}{% endif %}. Here is what your account owns and holds.{% if privacy_url %} The <a class="link" href="{{ privacy_url }}" rel="privacy-policy">privacy notice</a> says what Cliquet keeps about you, and why.{% endif %}</p>
 
