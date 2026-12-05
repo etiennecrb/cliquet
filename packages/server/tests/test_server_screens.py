@@ -267,11 +267,11 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # server isn't one that `start` serves, which `cliquet-server mcp` would reach.
     assert "Run this command in a terminal:" in text
     assert (
-        f"claude mcp add --transport http cliquet-local {address} "
+        f"claude mcp add --transport http cliquet {address} "
         "--header &#34;Authorization: Bearer dev&#34;"
     ) in text
     assert "Add these lines to ~/.codex/config.toml:" in text
-    assert f"[mcp_servers.cliquet-local]\nurl = &#34;{address}&#34;\n" in text
+    assert f"[mcp_servers.cliquet]\nurl = &#34;{address}&#34;\n" in text
     assert "cliquet-server mcp" not in text
     assert "an assistant in the cloud" in text
     assert 'href="https://claude.ai/customize/connectors"' not in text
@@ -304,8 +304,8 @@ def test_a_server_that_start_serves_connects_coding_agents_through_the_bridge(
     for text in pages:
         # `cliquet-server mcp` reaches this server, and starts it when it doesn't run.
         assert "Run this command in a terminal:" in text
-        assert f"claude mcp add cliquet-local {bridge}" in text
-        assert f"codex mcp add cliquet-local {bridge}" in text
+        assert f"claude mcp add cliquet {bridge}" in text
+        assert f"codex mcp add cliquet {bridge}" in text
         assert "--port" not in text
         assert "Bearer dev" not in text and "config.toml" not in text
 
