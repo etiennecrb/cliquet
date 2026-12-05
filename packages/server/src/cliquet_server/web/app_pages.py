@@ -85,7 +85,7 @@ _TOO_MUCH = (
 def home_name(title: str, role: str, held: list[str]) -> str:
     """The name of a role's page on a home screen: the app's title for a person with one
     role, else the title and the role, so the apps they add for each role tell apart."""
-    return title if len(held) <= 1 else f"{title} · {role_label(role)}"
+    return title if len(held) <= 1 else f"{title} - {role_label(role)}"
 
 
 def _json_refusal(

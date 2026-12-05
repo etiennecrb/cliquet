@@ -703,7 +703,7 @@ def test_publish_checks_the_live_data_as_it_is(shop, builder: Builder) -> None:
     # The app's page, then each role's, as links named by the app: the MCP addresses are code.
     page = "http://127.0.0.1:8800/apps/etienne/shop"
     assert (
-        f"first: [Shop]({page}), [Shop · owner]({page}/owner), [Shop · staff]({page}/staff). "
+        f"first: [Shop]({page}), [Shop - owner]({page}/owner), [Shop - staff]({page}/staff). "
         "Present web pages as Markdown links, and the MCP addresses, assistant_url and "
         "agent_url, as code to copy, never as links."
     ) in result["next"]

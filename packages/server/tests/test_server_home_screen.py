@@ -103,8 +103,8 @@ def test_a_role_s_page_is_a_web_app(server: Starlette) -> None:
     page = "/apps/etienne/shop/staff"
     assert manifest == {
         "id": page,
-        "name": "Shop · staff",
-        "short_name": "Shop · staff",
+        "name": "Shop - staff",
+        "short_name": "Shop - staff",
         "start_url": page,
         "scope": page,
         "display": "standalone",
@@ -128,7 +128,7 @@ def test_a_person_with_one_role_installs_the_app_by_its_title(server: Starlette)
     assert (manifest["name"], manifest["short_name"]) == ("Shop", "Shop")
     assert '<meta name="apple-mobile-web-app-title" content="Shop">' in page
     assert home_name("Stock", "staff", ["staff"]) == "Stock"
-    assert home_name("Stock", "staff", ["owner", "staff"]) == "Stock · staff"
+    assert home_name("Stock", "staff", ["owner", "staff"]) == "Stock - staff"
 
 
 def test_only_who_may_open_the_page_reads_its_manifest(server: Starlette) -> None:
@@ -161,7 +161,7 @@ def test_a_role_s_page_links_its_web_app(server: Starlette) -> None:
     # The app's own home screen icon, which is the mark's while it names no icon.
     assert '<link rel="apple-touch-icon" href="/apps/etienne/shop/apple-touch-icon.png">' in page
     assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' not in page
-    assert '<meta name="apple-mobile-web-app-title" content="Shop · staff">' in page
+    assert '<meta name="apple-mobile-web-app-title" content="Shop - staff">' in page
     assert '<meta name="theme-color" content="#0f766e">' in page
 
 
@@ -277,7 +277,7 @@ def test_chrome_can_install_a_role_s_page(server: Starlette, address: str) -> No
         # Chrome reads the manifest with the person's session, and finds nothing missing.
         read = browser._send("Page.getAppManifest", {})
         assert read["errors"] == []
-        assert read["manifest"]["name"] == "Shop · staff"
+        assert read["manifest"]["name"] == "Shop - staff"
         assert read["manifest"]["display"] == "kStandalone"
         assert browser._send("Page.getInstallabilityErrors", {})["installabilityErrors"] == []
         # Installed, the page keeps only its tabs, and the screen under them.

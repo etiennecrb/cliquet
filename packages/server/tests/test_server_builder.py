@@ -70,7 +70,7 @@ def test_read_app_overview_of_a_published_app(shop, builder: Builder) -> None:
     }
     assert info["next"].startswith(
         f"The web pages: [Shop]({BASE}/apps/etienne/shop), "
-        f"[Shop · owner]({BASE}/apps/etienne/shop/owner), "
+        f"[Shop - owner]({BASE}/apps/etienne/shop/owner), "
     )
     assert "MCP addresses, assistant_url and agent_url, as code to copy" in info["next"]
     tools = {tool["name"]: tool for tool in info["tools"]}
