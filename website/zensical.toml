@@ -5,7 +5,7 @@
 [project]
 site_name = "cliquet.dev docs"
 site_url = "https://cliquet.dev/docs/"
-site_description = "How to connect an assistant to Cliquet, build a first app, and use it."
+site_description = "How to ask your agent for an app, use it with your team, and let your agents run it within its rules."
 docs_dir = "docs"
 site_dir = "public/docs"
 extra_css = ["stylesheets/cliquet.css"]
@@ -15,13 +15,14 @@ nav = [
   { "Roles and sharing" = "sharing.md" },
   { "History and undo" = "history.md" },
   { "Connect your agents" = "agents.md" },
+  { "Run agents on their own" = "run-agents.md" },
   { "Guides" = [
     { "Architecture" = "guides/architecture.md" },
     { "Account management" = "guides/account.md" },
     { "MCP tools" = "guides/mcp-tools.md" },
     { "Self hosting" = [
       "guides/self-hosting/index.md",
-      { "Try it on your machine" = "guides/self-hosting/start.md" },
+      { "Run it on your machine" = "guides/self-hosting/start.md" },
       { "Settings" = "guides/self-hosting/settings.md" },
       { "Deploy on Fly" = "guides/self-hosting/fly.md" },
       { "Run with Docker Compose" = "guides/self-hosting/compose.md" },

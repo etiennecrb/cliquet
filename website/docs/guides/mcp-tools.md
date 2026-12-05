@@ -15,7 +15,7 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../agents.md#effects) or an [inbox](../agents.md#inbox), it gives `needs_you`, the count of items that [need you](../agents.md#what-needs-you), effects and inbox items included |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../run-agents.md#effects) or an [inbox](../run-agents.md#inbox), it gives `needs_you`, the count of items that [need you](../run-agents.md#what-needs-you), effects and inbox items included |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Its buttons work as on the app's page |
@@ -47,7 +47,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `create_token` | Makes an [API token](../agents.md#api-tokens) limited to apps, for an agent that runs on its own, for 7, 30, 90 or 365 days: 90 by default. Signed in, you make it yourself, in a panel in the conversation or from the link it gives, and your assistant never sees it |
 | `list_tokens` | Lists your API tokens: where each works, when it was made, last used and expires, and which token made it |
 | `revoke_token` | Revokes one of your API tokens, and the tokens it made, at once |
-| `create_webhook` | Has one of your published apps call a runner's `https://` address when a role has work: a [webhook](../agents.md#webhooks). Its answer gives the webhook's id and the secret its calls are signed with, shown this once, and how to give it to Hermes. Agents call it only when you ask |
+| `create_webhook` | Has one of your published apps call a runner's `https://` address when a role has work: a [webhook](../run-agents.md#webhooks). Its answer gives the webhook's id and the secret its calls are signed with, shown this once, and how to give it to Hermes. Agents call it only when you ask |
 | `list_webhooks` | Lists an app's webhooks: each one's role, address, who made it and when, and how its last call went. Never a secret |
 | `delete_webhook` | Deletes one of an app's webhooks, by its `wh_` id: its runner is called no more. Agents call it only when you ask |
 
@@ -95,7 +95,7 @@ An app's screens never take these names: a screen may not be named `execute`, `a
 ask_for_file(action, argument)
 ```
 
-Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB. An [inbox](../agents.md#inbox) item's file needs no reference: a program passes it as `"inbox:<key>/<file name>"`, such as `"inbox:request:i-41/floor-plan.pdf"`.
+Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB. An [inbox](../run-agents.md#inbox) item's file needs no reference: a program passes it as `"inbox:<key>/<file name>"`, such as `"inbox:request:i-41/floor-plan.pdf"`.
 
 | Argument | Description |
 | --- | --- |
@@ -110,13 +110,13 @@ Every app has the same built-in functions, which a program calls on `cliquet`, s
 
 A role that can change data gets every built-in function but those on claims, on what needs you, on effects and on the inbox. A role that only reads gets `history`, and `changes_since` if the app has queries.
 
-The functions on claims come only with an app that declares a kind of claim, or an effect or a kind of item, each of which is one: see [Claims](../agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
+The functions on claims come only with an app that declares a kind of claim, or an effect or a kind of item, each of which is one: see [Claims](../run-agents.md#claims). A role that a kind lists gets `take_claim`, `renew_claim` and `release_claim`, whether or not it can change data. The app's owner gets `release_claim`.
 
-The functions on what needs you come only with an app whose actions complete a kind of claim, or that has an effect or an inbox: see [What needs you](../agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
+The functions on what needs you come only with an app whose actions complete a kind of claim, or that has an effect or an inbox: see [What needs you](../run-agents.md#what-needs-you). Every role gets `needs_you`, and the app's owner `dismiss`.
 
-The functions on effects come only with an app that has an effect: see [Effects](../agents.md#effects). A role that may claim an effect gets `effect_done`, `effect_failed` and `effects`, and so does the app's owner.
+The functions on effects come only with an app that has an effect: see [Effects](../run-agents.md#effects). A role that may claim an effect gets `effect_done`, `effect_failed` and `effects`, and so does the app's owner.
 
-The functions on the inbox come only with an app that declares a kind of item: see [Inbox](../agents.md#inbox). A role a kind lets add items gets `inbox_add`, and a role a kind lets handle them gets `inbox` and `inbox_item`, whether or not it can change data. The app's owner gets all three.
+The functions on the inbox come only with an app that declares a kind of item: see [Inbox](../run-agents.md#inbox). A role a kind lets add items gets `inbox_add`, and a role a kind lets handle them gets `inbox` and `inbox_item`, whether or not it can change data. The app's owner gets all three.
 
 ### `history`
 
@@ -124,7 +124,7 @@ The functions on the inbox come only with an app that declares a kind of item: s
 cliquet.history(limit, since)
 ```
 
-Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. In an app whose actions complete claimed work, it gives `completed`: the keys the change [completed](../agents.md#what-needs-you), if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only a `cliquet.revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
+Lists the latest changes to the data, newest first: your own, or everyone's for the owner. Each change gives its commit, when it was made, who made it, the role, the action, the files it changed, its remark, and `agent`, the name of the API token it was made with, if any. In an app that declares a kind of claim, it also gives `claim`: the ids of the claims the change was made under, if any. In an app whose actions complete claimed work, it gives `completed`: the keys the change [completed](../run-agents.md#what-needs-you), if any. A program's change lists each action it called. Inside a program kept as one change, its own calls are listed too, with ids that only a `cliquet.revert` in the same program can use. Once it ends, they become one change, whose id is the program's `commit`.
 
 | Argument | Description |
 | --- | --- |
@@ -197,7 +197,7 @@ Beginning, committing and rolling back a transaction act at once, outside the pr
 cliquet.take_claim(keys, minutes)
 ```
 
-Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it. An [effect](../agents.md#effects)'s key is claimed alone, never in a transaction, and only while the effect is waiting or failed. An [inbox](../agents.md#inbox) item's key, such as `request:i-41`, is claimed only while the item waits.
+Claims every key, or none: if another claim holds one, it raises `Refused`, which says until when. It answers the claim's id, such as `c-7f3a…`, as `claim`, its `keys`, and `until`, when it ends unless it is renewed. Taking a claim reads no data, so it doesn't check that the booking exists. Taken in a transaction, the claim ends with it. An [effect](../run-agents.md#effects)'s key is claimed alone, never in a transaction, and only while the effect is waiting or failed. An [inbox](../run-agents.md#inbox) item's key, such as `request:i-41`, is claimed only while the item waits.
 
 | Argument | Description |
 | --- | --- |
@@ -302,7 +302,7 @@ Lists the effects you may see, newest first, those not done and the latest 100 d
 cliquet.inbox_add(kind, source, id, subject, text, fields, files)
 ```
 
-Adds an item to the app's [inbox](../agents.md#inbox) as it arrived, once per kind, source and id. Adding it again adds nothing, and answers only its key and status, never its content. Nothing in the app decides whether it lands: only the limits refuse it. It answers the item's `key`, such as `request:i-41`, its `status`, whether it is `new`, and `handler`: for a new item of a kind with a handler, whether the handler's change was `kept`, its `commit`, or its `refusal`, else `null`. An item its handler refused or failed on waits for an agent, and its `refusal` says why. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
+Adds an item to the app's [inbox](../run-agents.md#inbox) as it arrived, once per kind, source and id. Adding it again adds nothing, and answers only its key and status, never its content. Nothing in the app decides whether it lands: only the limits refuse it. It answers the item's `key`, such as `request:i-41`, its `status`, whether it is `new`, and `handler`: for a new item of a kind with a handler, whether the handler's change was `kept`, its `commit`, or its `refusal`, else `null`. An item its handler refused or failed on waits for an agent, and its `refusal` says why. It acts at once, outside the program's own change: a program outside a transaction can't call it after changing data, nor change data after it. A `read_only` program can't call it.
 
 | Argument | Description |
 | --- | --- |

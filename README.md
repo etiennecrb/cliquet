@@ -1,8 +1,12 @@
 # Cliquet
 
-Cliquet lets your AI assistant build and deploy an app for your process and its data, and runs it securely. Your team works in the app from a phone or a browser, your agents through short programs over its functions, and a change that breaks a rule is refused, whoever makes it.
+Apps for you and your agents. Ask your agent for a tracker, a dashboard or a whole workflow. Cliquet lets it build the app and run it safely, so you and your agents can use it from anywhere. Under the hood, it's git and CI/CD for everything your agents do that isn't code.
 
-**[cliquet.dev](https://cliquet.dev)** · **[Docs](https://cliquet.dev/docs/)** · **[Try the hosted beta](https://app.cliquet.dev/signup)**
+Agents can work on code alone because nothing ships until the tests pass, and git can take any change back. Their other work has none of that: a rule lives in one agent's prompt, a run that dies halfway leaves no trace, and a retry sends the same email twice. With Cliquet, your AI turns your process into a small app. Its rules are checked on every change, whichever agent or person makes it. Anything unfinished shows up, an email a retry asks for again isn't sent twice, and any change can be undone.
+
+Cliquet is open source. Run it on your own machine with one command and no account, or on a server for your team. [app.cliquet.dev](https://app.cliquet.dev) runs the same code, free within a monthly limit.
+
+**[cliquet.dev](https://cliquet.dev)** · **[Docs](https://cliquet.dev/docs/)** · **[Self hosting](https://cliquet.dev/docs/guides/self-hosting/)** · **[Architecture](https://cliquet.dev/docs/guides/architecture/)**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/docs/assets/screens/app-week-dark.webp">
@@ -11,11 +15,13 @@ Cliquet lets your AI assistant build and deploy an app for your process and its 
 
 ## How it works
 
-- **Your assistant builds the app.** Connect Claude, ChatGPT, Codex, Cursor or any MCP client to Cliquet, and say what you track and the rules it must follow. Cliquet's builder gives the assistant one function for each step, to write the app, test it, look at its screens and publish it, all from a short program and with no shell.
-- **An app is one short Python file:** its data, the actions that change it, the queries that read it, the screens people use, and its invariants, the rules every change must keep.
-- **Every change is checked, then kept in git.** An action runs on a copy of the data, every invariant runs on the result, and the change is committed or refused with the reasons. History, undo and export come from git.
-- **People and agents share the app.** People use its screens in a browser, on a phone or inside their assistant, and agents call its functions over MCP, in a short program. Each has a role, and the same rules hold for both.
-- **App code never runs in the server.** On the hosted service, it runs in a sandbox with no network, a small virtual machine apart from the server. Each owner's code runs there as its own user, walled off from the others', and the server checks everything a sandbox sends back.
+- **One Python file for the domain model.** An app is `app.py`: its records, kept as CSV or JSON files, the actions that change them, the queries that read them, the screens people use, and its invariants, the rules every change must keep. Storage, history, sign-in, roles, sharing and the MCP server come with Cliquet.
+- **Your AI builds it.** Connect Claude Code, Codex, Gemini CLI, Hermes, opencode, pi, Claude, ChatGPT or any MCP client, and say what you track and the rules it must follow. Cliquet's builder gives the agent one function for each step, to write the app, test it, look at its screens and publish it, all from a short program and with no shell. Nothing goes live until every rule has a test that shows it refuses what it should.
+- **Each change is a transaction.** An agent sends a short program over the app's functions. It runs on a copy of the data, every invariant runs on the result, and the whole program is committed to the app's git repository, with who made it and why, or nothing is, and the refusal names the rule. Any commit can be reverted, and the revert is checked too. History, undo and export come from git.
+- **People and agents share the app.** People use its screens in a browser, on a phone or inside their assistant, and agents call its functions over MCP. Each has a role, the same rules hold for both, and a routine gets a token limited to one app and one role.
+- **Claims instead of locks.** A run claims the items it works on, for a set time: other runs and screens are refused them meanwhile, and work a claim leaves unfinished is listed as what needs you.
+- **Side effects through an outbox.** An app declares the emails and messages it needs, and the commit that asks for one names it in an `App-Effect` trailer, so a retry or a crash never asks twice. The agent performs it with its own keys and reports back. What arrives waits in the app's inbox until an action handles it, and signed webhooks wake an agent's runner only when its role has work. Cliquet runs no model and holds no keys: agents run where they already do.
+- **App code never runs in the server.** It runs in a sandbox with no network: a Fly Sprite, a small virtual machine apart from the server, or a Docker container for each owner on your own host. Each owner's code is walled off from the others', and the server checks everything a sandbox sends back.
 
 ## What an app looks like
 
@@ -74,15 +80,24 @@ An agent calls `book` over MCP, or a person from the app's screen once it has on
 
 ## Get started
 
-**On the hosted service:** sign up at [app.cliquet.dev](https://app.cliquet.dev/signup), free within a monthly limit on sandbox time, then connect your assistant, as the [quickstart](https://cliquet.dev/docs/) shows.
-
-**On your own machine,** for a first try with Claude Code or Codex there, with [uv](https://docs.astral.sh/uv/) and git, on macOS or Linux:
+**On your own machine,** with [uv](https://docs.astral.sh/uv/) and git, on macOS or Linux, one command connects your coding agent:
 
 ```bash
-claude mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# Claude Code
+claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# Codex
+codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# Gemini CLI
+gemini mcp add -s user cliquet uvx -- --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# Hermes
+hermes mcp add cliquet --command uvx --args --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# opencode
+opencode mcp add cliquet --global -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+# pi
+pi mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 ```
 
-For Codex, run the same with `codex mcp add`. Your agent then starts the server when it starts, and the server opens the console in your browser. It is a dev preview, not for production: app code runs as you, with your files and network. See [Try it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/), which also runs the server in a terminal with `cliquet-server start`.
+Your agent then starts the server when it starts, and the server opens the console in your browser, with no account. It is a dev preview, not for production: app code runs as you, with your files and network. See [Run it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/), which also runs the server in a terminal with `cliquet-server start`.
 
 **In a sandbox on your own machine,** with Docker Engine 26 or later and Compose:
 
@@ -93,14 +108,18 @@ docker compose build
 docker compose up -d
 ```
 
-Open `http://127.0.0.1:8800/`, signed in as `sam`, and connect your assistant to your own endpoint. In Claude Code:
+Open `http://127.0.0.1:8800/`, signed in as `sam`, and connect your agent to your own endpoint. In Claude Code:
 
 ```bash
-claude mcp add --transport http cliquet-local http://127.0.0.1:8800/me/mcp \
+claude mcp add --transport http cliquet http://127.0.0.1:8800/me/mcp \
   --header "Authorization: Bearer dev"
 ```
 
-Under the development login, any token signs in as `sam`, who may build. A server on a public address takes more setup, such as HTTPS and a sign-in provider: see [Self hosting](https://cliquet.dev/docs/guides/self-hosting/).
+Under the development login, any token signs in as `sam`, who may build.
+
+**On a server for your team,** the same images need an HTTPS address, a volume, a sandbox and an OpenID Connect provider that registers MCP clients. [Self hosting](https://cliquet.dev/docs/guides/self-hosting/) covers each, with guides to [deploy on Fly](https://cliquet.dev/docs/guides/self-hosting/fly/) and to [run with Docker Compose](https://cliquet.dev/docs/guides/self-hosting/compose/).
+
+**On the hosted service:** add `https://app.cliquet.dev/me/mcp` to Claude, ChatGPT, Gemini or any MCP client, and sign up when it asks. It is free within a monthly limit on sandbox time. The [quickstart](https://cliquet.dev/docs/) has the steps.
 
 ## Developing Cliquet
 

@@ -1,11 +1,11 @@
 ---
 icon: lucide/laptop
-description: "Try Cliquet on your own machine with one command, which connects Claude Code or Codex and starts a server."
+description: "Run Cliquet on your own machine with one command, which connects your coding agent and starts a server."
 ---
 
-# Try it on your machine
+# Run it on your machine
 
-One command connects a coding agent on your machine, such as Claude Code or Codex, to Cliquet. The agent then starts a Cliquet server there, with no Docker and no sign-in provider, and builds and uses apps on it.
+One command connects a coding agent on your machine, such as Claude Code, Codex, Gemini CLI, Hermes, opencode or pi, to Cliquet. The agent then starts a Cliquet server there, with no Docker and no sign-in provider, and builds and uses apps on it.
 
 !!! warning "Dev preview"
     This server is for trying Cliquet, not for production. It runs app code with the local executor: as you, with your files and network, in no sandbox. Run only apps you build yourself. For a server that runs app code in a sandbox, use [Docker Compose](compose.md).
@@ -28,13 +28,37 @@ Only agents on your machine reach the server. Assistants in the cloud, such as c
     === "Claude Code"
 
         ```bash
-        claude mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "Codex"
 
         ```bash
-        codex mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        ```
+
+    === "Gemini CLI"
+
+        ```bash
+        gemini mcp add -s user cliquet uvx -- --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        ```
+
+    === "Hermes"
+
+        ```bash
+        hermes mcp add cliquet --command uvx --args --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        ```
+
+    === "opencode"
+
+        ```bash
+        opencode mcp add cliquet --global -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        ```
+
+    === "pi"
+
+        ```bash
+        pi mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
 2. **Start your agent.** It runs `cliquet-server mcp`, which starts the server in the background when none runs. The first time takes a minute or two, while uv gets the server.
@@ -45,7 +69,7 @@ Only agents on your machine reach the server. Assistants in the cloud, such as c
 
 </div>
 
-If your agent says Cliquet didn't start in time, the first download took longer than it waits. Reconnect it, with `/mcp` in Claude Code, or start Codex again. To avoid the wait, run this once before you start your agent:
+If your agent says Cliquet didn't start in time, the first download took longer than it waits. Reconnect it, with `/mcp` in Claude Code, or start your agent again. To avoid the wait, run this once before you start your agent:
 
 ```bash
 uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server --version
@@ -69,9 +93,9 @@ Dev preview, not for production: the local executor runs app code as you, with y
 Data: /home/sam/.local/share/cliquet
 
 To connect Claude Code, run:
-  claude mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+  claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 To connect Codex, run:
-  codex mcp add cliquet-local -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+  codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 
 Press Ctrl+C to stop.
 ```
@@ -92,7 +116,7 @@ It says so when no server runs. It stops only a server that `start` runs with th
 
 - **`--port`** uses another port, such as `--port 8900` when 8800 is in use. Pass the same port to `mcp`, `start` and `stop`. The commands that `start` prints and the console shows follow it.
 - **`--no-browser`**, given to `mcp` or `start`, doesn't open the console.
-- **Settings.** A `CLIQUET_` environment variable from [Settings](settings.md) wins over the server's own choices. For example, `CLIQUET_DEV_LOGIN=sam` sets your login, which you need when your user name can't be one, such as `root`. The server that `mcp` starts gets your agent's environment: add a variable to the agent's command with `--env`, such as `claude mcp add --env CLIQUET_DEV_LOGIN=sam cliquet-local -- …`.
+- **Settings.** A `CLIQUET_` environment variable from [Settings](settings.md) wins over the server's own choices. For example, `CLIQUET_DEV_LOGIN=sam` sets your login, which you need when your user name can't be one, such as `root`. The server that `mcp` starts gets your agent's environment: add a variable to the agent's command with `--env`, such as `claude mcp add --env CLIQUET_DEV_LOGIN=sam cliquet -- …`.
 
 ## Where the data lives
 

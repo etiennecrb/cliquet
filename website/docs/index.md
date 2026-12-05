@@ -7,7 +7,7 @@ description: "Sign in, connect your AI assistant to Cliquet, and build your firs
 
 Sign in, connect your AI assistant, and ask it for your first app. It takes a few minutes.
 
-Cliquet deploys and hosts apps for you and the people you work with. Your assistant builds each app around your data, such as a spreadsheet, with the rules that data must follow. Then you, your team and your agents use the app, and its rules hold whoever makes a change.
+Cliquet gives you and your agents an app: a tracker, a dashboard or a whole workflow. Your assistant builds the app from your data, such as a spreadsheet, with the rules that data must follow. Then you, your team and your agents use it: every change is checked against the rules, whoever makes it, and any change can be undone.
 
 <picture class="cq-diagram"><source media="(max-width: 40em)" srcset="/docs/assets/diagrams/how-it-works-tall.svg"><img src="/docs/assets/diagrams/how-it-works.svg" alt="You describe what you need to your assistant. It builds and uses your Cliquet app, which keeps your data, its rules and its screens. Your team uses the screens."></picture>
 
@@ -16,7 +16,9 @@ Cliquet deploys and hosts apps for you and the people you work with. Your assist
 You need:
 
 - an account at [app.cliquet.dev](https://app.cliquet.dev), which anyone may create, as the next step says;
-- an AI assistant that connects to MCP servers, such as Claude, ChatGPT, Claude Code, Cursor or VS Code. MCP, the Model Context Protocol, is the standard that lets an assistant use tools outside it, here your Cliquet apps.
+- an AI assistant that connects to MCP servers, such as Claude, ChatGPT, Gemini, Claude Code, Cursor or VS Code. MCP, the Model Context Protocol, is the standard that lets an assistant use tools outside it, here your Cliquet apps.
+
+To run Cliquet on your own machine instead, with no account, see [Run it on your machine](guides/self-hosting/start.md).
 
 ## Sign in
 
@@ -102,6 +104,14 @@ Your assistant asks for your spreadsheet, writes the app and its tests, and show
 -   :lucide-history: **[History and undo](history.md)**
 
     See every change, undo one, or go back to an earlier version.
+
+-   :lucide-plug: **[Connect your agents](agents.md)**
+
+    Connect every assistant you use, and give a routine its own token.
+
+-   :lucide-moon: **[Run agents on their own](run-agents.md)**
+
+    Let agents work while you're away, and see what they left for you.
 
 -   :lucide-layers: **[Architecture](guides/architecture.md)**
 
