@@ -443,12 +443,12 @@ def test_sharing_says_what_it_did(server) -> None:
 def test_the_sharing_tab_shows_no_notice_from_the_address(server) -> None:
     with signed_in(server) as client:
         planted = client.get("/manage/etienne/shop/sharing?notice=Your+app+leaked").text
-        made_up = client.get("/manage/etienne/shop/sharing?notice=anything").text
+        made_up = client.get("/manage/etienne/shop/sharing?notice=qwzxv").text
         known = client.get("/manage/etienne/shop/sharing?notice=member-removed").text
 
     # A notice is a code for a fixed sentence: an address can't put its own words on the page.
     assert "Your app leaked" not in planted and 'role="status"' not in planted
-    assert "anything" not in made_up and 'role="status"' not in made_up
+    assert "qwzxv" not in made_up and 'role="status"' not in made_up
     assert "Member removed." in known
 
 
