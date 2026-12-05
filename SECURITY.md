@@ -9,7 +9,7 @@ Report it privately, never in a public issue:
 - through GitHub's private vulnerability reporting, under this repository's **Security** tab;
 - or by email to hello@cliquet.dev.
 
-Say what you found, how to reproduce it, and what it lets someone do. You get an answer as soon as the maintainer can give one. Please wait for a fix before you speak of it in public. Cliquet is a free beta kept by one person: there is no bug bounty.
+Say what you found, how to reproduce it, and what it lets someone do. You get an answer as soon as the maintainer can give one. Please wait for a fix before you speak of it in public. Cliquet is free and kept by one person: there is no bug bounty.
 
 ## In scope
 

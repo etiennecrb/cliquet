@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository. This is the only agen
 
 ## What Cliquet is
 
-Cliquet is an app builder for the agent era. An app is one short Python file, written against a small SDK: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. The runtime runs each action on a working copy, checks every invariant, then commits to the app's git repository or refuses with the reasons. Any agent uses the app over MCP. Read the website's home page, [`website/public/index.html`](website/public/index.html), for the why, [Architecture](website/docs/guides/architecture.md) for an overview, and the code for the how.
+Cliquet gives people and their agents an app: a tracker, a dashboard or a whole workflow, built by an agent and run by agents within its rules. Under the hood, it is git and CI/CD for everything agents do that isn't code. An app is one short Python file, written against a small SDK: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. The runtime runs each action on a working copy, checks every invariant, then commits to the app's git repository or refuses with the reasons. Any agent uses the app over MCP, and an agent that runs on its own can lean on the opt-in claims, completions, effects, inbox and webhooks. Read the website's home page, [`website/public/index.html`](website/public/index.html), for the why, [Architecture](website/docs/guides/architecture.md) for an overview, and the code for the how.
 
 ## Repository map
 
@@ -142,7 +142,7 @@ Only these types and scopes are accepted. `cz check` enforces them, with the res
 
 The docs in `website/docs/` are for people: most don't write code, and some host a server. They follow the shape of Zensical's own docs, and Mintlify's guide to writing docs.
 
-- **Structure.** The Quickstart is the first page, then one page per task people do (create and publish, share, undo, connect agents), then **Guides** for how Cliquet works and for reference. Each subject has one page, which others link to rather than repeat. A new page goes in `nav`, in `website/zensical.toml`: a server test fails when a page is missing from it, and builds the docs strictly, so a broken link or anchor fails too.
+- **Structure.** The Quickstart is the first page, then one page per task people do (create and publish, share, undo, connect agents, run agents on their own), then **Guides** for how Cliquet works and for reference. Each subject has one page, which others link to rather than repeat. A new page goes in `nav`, in `website/zensical.toml`: a server test fails when a page is missing from it, and builds the docs strictly, so a broken link or anchor fails too.
 - **A page** opens with a sentence or two saying what it covers, which the theme shows as its lead. Front matter gives it a `description` and a Lucide `icon` for the menu.
 - **Headings** are short nouns or imperatives in sentence case, never numbered and never a question.
 - **Words.** Second person, active voice, present tense, sentences under 25 words. Define a term where it first matters, then use only that term: an *assistant* is what a person talks to, an *agent* any AI that uses an app, a *routine* an agent that runs on its own, the *console* the website at app.cliquet.dev. Name buttons and pages exactly as the console shows them, in bold.

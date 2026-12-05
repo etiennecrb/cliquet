@@ -33,7 +33,7 @@ The guides also run commands, such as `cliquet-server grant`, on the server's ma
 
 <div class="grid cards" markdown>
 
--   :lucide-laptop: **[Try it on your machine](start.md)**
+-   :lucide-laptop: **[Run it on your machine](start.md)**
 
     Connect your coding agent with one command, which starts a server: a dev preview.
 
