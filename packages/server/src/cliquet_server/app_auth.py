@@ -236,7 +236,7 @@ def me_address(base_url: str) -> str:
 
 # The name a coding agent on the server's own machine gives Cliquet, and the token it signs in
 # with under the development login, which takes any token that isn't Cliquet's own.
-LOCAL_AGENT = "cliquet-local"
+LOCAL_AGENT = "cliquet"
 DEV_TOKEN = "dev"
 # Where uv gets the server from, for a first try on a person's own machine.
 SERVER_SOURCE = "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server"

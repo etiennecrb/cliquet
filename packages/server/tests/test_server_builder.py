@@ -569,7 +569,7 @@ def test_the_build_page_warns_about_a_remote_development_login(
         assert 'href="https://claude.ai/customize/connectors"' in text
         assert "pi mcp add cliquet --url https://cliquet.example/me/mcp" in text
         assert "opencode mcp add cliquet --url https://cliquet.example/me/mcp" in text
-        assert "Bearer dev" not in text and "cliquet-local" not in text
+        assert "Bearer dev" not in text and "cliquet-server mcp" not in text
 
 
 def test_a_dev_login_needs_a_local_address(tmp_path) -> None:

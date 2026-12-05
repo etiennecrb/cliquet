@@ -496,9 +496,9 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
         f"Data: {settings.data_dir}\n"
         "\n"
         "To connect Claude Code, run:\n"
-        f"  claude mcp add cliquet-local -- {BRIDGE} --port {port}\n"
+        f"  claude mcp add cliquet -- {BRIDGE} --port {port}\n"
         "To connect Codex, run:\n"
-        f"  codex mcp add cliquet-local -- {BRIDGE} --port {port}\n"
+        f"  codex mcp add cliquet -- {BRIDGE} --port {port}\n"
         "\n"
         # Its output isn't a terminal, as with a server that `mcp` starts: no Ctrl+C to press.
         f"Run cliquet-server stop --port {port} to stop it.\n"
