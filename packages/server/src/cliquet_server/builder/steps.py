@@ -33,6 +33,9 @@ DraftPath = Annotated[
     str, Field(description="app.py, instructions.md, tests/<name>.py, migrate.py or data/<name>.")
 ]
 View = Annotated[str, Field(description="A view's name.")]
+# Marks an argument a call must give though it has a default, which only keeps the arguments
+# in the order a call reads them: edit_file's `new`, after `old`.
+NEEDED = "needed"
 # A click's steps, as the views guide tells them.
 CLICKS = (
     'Each is {"click": label}, {"fill": label, "with": text}, '
@@ -68,14 +71,10 @@ class Step:
     on_app: bool
 
     def by_position(self) -> int:
-        """How many of its arguments, the first ones, a call may give by position: those
-        before its function's `*`, if it has one, and `by_position` says. The rest are by
-        name only."""
-        kinds = [one.kind for one in list(inspect.signature(self.run).parameters.values())[3:]]
-        star = inspect.Parameter.KEYWORD_ONLY
+        """How many of its arguments, the first ones, a call may give by position, as
+        `by_position` says. The rest are by name only."""
         fields = self.arguments.model_fields.values()
-        found = by_position([field.is_required() for field in fields])
-        return min(found, kinds.index(star)) if star in kinds else found
+        return by_position([field.is_required() for field in fields])
 
     def signature(self) -> str:
         """How a list names it: its arguments, each optional one with its default."""
@@ -92,7 +91,18 @@ class Step:
         del schema["title"]
         for one in schema["properties"].values():
             one.pop("title", None)
+        if self.needed():
+            schema["required"] = list(self.needed())
         return schema
+
+    def needed(self) -> tuple[str, ...]:
+        """The arguments a call must give, in order: those without a default, and those
+        marked `NEEDED`."""
+        return tuple(
+            name
+            for name, field in self.arguments.model_fields.items()
+            if field.is_required() or NEEDED in field.metadata
+        )
 
     def given(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The arguments, checked against what it takes, or `WrongArguments` saying in plain
@@ -279,11 +289,11 @@ def edit_file(
     login: str,
     app: str,
     path: str,
-    # The rest by name only: given by position, `new` before `old` would swap them, as an edit
-    # reads old then new.
-    *,
-    new: Annotated[str, Field(description="Empty removes `old` or the lines.")],
     old: str = "",
+    # Defaults to None only to follow `old`: an edit without it is refused.
+    new: Annotated[
+        str | None, Field(description="Replaces `old` or the lines: empty removes them."), NEEDED
+    ] = None,
     replace_all: bool = False,
     first_line: Annotated[int | None, Field(ge=1)] = None,
     last_line: Annotated[int | None, Field(ge=1)] = None,
@@ -291,7 +301,7 @@ def edit_file(
     last_text: str | None = None,
     size: Annotated[int | None, Field(description="The file's size in bytes, as read.")] = None,
 ) -> dict[str, Any]:
-    edit = Edit(path, new, old, replace_all, first_line, last_line, first_text, last_text, size)
+    edit = Edit(path, old, new, replace_all, first_line, last_line, first_text, last_text, size)
     return builder.draft_files.edit_file(login, app, edit)
 
 

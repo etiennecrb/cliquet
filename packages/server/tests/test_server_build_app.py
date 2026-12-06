@@ -22,6 +22,7 @@ from cliquet_server import executor as executor_module
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
 from cliquet_server.builder.errors import no_such_app
+from cliquet_server.builder.files import NO_NEW
 from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,
@@ -104,6 +105,32 @@ def test_one_call_edits_a_file_checks_the_draft_and_runs_its_tests(
     assert new in source(builder) and old not in source(builder)
 
 
+def test_edit_file_takes_old_then_new_by_position(shop, apps: Apps, builder: Builder) -> None:
+    old = '"""Stock for a small tea shop: products, deliveries and sales, kept by an agent."""'
+    new = '"""Stock for a small tea shop, kept by an agent."""'
+    # Without `new`, refused before anything runs: the published app gets no draft for it.
+    refused = build_app(apps, app="shop", code="builder.edit_file('app.py', old='x')")
+    assert refused.is_error and f"ValueError: {NO_NEW}" in texts(refused)[0]
+    assert not builder.drafts.exists("etienne", "shop")
+
+    answer = build_app(apps, app="shop", code=f'builder.edit_file("app.py", {old!r}, {new!r})')
+
+    assert not answer.is_error, texts(answer)
+    assert new in source(builder) and old not in source(builder)
+    # Without `new`, nothing is written, by position or by name.
+    for code in (
+        f'builder.edit_file("app.py", {new!r})',
+        f"builder.edit_file('app.py', old={new!r})",
+    ):
+        refused = build_app(apps, app="shop", code=code)
+        assert refused.is_error and f"ValueError: {NO_NEW}" in texts(refused)[0], code
+        assert new in source(builder)
+    # By name, in any order, as before.
+    code = f'builder.edit_file(path="app.py", new={old!r}, old={new!r})'
+    assert not build_app(apps, app="shop", code=code).is_error
+    assert old in source(builder) and new not in source(builder)
+
+
 def test_an_edit_that_can_t_be_applied_writes_nothing_and_runs_nothing(
     shop, apps: Apps, builder: Builder
 ) -> None:
@@ -126,6 +153,13 @@ def test_an_edit_that_can_t_be_applied_writes_nothing_and_runs_nothing(
     # An edit must take edit_file's arguments: one that doesn't names it.
     answer = build_app(apps, app="shop", edits=[{"path": "app.py", "new": "x", "olde": "y"}])
     assert answer.is_error and texts(answer)[0].startswith("Edit 1 was refused")
+    assert draft_files(builder.drafts, "etienne", "shop") == before
+    # An edit without `new` is refused, as edit_file refuses it.
+    answer = build_app(
+        apps, app="shop", files={"instructions.md": "x"}, edits=[{"path": "app.py", "old": "a"}]
+    )
+    assert answer.is_error and NO_NEW in texts(answer)[0]
+    assert "nothing was written" in texts(answer)[0]
     assert draft_files(builder.drafts, "etienne", "shop") == before
 
 
@@ -254,14 +288,9 @@ def test_a_program_gives_arguments_by_position_or_by_name(
     assert refused == Raised(
         WRONG_ARGUMENTS,
         "builder.edit_file got values by position that couldn't be named, so it wasn't "
-        "called. builder.edit_file takes path, *, new, old=..., replace_all=..., "
+        "called. builder.edit_file takes path, old=..., new, replace_all=..., "
         "first_line=..., last_line=..., first_text=..., last_text=..., size=...: call it as "
         "builder.edit_file(path=..., new=...).",
-    )
-    wrong = build_app(apps, app="shop", code='builder.edit_file("app.py", "a", "b")')
-    assert (
-        "Too many positional arguments to `builder.edit_file`: expected 1, got 3"
-        in (texts(wrong)[0])
     )
     # The builder's own are checked before the program runs.
     wrong = build_app(apps, app="shop", code='builder.delete_file("a", "b")')
@@ -554,10 +583,10 @@ def test_the_builder_s_functions_are_typed_from_the_table() -> None:
         signature = known[f"{NAME}.{step.name}"]
         assert (*signature.parameters, *signature.keywords) == fields, step.name
         assert len(signature.parameters) == step.by_position()
-    # A call can't give edit_file's `new` and `old` by position, which would swap them.
-    assert "def edit_file(self, path: str, *, new: str, old: str = ...," in text
-    assert known[f"{NAME}.edit_file"].parameters == ("path",)
-    assert "edit_file(path, new=..., ...)" in BUILD_APP
+    # edit_file takes `old` then `new`, by position too, as an edit reads.
+    assert "def edit_file(self, path: str, old: str = ..., new: str | None = ...," in text
+    assert known[f"{NAME}.edit_file"].parameters[:3] == ("path", "old", "new")
+    assert "edit_file(path, ...)" in BUILD_APP
     assert 'theme: Literal["light", "dark"] = ...' in text
     assert text.endswith(f"{NAME}: _Builder\n")
     assert all(f"{name}(" in BUILD_APP for name in STEPS)

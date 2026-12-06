@@ -15,7 +15,7 @@ import ast
 import json
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, TypeAliasType, Union, get_args, get_origin
 
 from cliquet.errors import AppError, AppFailed, shortened
@@ -232,6 +232,9 @@ class BuildRun:
         if call.positional:
             # The interpreter names them from the stubs: one that didn't sent them unnamed.
             known = signatures((Namespace(NAME, stubs()),))
+            shown = f"{NAME}.{step.name}"
+            # With what the step needs, though the stubs give it a default.
+            known[shown] = replace(known[shown], required=step.needed())
             return Raised(WRONG_ARGUMENTS, not_named(call, known))
         try:
             given = step.given(call.arguments)
@@ -431,10 +434,9 @@ def _cant(name: str, error: Exception) -> Raised:
 def _edit(number: int, given: Mapping[str, Any]) -> Edit:
     """One of `build_app`'s edits, checked as edit_file checks its arguments."""
     try:
-        checked = STEPS["edit_file"].given(dict(given))
-    except WrongArguments as error:
+        return Edit(**STEPS["edit_file"].given(dict(given)))
+    except BuilderError as error:
         raise BuilderError(f"Edit {number} was refused, so nothing was written: {error}") from None
-    return Edit(**checked)
 
 
 def _written(change: dict[str, Any]) -> str:

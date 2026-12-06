@@ -66,7 +66,7 @@ A program sent with `build_app` calls these as `builder.check()`, the draft's ow
 | `list_files()` | Lists the draft's files with their sizes, and the live data files |
 | `read_file(path)` | Reads lines of a draft's file, or of a published app's data |
 | `write_file(path, content)` | Creates or replaces a draft's file |
-| `edit_file(path, new, old)` | Replaces exact text, or a range of lines, in a draft's file |
+| `edit_file(path, old, new)` | Replaces exact text, or a range of lines, in a draft's file |
 | `delete_file(path)` | Removes a file from the draft |
 | `restore(version)` | Puts an earlier version's code in the draft, to try and publish |
 | `discard()` | Throws away the draft's changes that aren't published |

@@ -208,7 +208,7 @@ class Builder:
         size: int | None = None,
     ) -> dict[str, Any]:
         """Replace `old`, or a range of lines, by `new` in a draft file."""
-        edit = Edit(path, new, old, replace_all, *(lines or (None,) * 4), size=size)
+        edit = Edit(path, old, new, replace_all, *(lines or (None,) * 4), size=size)
         return self.draft_files.edit_file(login, app, edit)
 
     def change_files(

@@ -55,7 +55,7 @@ The draft's files:
 
 - `builder.list_files()` lists the draft's files and the live data files.
 - `builder.read_file(path, offset=1, limit=None)` reads a file from line `offset`, to its end or `limit` lines, up to 1 MB. It answers `text`, lines `from` to `to`, out of `lines`.
-- `builder.write_file(path, content)` writes a file whole, and `builder.edit_file(path, new, old='', replace_all=False, first_line=None, last_line=None, first_text=None, last_text=None, size=None)` replaces `old`, or lines `first_line` to `last_line` given with their whole text. Use them for text the program makes, such as made-up data: code goes in `files` and `edits`.
+- `builder.write_file(path, content)` writes a file whole, and `builder.edit_file(path, old='', new=None, replace_all=False, first_line=None, last_line=None, first_text=None, last_text=None, size=None)` replaces `old`, or lines `first_line` to `last_line` given with their whole text. Use them for text the program makes, such as made-up data: code goes in `files` and `edits`.
 - `builder.delete_file(path)` removes a file.
 - `builder.restore(version)` puts an earlier version's code in the draft, and `builder.discard()` puts the live version back.
 

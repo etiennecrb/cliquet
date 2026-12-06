@@ -129,11 +129,11 @@ def test_files_then_edits_are_written_together(builder: Builder) -> None:
         files={"tests/more.py": "a = 1\n"},
         edits=[
             # On the text `files` wrote, then on the draft's, then on what the edit before left.
-            Edit("tests/more.py", "a = 2", "a = 1"),
-            Edit("tests/notes.py", "2", "two", size=size),
+            Edit("tests/more.py", "a = 1", "a = 2"),
+            Edit("tests/notes.py", "two", "2", size=size),
             Edit(
                 "tests/notes.py",
-                "",
+                new="",
                 first_line=1,
                 last_line=1,
                 first_text="one 2",
@@ -158,7 +158,7 @@ def test_an_edit_that_can_t_be_made_writes_nothing(builder: Builder) -> None:
             "etienne",
             "tasks",
             files={"tests/more.py": "a = 1\n", "instructions.md": "# Tasks\n"},
-            edits=[Edit("tests/notes.py", "2", "two"), Edit("tests/notes.py", "3", "three")],
+            edits=[Edit("tests/notes.py", "two", "2"), Edit("tests/notes.py", "three", "3")],
         )
 
     assert str(refused.value) == (
@@ -170,7 +170,7 @@ def test_an_edit_that_can_t_be_made_writes_nothing(builder: Builder) -> None:
     with pytest.raises(BuilderError, match=r"^The file app.py.lock, change 1, was refused"):
         builder.change_files("etienne", "tasks", files={"app.py.lock": "", "tests/a.py": ""})
     with pytest.raises(BuilderError, match=r"^'three' was not found"):
-        builder.change_files("etienne", "tasks", edits=[Edit("tests/notes.py", "3", "three")])
+        builder.change_files("etienne", "tasks", edits=[Edit("tests/notes.py", "three", "3")])
     # Nor is anything written when the files would hold a file and a folder of one name.
     with pytest.raises(BuilderError, match="share a name"):
         builder.change_files("etienne", "tasks", files={"data/a": "x", "data/a/b": "y"})
@@ -186,7 +186,7 @@ def test_an_edit_s_size_is_for_a_file_this_call_doesn_t_change(builder: Builder)
             "etienne",
             "tasks",
             files={"tests/more.py": "a = 1\n"},
-            edits=[Edit("tests/more.py", "a = 2", "a = 1", size=6)],
+            edits=[Edit("tests/more.py", "a = 1", "a = 2", size=6)],
         )
 
     assert "tests/more.py is changed earlier in this call" in str(refused.value)
