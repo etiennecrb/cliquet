@@ -3,13 +3,11 @@
    are meant to win over daisyUI's. */
 
 /* The theme: Cliquet's design tokens, in the SDK's tokens.css and served as
-   /static/tokens.css, as daisyUI's variables. Every page shares the accent, the tones and the
-   radii with the screens and the website. The console wears the site's surface, as the
-   website does, and a test keeps these two blocks equal to the website's; an app's own pages
-   wear the screen's surface, as the screens they frame do. */
+   /static/tokens.css, as daisyUI's variables. Every page shares the tones with the screens and
+   the website. The console wears the site's surface, ink primary and radii, as the website
+   does, and a test keeps these two blocks equal to the website's; an app's own pages wear the
+   screen's surface, accent and radii, as the screens they frame do. */
 body {
-  --color-primary: var(--cq-accent);
-  --color-primary-content: var(--cq-on-accent);
   --color-neutral: var(--cq-neutral);
   --color-neutral-content: var(--cq-on-neutral);
   --color-info: var(--cq-info);
@@ -29,6 +27,11 @@ body {
 }
 
 body:not(.app-page) {
+  --color-primary: var(--cq-site-primary);
+  --color-primary-content: var(--cq-site-on-primary);
+  --radius-selector: var(--cq-site-radius-small);
+  --radius-field: var(--cq-site-radius-medium);
+  --radius-box: var(--cq-site-radius-large);
   --color-base-100: var(--cq-site-bg);
   --color-base-200: var(--cq-site-bg-2);
   --color-base-300: var(--cq-site-bg-3);
@@ -84,8 +87,8 @@ body:not(.app-page) {
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700;
          font-size: 1.1rem; letter-spacing: -0.01em; }
 .brand .tld { color: var(--muted); font-weight: 500; }
-.logo { flex: none; width: 1.6rem; height: 1.6rem; fill: var(--color-primary);
-        stroke: var(--color-primary); stroke-width: 2; stroke-linejoin: round; }
+.logo { flex: none; width: 1.6rem; height: 1.6rem; fill: var(--cq-accent);
+        stroke: var(--cq-accent); stroke-width: 2; stroke-linejoin: round; }
 .label-text { font-size: 0.875rem; font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 1rem; }
 .stack-lg, .tab-body { display: flex; flex-direction: column; gap: 1.5rem; }

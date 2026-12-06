@@ -4,8 +4,8 @@
    which a test keeps equal. */
 
 :root {
-  --color-primary: var(--cq-accent);
-  --color-primary-content: var(--cq-on-accent);
+  --color-primary: var(--cq-site-primary);
+  --color-primary-content: var(--cq-site-on-primary);
   --color-neutral: var(--cq-neutral);
   --color-neutral-content: var(--cq-on-neutral);
   --color-info: var(--cq-info);
@@ -16,9 +16,9 @@
   --color-warning-content: var(--cq-on-warning);
   --color-error: var(--cq-error);
   --color-error-content: var(--cq-on-error);
-  --radius-selector: var(--cq-radius-small);
-  --radius-field: var(--cq-radius-medium);
-  --radius-box: var(--cq-radius-large);
+  --radius-selector: var(--cq-site-radius-small);
+  --radius-field: var(--cq-site-radius-medium);
+  --radius-box: var(--cq-site-radius-large);
   --size-selector: 0.25rem;
   --size-field: 0.25rem;
   --border: 1px;
