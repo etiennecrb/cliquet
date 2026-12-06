@@ -8,7 +8,11 @@
      own on an element with the class `s-accent` and the colour in `--s-accent`. A screen
      without an app's accent takes its own default, `--cq-screen-accent`: the indigo screens
      have always had, a shade darker in the dark theme so its text reads at 4.5:1.
-   - The site's surface (`--cq-site-`) is the console's and the website's: a warm paper.
+   - The site's surface (`--cq-site-`) is the console's and the website's: ink on a warm
+     paper, or near-white on a warm charcoal in the dark theme. Ink, not the accent, fills
+     their primary buttons. Their headings take the display font, Inter Tight, and their
+     corners the site's own radii, smaller than a screen's. The server and the website serve
+     both fonts themselves, from `vendor/fonts/`.
    - The screen's surface (`--cq-screen-`) is the screens' and an app's own pages': a neutral
      white, or a blue-grey in the dark theme.
    - The chart colours are written out for each theme, as a canvas reads a colour, never
@@ -28,6 +32,12 @@
   --cq-radius-small: 0.5rem;
   --cq-radius-medium: 0.6rem;
   --cq-radius-large: 1rem;
+  /* The site's headings, and its chips, controls and cards. */
+  --cq-site-font-display: "Inter Tight", "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --cq-site-radius-small: 0.375rem;
+  --cq-site-radius-medium: 0.5rem;
+  --cq-site-radius-large: 0.75rem;
 }
 
 :root, [data-theme="light"] {
@@ -45,15 +55,18 @@
   --cq-on-info: oklch(98% 0.01 233);
   --cq-neutral: oklch(25% 0.02 285);
   --cq-on-neutral: oklch(96% 0.01 285);
-  /* The site's surface: its page, two shades darker, its text, a raised card, its lines and
-     its secondary text, and the website's two other colours. */
-  --cq-site-bg: oklch(97.5% 0.008 85);
-  --cq-site-bg-2: oklch(94.5% 0.012 85);
-  --cq-site-bg-3: oklch(90% 0.015 85);
-  --cq-site-ink: oklch(23% 0.02 285);
-  --cq-site-surface: oklch(99.5% 0.004 85);
-  --cq-site-line: oklch(88% 0.015 85);
-  --cq-site-muted: oklch(48% 0.02 285);
+  /* The site's surface: its page, two shades darker, its text, a raised card, its lines, its
+     secondary text, its primary button with the text on it, and the website's two other
+     colours. */
+  --cq-site-bg: oklch(96.7% 0.005 95);
+  --cq-site-bg-2: oklch(93.7% 0.008 91);
+  --cq-site-bg-3: oklch(90.9% 0.01 94);
+  --cq-site-ink: oklch(20.6% 0.006 286);
+  --cq-site-surface: oklch(100% 0 0);
+  --cq-site-line: oklch(90.9% 0.01 94);
+  --cq-site-muted: oklch(50% 0.01 92);
+  --cq-site-primary: oklch(20.6% 0.006 286);
+  --cq-site-on-primary: oklch(100% 0 0);
   --cq-site-secondary: oklch(70% 0.16 55);
   --cq-site-on-secondary: oklch(22% 0.04 55);
   --cq-site-highlight: oklch(72% 0.14 175);
@@ -102,13 +115,15 @@
   --cq-on-info: oklch(18% 0.04 233);
   --cq-neutral: oklch(30% 0.02 285);
   --cq-on-neutral: oklch(94% 0.01 285);
-  --cq-site-bg: oklch(17% 0.015 285);
-  --cq-site-bg-2: oklch(21% 0.018 285);
-  --cq-site-bg-3: oklch(27% 0.02 285);
-  --cq-site-ink: oklch(93% 0.01 285);
-  --cq-site-surface: oklch(20% 0.017 285);
-  --cq-site-line: oklch(30% 0.02 285);
-  --cq-site-muted: oklch(70% 0.02 285);
+  --cq-site-bg: oklch(20% 0.006 80);
+  --cq-site-bg-2: oklch(23.5% 0.007 80);
+  --cq-site-bg-3: oklch(28% 0.008 80);
+  --cq-site-ink: oklch(94.5% 0.005 90);
+  --cq-site-surface: oklch(22.5% 0.006 80);
+  --cq-site-line: oklch(32% 0.008 80);
+  --cq-site-muted: oklch(73% 0.01 85);
+  --cq-site-primary: oklch(94.5% 0.005 90);
+  --cq-site-on-primary: oklch(20% 0.006 80);
   --cq-site-secondary: oklch(78% 0.13 60);
   --cq-site-on-secondary: oklch(20% 0.04 60);
   --cq-site-highlight: oklch(72% 0.14 175);

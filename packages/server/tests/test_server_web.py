@@ -261,7 +261,7 @@ def test_the_console_says_what_cliquet_is_as_the_website_does(server) -> None:
     assert meta.findall(console) == [one.strip() for one in meta.findall(home)]
     assert len(meta.findall(console)) == 3
     # An app's own page is the app's, with its own colour.
-    assert 'name="description"' not in app and "#f7f4ee" not in app
+    assert 'name="description"' not in app and "#f5f4f0" not in app
 
 
 def test_the_hosted_privacy_notice_says_how_long_errors_are_kept() -> None:
@@ -301,12 +301,15 @@ def _contrast(one: str, other: str) -> float:
     return lighter / darker
 
 
-def test_the_console_s_secondary_text_reads_on_every_surface() -> None:
+def test_the_site_s_text_reads_on_every_surface() -> None:
     css = (ROOT / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
     surfaces = ("--cq-site-bg", "--cq-site-bg-2", "--cq-site-bg-3", "--cq-site-surface")
     for theme in views.token_themes():
         for surface in surfaces:
             assert _contrast(theme["--cq-site-muted"], theme[surface]) >= 4.5, surface
+            assert _contrast(theme["--cq-site-ink"], theme[surface]) >= 4.5, surface
+        # And a primary button's text on it.
+        assert _contrast(theme["--cq-site-on-primary"], theme["--cq-site-primary"]) >= 4.5
     # daisyUI's faded text takes it.
     assert ".tabs > .tab:not([aria-current]), .menu-title, .text-base-content\\/60" in css
 
