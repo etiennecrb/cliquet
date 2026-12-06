@@ -1134,11 +1134,6 @@ def reach(ctx: QueryContext) -> dict[str, str]:
 """
 )
 
-
-needs_browser = pytest.mark.skipif(
-    screenshot.find_browser() is None, reason="needs a Chrome or Chromium"
-)
-
 # A host for a builder's panel: it hands the frame what ask_for_data_file, or create_token,
 # answered, and passes the frame's tool calls to the builder through the test's server,
 # keeping each one with its size.
