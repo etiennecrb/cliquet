@@ -28,40 +28,40 @@ Only agents on your machine reach the server. Assistants in the cloud, such as c
     === "Claude Code"
 
         ```bash
-        claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        claude mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "Codex"
 
         ```bash
-        codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        codex mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "Gemini CLI"
 
         ```bash
-        gemini mcp add -s user cliquet uvx -- --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        gemini mcp add -s user cliquet uvx -- --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "Hermes"
 
         ```bash
-        hermes mcp add cliquet --command uvx --args --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        hermes mcp add cliquet --command uvx --args --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "opencode"
 
         ```bash
-        opencode mcp add cliquet --global -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        opencode mcp add cliquet --global -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
     === "pi"
 
         ```bash
-        pi mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+        pi mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
         ```
 
-2. **Start your agent.** It runs `cliquet-server mcp`, which starts the server in the background when none runs. The first time takes a minute or two, while uv gets the server.
+2. **Start your agent.** It runs `cliquet-server mcp`, which starts the server in the background when none runs. The first time takes a minute or two, while uv gets the server. Each later start takes a few seconds more, while uv checks for a newer one.
 
 3. **Open the console.** The server opens `http://127.0.0.1:8800/` in your browser once it answers, on macOS and on a Linux desktop. You're signed in with your user name as your login, such as `sam`.
 
@@ -93,9 +93,9 @@ Dev preview, not for production: the local executor runs app code as you, with y
 Data: /home/sam/.local/share/cliquet
 
 To connect Claude Code, run:
-  claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+  claude mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 To connect Codex, run:
-  codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+  codex mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 
 Press Ctrl+C to stop.
 ```
@@ -131,23 +131,23 @@ The server keeps its database and each app's repository in one folder, which `st
 
 ## Get a newer version
 
-uv keeps the server it got the first time, and uses it again. To get the newest version:
+The command that connects your agent passes `--refresh`, so uv gets the newest server from its repository each time your agent starts.
 
-<div class="steps" markdown>
+To use a newer server, reconnect your agent, with `/mcp` in Claude Code, or start Codex again. When the server that runs is older and an agent started it, your agent stops it and starts its own in its place. Other agents lose the call they were making on the old server, if any, and use the new one from their next call. An agent never replaces a newer server: it uses it as it is.
 
-1. **Get the newest version.** `--refresh` makes uv get the server from its repository again:
+A server you started yourself with `start` keeps running: stop it with Ctrl+C in its terminal, then start the newest one with `--refresh`:
 
-    ```bash
-    uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server --version
-    ```
+```bash
+uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server start
+```
 
-2. **Stop the server**, as [Stop the server](#stop-the-server) shows, so that the new version starts in its place.
+Until you stop it, your agent uses it, and warns in its MCP logs that the server is older. It warns the same way when it can't stop a server: stop it as [Stop the server](#stop-the-server) shows, then reconnect your agent.
 
-3. **Reconnect your agent** right away, with `/mcp` in Claude Code, or start Codex again. It starts the new version. Until you reconnect it, your agent starts the older version again when it uses Cliquet.
+If you added Cliquet to your agent without `--refresh`, add it again. Remove it first, such as with `claude mcp remove cliquet`, then add it as [Connect your agent](#connect-your-agent) shows. Then stop the server once, as [Stop the server](#stop-the-server) shows, and reconnect each agent right away. An agent you haven't reconnected starts the older server again at its next call.
 
-</div>
+To see which build a server runs, open `http://127.0.0.1:8800/healthz`: `build` names the commit uv got it from. `cliquet-server --version` names the build too.
 
-Your data stays: the server brings its database up to date as it starts. While an older server still runs, your agent uses it, and `cliquet-server mcp` warns in your agent's MCP logs that the versions differ.
+Your data stays: the server brings its database up to date as it starts.
 
 ## Move an app to another server
 

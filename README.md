@@ -84,17 +84,17 @@ An agent calls `book` over MCP, or a person from the app's screen once it has on
 
 ```bash
 # Claude Code
-claude mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+claude mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 # Codex
-codex mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+codex mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 # Gemini CLI
-gemini mcp add -s user cliquet uvx -- --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+gemini mcp add -s user cliquet uvx -- --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 # Hermes
-hermes mcp add cliquet --command uvx --args --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+hermes mcp add cliquet --command uvx --args --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 # opencode
-opencode mcp add cliquet --global -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+opencode mcp add cliquet --global -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 # pi
-pi mcp add cliquet -- uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
+pi mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp
 ```
 
 Your agent then starts the server when it starts, and the server opens the console in your browser, with no account. It is a dev preview, not for production: app code runs as you, with your files and network. See [Run it on your machine](https://cliquet.dev/docs/guides/self-hosting/start/), which also runs the server in a terminal with `cliquet-server start`.
