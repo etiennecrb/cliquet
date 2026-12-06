@@ -90,6 +90,15 @@ def test_the_home_page_groups_own_and_shared_apps(server) -> None:
     assert "notes" not in shared
 
 
+def test_the_sidebar_marks_apps_or_the_new_app_guide_as_the_page(server) -> None:
+    with signed_in(server) as client:
+        home, guide = client.get("/").text, client.get("/?new").text
+
+    apps, new = '<a href="/" aria-current="page">', '<a href="/?new#new-app" aria-current="page">'
+    assert apps in home and new not in home
+    assert new in guide and apps not in guide
+
+
 def test_only_the_owner_opens_the_console_page(server) -> None:
     person = a_member(server)
     pages = [

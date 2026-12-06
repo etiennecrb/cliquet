@@ -26,11 +26,13 @@
     <label class="drawer-overlay" for="nav-open" aria-label="Close the menu"></label>
     <nav class="sidebar" id="sidebar" aria-label="Cliquet">
       {{ brand() }}
-      {% if makes_apps %}
-      <ul class="menu" aria-label="Build">
-        <li><a href="/?new#new-app"><span class="nav-icon">{{ icon("plus") }}</span><span>New app</span></a></li>
+      {# The home page's guide to a new app, asked for, is the New app item's page. #}
+      <ul class="menu" aria-label="Pages">
+        <li><a href="/"{% if here == "/" and not asked %} aria-current="page"{% endif %}><span class="nav-icon">{{ icon("layout-grid") }}</span><span>Apps</span></a></li>
+        {% if makes_apps %}
+        <li><a href="/?new#new-app"{% if here == "/" and asked %} aria-current="page"{% endif %}><span class="nav-icon">{{ icon("plus") }}</span><span>New app</span></a></li>
+        {% endif %}
       </ul>
-      {% endif %}
       {% if nav.own %}
       <ul class="menu" aria-labelledby="nav-own">
         <li class="menu-title" id="nav-own">Your apps</li>
