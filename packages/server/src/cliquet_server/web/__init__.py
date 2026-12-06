@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from cliquet import views
 from cliquet_server.accounts import Accounts
@@ -47,15 +48,30 @@ __all__ = [
 type _Endpoint = Callable[[Request], Awaitable[Response]]
 
 
+# A browser asks again, by its validator, before it uses a file it keeps: without this, Safari
+# kept a style sheet for hours after a deploy changed it.
+_REVALIDATE = {"cache-control": "no-cache"}
+
+
 def _mark(file: MarkFile) -> Route:
     """One of the mark's files at the root, where a browser, a crawler and an MCP client look
     for it, served from the static folder as the pages' other assets are."""
     path = STATIC / file.name
 
     async def answer(request: Request) -> Response:
-        return FileResponse(path, media_type=file.media_type)
+        return FileResponse(path, media_type=file.media_type, headers=_REVALIDATE)
 
     return Route(f"/{file.name}", answer, methods=["GET"])
+
+
+class _Static(StaticFiles):
+    """The pages' style sheets, scripts and fonts, which a browser checks before each use."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        """The file, or a 304 when the browser holds it already, which it must check first."""
+        response = await super().get_response(path, scope)
+        response.headers.update(_REVALIDATE)
+        return response
 
 
 async def _tokens(request: Request) -> Response:
@@ -193,5 +209,5 @@ def web_routes(
         Route(INBOX_PATH, pages.inbox_add, methods=["POST"]),
         *(_mark(file) for file in FILES),
         Route("/static/tokens.css", _tokens, methods=["GET"]),
-        Mount("/static", StaticFiles(directory=STATIC), name="static"),
+        Mount("/static", _Static(directory=STATIC), name="static"),
     ]

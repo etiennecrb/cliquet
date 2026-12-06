@@ -190,6 +190,17 @@ def test_the_website_serves_the_sdk_s_tokens() -> None:
         assert text == views.tokens_css(), f"{copy}: run: uv run python scripts/website-tokens.py"
 
 
+def test_a_browser_checks_a_static_file_before_it_uses_it(server) -> None:
+    with TestClient(server) as client:
+        style = client.get("/static/cliquet.css")
+        again = client.get("/static/cliquet.css", headers={"if-none-match": style.headers["etag"]})
+        mark = client.get("/favicon.svg")
+    # Safari otherwise kept a style sheet for hours after a deploy changed it.
+    assert style.headers["cache-control"] == "no-cache"
+    assert again.status_code == 304
+    assert mark.headers["cache-control"] == "no-cache"
+
+
 def test_the_console_and_the_website_serve_their_own_fonts(server) -> None:
     with signed_in(server) as client:
         console, app = client.get("/").text, client.get("/apps/etienne/shop/staff").text
