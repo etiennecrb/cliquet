@@ -374,7 +374,7 @@ def test_a_server_that_start_serves_connects_coding_agents_through_the_bridge(
     with signed_in(server) as client:
         pages = [client.get("/apps/etienne/shop/owner").text, client.get("/assistants").text]
     bridge = (
-        "-- uvx --from &#34;git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server"
+        "-- uvx --refresh --from &#34;git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server"
         "&#34; cliquet-server mcp"
     )
     for text in pages:

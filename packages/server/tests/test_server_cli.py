@@ -454,7 +454,8 @@ def first_try(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 # The command an agent runs to reach the server `start` serves, starting it if it must.
 BRIDGE = (
-    'uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" '
+    "uvx --refresh "
+    '--from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" '
     "cliquet-server mcp"
 )
 
