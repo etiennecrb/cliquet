@@ -162,6 +162,8 @@ def test_the_home_page_says_what_needs_each_person_and_the_last_change(
         act_as(server, client, sam)
         sam_home = client.get("/").text
 
+    # The tab is named as the page's heading.
+    assert "<title>Apps - cliquet.dev</title>" in owner_home and "<h1>Apps</h1>" in owner_home
     # The owner sees what needs them, and every change: the latest is their own.
     shop = row(owner_home, "/manage/etienne/shop")
     assert '<span class="badge badge-soft badge-warning nowrap">1 for you</span>' in shop
