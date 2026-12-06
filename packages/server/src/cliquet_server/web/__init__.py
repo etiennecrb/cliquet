@@ -98,7 +98,7 @@ def web_routes(
     first_try: bool,
 ) -> list[BaseRoute]:
     """The web app's routes: sign-in, the console, the account page, each app's own pages
-    with their inbox panel, the upload pages of the files people upload for an action, and
+    and their inbox pages, the upload pages of the files people upload for an action, and
     the static files.
 
     With the builder, the owner of a draft also sees its preview under /build. With
@@ -189,6 +189,7 @@ def web_routes(
         page(f"/apps/{{login}}/{{app}}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
         page("/apps/{login}/{app}/{role}/screen", pages.screen),
         Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
+        page(INBOX_PATH, pages.inbox_page),
         Route(INBOX_PATH, pages.inbox_add, methods=["POST"]),
         *(_mark(file) for file in FILES),
         Route("/static/tokens.css", _tokens, methods=["GET"]),

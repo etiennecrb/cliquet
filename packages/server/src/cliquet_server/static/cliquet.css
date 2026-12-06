@@ -123,8 +123,8 @@ body:not(.app-page) {
 .list-row { padding-block: 0.75rem; align-items: center; }
 .row-text { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
 @media (width < 640px) {
-  .tool-rows > .list-row { grid-template-columns: minmax(0, 1fr); }
-  .tool-rows .row-end { grid-row-start: 2; justify-content: flex-start; }
+  :is(.tool-rows, .inbox-items) > .list-row { grid-template-columns: minmax(0, 1fr); }
+  :is(.tool-rows, .inbox-items) .row-end { grid-row-start: 2; justify-content: flex-start; }
 }
 .row-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
            gap: 0.375rem; }
@@ -361,8 +361,18 @@ form .input, form .select, form .file-input { width: 100%; }
 .preview-banner { margin: 1rem 1rem 0; }
 .app-empty { display: flex; flex-direction: column; gap: 0.75rem; padding: 2rem 1rem 0; }
 .app-empty h1 { font-size: 1.25rem; }
-/* The inbox panel, under the screen, for a role that may add items: a form in one column. */
+/* The inbox panel, under the screen, for a role that may add items. */
 .inbox-panel { margin: 1.5rem 1rem 0; scroll-margin-top: 4rem; }
+/* A role's inbox page: a line back to the app, then the items and the form in one column. */
+.inbox-head { border-bottom: var(--border) solid var(--line); }
+.inbox-back { display: flex; align-items: center; gap: 0.625rem; max-width: 48rem;
+              min-height: 3.25rem; margin: 0 auto; padding: 0.375rem 1rem; font-weight: 600; }
+.inbox-back > svg { flex: none; width: 1.125rem; height: 1.125rem; }
+.inbox-back > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-page { display: flex; flex-direction: column; gap: 1rem; max-width: 48rem;
+              margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.inbox-page h1 { font-size: 1.25rem; }
+.inbox-items .row-text > * { overflow-wrap: anywhere; }
 .inbox-form { display: flex; flex-direction: column; gap: 0.25rem; }
 .inbox-form :is(.input, .select, .textarea, .file-input) { width: 100%; }
 @media (width < 480px) {

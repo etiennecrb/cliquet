@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "parts.html" import count, mark %}
+{# A role's inbox page: a line back to the app, the items it sees, then the form to add one. #}
+{% block icons %}
+{% if icon_href %}
+<link rel="icon" href="{{ icon_href }}" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+{% else %}
+{{ super() }}
+{% endif %}
+{% endblock %}
+{% block title %}{{ title }} - Inbox{% endblock %}
+{% block site_meta %}{% endblock %}
+{% block body_class %}app-page{% endblock %}
+{% block body %}
+<header class="inbox-head">
+  <a class="inbox-back" href="{{ page }}" aria-label="Back to {{ title }}">{{ icon("arrow-left") }}{{ mark(tile) }}<span>{{ title }}</span></a>
+</header>
+<main class="inbox-page">
+  <h1>Inbox</h1>
+  {% set panel = inbox.panel if inbox else none %}
+  {% if panel and panel.said %}
+  <div class="alert{% if panel.failed %} alert-error{% else %} alert-success{% endif %}" role="{% if panel.failed %}alert{% else %}status{% endif %}">
+    <span>{{ panel.said }}</span>
+  </div>
+  {% endif %}
+
+  <section class="card card-border" aria-labelledby="items-title">
+    <div class="card-body">
+      <h2 class="card-title" id="items-title">Waiting and claimed</h2>
+      {% if items %}
+      <p class="text-base-content/70">{% if handles %}The items{% else %}The items you added{% endif %} that wait for an agent, or that an agent claimed, newest first.{% if handles and mine_only %} Of the kinds you only add, you see the items you added.{% endif %}</p>
+      <ul class="list inbox-items">
+        {% for item in items %}
+        <li class="list-row">
+          <div class="list-col-grow row-text">
+            {% if item.subject %}<span class="inbox-subject">{{ item.subject|truncate(200) }}</span>{% else %}<span class="text-base-content/60">No subject</span>{% endif %}
+            <small class="text-base-content/70"><span class="badge badge-ghost badge-sm">{{ item.kind }}</span> <code>{{ item.key }}</code> · added <time datetime="{{ item.added }}">{{ item.added_text }}</time></small>
+            {% if item.files %}<small class="text-base-content/70">Files: {{ item.files|join(", ") }}</small>{% endif %}
+            {% if item.refusal %}<small class="text-error">The app didn't apply it: {{ item.refusal|truncate(300) }}</small>{% endif %}
+          </div>
+          <div class="row-end">
+            {% if item.status == "claimed" %}
+            <span class="badge badge-soft badge-info">Claimed{% if item.claimed_by %} by {{ item.claimed_by }}{% endif %}</span>
+            {% else %}
+            <span class="badge badge-soft">Waiting</span>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if more %}
+      <p class="text-base-content/70">{{ count(more) }} older item{% if more != 1 %}s{% endif %} not shown.</p>
+      {% endif %}
+      {% else %}
+      <p class="text-base-content/70">{% if handles %}No item{% else %}No item you added{% endif %} waits for an agent, and none is claimed.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if inbox %}
+  {# The form works without JavaScript. #}
+  <section class="card card-border" id="{{ inbox.id }}" aria-labelledby="inbox-title">
+    <div class="card-body">
+      <h2 class="card-title" id="inbox-title">Add to the inbox</h2>
+      <p class="text-base-content/70">Send {{ title }} a note or files. They wait in its inbox
+        until an agent takes them in, or the app applies them at once.</p>
+      <form class="inbox-form" method="post" action="{{ inbox.action }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if inbox.kinds|length == 1 %}
+        {% set only = inbox.kinds[0] %}
+        <input type="hidden" name="kind" value="{{ only.name }}">
+        <p class="text-sm">Adds {{ only.name }}: {{ only.description.rstrip(".") }}.</p>
+        {% else %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-kind">Kind</label>
+          <select class="select" id="inbox-kind" name="kind" required>
+            {% for one in inbox.kinds %}
+            <option value="{{ one.name }}"{% if one.name == panel.kind %} selected{% endif %}>{{ one.name }}: {{ one.description }}</option>
+            {% endfor %}
+          </select>
+        </fieldset>
+        {% endif %}
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-subject">Subject</label>
+          <input class="input" id="inbox-subject" name="subject" type="text" value="{{ panel.subject }}">
+        </fieldset>
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-text">Note</label>
+          <textarea class="textarea" id="inbox-text" name="text" rows="4">{{ panel.text }}</textarea>
+        </fieldset>
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="inbox-files">Files</label>
+          <input class="file-input" id="inbox-files" name="files" type="file" multiple aria-describedby="inbox-files-limit">
+          <p class="label" id="inbox-files-limit">At most {{ inbox.files }} files, of {{ inbox.file_size }} each.</p>
+        </fieldset>
+        <div><button class="btn btn-primary" type="submit">Add</button></div>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+</main>
+{% endblock %}

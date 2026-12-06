@@ -675,6 +675,8 @@ def test_past_an_owner_s_budget_the_page_adds_an_item_and_holds_its_handler(
         "Added to the inbox as status:i-1. It waits for an agent: the month&#39;s sandbox time "
         "is used, so the app didn&#39;t apply it."
     ) in said["status"]
+    # The inbox page lists the item, with why in a person's words.
+    assert "The app didn't apply it: the month&#39;s sandbox time is used." in said["status"]
     assert "Added to the inbox as note:i-1. It waits for an agent." in said["note"]
     listed = runtime.inbox_list(INTAKE_IDA)
     assert sorted((one["key"], one["refusal"]) for one in listed) == [
