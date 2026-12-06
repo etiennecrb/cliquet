@@ -146,11 +146,11 @@ The app on your home screen shows the same bar as in the browser. Its **…** me
 
 ## Manage your app
 
-In the console, click your app to open its page. **Open the app** opens its screens, and seven tabs manage it:
+In the console, click your app on the **Apps** page, or under **Your apps** in the menu, to open its page. At the top, **Share** opens its **Sharing** tab, and **Open the app** opens its screens. Seven tabs manage it:
 
 | Tab | What it holds |
 | --- | --- |
-| **Overview** | Recent changes, the app's data files with **Download the app**, its roles, its URLs for agents, and **Delete this app** |
+| **Overview** | The app at a glance, its data files with **Download the app**, its roles, its URLs for agents, and **Delete this app** |
 | **Screens** | Each screen, as each role sees it |
 | **Sharing** | Who may use the app, and the form to share it: see [Roles and sharing](sharing.md) |
 | **Webhooks** | The addresses Cliquet calls when a role has work, each with how its last call went, and the form to add one: see [Webhooks](run-agents.md#webhooks) |
@@ -158,8 +158,10 @@ In the console, click your app to open its page. **Open the app** opens its scre
 | **History** | Every change to the data, and every version: see [History and undo](history.md) |
 | **Errors** | The calls that failed, which only you can read: see [Errors](guides/architecture.md#errors) |
 
-![The app's page in the console, on its Overview tab](assets/screens/console-overview-light.webp#only-light){ .cq-shot }
-![The app's page in the console, on its Overview tab](assets/screens/console-overview-dark.webp#only-dark){ .cq-shot }
+The **Overview** tab opens with four numbers: **Changes, last 7 days**, **Errors**, **Waiting on you** and **Rules**. **Waiting on you** counts the work that [needs you](run-agents.md#what-needs-you), in an app that lists any. Below them, **Recent changes** shows the latest five changes, each change to the data with **Undo**. **Who uses it** lists the people and the tokens with a role, and **Rules** the app's rules.
+
+![The meeting rooms' page in the console, on its Overview tab: four numbers, the recent changes with Undo, who uses it and its rules](assets/screens/console-overview-light.webp#only-light){ .cq-shot }
+![The meeting rooms' page in the console, on its Overview tab: four numbers, the recent changes with Undo, who uses it and its rules](assets/screens/console-overview-dark.webp#only-dark){ .cq-shot }
 
 ## Change your app
 
