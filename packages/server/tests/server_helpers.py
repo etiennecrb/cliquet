@@ -1547,3 +1547,29 @@ def wait_until(holds: Callable[[], bool], what: str, seconds: float = 30) -> Non
     while not holds():
         assert time.monotonic() < deadline, what
         time.sleep(0.01)
+
+
+# A kind of claim added to the stock example that an action completes, which the owner claims.
+COMPLETED = b"""
+
+DELIVERIES = shop.claimable("delivery", "A delivery, by its supplier's note", roles=["owner"])
+
+
+@shop.action(roles=["owner"], completes={"note": DELIVERIES})
+def check_delivery(ctx: ActionContext, note: str) -> None:
+    \"\"\"Say a delivery was checked against its supplier's note.\"\"\"
+"""
+
+
+def unreachable(server: Starlette, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Stop the shop, and make its owner's sandbox unreachable: it gives each login asked."""
+    apps = server.state.apps
+    apps.forget("etienne", "shop")
+    asked: list[str] = []
+
+    def away(login: str) -> None:
+        asked.append(login)
+        raise SandboxError("the sandbox can't be reached")
+
+    monkeypatch.setattr(apps.executor, "sandbox", away)
+    return asked

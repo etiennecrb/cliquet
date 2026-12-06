@@ -13,6 +13,7 @@ from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
+from cliquet.errors import report_unexpected
 from cliquet.files import is_pattern, matches
 from cliquet.tools import REVERT, NoSuchRole, access, app_role, listed
 from cliquet_server import person_tokens, sharing
@@ -37,7 +38,14 @@ from cliquet_server.db import (
     may,
 )
 from cliquet_server.diffs import change_entry
-from cliquet_server.endpoints import Registry, app_key, role_label, role_of, why_not_started
+from cliquet_server.endpoints import (
+    Registry,
+    app_key,
+    held_roles,
+    role_label,
+    role_of,
+    why_not_started,
+)
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
 from cliquet_server.pages import problem, render
@@ -54,25 +62,31 @@ from cliquet_server.webhook_calls import (
 from cliquet_server.webhooks import Refusal as WebhookRefusal
 from cliquet_server.webhooks import webhook_key
 
-from .changes import change_page, latest_changes, versions
+from .changes import change_page, last_change, latest_changes, versions
 from .common import (
+    AppsRead,
     Site,
     addresses,
+    ago,
     form_expired,
     form_value,
     manage_context,
     manage_header,
     no_such_app,
+    read_apps,
     readable_size,
     readable_time,
     refusal_text,
     roles_by_app,
+    short_day,
     to_login,
     view_labels,
 )
 
 # How many of the latest changes the overview lists.
 _RECENT = 3
+# How many apps the home page reads the files of at once.
+_FACTS_AT_ONCE = 8
 # The widths the preview offers: a phone, a conversation, and the whole window.
 _WIDTHS = {"390": "Phone", "768": "Conversation", "full": "Full width"}
 
@@ -102,6 +116,9 @@ class Console:
         if person is None:
             return to_login(request)
         pending = await anyio.to_thread.run_sync(self.apps.database.pending_shares, person.id)
+        # Read once, for the list and the sidebar.
+        read = await anyio.to_thread.run_sync(read_apps, self.apps.database, person)
+        facts = await _app_facts(self.apps, person, read)
         # One row per app: accepting it takes every role shared there.
         apps = roles_by_app((share.login, share.name, role_label(share.role)) for share in pending)
         context = {
@@ -115,8 +132,9 @@ class Console:
                 for (login, name), roles in apps.items()
             ],
             "notice": _HOME_NOTICES.get(request.query_params.get("notice") or "", ""),
+            "facts": facts,
         }
-        return await self.site.console(request, person, "home.html", context)
+        return await self.site.console(request, person, "home.html", context, read)
 
     async def accept_share(self, request: Request) -> Response:
         """Accept an app shared with the signed-in person: open it if asked, else go home."""
@@ -917,6 +935,57 @@ _SHARING_NOTICES = {
     "member-removed": "Member removed.",
     "share-removed": "Share removed.",
 }
+
+
+async def _app_facts(apps: Apps, person: PersonInfo, read: AppsRead) -> dict[str, dict[str, Any]]:
+    """What the home page's list says of each published app of `read`, the person's, by
+    `owner/name`: what needs them there, and its latest change they may see (`_facts`). Each
+    app is read in a thread, a few at once, from its files alone: nothing is started."""
+    held = held_roles(read.memberships)
+    now = apps.now()
+    facts: dict[str, dict[str, Any]] = {}
+    # A few at once for each page, within the threads every request shares.
+    at_once = anyio.Semaphore(_FACTS_AT_ONCE)
+
+    async def one(info: AppInfo) -> None:
+        roles = held.get((info.login, info.name), [])
+        found = partial(_facts, apps, info, person.login, roles, now)
+        async with at_once:
+            facts[f"{info.login}/{info.name}"] = await anyio.to_thread.run_sync(found)
+
+    async with anyio.create_task_group() as group:
+        for info in read.visible:
+            if info.published_at is not None:
+                group.start_soon(one, info)
+    return facts
+
+
+def _facts(
+    apps: Apps, info: AppInfo, login: str, roles: list[str], now: datetime
+) -> dict[str, Any]:
+    """What needs the person `login` in one app, a count or None where the app has no such
+    list, and its latest change they may see, as the built-ins show them: every one for its
+    owner, and their own for a member holding `roles`. One that can't be read goes without,
+    and the rest of the list stays as it is."""
+    owner = info.login == login
+    where = f"{info.login}/{info.name}"
+    needs_you = last = None
+    try:
+        needs_you = apps.needs_you_count(info.login, info.name, owner=owner, roles=roles)
+    except Exception as error:
+        report_unexpected(error, f"what needs you in {where}")
+    try:
+        last = last_change(apps.repo(info.login, info.name), None if owner else login)
+    except Exception as error:
+        report_unexpected(error, f"the latest change of {where}")
+    if last is not None:
+        last["ago"] = ago(last["time"], now)
+    published = info.published_at
+    return {
+        "needs_you": needs_you,
+        "last": last,
+        "published": short_day(published, now) if published else "",
+    }
 
 
 def _nothing_waits(request: Request, login: str, name: str) -> Response:

@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
 from contextvars import ContextVar
@@ -22,7 +22,7 @@ from cliquet.context import Caller
 from cliquet.errors import AppFailed, SafeError, from_app, new_error_id, report
 from cliquet.files import LOCK, MIGRATION, declares
 from cliquet.limits import data_problem
-from cliquet.runtime import Runtime
+from cliquet.runtime import Runtime, count_needs_you
 from cliquet.sandbox import bundle_of, version_id
 from cliquet.scaffold import set_sdk_source
 from cliquet.store import Moved
@@ -404,6 +404,21 @@ class Apps:
             return kept
         live = self._cache.get((login, name))
         return live.runtime.manifest if live is not None else None
+
+    def needs_you_count(
+        self, login: str, name: str, *, owner: bool, roles: Collection[str]
+    ) -> int | None:
+        """How many items of what needs you the app has for its owner, or for a member holding
+        `roles`, read from its files and its kept manifest, so it starts nothing: None for an
+        app whose manifest isn't kept yet, or whose actions complete nothing, with no effect
+        and no inbox."""
+        manifest = self.kept_manifest(login, name)
+        if manifest is None:
+            return None
+        folder = self.repo(login, name).folder
+        return count_needs_you(
+            manifest, folder / "data", folder / ".git", owner=owner, roles=roles, now=self.now()
+        )
 
     def failed(self, login: str, name: str) -> SandboxError | None:
         """Why the app's last start failed, while that failure is kept. It never starts it."""

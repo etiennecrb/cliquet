@@ -7,7 +7,7 @@ import subprocess
 import sys
 import zipfile
 from collections.abc import MutableMapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,10 +19,12 @@ from starlette.requests import ClientDisconnect
 from starlette.testclient import TestClient
 
 from cliquet import views
+from cliquet.claims import Record
 from cliquet.context import Caller
 from cliquet.execution import Limits, Namespace, Program
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.limits import MAX_BODY, MAX_UPLOAD
+from cliquet.runtime import Committed
 from cliquet_server import repos
 from cliquet_server.builder import BuilderError
 from cliquet_server.builder.drafts import MAX_DATA_FILE, check_path
@@ -30,10 +32,11 @@ from cliquet_server.db import AppInfo, PersonInfo, Right
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
 from cliquet_server.manifest import accent, icon, title
-from cliquet_server.web import common
+from cliquet_server.web import common, console
 from cliquet_server.web.common import app_identity
 
 from .server_helpers import (
+    COMPLETED,
     GIT_ENV,
     NOW,
     a_shop_member,
@@ -45,6 +48,7 @@ from .server_helpers import (
     on_preview,
     one_unexpected,
     signed_in,
+    unreachable,
 )
 
 ISSUER = "https://example.eu.auth0.com/"
@@ -58,10 +62,10 @@ def a_member(server, login: str = "sam", email: str = "sam@example.com") -> Pers
 
 
 def groups(text: str) -> tuple[str, str]:
-    """The home page's two groups: the person's own apps and the apps shared with them, each
-    empty when the page shows none."""
-    own = text.partition('id="own-apps"')[2].split('id="shared-apps"')[0]
-    shared = text.partition('id="shared-apps"')[2].split("</main>")[0]
+    """The home page's two groups of rows: the person's own apps and the apps shared with
+    them, each empty when the page shows none."""
+    own = text.partition('id="own-apps"')[2].split("</tbody>")[0]
+    shared = text.partition('id="shared-apps"')[2].split("</tbody>")[0]
     return own, shared
 
 
@@ -77,12 +81,11 @@ def test_the_home_page_groups_own_and_shared_apps(server) -> None:
         home = client.get("/").text
 
     own, shared = groups(home)
-    assert "Your apps" in own
     assert 'href="/manage/sam/notes"' in own
     assert "Notes kept by Sam" in own
     assert "owner" in own
     assert "shop" not in own
-    assert "Shared with you" in shared
+    assert "Shared by etienne" in shared
     assert 'href="/apps/etienne/shop"' in shared
     assert "Stock for a small tea shop" in shared
     assert "staff" in shared
@@ -97,6 +100,97 @@ def test_the_sidebar_marks_apps_or_the_new_app_guide_as_the_page(server) -> None
     apps, new = '<a href="/" aria-current="page">', '<a href="/?new#new-app" aria-current="page">'
     assert apps in home and new not in home
     assert new in guide and apps not in guide
+
+
+@pytest.mark.parametrize(
+    ("before", "said"),
+    [
+        (timedelta(seconds=20), "just now"),
+        (timedelta(minutes=5), "5 min ago"),
+        (timedelta(hours=3), "3 h ago"),
+        # Whole days elapsed, never "yesterday": 47 hours may span two calendar days.
+        (timedelta(hours=47), "1 day ago"),
+        (timedelta(days=3, hours=2), "3 days ago"),
+        (timedelta(days=8), "3 Nov"),
+        (timedelta(days=330), "16 Dec 2025"),
+        (-timedelta(minutes=1), "11 Nov"),
+    ],
+)
+def test_a_list_says_how_long_ago_a_change_was(before: timedelta, said: str) -> None:
+    assert common.ago((NOW - before).isoformat(), NOW) == said
+
+
+def row(home: str, href: str) -> str:
+    """The home page's row of the app that `href` opens."""
+    return home.partition(f'href="{href}"')[2].split("</tr>")[0]
+
+
+def test_the_home_page_says_what_needs_each_person_and_the_last_change(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = server.state.apps
+    sam = a_member(server)
+    # A second app for the owner, never imported: it has no files to read.
+    apps.database.create_app("etienne", "notes", NOW)
+    apps.database.mark_published("etienne", "notes", NOW, "Notes kept by Etienne")
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += COMPLETED
+    apps.publish("etienne", "shop", code, note="Deliveries")
+    live = anyio.run(lambda: apps.started("etienne", "shop"))
+    runtime = live.runtime
+    sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0800"}
+    assert isinstance(runtime.call(Caller("sam", "staff"), "record_sale", sale), Committed)
+    price = {"sku": "TEA-SEN", "price": "9.50"}
+    assert isinstance(runtime.call(Caller("etienne", "owner"), "set_price", price), Committed)
+    # The owner claims a delivery, and lets it go unfinished: it needs the owner, not the staff.
+    owner = Caller("etienne", "owner")
+    taken = runtime.take_claim(owner, ["delivery:n-7"])
+    assert isinstance(taken, Record)
+    runtime.release_claim(owner, taken.id)
+    apps.forget("etienne", "shop")
+    started: list[str] = []
+
+    async def start(login: str, name: str, *args: Any, **kwargs: Any) -> None:
+        started.append(f"{login}/{name}")
+        raise AssertionError("the home page starts no app")
+
+    monkeypatch.setattr(apps, "started", start)
+
+    with signed_in(server) as client:
+        owner_home = client.get("/").text
+    with TestClient(server) as client:
+        act_as(server, client, sam)
+        sam_home = client.get("/").text
+
+    # The owner sees what needs them, and every change: the latest is their own.
+    shop = row(owner_home, "/manage/etienne/shop")
+    assert '<span class="badge badge-soft badge-warning nowrap">1 for you</span>' in shop
+    assert "<code>set_price</code>" in shop and "· etienne," in shop
+    # An app with no list of what needs you, and no change to read, says so.
+    notes = row(owner_home, "/manage/etienne/notes")
+    assert "for you" not in notes and notes.count("—") == 2
+    # A member sees only what their role may: no delivery, and only their own changes.
+    staff = row(sam_home, "/apps/etienne/shop")
+    assert "for you" not in staff and "<code>record_sale</code>" in staff and "· sam," in staff
+    assert "set_price" not in sam_home
+    # Read from the apps' files: no app was started, and no sandbox is asked.
+    assert started == []
+    asked = unreachable(server, monkeypatch)
+    etienne = apps.database.person_by_login("etienne")
+    assert etienne is not None
+    facts = [
+        anyio.run(console._app_facts, apps, person, common.read_apps(apps.database, person))
+        for person in (etienne, sam)
+    ]
+    assert asked == []
+    assert [one["etienne/shop"]["needs_you"] for one in facts] == [1, 0]
+    assert facts[0]["etienne/notes"] == {"needs_you": None, "last": None, "published": "11 Nov"}
+    # Two apps or more: a search box narrows the list, with its label.
+    assert 'id="app-search"' in owner_home and '<span class="sr-only">Search apps</span>' in (
+        owner_home
+    )
+    assert 'data-search="shop shop stock for a small tea shop' in owner_home
+    assert 'id="app-search"' not in sam_home
 
 
 def test_only_the_owner_opens_the_console_page(server) -> None:
@@ -1447,6 +1541,6 @@ def test_without_the_builder_the_console_lists_no_draft(server) -> None:
     database = server.state.apps.database
     database.create_app("etienne", "notes", NOW)
     person = database.person_by_login("etienne")
-    nav = common._nav(database, person, None)
+    nav = common._nav(common.read_apps(database, person), person, None)
     assert nav["drafts"] == []
     assert all("preview" not in app for app in nav["own"])

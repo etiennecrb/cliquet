@@ -33,7 +33,6 @@ from pydantic import Field
 from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
 from cliquet.mcp_server import REFERENCE_WORKS, AppServer, compact, from_the_author, relayed
-from cliquet.runtime import count_needs_you
 from cliquet.tools import (
     EXECUTE,
     REMARK,
@@ -78,6 +77,7 @@ from cliquet_server.endpoints import (
     Registry,
     UnknownRole,
     app_key,
+    held_roles,
     role_label,
     why_not_started,
 )
@@ -198,12 +198,7 @@ class Me:
         visible = await anyio.to_thread.run_sync(database.visible_apps, person.login)
         memberships = await anyio.to_thread.run_sync(database.memberships, person.id)
         # A member's roles are their memberships: listing wakes no other owner's sandbox.
-        held: dict[tuple[str, str], list[str]] = {}
-        for one in memberships:
-            roles = held.setdefault((one.app.login, one.app.name), [])
-            if one.role != "-":
-                # An app without roles has none to name, for a member as for its owner.
-                roles.append(one.role)
+        held = held_roles(memberships)
         rows = [
             await self._row(person, info, held.get((info.login, info.name), []))
             for info in visible
@@ -471,29 +466,13 @@ class Me:
         so does one whose files can't be read, which leaves the rest of the list as it is."""
         try:
             count = await anyio.to_thread.run_sync(
-                partial(self._needs_you, info, owner=owner, roles=roles)
+                partial(self.apps.needs_you_count, info.login, info.name, owner=owner, roles=roles)
             )
         except Exception as error:
             report_unexpected(error, f"what needs you in {info.login}/{info.name}")
             return
         if count is not None:
             row["needs_you"] = count
-
-    def _needs_you(self, info: AppInfo, *, owner: bool, roles: list[str]) -> int | None:
-        """How many items of what needs you the app has for its owner, or for a member holding
-        `roles` (`_count_needs_you`)."""
-        manifest = self.apps.kept_manifest(info.login, info.name)
-        if manifest is None:
-            return None
-        folder = self.apps.repo(info.login, info.name).folder
-        return count_needs_you(
-            manifest,
-            folder / "data",
-            folder / ".git",
-            owner=owner,
-            roles=roles,
-            now=self.apps.now(),
-        )
 
     async def _relay(
         self,
