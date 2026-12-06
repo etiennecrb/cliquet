@@ -12,7 +12,7 @@ window.CliquetBridge = (() => {
 
   let nextId = 1;
   const pending = new Map();
-  let handlers = { onToolResult() {}, onHostContext() {} };
+  let handlers = { onToolResult() {}, onHostContext() {}, onShowView() {} };
 
   // Send one JSON-RPC message to the host.
   function post(message) {
@@ -64,10 +64,12 @@ window.CliquetBridge = (() => {
     }
   }
 
-  // Handle a notification: a tool's result, or a change of the host's context.
+  // Handle a notification: a tool's result, a change of the host's context, or, from the
+  // app's own page, a view to show.
   function onNotification(method, params) {
     if (method === "ui/notifications/tool-result") handlers.onToolResult(params);
     else if (method === "ui/notifications/host-context-changed") handlers.onHostContext(params);
+    else if (method === "cliquet/notifications/show-view") handlers.onShowView(params);
   }
 
   // Tell the host how big the document is, now and whenever that changes. The document is
@@ -99,7 +101,8 @@ window.CliquetBridge = (() => {
 
   // Listen to the host, shake hands as `app` ({name, version}), and watch the page's size.
   // `onHostContext` gets the handshake's context, then each change of it; `onToolResult`
-  // gets each tool's result the host hands on. Gives the host's capabilities, or null when
+  // gets each tool's result the host hands on; `onShowView` each view the app's page asks
+  // for. Gives the host's capabilities, or null when
   // it refused the handshake: it may still send the tool's result. They come before any
   // message the host sends once told the page is initialized, which is a task of its own.
   async function start(app, given) {

@@ -15,6 +15,7 @@ from test_runtime import make_app
 from test_screenshot import preview_copy, run_preview
 from test_views import OWNER
 
+from cliquet import preview
 from cliquet.host import host_page
 from cliquet.mcp_server import AppServer
 from cliquet.preview import preview_server
@@ -471,6 +472,79 @@ def test_the_page_around_a_screen_is_told_while_a_click_works(tmp_path: Path) ->
         browser.evaluate(f"{host}.held.shift()()")
         wait_for(browser, "window.told.length === 2")
         assert browser.evaluate("window.told") == [True, False]
+
+
+@needs_browser
+def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An app's own page hands the host page the app's bar: the screen fills the window, and the
+    # page around hears which view is drawn, and which of the bar's pages to open, and asks for
+    # a view the bar lists.
+    page = "http://cliquet.example/apps/sam/days/-"
+    bar = {
+        "host": "browser",
+        "title": "Days",
+        "letter": "D",
+        "accent": None,
+        "icon": None,
+        "drawings": {},
+        "role": "-",
+        "roles": [],
+        "views": [{"name": "due", "label": "Due"}],
+        "links": {"page": page, "manage": None, "inbox": f"{page}/inbox", "roles": {}},
+    }
+    monkeypatch.setattr(preview, "host_page", lambda driver: host_page(driver, bar=bar))
+    path = find_browser()
+    assert path is not None
+    with (
+        closing(make_app(tmp_path / "days", DATES, {"day.txt": ""})) as runtime,
+        closing(Browser(path)) as browser,
+        preview_server(AppServer(runtime, OWNER), driver=True) as url,
+    ):
+        browser.open(f"{url}/?view=due", 768)
+        browser.evaluate(
+            "(() => { window.told = [];"
+            " addEventListener('message', (e) => { if (e.data?.cliquet) told.push(e.data); });"
+            " const frame = document.createElement('iframe'); frame.id = 'page';"
+            " frame.style.height = '400px';"
+            " frame.src = '?view=due&embed&driver'; document.body.append(frame); })()"
+        )
+        host = "document.getElementById('page').contentWindow"
+        screen = f"{host}.document.getElementById('frame')"
+        # Once as the screen is replayed, then as it is laid out again: with no arguments, so
+        # the page's address opens it again.
+        views = "window.told.filter((one) => one.cliquet === 'view')"
+        wait_for(browser, f"{views}.length === 2")
+        assert browser.evaluate(views)[-1] == {"cliquet": "view", "view": "due", "plain": True}
+        # The screen fills the window, whatever its height: the page around is told none.
+        assert browser.evaluate(f"{screen}.getBoundingClientRect().height") == 400
+        assert not any(one["cliquet"] == "height" for one in browser.evaluate("window.told"))
+        bars = f"{screen}.contentDocument.querySelectorAll('.s-appbar:not([hidden])').length"
+        assert browser.evaluate(bars) == 1
+
+        # Only the bar's own pages, and the dialog to connect an assistant, are passed on.
+        notify = f"{screen}.contentWindow.CliquetBridge.notify"
+        for asked in ({"url": "https://elsewhere.example/"}, {"dialog": "other"}, {"url": page}):
+            browser.evaluate(f"{notify}('cliquet/notifications/open', {json.dumps(asked)})")
+        browser.evaluate(f"{notify}('cliquet/notifications/open', {{dialog: 'connect'}})")
+        opens = "window.told.filter((one) => one.cliquet === 'open')"
+        wait_for(browser, f"{opens}.length === 2")
+        assert browser.evaluate(opens) == [
+            {"cliquet": "open", "url": page},
+            {"cliquet": "open", "dialog": "connect"},
+        ]
+
+        # The page around asks for one of the bar's views, as Back changed its address: the
+        # host page hands it on, and the screen lays it out. A view the bar doesn't list is
+        # dropped.
+        calls = f"{host}.cliquetCalls.length"
+        before = browser.evaluate(calls)
+        for view in ("other", "due"):
+            asked = json.dumps({"cliquet": "show", "view": view})
+            browser.evaluate(f"{host}.postMessage({asked}, location.origin)")
+        wait_for(browser, f"{views}.length === 3")
+        assert browser.evaluate(calls) == before + 1
 
 
 NOTES = (

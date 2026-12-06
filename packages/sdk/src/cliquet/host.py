@@ -80,15 +80,24 @@ def _refused(message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=400)
 
 
-def host_page(driver: bool = False) -> str:
+def host_page(driver: bool = False, bar: dict[str, Any] | None = None) -> str:
     """The page that plays the MCP Apps host, for `cliquet preview` and the server.
 
     Only with `driver` may `?driver` give the page the screen's document, for
     `cliquet preview --script`. Without it the screen's frame keeps its sandbox.
+
+    With the app's `bar`, for the app's own page, the renderer draws it over the screen, and
+    the screen fills the window and scrolls inside its frame, so the bar stays at its top. The
+    page tells the page around it what the bar opens, and each view drawn.
     """
-    return _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "").replace(
-        "/*SCREEN_CALL*/", SCREEN_CALL
-    )
+    page = _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "")
+    page = page.replace("/*SCREEN_CALL*/", SCREEN_CALL)
+    if bar is None:
+        return page
+    # Last, so nothing the bar holds is taken for a placeholder, and as JSON with no `<` left,
+    # so that no value can close or comment the script.
+    given = json.dumps(bar, separators=(",", ":")).replace("<", "\\u003c")
+    return page.replace("/*BAR*/null", given)
 
 
 def _dump(model: BaseModel) -> Any:
@@ -151,6 +160,11 @@ _PAGE = """\
   body.embed #stage { margin: 0; padding: 0; }
   body.embed #frame { border: 0; border-radius: 0; background: transparent; }
   body.embed { background: transparent; }
+  /* With the app's bar: the screen fills the window and scrolls inside its frame. */
+  body.fill { overflow: hidden; }
+  body.fill #bar { display: none; }
+  body.fill #stage { max-width: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; }
+  body.fill #frame { height: 100%; border: 0; border-radius: 0; }
 </style>
 </head>
 <body class="loading">
@@ -174,6 +188,9 @@ document.documentElement.classList.toggle("dark", theme === "dark");
 if (query.has("log")) document.body.classList.add("log");
 if (query.has("shot")) document.body.classList.add("shot");
 if (query.has("embed")) document.body.classList.add("embed");
+// The app's bar, which the renderer draws over the screen, on the app's own page.
+const bar = /*BAR*/null;
+if (bar) document.body.classList.add("fill");
 // Inside another page, that page shows that a click on the screen works, at the top of its
 // window: the frame is as tall as its screen, so a long one would scroll the screen's own bar
 // out of sight.
@@ -194,8 +211,10 @@ function log(text) {
 function tellPage(message) {
   if (inPage) window.parent.postMessage(message, location.origin);
 }
-// Say how tall the screen is, so that the page around can make room.
+// Say how tall the screen is, so that the page around can make room: unless it fills the
+// window.
 function tellParent() {
+  if (bar) return;
   const height = Math.ceil(document.getElementById("stage").getBoundingClientRect().bottom) + 1;
   tellPage({cliquet: "height", height});
 }
@@ -265,6 +284,15 @@ function withCsp(html) {
   return html.replace("<head>", "<head>" + meta);
 }
 
+// Tell the page around to open one of the bar's pages, or its dialog to connect an assistant:
+// nothing else.
+function opened({url, dialog}) {
+  const links = [bar.links.page, bar.links.manage, bar.links.inbox,
+                 ...Object.values(bar.links.roles || {})];
+  if (typeof url === "string" && links.includes(url)) tellPage({cliquet: "open", url});
+  else if (dialog === "connect") tellPage({cliquet: "open", dialog});
+}
+
 let tool, toolResult;
 function send(message) {
   log("host -> view " + JSON.stringify(message).slice(0, 400));
@@ -309,11 +337,27 @@ async function answer(message) {
   if (method === "ui/open-link") return openLink(params.url);
   if (method === "ui/update-model-context") {
     window.cliquetContext = params;  // what an assistant would be told the person sees
+    // Told once each view is drawn: the page around follows it in its address, which opens
+    // it again when it is `plain`, laid out with no arguments.
+    const view = params?.structuredContent?.view;
+    const given = params?.structuredContent?.arguments;
+    const plain = !given || Object.keys(given).length === 0;
+    if (bar && typeof view === "string") tellPage({cliquet: "view", view, plain});
     return {};
   }
   if (method === "ui/message") return {};  // An assistant would act on it. The preview logs it.
   throw new Error("the preview doesn't handle " + method);
 }
+// The page around asks for one of the bar's views, as its address names it again once Back
+// or Forward changed it: the renderer lays it out, as its tab does.
+window.addEventListener("message", (event) => {
+  if (!bar || !inPage || event.source !== window.parent) return;
+  if (event.origin !== location.origin || event.data?.cliquet !== "show") return;
+  const view = event.data.view;
+  if (bar.views.some((one) => one.name === view)) {
+    send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", params: {view}});
+  }
+});
 window.addEventListener("message", async (event) => {
   if (event.source !== frame.contentWindow) return;
   const message = event.data;
@@ -321,11 +365,16 @@ window.addEventListener("message", async (event) => {
   log("view -> host " + JSON.stringify(message).slice(0, 400));
   if (message.method === "ui/notifications/initialized") {
     send({jsonrpc: "2.0", method: "ui/notifications/tool-input", params: {arguments: {}}});
-    send({jsonrpc: "2.0", method: "ui/notifications/tool-result", params: toolResult});
+    // The bar rides in the result's _meta, as in an assistant.
+    const params = bar ? {...toolResult, _meta: {...toolResult._meta, "cliquet/bar": bar}}
+                       : toolResult;
+    send({jsonrpc: "2.0", method: "ui/notifications/tool-result", params});
   } else if (message.method === "cliquet/notifications/working") {
     tellPage({cliquet: "working", working: message.params?.working === true});
+  } else if (message.method === "cliquet/notifications/open" && bar) {
+    opened(message.params || {});
   } else if (message.method === "ui/notifications/size-changed") {
-    frame.style.height = Math.max(message.params.height, 120) + "px";
+    if (!bar) frame.style.height = Math.max(message.params.height, 120) + "px";
     document.body.classList.remove("loading");  // the screen is drawn
     tellParent();
     window.cliquetDrawn = Date.now();  // a screenshot waits until the size settles

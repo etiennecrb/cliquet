@@ -27,6 +27,8 @@ pytestmark = [pytest.mark.browser, pytest.mark.slow, needs_browser]
 # notification: in `window.sent` as the frame sent it, and in `window.calls` as the call of the
 # app it makes, through `screen_call` or a relay's tool. Its capabilities add
 # `window.capabilities`. While `window.holding`, the nth call waits for `window.release(n)`.
+# Each screen carries `window.appBars[role]` in its `_meta`, for the role a call names, else
+# `window.appBar`, when there is one.
 HOST = """\
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Host</title></head>
@@ -45,13 +47,19 @@ window.links = [];
 window.notes = [];
 window.capabilities = {};
 window.holding = false;
+window.appBar = null;
+window.appBars = {};
 const held = new Map();
 window.release = (n) => held.get(n)();
 const send = (message) => frame.contentWindow.postMessage(message, "*");
-function result(name, args) {
+function withBar(result, role) {
+  const bar = window.appBars[role] || window.appBar;
+  return bar ? {...result, _meta: {"cliquet/bar": bar}} : result;
+}
+function result(name, args, role) {
   if (window.screens[name]) {
     const screen = {...window.screens[name], arguments: args};
-    return {content: [{type: "text", text: "shown"}], structuredContent: screen};
+    return withBar({content: [{type: "text", text: "shown"}], structuredContent: screen}, role);
   }
   return window.answers[name] || {content: [{type: "text", text: "done"}]};
 }
@@ -69,7 +77,7 @@ async function answer({method, params}) {
     const args = given.arguments || {};
     window.calls.push({tool: name, arguments: args});
     if (window.holding) await new Promise((go) => held.set(n, go));
-    return result(name, args);
+    return result(name, args, given.role);
   }
   if (method === "ui/update-model-context") { window.contexts.push(params); return {}; }
   if (method === "ui/open-link") { window.links.push(params.url); return {}; }
@@ -81,7 +89,7 @@ window.addEventListener("message", async (event) => {
   if (message.method === "ui/notifications/initialized") {
     const first = window.screens[window.first];
     send({jsonrpc: "2.0", method: "ui/notifications/tool-result", params:
-          {content: [], structuredContent: first}});
+          withBar({content: [], structuredContent: first})});
   } else if (message.method && message.id !== undefined) {
     try {
       send({jsonrpc: "2.0", id: message.id, result: await answer(message)});
@@ -3081,3 +3089,279 @@ def test_charts_have_smooth_lines_rounded_stacks_and_a_donut_total(
     assert result["tops"] == [[0, 0], [0, 4], [4, 0]]
     # The donut writes its total and its series' name in its middle.
     assert result["written"][-2:] == ["1,300", "Food"]
+
+
+# ---------------------------------------------------------------- The app's bar
+
+BAR = f"{DOC}.querySelector('.s-appbar')"
+BAR_TABS = f"[...{BAR}.querySelectorAll('nav button')]"
+MENU = f"{BAR}.querySelector('[role=menu]')"
+MORE = f"{BAR}.querySelector('[aria-haspopup=menu]')"
+ITEMS = f"[...{MENU}.querySelectorAll('[role^=menuitem]')]"
+FOCUSED = f"{DOC}.activeElement.textContent"
+# The height the frame last told its host it needs.
+TOLD_HEIGHT = (
+    "window.notes.filter((n) => n.method === 'ui/notifications/size-changed').at(-1).params.height"
+)
+# What the frame asked the page around it to open, as Cliquet's own page hears it.
+OPENS = "window.notes.filter((n) => n.method === 'cliquet/notifications/open').map((n) => n.params)"
+APP = "https://cliquet.example/apps/sam/board"
+
+
+def app_bar(host: str = "assistant", role: str = "owner") -> dict[str, Any]:
+    """The bar the server sends beside a screen of sam's board, who holds two roles."""
+    names = ["coffee", "ellipsis", "check", "settings", "external-link", "inbox", "plug"]
+    return {
+        "host": host,
+        "title": "Board of the week",
+        "letter": "B",
+        "accent": "#0f766e",
+        "icon": "coffee",
+        "drawings": {name: icons.drawings()[name] for name in names},
+        "role": role,
+        "roles": [
+            {"name": "owner", "first_view": "board"},
+            {"name": "reader", "first_view": "week"},
+        ],
+        "views": [{"name": "board", "label": "Board"}, {"name": "week", "label": "This week"}],
+        "links": {
+            "page": f"{APP}/{role}",
+            "manage": "https://cliquet.example/manage/sam/board",
+            "inbox": f"{APP}/{role}/inbox",
+            "roles": {"owner": f"{APP}/owner", "reader": f"{APP}/reader"},
+        },
+        "inbox_adds": True,
+    }
+
+
+def board_and_week(lines: int = 1) -> dict[str, dict[str, Any]]:
+    """The board's two views, each of `lines` paragraphs."""
+    return {
+        view: screen(view, [["p", {}, f"{view} {n}"] for n in range(lines)])
+        for view in ("board", "week")
+    }
+
+
+def with_bar(bar: dict[str, Any], **by_role: dict[str, Any]) -> str:
+    """What sets the host to send `bar` with each screen, or the bar `by_role` gives for the
+    role a call names."""
+    sets = [
+        f"window.appBars[{json.dumps(role)}] = {json.dumps(one)}" for role, one in by_role.items()
+    ]
+    return "; ".join([f"window.appBar = {json.dumps(bar)}", *sets])
+
+
+def menu_item(browser: Browser, words: str) -> None:
+    """Open the bar's menu and press its item that reads `words`."""
+    browser.evaluate(f"{MORE}.click()")
+    wait_for(browser, f"!{MENU}.hidden")
+    browser.evaluate(f"{ITEMS}.find((item) => item.textContent === {json.dumps(words)}).click()")
+
+
+def test_the_bar_draws_the_app_s_name_and_tabs_outside_the_screen(
+    browser: Browser, host: str
+) -> None:
+    # A host that sends no bar, such as the builder's preview, gets none.
+    show(browser, host, board_and_week(), "board")
+    assert browser.evaluate(f"{BAR}.hidden")
+
+    show(browser, host, board_and_week(), "board", setup=with_bar(app_bar()))
+    wait_for(browser, f"!{BAR}.hidden")
+    # The bar is the script's own, before the screen's body, which no call rewrites.
+    assert browser.evaluate(f"{BAR}.nextElementSibling.id") == "screen"
+    assert browser.evaluate(f"{BAR}.querySelector('.s-appbar-name').textContent") == (
+        "Board of the week"
+    )
+    assert browser.evaluate(f"{BAR}.querySelector('.s-appbar-mark svg') !== null")
+    # Its tabs are no tabs of the screen's: the current one is the screen's view.
+    tabs = f"{BAR_TABS}.map((tab) => [tab.textContent, tab.getAttribute('aria-current'), tab.role])"
+    assert browser.evaluate(tabs) == [["Board", "page", None], ["This week", None, None]]
+    # From 600 pixels wide, one line.
+    line = f"""(() => {{
+      const top = (part) => {BAR}.querySelector(part).getBoundingClientRect().top;
+      return [top('.s-appbar-brand'), top('nav'), {BAR}.getBoundingClientRect().height];
+    }})()"""
+    brand, nav, height = browser.evaluate(line)
+    assert brand == nav and height < 60
+
+    # A tab lays its view out, as a link to it does, and becomes the current one.
+    browser.evaluate(f"{BAR_TABS}[1].click()")
+    wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
+    assert browser.evaluate("window.sent.at(-1)") == {
+        "tool": "screen_call",
+        "arguments": {"kind": "view", "name": "week", "arguments": {}},
+    }
+    assert browser.evaluate(f"{DOC}.querySelector('#screen').textContent") == "week 0"
+    assert browser.evaluate(f"{BAR_TABS}[0].getAttribute('aria-current')") is None
+
+
+def test_the_bar_s_menu_opens_whole_and_switches_role_in_an_assistant(
+    browser: Browser, host: str
+) -> None:
+    bars = with_bar(app_bar(), reader=app_bar(role="reader"))
+    show(browser, host, board_and_week(), "board", 390, setup=bars)
+    wait_for(browser, f"!{BAR}.hidden")
+    # Narrow: the logo, the name and the menu's button on a line, the tabs on the next.
+    lines = f"""(() => {{
+      const box = (part) => {BAR}.querySelector(part).getBoundingClientRect();
+      return [box('.s-appbar-brand').bottom, box('nav').top, box('.s-appbar-button').bottom];
+    }})()"""
+    brand, nav, button = browser.evaluate(lines)
+    assert nav >= brand and nav >= button
+
+    # The keys open the menu, on its first item: the frame grows to show it whole.
+    browser.evaluate(f"{MORE}.focus()")
+    browser.press("ArrowDown")
+    wait_for(browser, f"!{MENU}.hidden")
+    assert browser.evaluate(f"{MORE}.getAttribute('aria-expanded')") == "true"
+    assert browser.evaluate(FOCUSED) == "As owner"
+    items = f"{ITEMS}.map((item) => [item.textContent, item.getAttribute('aria-checked')])"
+    assert browser.evaluate(items) == [
+        ["As owner", "true"],
+        ["As reader", "false"],
+        ["Manage", None],
+        ["Open in browser", None],
+    ]
+    bottom = browser.evaluate(f"Math.ceil({MENU}.getBoundingClientRect().bottom)")
+    wait_for(browser, f"{TOLD_HEIGHT} >= {bottom}")
+    browser.press("ArrowDown")
+    assert browser.evaluate(FOCUSED) == "As reader"
+    browser.press("End")
+    assert browser.evaluate(FOCUSED) == "Open in browser"
+    # Escape closes it, back on its button, and the frame shrinks again.
+    browser.press("Escape")
+    wait_for(browser, f"{MENU}.hidden && {TOLD_HEIGHT} < {bottom}")
+    assert browser.evaluate(f"{DOC}.activeElement === {MORE}")
+    assert browser.evaluate(f"{MORE}.getAttribute('aria-expanded')") == "false"
+
+    # Its pages open in the browser, by the host: the app's page on the view shown.
+    menu_item(browser, "Open in browser")
+    menu_item(browser, "Manage")
+    wait_for(browser, "window.links.length === 2")
+    assert browser.evaluate("window.links") == [
+        f"{APP}/owner?view=board",
+        "https://cliquet.example/manage/sam/board",
+    ]
+    # Another role lays its first view out as that role, in place, with the role's bar.
+    menu_item(browser, "As reader")
+    wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
+    assert browser.evaluate("window.sent.at(-1).arguments") == {
+        "kind": "view",
+        "name": "week",
+        "role": "reader",
+        "arguments": {},
+    }
+    browser.evaluate(f"{MORE}.click()")
+    wait_for(browser, f"!{MENU}.hidden")
+    assert browser.evaluate(items)[:2] == [["As owner", "false"], ["As reader", "true"]]
+
+
+def test_the_bar_stays_at_the_top_of_the_browser_and_tucks_on_a_phone(
+    browser: Browser, host: str
+) -> None:
+    setup = with_bar(app_bar("browser")) + "; frame.style.height = '500px'"
+    show(browser, host, board_and_week(60), "board", 390, setup=setup)
+    wait_for(browser, f"!{BAR}.hidden")
+    places = f"""(() => {{
+      const box = (part) => part.getBoundingClientRect();
+      const nav = box({BAR}.querySelector('nav'));
+      return [box({BAR}).top, nav.top, box({MORE}).top, nav.bottom];
+    }})()"""
+    settled = f"!{DOC}.getAnimations().length"
+    window = f"{DOC}.defaultView"
+
+    # Scrolling down tucks the logo and the name away; the tabs and the menu's button stay.
+    browser.evaluate(f"{window}.scrollTo(0, 300)")
+    wait_for(browser, f"{BAR}.classList.contains('s-appbar-tucked')")
+    wait_for(browser, settled)
+    bar, nav, more, nav_bottom = browser.evaluate(places)
+    assert bar < 0 and nav == 0 and 0 <= more < nav_bottom
+    # Scrolling up brings them back.
+    browser.evaluate(f"{window}.scrollTo(0, 200)")
+    wait_for(browser, f"!{BAR}.classList.contains('s-appbar-tucked')")
+    wait_for(browser, settled)
+    assert browser.evaluate(places)[0] == 0
+
+    # The menu asks Cliquet's page around the screen to open its pages, or its dialog.
+    menu_item(browser, "As reader")
+    menu_item(browser, "Add to the inbox")
+    menu_item(browser, "Use from your AI assistant")
+    wait_for(browser, f"{OPENS}.length === 3")
+    assert browser.evaluate(OPENS) == [
+        {"url": f"{APP}/reader"},
+        {"url": f"{APP}/owner/inbox"},
+        {"dialog": "connect"},
+    ]
+    # In the browser, a role is a page of its own: the screen makes no call for it.
+    assert browser.evaluate("window.calls.length") == 1
+
+
+def test_a_role_that_only_handles_items_has_an_inbox_to_read(browser: Browser, host: str) -> None:
+    given = app_bar("browser", "reader")
+    bar = {**given, "links": {**given["links"], "manage": None}, "inbox_adds": False}
+    show(browser, host, board_and_week(), "week", setup=with_bar(bar))
+    wait_for(browser, f"!{BAR}.hidden")
+    browser.evaluate(f"{MORE}.click()")
+    wait_for(browser, f"!{MENU}.hidden")
+    # Its inbox page has no form to add an item: the menu names the inbox alone.
+    assert browser.evaluate(f"{ITEMS}.map((item) => item.textContent)") == [
+        "As owner",
+        "As reader",
+        "Inbox",
+        "Use from your AI assistant",
+    ]
+    browser.evaluate(f"{ITEMS}[2].click()")
+    wait_for(browser, f"{OPENS}.length === 1")
+    assert browser.evaluate(OPENS) == [{"url": f"{APP}/reader/inbox"}]
+
+
+def test_the_app_s_page_asks_for_one_of_the_bar_s_views(browser: Browser, host: str) -> None:
+    def ask(view: str) -> None:
+        browser.evaluate(
+            'send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", '
+            f"params: {{view: {json.dumps(view)}}}}})"
+        )
+
+    # In an assistant, the bar's tabs alone lay a view out: the host's messages come in order,
+    # so once a later one is taken, the ask was too.
+    show(browser, host, board_and_week(), "board", setup=with_bar(app_bar()))
+    wait_for(browser, f"!{BAR}.hidden")
+    assert browser.evaluate("window.sent.length") == 1
+    ask("week")
+    set_theme(browser, "dark")
+    assert browser.evaluate("window.sent.length") == 1
+    # The browser's page asks for one of its views, as Back changed its address: the screen
+    # lays it out, as its tab does. A view the bar doesn't list lays nothing out.
+    show(browser, host, board_and_week(), "board", setup=with_bar(app_bar("browser")))
+    wait_for(browser, f"!{BAR}.hidden")
+    assert browser.evaluate("window.sent.length") == 1
+    ask("stock")
+    ask("week")
+    wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
+    assert browser.evaluate("window.sent.map((call) => call.arguments.name)") == ["board", "week"]
+    assert browser.evaluate(f"{DOC}.querySelector('#screen').textContent") == "week 0"
+
+
+def test_in_the_browser_the_bar_and_the_screen_keep_a_column(browser: Browser, host: str) -> None:
+    columns = f"""(() => {{
+      const box = (part) => part.getBoundingClientRect();
+      const bar = box({BAR}), screen = box({DOC}.getElementById('screen'));
+      const brand = box({BAR}.querySelector('.s-appbar-brand')), more = box({MORE});
+      return {{width: {DOC}.documentElement.clientWidth, bar: bar.width,
+               screen: [screen.left, screen.right],
+               parts: [brand.left - screen.left, screen.right - more.right]}};
+    }})()"""
+    # In the browser, the bar's line spans the window, and its parts and the screen sit in a
+    # column of 48rem in its middle, its menu's button at the column's right edge.
+    show(browser, host, board_and_week(), "board", 1280, setup=with_bar(app_bar("browser")))
+    wait_for(browser, f"!{BAR}.hidden")
+    found = browser.evaluate(columns)
+    width = found["width"]
+    assert found["bar"] == width
+    assert found["screen"] == [(width - 768) / 2, (width + 768) / 2]
+    assert found["parts"] == [16, 16]
+    # In an assistant, the frame is the column: the screen takes its whole width.
+    show(browser, host, board_and_week(), "board", 1280, setup=with_bar(app_bar()))
+    wait_for(browser, f"!{BAR}.hidden")
+    found = browser.evaluate(columns)
+    assert found["screen"] == [0, found["width"]]

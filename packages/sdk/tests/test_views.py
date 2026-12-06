@@ -1928,6 +1928,18 @@ def test_the_host_page_can_be_embedded() -> None:
     assert 'cliquet: "height"' in page
 
 
+def test_the_host_page_hands_the_screen_the_app_s_bar_as_json() -> None:
+    # The builder's preview and `cliquet preview` give none: the page is as it was.
+    assert "const bar = /*BAR*/null;" in host_page()
+    # Nothing the bar holds closes the script, nor is taken for a placeholder.
+    bar = {"host": "browser", "title": "</script><b>/*SCREEN_CALL*/", "links": {"roles": {}}}
+    page = host_page(bar=bar)
+    assert "</script><b>" not in page
+    escaped = '"title":"' + "\\u003c/script>\\u003cb>/*SCREEN_CALL*/" + '"'
+    assert 'const bar = {"host":"browser",' + escaped in page
+    assert "/*BAR*/" not in page
+
+
 def cliquet(*args: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "CLIQUET_IN_APP_ENV": "1"}
     command = [sys.executable, "-m", "cliquet.cli", *args]

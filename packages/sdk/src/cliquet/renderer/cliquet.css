@@ -371,6 +371,124 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
   .s-working { background: var(--primary); animation: none; }
 }
 
+/* The app's bar over the screen, which the script draws from what the server sends beside it
+   (see `takeBar` in screen.js): the app's logo and name, its tabs and the button of its menu.
+   From 600 pixels wide, one line; narrower, two, the tabs on the second, scrolling sideways.
+   In the browser it stays at the top of the window, and on a narrow frame scrolling down
+   slides its first line out of sight, the menu's button moving down beside the tabs; its room
+   in the page stays the same. Outside a layer, so that it wins over Oat's buttons. */
+.s-appbar {
+  --s-appbar-line: 3rem;
+  --s-appbar-tabs: 2.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "brand more" "tabs tabs";
+  align-items: center;
+  column-gap: .5rem;
+  padding: 0 1rem;
+  color: var(--foreground);
+  background-color: var(--background);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-7);
+}
+.s-appbar[hidden] { display: none; }
+.s-appbar-browser { position: sticky; top: 0; z-index: 50; transition: transform .2s ease; }
+.s-appbar-brand {
+  grid-area: brand; display: flex; align-items: center; gap: .625rem; min-width: 0;
+  height: var(--s-appbar-line);
+}
+/* The logo, as the console's: the app's icon or letter, white on its accent, else on
+   Cliquet's. */
+.s-appbar-mark {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  width: 1.75rem; height: 1.75rem; border-radius: var(--radius-small);
+  background-color: var(--cq-screen-accent); color: var(--cq-screen-on-accent);
+  font-size: .8125rem; font-weight: 600; line-height: 1;
+}
+.s-appbar-mark.s-appbar-tinted { background-color: var(--s-appbar-mark); color: #fff; }
+.s-appbar-mark .s-icon { width: 62.5%; height: 62.5%; }
+.s-appbar-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600;
+}
+.s-appbar-tabs {
+  grid-area: tabs; position: relative; display: flex; align-self: stretch;
+  height: var(--s-appbar-tabs); margin: 0 -1rem; padding: 0 1rem; overflow-x: auto;
+  scrollbar-width: none; transition: padding .2s ease;
+}
+.s-appbar-tabs::-webkit-scrollbar { display: none; }
+.s-appbar :is(.s-appbar-tabs, .s-appbar-menu) > button,
+.s-appbar .s-appbar-button {
+  display: flex; align-items: center; gap: .5rem; padding: 0 .75rem; font: inherit;
+  white-space: nowrap; color: var(--muted-foreground); background-color: transparent;
+  border: 0; border-radius: 0; transition: color .15s ease, background-color .15s ease;
+}
+.s-appbar .s-appbar-tabs > button { border-bottom: 2px solid transparent; }
+.s-appbar .s-appbar-tabs > button:hover { color: var(--foreground); }
+.s-appbar .s-appbar-tabs > button[aria-current="page"] {
+  color: var(--foreground); font-weight: 600; border-bottom-color: var(--primary);
+}
+.s-appbar button:focus-visible {
+  outline: 2px solid var(--ring); outline-offset: -2px; border-radius: var(--radius-small);
+}
+.s-appbar-more { grid-area: more; position: relative; transition: transform .2s ease; }
+.s-appbar .s-appbar-button {
+  justify-content: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  color: var(--foreground); border-radius: var(--radius-medium);
+}
+.s-appbar .s-appbar-button .s-icon { width: 1.25rem; height: 1.25rem; }
+.s-appbar .s-appbar-button:is(:hover, [aria-expanded="true"]) { background-color: var(--hover); }
+.s-appbar-menu {
+  position: absolute; top: calc(100% + .25rem); right: 0; z-index: 60;
+  display: flex; flex-direction: column; min-width: 14rem; max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - var(--s-appbar-line) - 1rem); overflow-y: auto; padding: .25rem;
+  background-color: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-medium); box-shadow: var(--shadow-medium);
+}
+.s-appbar-menu[hidden] { display: none; }
+.s-appbar .s-appbar-menu > button {
+  justify-content: flex-start; padding: .5rem .625rem; color: var(--foreground);
+  border-radius: var(--radius-small);
+}
+.s-appbar .s-appbar-menu > button:is(:hover, :focus) { background-color: var(--hover); }
+.s-appbar button:active { transform: none; }
+.s-appbar-item-icon {
+  display: inline-flex; flex: none; width: 1rem; color: var(--muted-foreground);
+}
+.s-appbar-item-icon .s-icon { width: 1rem; height: 1rem; }
+.s-appbar-separator { height: 1px; margin: .25rem 0; background-color: var(--border); }
+@media (width < 480px) {
+  .s-appbar { padding: 0 .75rem; }
+  .s-appbar-tabs { margin: 0 -.75rem; padding: 0 .75rem; }
+}
+/* Tucked: the bar slides up by its first line, and the menu's button down to the tabs' line,
+   over the tabs that scroll under it, whose last keeps clear of it. */
+.s-appbar-tucked { transform: translateY(calc(-1 * var(--s-appbar-line))); }
+.s-appbar-tucked .s-appbar-more {
+  transform: translateY(calc((var(--s-appbar-line) + var(--s-appbar-tabs)) / 2));
+  background-color: var(--background);
+  box-shadow: -1rem 0 .75rem -.25rem var(--background);
+}
+.s-appbar-tucked .s-appbar-tabs { padding-right: 3rem; }
+@media (width >= 600px) {
+  .s-appbar {
+    grid-template-columns: fit-content(40%) minmax(0, 1fr) auto;
+    grid-template-areas: "brand tabs more";
+    column-gap: 1rem;
+  }
+  .s-appbar .s-appbar-tabs { height: var(--s-appbar-line); margin: 0; padding: 0; }
+  /* In the browser, the bar's line spans the window, while its parts and the screen keep a
+     column of at most 48rem in its middle, as the console's pages do. In an assistant, the
+     frame is the column. */
+  .s-appbar-browser { padding-inline: max(1rem, calc((100% - 46rem) / 2)); }
+  .s-appbar-browser:not([hidden]) ~ .s-screen {
+    width: 100%; max-width: 48rem; margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .s-appbar-browser, .s-appbar-more, .s-appbar-tabs { transition: none; }
+}
+
 /* A data grid, drawn by the script from data-grid: its search and Filters button, the chips of
    its filters on, the panel of its filters, a table that scrolls in its own box with its
    header row, its totals and its first column pinned, and its pages. Outside a layer, so that
