@@ -62,6 +62,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from cliquet import claims as cl
+from cliquet import screens
 from cliquet.app import App, InboxKind, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
 from cliquet.effects import DONE, FAILED
@@ -93,6 +94,7 @@ __all__ = [
     "Transaction",
     "World",
     "given",
+    "text",
 ]
 
 TEST_ID = "test"
@@ -253,10 +255,10 @@ class Connection:
         """Lay out a view through the runtime, with its arguments, and return the screen as
         the browser gets it.
 
-        `screen["arguments"]` are the arguments that draw it again, and `screen["body"]` its
-        tree: `str(screen)` holds every text it shows and every tool it calls. Raises `Denied`
-        if the role may not open it, and `AppError` if the screen breaks a rule for this role,
-        such as a form calling a tool the role may not use.
+        Read the text a person sees on it with `text(screen)`. `screen["arguments"]` are the
+        arguments that draw it again, and `screen["body"]` its tree, whose `str` holds every
+        tool it calls. Raises `Denied` if the role may not open it, and `AppError` if the
+        screen breaks a rule for this role, such as a form calling a tool the role may not use.
         """
         if self.world.app.find_view(view) is None:
             raise TypeError(f"{view!r} is not a view of {self.world.app.name}")
@@ -643,6 +645,11 @@ class World:
         if isinstance(result, Refusal):
             refused[self._key].update(result.invariants)
         return Outcome(result, self.app, rebuild)
+
+
+def text(screen: Mapping[str, Any]) -> str:
+    """The text a person reads on a screen `Connection.view` returned, such as "2 notes"."""
+    return screens.text(screen["body"])
 
 
 def given(
