@@ -519,14 +519,18 @@ form .input, form .select, form .file-input { width: 100%; }
 .client-tab:has(:checked) { border-bottom-color: var(--color-primary); font-weight: 600;
                             color: var(--color-base-content); }
 .client-tab:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-.client-pane { display: none; order: 2; flex-basis: 100%; flex-direction: column; gap: 0.625rem;
-               padding-top: 0.75rem; font-size: 0.875rem; }
+.client-pane { display: none; order: 2; flex-basis: 100%; min-width: 0; flex-direction: column;
+               gap: 0.625rem; padding-top: 0.75rem; font-size: 0.875rem; }
 .client-tab:has(:checked) + .client-pane { display: flex; }
 .client-tab > svg { flex: none; width: 0.95rem; height: 0.95rem; }
 .client-logo { fill: currentColor; }
 .client-steps { display: flex; flex-direction: column; gap: 0.45rem; padding-left: 1.3rem;
                 list-style: decimal; }
 .client-steps li::marker { color: var(--color-primary); font-weight: 700; }
+/* The Other apps tab's commands, each under its agent's name with how to sign in after. */
+.client-commands { display: flex; flex-direction: column; gap: 0.75rem; }
+.client-commands > li { display: flex; flex-direction: column; gap: 0.3rem; }
+.client-commands small { color: var(--muted); }
 .modal:not([open]) { display: none; }
 .connect-dialog > .modal-box { display: flex; flex-direction: column; gap: 1rem;
                                width: min(46rem, calc(100vw - 1.5rem)); max-width: none;

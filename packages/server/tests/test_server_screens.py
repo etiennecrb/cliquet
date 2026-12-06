@@ -359,6 +359,17 @@ def test_the_connection_dialog_follows_the_website_s_panel() -> None:
     for label in ("Claude", "ChatGPT", "Gemini", "Other apps"):
         assert f"</svg>{label}</label>" in text
     assert "Name it <code>cliquet.dev</code>, paste the address above" in text
+    # Under Other apps, the commands that add the person's address to a coding agent, each
+    # with its Copy button and how to sign in.
+    commands = re.findall(r'id="(client-command-\d)"[^>]*>([^<]*)</code>', text)
+    assert commands == [
+        ("client-command-1", f"claude mcp add --transport http --scope user cliquet {me}"),
+        ("client-command-2", f"opencode mcp add cliquet --global --url {me}"),
+    ]
+    for _, command in commands:
+        assert f'data-copy="{command}" aria-controls="' in text
+    assert "Then run /mcp in Claude Code, and choose cliquet to sign in." in text
+    assert "Then run opencode mcp auth cliquet to sign in." in text
     # Folded, the app's own address for an agent that runs on its own, with a token for it.
     assert '<details class="fold">' in text and ">For an agent that runs on its own<" in text
     assert f'data-copy="{agent}"' in text
