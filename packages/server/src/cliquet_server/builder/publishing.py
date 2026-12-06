@@ -1,6 +1,7 @@
 """Checking a draft and publishing it: check_app, run_tests, publish_app and read_app_overview,
 and what a new version changes."""
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,6 +37,9 @@ SHOW_ADDRESSES = (
     "Present web pages as Markdown links, and the MCP addresses, assistant_url and agent_url, "
     "as code to copy, never as links."
 )
+
+# A view's decorator, at the start of a line of app.py: `@shop.view(...)`.
+_VIEW = re.compile(rb"^[ \t]*@\w+\.view\b", re.MULTILINE)
 
 # How many characters of diff read_change answers at most, its files' together.
 MAX_DIFF_CHARS = 40_000
@@ -190,7 +194,8 @@ class Publishing:
     def check_app(self, login: str, app: str) -> dict[str, Any]:
         """Build the draft, then check its definition, current data and views.
 
-        It also says what the version would change, as a publish would. It runs no test. The
+        It also says what the version would change, as a publish would, and its `warnings`,
+        sentences worth telling the person that never block a publish. It runs no test. The
         preview builds the draft again at its next follow, even when its code didn't build.
         """
         self.previews.forget_failure(login, app)
@@ -214,6 +219,7 @@ class Publishing:
             return {
                 "ok": False,
                 "problems": error.problems,
+                "warnings": self._warnings(login, app),
                 "next": "Fix app.py, then call builder.check() again.",
             }
         except SandboxError as error:
@@ -224,11 +230,12 @@ class Publishing:
         answer: dict[str, Any] = {
             "ok": ok,
             "problems": problems,
+            "warnings": self._warnings(login, app),
             "definition": definition,
             "changes": None,
             "data": data,
             "next": "Run the tests with builder.test(). Before builder.publish(remark), tell the "
-            "person what changes and data say, and publish only once they agree."
+            "person what changes, data and warnings say, and publish only once they agree."
             if ok
             else "Fix the problems, then call builder.check() again.",
         }
@@ -242,6 +249,17 @@ class Publishing:
         if restores is not None:
             answer["restores"] = restores
         return answer
+
+    def _warnings(self, login: str, app: str) -> list[str]:
+        """What check_app says without blocking a publish: that no screenshot nor click can be
+        taken, for a draft with views on a server that knows its sandbox has no browser. Read
+        once the draft is built, as a published app has no draft before."""
+        try:
+            code = (self.drafts.folder(login, app) / "app.py").read_bytes()
+        except OSError:
+            return []
+        said = no_screenshots(self.apps.executor) if _VIEW.search(code) else None
+        return [] if said is None else [f"{said} Until then, you can't see the app's views."]
 
     def run_tests(self, login: str, app: str, only: str | None = None) -> dict[str, Any]:
         """Run the draft's tests in its own environment in the sandbox.
