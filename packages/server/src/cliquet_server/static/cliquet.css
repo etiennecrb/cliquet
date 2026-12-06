@@ -545,7 +545,13 @@ form .input, form .select, form .file-input { width: 100%; }
 /* An app's page: its buttons beside its name; a draft's card: its links under its text. */
 .app-head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .draft-card .card-actions { margin-top: 0.5rem; }
+/* The overview's errors: the button at the end of the line, and on a phone under the text, lined
+   up with it, where its words keep to one line. */
 #overview-errors > .btn { justify-self: end; }
+@media (width < 640px) {
+  #overview-errors { grid-auto-flow: row; grid-template-columns: auto minmax(0, 1fr); }
+  #overview-errors > .btn { grid-column: 2; justify-self: start; }
+}
 /* The overview: a row of numbers, then the recent changes beside who uses the app and its
    rules, each card with its title and a quiet link to the rest. */
 .tiles-box { container-type: inline-size; }
