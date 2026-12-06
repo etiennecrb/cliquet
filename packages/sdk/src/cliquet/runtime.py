@@ -58,7 +58,10 @@ from cliquet.execution import (
     Program,
     Raised,
     Returned,
+    not_named,
+    signatures,
 )
+from cliquet.functions import app_functions
 from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
@@ -2863,6 +2866,11 @@ class Runtime:
         built_in = call.namespace == CLIQUET and name in BUILT_IN
         if not own and not built_in:
             return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
+        if call.positional:
+            # Values given by position that no one named, as for a function the caller's
+            # role may not call: refused, never dropped.
+            usable = app_functions(self.manifest, caller.role, owner=self.is_owner(caller))
+            return Raised(WRONG_ARGUMENTS, not_named(call, signatures(usable.namespaces)))
         theirs = [key for key in arguments if reserved(key)]
         if theirs:
             return Raised(WRONG_ARGUMENTS, _program_arguments(name, theirs, built_in))

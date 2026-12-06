@@ -40,7 +40,10 @@ from cliquet.execution import (
     Program,
     Raised,
     Returned,
+    Signature,
+    named_call,
     printed_text,
+    signatures,
 )
 from cliquet.limits import size_text
 
@@ -143,7 +146,7 @@ def _feed(
             snapshot = session.feed_start(program.code, inputs=inputs, print_callback=printed)
             return run.drive(snapshot)
         except monty.MontyTypingError as error:
-            return _not_fitting(error, program.code, stubs_of(program.namespaces))
+            return _not_fitting(error, program.code, stubs_of(program.namespaces), run.known)
         except (monty.MontyRuntimeError, monty.MontySyntaxError) as error:
             return run.failed(error)
         except monty.MontyCrashedError as error:
@@ -229,6 +232,8 @@ class _Run:
         self.code = program.code.encode()
         self.spaces = spaces
         self.answer = answer
+        # What each function with stubs takes, to name the values a call gives by position.
+        self.known = signatures(program.namespaces)
         # The functions a program took as values, such as `move = app.move`, by the name each
         # was handed under.
         self.taken: dict[str, tuple[str, str]] = {}
@@ -266,19 +271,16 @@ class _Run:
         if target is None:
             return snapshot.resume(_raised("NameError", f"name {name!r} is not defined"))
         space, function = target
-        shown = f"{space}.{function}"
-        if snapshot.args:
-            return snapshot.resume(
-                _raised(
-                    WRONG_ARGUMENTS,
-                    f"{shown}() takes named arguments only: write {shown}(name=value, ...).",
-                )
-            )
         try:
             arguments = cast(dict[str, Any], to_json(snapshot.kwargs))
+            positional = tuple(to_json(snapshot.args))
         except ValueError as error:
-            return snapshot.resume(_raised(WRONG_ARGUMENTS, f"{shown}(): {error}"))
-        call = Call(space, function, arguments, self.line(snapshot.position.start))
+            return snapshot.resume(_raised(WRONG_ARGUMENTS, f"{space}.{function}(): {error}"))
+        line = self.line(snapshot.position.start)
+        try:
+            call = named_call(Call(space, function, arguments, line, positional), self.known)
+        except TypeError as error:
+            return snapshot.resume(_raised(WRONG_ARGUMENTS, str(error)))
         answered = self.answer(call)
         if isinstance(answered, Returned):
             return snapshot.resume({"return_value": answered.value})
@@ -330,7 +332,7 @@ def _source_line(code: str, line: Any) -> str | None:
 def _handed(name: str) -> Callable[..., None]:
     """A function the program may call, which Monty hands back under `name`."""
 
-    def handed(**arguments: Any) -> None:
+    def handed(*values: Any, **arguments: Any) -> None:
         raise AssertionError("never called: the program's calls are answered by hand")
 
     handed.__name__ = handed.__qualname__ = name
@@ -391,10 +393,54 @@ def _names_a_record(message: str, records: set[str]) -> bool:
     return False
 
 
-def _not_fitting(error: pydantic_monty.MontyTypingError, code: str, stubs: str) -> Failed:
+# The type errors about which arguments a call gives, rather than their types: each also gets
+# the call to write.
+_ARGUMENTS = frozenset(
+    {
+        "too-many-positional-arguments",
+        "parameter-already-assigned",
+        "missing-argument",
+        "unknown-argument",
+    }
+)
+# How a type error names one of the stubs' methods, and the counts of too many positional
+# arguments, `self` among them.
+_METHOD = re.compile(r"bound method `(\w+\.\w+)`")
+_COUNTS = re.compile(r"expected (\d+), got (\d+)")
+
+
+def _in_program_words(
+    message: str, code: Any, known: Mapping[str, Signature]
+) -> tuple[str, str | None]:
+    """A type error's message, naming a namespace's function as a program calls it and not
+    counting `self`; and, for an error about which arguments a call gives, the call to
+    write."""
+    found = _METHOD.search(message)
+    signature = known.get(found[1]) if found is not None else None
+    if found is None or signature is None:
+        return message, None
+    counts = _COUNTS.search(message)
+    if code == "too-many-positional-arguments" and counts is not None:
+        expected, got = int(counts[1]) - 1, int(counts[2]) - 1
+        message = (
+            f"Too many positional arguments to `{signature.shown}`: expected {expected}, got {got}"
+        )
+    else:
+        message = message.replace(found[0], f"`{signature.shown}`")
+    return message, signature.call_it_as() if code in _ARGUMENTS else None
+
+
+def _not_fitting(
+    error: pydantic_monty.MontyTypingError,
+    code: str,
+    stubs: str,
+    known: Mapping[str, Signature],
+) -> Failed:
     """A program the type check refused, before it made any call: its first error's line,
-    and every error but plain dicts given for the stubs' records, which each call checks.
-    Raises `_PlainDicts` when those are all it found: the program may then run unchecked."""
+    and every error but plain dicts given for the stubs' records, which each call checks, in
+    the program's words (`_in_program_words`), with the call to write for each function
+    called with arguments it doesn't take. Raises `_PlainDicts` when those are all it found:
+    the program may then run unchecked."""
     try:
         found = json.loads(error.display())
     except ValueError:
@@ -413,15 +459,18 @@ def _not_fitting(error: pydantic_monty.MontyTypingError, code: str, stubs: str) 
     errors = [one for one in errors if one not in fitting] or found
     if not errors:
         return Failed("TypeError", str(error), None, None)
-    said = []
+    said, hints = [], []
     for one in errors:
         row = (one.get("location") or {}).get("row")
-        said.append(f"line {row}: {one.get('message')}" if row else str(one.get("message")))
+        text, hint = _in_program_words(str(one.get("message")), one.get("code"), known)
+        said.append(f"line {row}: {text}" if row else text)
+        if hint is not None and hint not in hints:
+            hints.append(hint)
     first = (errors[0].get("location") or {}).get("row")
     syntax = any(one.get("code") == "invalid-syntax" for one in errors)
     source = _source_line(code, first)
     source = None if source is None else source.strip()
-    message = "\n".join(said) + f"\n{NOTHING_RAN}"
+    message = "\n".join([*said, *hints, NOTHING_RAN])
     return Failed("SyntaxError" if syntax else "TypeError", message, first, source)
 
 
@@ -535,11 +584,13 @@ def _positive(value: Any, kind: Any) -> bool:
 
 def call_json(call: Call) -> dict[str, Any]:
     """A call as JSON."""
+    positional = {"positional": list(call.positional)} if call.positional else {}
     return {
         "namespace": call.namespace,
         "function": call.function,
         "arguments": call.arguments,
         "line": call.line,
+        **positional,
     }
 
 
@@ -549,14 +600,16 @@ def call_of(data: Any) -> Call:
         raise ValueError("a call is an object")
     namespace, function = data.get("namespace"), data.get("function")
     arguments, line = data.get("arguments"), data.get("line")
+    positional = data.get("positional", [])
     if not (
         isinstance(namespace, str)
         and isinstance(function, str)
         and isinstance(arguments, dict)
         and _positive(line, int)
+        and isinstance(positional, list)
     ):
         raise ValueError("a call has its namespace, its function, its arguments and its line")
-    return Call(namespace, function, arguments, line)
+    return Call(namespace, function, arguments, line, tuple(positional))
 
 
 def answer_json(answer: Answer) -> dict[str, Any]:

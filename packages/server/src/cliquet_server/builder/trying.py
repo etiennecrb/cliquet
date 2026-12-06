@@ -9,7 +9,8 @@ from typing import Any
 
 from mcp_types import TextContent
 
-from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised
+from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised, named_call, signatures
+from cliquet.functions import app_functions
 from cliquet.mcp_server import relayed
 from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.sandbox import version_id
@@ -297,6 +298,16 @@ class Trying:
         `BuilderError`, and the draft's code failing raises."""
         session, build, notice = self._preview(login, app, "The call can't be made")
         chosen = acting_role(build.manifest, role)
+        # The program had no stubs of the draft's functions, which it may change as it runs:
+        # the values a call gave by position are named here, from the draft as it is now, for
+        # the role and as the owner, as the preview runs it. A function the role may not call
+        # keeps them, and the runtime refuses a call with values it couldn't name.
+        if call.positional:
+            known = signatures(app_functions(build.manifest, chosen, owner=True).namespaces)
+            try:
+                call = named_call(call, known)
+            except TypeError as error:
+                return Raised(WRONG_ARGUMENTS, str(error)), notice
         problem = _not_a_function(build.manifest, call)
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem), notice

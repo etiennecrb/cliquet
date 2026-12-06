@@ -51,8 +51,8 @@ CODE_SCHEMA: Final[dict[str, Any]] = {
     "minLength": 1,
     "description": (
         f"The program: Python that calls the app's functions as `{NAME}.<name>(...)`, and "
-        f"Cliquet's built-ins as `{CLIQUET}.<name>(...)`, with keyword arguments. Its last "
-        "expression is its answer."
+        f"Cliquet's built-ins as `{CLIQUET}.<name>(...)`, with arguments by name, or by "
+        "position in the order their signatures list them. Its last expression is its answer."
     ),
 }
 READ_ONLY_SCHEMA: Final[dict[str, Any]] = {

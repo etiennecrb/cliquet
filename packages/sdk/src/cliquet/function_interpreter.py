@@ -24,6 +24,8 @@ from cliquet.execution import (
     Kind,
     Program,
     Raised,
+    named_call,
+    signatures,
 )
 
 _BUILT_IN: dict[Kind, type[Exception]] = {
@@ -55,13 +57,17 @@ class FunctionInterpreter:
         self.runs += 1
         code = self.function.__code__
         raised: dict[int, Call] = {}
+        known = signatures(program.namespaces)
 
-        def call(namespace: str, function: str, arguments: dict[str, Any]) -> Any:
+        def call(
+            namespace: str, function: str, values: tuple[Any, ...], arguments: dict[str, Any]
+        ) -> Any:
             frame = inspect.currentframe()
             # The program's frame: the one of `function`, two above this one.
             caller = frame.f_back.f_back if frame and frame.f_back else None
             line = caller.f_lineno - code.co_firstlineno + 1 if caller else 1
-            made = Call(namespace, function, _json(arguments), line)
+            given = Call(namespace, function, _json(arguments), line, tuple(_json(values)))
+            made = named_call(given, known)
             try:
                 got = answer(made)
             except BaseException as error:
@@ -92,17 +98,15 @@ class FunctionInterpreter:
 class _Namespace:
     """A namespace's functions: any attribute is one, which calls `call` with its name."""
 
-    def __init__(self, name: str, call: Callable[[str, str, dict[str, Any]], Any]) -> None:
+    def __init__(self, name: str, call: Callable[..., Any]) -> None:
         self._name, self._call = name, call
 
     def __getattr__(self, function: str) -> Callable[..., Any]:
         if function.startswith("__"):
             raise AttributeError(function)
 
-        def made(*args: Any, **arguments: Any) -> Any:
-            if args:
-                raise TypeError(f"{self._name}.{function} takes keyword arguments only")
-            return self._call(self._name, function, arguments)
+        def made(*values: Any, **arguments: Any) -> Any:
+            return self._call(self._name, function, values, arguments)
 
         return made
 

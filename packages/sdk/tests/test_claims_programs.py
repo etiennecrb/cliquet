@@ -418,8 +418,8 @@ def test_describe_lists_the_kinds_a_role_may_claim(office: Office) -> None:
     assert "of these kinds: request (A customer request, by its id)." in investigator.text
     assert "give a later program the claim's id in its `claims`" in investigator.text
     stubs = str(investigator.stubs)
-    assert "def take_claim(self, *, keys: list[str], minutes: int | None = ...)" in stubs
-    assert "def release_claim(self, *, claim: str)" in stubs
+    assert "def take_claim(self, keys: list[str], minutes: int | None = ...)" in stubs
+    assert "def release_claim(self, claim: str)" in stubs
     # An action takes only its own arguments.
     assert "app_claim" not in stubs and "app_claim" not in investigator.text
     assert "A customer request, by its id" in str(investigator.built_ins["take_claim"])

@@ -14,7 +14,7 @@ from typing import Any, Final, Literal
 
 from pydantic import TypeAdapter
 
-from cliquet.execution import Namespace
+from cliquet.execution import Namespace, by_position, keyword_only
 from cliquet.schema_types import (
     NONE,
     TYPING,
@@ -82,7 +82,7 @@ class Function:
     name: str
     kind: FunctionKind
     arguments: dict[str, Any]
-    """The JSON schema of its keyword arguments, which a call's are checked against."""
+    """The JSON schema of its arguments, by name, which a call's are checked against."""
 
 
 @dataclass(frozen=True)
@@ -421,6 +421,9 @@ class _Method:
     unpacked: str | None
     """The record of its arguments when one is named like a Python keyword, such as `from`,
     which a call can't write as `from=...`: it takes them all as a dict, `**{"from": ...}`."""
+    positional: int
+    """How many of its parameters, the first ones, a call may give by position: the others
+    are by name only (`by_position`)."""
 
     @property
     def spread(self) -> str | None:
@@ -547,6 +550,7 @@ class _Source:
             self.description,
             self.destructive,
             unpacked,
+            by_position([one.required for one in parameters]),
         )
 
 
@@ -563,8 +567,8 @@ def _parameters(schema: Any, types: Types, hint: str) -> tuple[_Parameter, ...]:
         if not needed and default is _NO_DEFAULT:
             kind = union([kind, NONE])
         found.append(_Parameter(name, kind, needed, default, note(sub)))
-    # Required first, as a call reads best: they are keyword-only, in any order.
-    return tuple(sorted(found, key=lambda one: not one.required))
+    # In their declared order, which a call that gives them by position follows.
+    return tuple(found)
 
 
 def _namespaces(
@@ -612,24 +616,27 @@ def _class(name: str, instance: str, methods: list[_Method], names: dict[str, st
 
 
 def _stub_parameters(method: _Method, names: dict[str, str]) -> str:
-    """A method's parameters in stubs: `self`, then keyword-only, each default `...`."""
+    """A method's parameters in stubs: `self`, then each in their order, each default `...`,
+    by position or by name, then by name only after `*`. The interpreter names those a call
+    gives by position from them (`signatures`)."""
     if method.unpacked is not None:
         return f"self, **kwargs: Unpack[{method.unpacked}]"
     shown = [
         f"{one.name}: {render(one.type, names)}{'' if one.required else ' = ...'}"
         for one in method.parameters
     ]
-    return ", ".join(["self", *(["*"] if shown else []), *shown])
+    return ", ".join(["self", *keyword_only(shown, method.positional)])
 
 
 def _call_parameters(method: _Method) -> str:
     """A method's parameters as a call writes them, with their defaults."""
     if method.unpacked is not None:
         return f"**{method.unpacked}"
-    return ", ".join(
+    shown = [
         f"{one.name}: {render(one.type)}{'' if one.required else f' = {_default(one.default)}'}"
         for one in method.parameters
-    )
+    ]
+    return ", ".join(keyword_only(shown, method.positional))
 
 
 def _default(value: Any) -> str:
@@ -643,9 +650,11 @@ def _default(value: Any) -> str:
 # The guide to the functions, before them.
 _GUIDE = (
     f"A program calls the app's functions as methods of `{NAME}`, and Cliquet's built-ins, the "
-    f"same in every app, as methods of `{CLIQUET}`, with keyword arguments only, such as "
-    "`{example}`. Each answers plain dicts and lists, as the types below say: read "
-    '`answer["key"]`, never `answer.key`; a date is its ISO text. A refusal raises '
+    f"same in every app, as methods of `{CLIQUET}`, with their arguments by name, such as "
+    "`{example}`, or by position, in the order each function below lists them, up to its "
+    "`*` if it has one. Each answers "
+    'plain dicts and lists, as the types below say: read `answer["key"]`, never '
+    "`answer.key`; a date is its ISO text. A refusal raises "
     "`Refused`, and a call your role may not make raises `Denied`: the program may catch "
     "either, and `str(error)` says why. Wrong arguments raise `TypeError`. Actions change the "
     "data; queries only read it."

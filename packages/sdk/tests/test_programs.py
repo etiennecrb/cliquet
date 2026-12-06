@@ -108,6 +108,26 @@ def test_wrong_arguments_say_what_it_takes(
     assert rt.store.head() == head
 
 
+def test_a_test_s_program_gives_arguments_by_position_as_a_real_one_does(rt: Runtime) -> None:
+    def program(app: Any, cliquet: Any) -> Any:
+        app.note("one")
+        return len(cliquet.history(1))
+
+    answer = served(rt, program).call(EXECUTE, {"code": "the function", "remark": "a note"})
+    assert not answer.is_error, text(answer)
+    (entry, *_) = rt.history(OWNER, 1)
+    assert entry.calls == [{"action": "note", "arguments": {"text": "one"}}]
+
+    def twice(app: Any) -> Any:
+        app.note("one", text="two")
+
+    answer = served(rt, twice).call(EXECUTE, {"code": "the function"})
+    assert answer.is_error
+    assert "TypeError: app.note got text both by position and by name. app.note takes " in (
+        text(answer)
+    )
+
+
 def test_a_program_not_kept_says_what_raised_and_where(rt: Runtime) -> None:
     def program(app: Any) -> Any:
         app.note(text="one")
