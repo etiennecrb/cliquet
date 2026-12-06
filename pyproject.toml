@@ -47,6 +47,8 @@ script_location = "%(here)s/packages/server/src/cliquet_server/migrations"
 [tool.pytest.ini_options]
 testpaths = ["packages/sdk/tests", "packages/server/tests"]
 addopts = "-n auto --dist loadgroup"
+# A test still running after five minutes has hung: its stack is printed, to name it.
+faulthandler_timeout = 300
 markers = [
     "browser: starts a real browser or a preview server",
     "sandbox: builds or runs app code in a real sandbox",
