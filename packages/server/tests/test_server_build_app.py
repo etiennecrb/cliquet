@@ -18,6 +18,7 @@ from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.screens import FORMAT
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
+from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,
@@ -135,6 +136,29 @@ def test_files_on_an_app_that_doesn_t_exist_name_builder_create(
     assert built(written) is None and texts(written)[1] == "Wrote data/a.csv: 2 bytes."
     assert draft_files(builder.drafts, "etienne", "books")["data/a.csv"] == b"a\n"
     assert build_app(apps, app="books").is_error
+
+
+def test_a_program_that_made_no_call_says_why_it_may_have_done_nothing(shop, apps: Apps) -> None:
+    quoted = (
+        "Your program's answer is a string holding a program, which didn't run: send the code "
+        "itself, not quoted."
+    )
+    # Its answer stays as it is, with the notices after it.
+    missing = build_app(apps, app="dummy", code="1")
+    assert built(missing) == 1 and texts(missing)[1:] == [no_such_app("dummy")]
+    both = build_app(apps, app="dummy", code='"builder.create()"')
+    assert built(both) == "builder.create()"
+    assert texts(both)[1:] == [f"{no_such_app('dummy')}\n{quoted}"]
+    assert apps.database.app("etienne", "dummy") is None
+
+    string = build_app(apps, app="shop", code='"x = app.stock()[0]"')
+    assert texts(string)[1:] == [quoted]
+    # Text that calls none of the program's functions, and a program that made a call, are
+    # answered as they are.
+    for code in ('"app"', "\"print('builder')\"", '"Call builder.check()."', "1"):
+        assert len(texts(build_app(apps, app="shop", code=code))) == 1, code
+    called = build_app(apps, app="shop", code='builder.list_files()\n"builder.create()"')
+    assert len(texts(called)) == 1
 
 
 def test_a_program_calls_a_function_it_just_added_on_the_preview(

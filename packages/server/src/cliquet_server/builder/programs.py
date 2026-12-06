@@ -11,7 +11,9 @@ runs on the preview as the program's role, which the first one starts, and keeps
 changes there at once.
 """
 
+import ast
 import json
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, TypeAliasType, Union, get_args, get_origin
@@ -41,7 +43,7 @@ from cliquet_server.limiter import Limits as PersonLimits
 from cliquet_server.sandbox_time import OverBudget
 
 from .core import Builder
-from .errors import BuilderError
+from .errors import BuilderError, no_such_app
 from .files import Edit
 from .steps import STEPS, WrongArguments, admit, admit_try
 from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
@@ -361,7 +363,39 @@ def build(
                 built.written.append(change["path"])
     if code is not None:
         BuildRun(builder, limits, login, app, role, built).run(interpreter, code)
+        if not built.calls:
+            _note_did_nothing(builder, login, app, built)
     return built
+
+
+def _note_did_nothing(builder: Builder, login: str, app: str, built: Built) -> None:
+    """Say why a program that made no call may have done nothing: there is no such app, or
+    its answer is a program quoted as a string, which never ran."""
+    if builder.apps.database.app(login, app) is None:
+        built.note(no_such_app(app))
+    if built.stopped is None and isinstance(built.value, str) and _calls_ours(built.value):
+        built.note(
+            "Your program's answer is a string holding a program, which didn't run: send the "
+            "code itself, not quoted."
+        )
+
+
+def _calls_ours(text: str) -> bool:
+    """Whether `text` is Python that calls a function of `builder`, `app` or `cliquet`."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+    except SyntaxError, ValueError, RecursionError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            root = node.func
+            while isinstance(root, ast.Attribute | ast.Call | ast.Subscript):
+                root = root.func if isinstance(root, ast.Call) else root.value
+            if isinstance(root, ast.Name) and root.id in (NAME, APP, CLIQUET):
+                return True
+    return False
 
 
 def _cant(name: str, error: Exception) -> Raised:
