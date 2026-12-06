@@ -5,6 +5,7 @@ login."""
 import logging
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import anyio
@@ -16,8 +17,8 @@ from fastmcp.server import create_proxy
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import FastMCPProxy
 
-from cliquet_server import __version__
 from cliquet_server.app_auth import DEV_TOKEN, me_address
+from cliquet_server.build import Build, this_build
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
 
@@ -42,22 +43,30 @@ def health(address: str) -> dict[str, Any] | None:
 class Server:
     """The server the bridge passes requests on to. Before each request, it checks that the
     server answers: when it doesn't, it starts it with `start`, which returns what says why
-    it stopped, if it did, and waits up to `wait` seconds for it. It says once when the
-    server's version isn't this install's."""
+    it stopped, if it did, and waits up to `wait` seconds for it.
+
+    Each time a server answers with another build than the last one that did, or after none
+    did, it compares that build with this command's. It replaces an older server with its own
+    once `stop`, given the server's build, returns None, as it does once that server is gone;
+    otherwise it says why it uses it all the same. `stop` raises TimeoutError when the server
+    it asked to stop doesn't, which the request then fails with."""
 
     def __init__(
         self,
         address: str,
         wait: float,
         start: Callable[[], Callable[[], str | None]] | None = None,
+        stop: Callable[[str], str | None] | None = None,
     ) -> None:
         self.address = address
         self.wait = wait
         self._start = start
+        self._stop = stop
         # While the bridge waits for a server it started: why it stopped, and until when.
         self._failed: Callable[[], str | None] | None = None
         self._deadline: float | None = None
-        self._warned = False
+        # The build of the server that answered last, once compared: None while none answers.
+        self._compared: str | None = None
         self._lock = anyio.Lock()
 
     def start(self) -> None:
@@ -66,43 +75,92 @@ class Server:
         self._deadline = time.monotonic() + self.wait
 
     async def ready(self) -> None:
-        """Return once the server answers, after starting it if it doesn't, or raise ToolError
-        saying why it doesn't."""
+        """Return once the server answers, after starting it if it doesn't, or in place of an
+        older one, or raise ToolError saying why it doesn't."""
         async with self._lock:
+            found = await self._answering()
+            if answered_build(found) != self._compared and await self._compare(found, replace=True):
+                # At most once a request: whatever answers now is only compared.
+                await self._compare(await self._answering(), replace=False)
+
+    async def _answering(self) -> dict[str, Any]:
+        """What the server answers at /healthz, once it answers, after starting it if it
+        doesn't, or raise ToolError saying why it doesn't."""
+        try:
+            while (found := await anyio.to_thread.run_sync(health, self.address)) is None:
+                self._compared = None
+                if self._deadline is None:
+                    self.start()
+                elif self._failed is not None and (why := self._failed()) is not None:
+                    raise ToolError(why)
+                elif time.monotonic() > self._deadline:
+                    raise ToolError(
+                        f"The Cliquet server at {self.address} didn't answer in time. "
+                        "Reconnect to Cliquet, such as with /mcp in Claude Code, to try again."
+                    )
+                else:
+                    await anyio.sleep(0.2)
+        finally:
+            # Once it answers, or failed to: the next request that finds it gone starts it
+            # again.
+            self._failed = self._deadline = None
+        return found
+
+    async def _compare(self, found: dict[str, Any], *, replace: bool) -> bool:
+        """Compare the server's build with this command's, and say on stderr when they differ.
+        With `replace`, stop an older server that `stop` may stop: whether it is gone. Without,
+        an older server is compared again at the next request."""
+        theirs, own = answered_build(found), this_build()
+        self._compared = theirs
+        if theirs == own.id:
+            return False
+        said = f"the server at {self.address} runs build {theirs or 'with no id'}"
+        if not _older(found, own):
+            _log.warning("%s, newer than this command's %s: it uses that server.", said, own.id)
+            return False
+        if not replace:
+            # Another agent's older bridge started it as this one replaced the one before.
+            self._compared = None
+            return False
+        if self._stop is None:
+            why = "this command doesn't stop servers"
+        else:
             try:
-                while (found := await anyio.to_thread.run_sync(health, self.address)) is None:
-                    if self._deadline is None:
-                        self.start()
-                    elif self._failed is not None and (why := self._failed()) is not None:
-                        raise ToolError(why)
-                    elif time.monotonic() > self._deadline:
-                        raise ToolError(
-                            f"The Cliquet server at {self.address} didn't answer in time. "
-                            "Reconnect to Cliquet, such as with /mcp in Claude Code, to try again."
-                        )
-                    else:
-                        await anyio.sleep(0.2)
-            finally:
-                # Once it answers, or failed to: the next request that finds it gone starts
-                # it again.
-                self._failed = self._deadline = None
-            if not self._warned:
-                self._warned = True
-                _warn_about_version(self.address, found)
+                why = await anyio.to_thread.run_sync(self._stop, theirs)
+            except TimeoutError as error:
+                # Asked to stop, it isn't used: the next request compares again.
+                self._compared = None
+                raise ToolError(
+                    f"The Cliquet server at {self.address}, build {theirs}, is older than this "
+                    f"command's {own.id}, and {error}. Reconnect to Cliquet, such as with /mcp "
+                    "in Claude Code, to try again."
+                ) from error
+        if why is not None:
+            _log.warning(
+                "%s, older than this command's %s, and %s: it uses that server all the same. "
+                "To use %s, stop that server, then reconnect your agent.",
+                said,
+                own.id,
+                why,
+                own.id,
+            )
+            return False
+        _log.info("%s, older than this command's %s: it replaces it.", said, own.id)
+        return True
 
 
-def _warn_about_version(address: str, found: dict[str, Any]) -> None:
-    """Say on stderr when the server is of another version than this command."""
-    version = found.get("version")
-    if version != __version__:
-        _log.warning(
-            "the server at %s is version %s, and this command %s: it uses that server all the "
-            "same. To use %s, run cliquet-server stop, then reconnect your agent.",
-            address,
-            version,
-            __version__,
-            __version__,
-        )
+def answered_build(found: dict[str, Any]) -> str:
+    """The build a server's /healthz names: empty for a server from before builds had ids."""
+    return str(found.get("build") or "")
+
+
+def _older(found: dict[str, Any], than: Build) -> bool:
+    """Whether a server's /healthz says its code was written before `than`'s, or says nothing
+    of it, as a server from before builds had ids."""
+    try:
+        return datetime.fromisoformat(found["built_at"]) < than.built_at
+    except KeyError, TypeError, ValueError:
+        return True
 
 
 class Bridged(Middleware):
