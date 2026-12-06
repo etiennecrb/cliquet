@@ -11,6 +11,25 @@
 </div>
 {%- endmacro %}
 
+{# What to give an assistant, as on the website: the text in a soft box, its button inside.
+   An address is code; a sentence, plain=True, is in the text's own font. #}
+{% macro copy_box(id, text, label, plain=False) -%}
+{% set tag = "span" if plain else "code" %}
+<div class="copy-box">
+  <{{ tag }} id="{{ id }}" aria-label="{{ label }}">{{ text }}</{{ tag }}>
+  <button class="btn btn-sm" type="button" data-copy="{{ text }}" aria-controls="{{ id }}">Copy</button>
+</div>
+{%- endmacro %}
+
+{# A fold, as on the website: its title small and in capitals, then a chevron that turns when
+   it opens. Its body is the call's. #}
+{% macro fold(title, open=False) -%}
+<details class="fold"{% if open %} open{% endif %}>
+  <summary><span class="eyebrow">{{ title }}</span><span class="fold-chevron">{{ icon("chevron-down") }}</span></summary>
+  <div class="fold-body">{{ caller() }}</div>
+</details>
+{%- endmacro %}
+
 {% macro roles_badges(roles) -%}
 {% for role in roles %}<span class="badge badge-ghost">{{ role }}</span>{% if not loop.last %} {% endif %}{% endfor %}
 {%- endmacro %}

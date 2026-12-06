@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -24,12 +24,13 @@ def _privacy(request: Request) -> dict[str, Any]:
 TEMPLATES = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_privacy]
 )
+# `icon` draws one of Lucide's icons by name on the server's own pages, in macros too.
+cast(dict[str, Any], TEMPLATES.env.globals)["icon"] = icon_svg
 
 
 def render(request: Request, name: str, context: dict[str, Any]) -> Response:
     """Render one of the server's templates."""
-    # `icon` draws one of Lucide's icons by name on the server's own pages.
-    defaults = {"version": __version__, "icon": icon_svg}
+    defaults = {"version": __version__}
     return TEMPLATES.TemplateResponse(request, name, {**defaults, **context})
 
 

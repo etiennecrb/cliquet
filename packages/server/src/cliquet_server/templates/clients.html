@@ -1,9 +1,10 @@
 {# How to add the person's own address to an agent. On the server's own machine, under the
    development login, with local_agents: a coding agent there connects with the development
    token, through `cliquet-server mcp` on a server that `start` serves, and an assistant in the
-   cloud can't reach the server. Else to Claude, ChatGPT or another agent, from anywhere: the
-   server is reached over the internet, and the assistant signs in to Cliquet. Needs
-   me_address. #}
+   cloud can't reach the server. Else to Claude, ChatGPT, Gemini or another app, from anywhere,
+   with the website's steps: the server is reached over the internet, and the assistant signs
+   in to Cliquet. It goes under the address, which the steps call "the address above". Needs
+   local_agents. #}
 {% if local_agents %}
 <div class="tabs tabs-border clients" role="group" aria-label="How to connect a coding agent">
   {% for agent, (how, command) in local_agents.items() %}
@@ -20,42 +21,42 @@
 <p class="text-base-content/60"><small>The address works on this machine only: an assistant in the cloud,
   such as claude.ai or ChatGPT, can't reach it.</small></p>
 {% else %}
-{% set name, title, example_address = "cliquet", "cliquet.dev", me_address %}
-{% set agents = [
-  ("Claude Code", "claude mcp add --transport http " ~ name ~ " " ~ example_address, "Then type /mcp in a session to sign in."),
-  ("pi", "pi mcp add " ~ name ~ " --url " ~ example_address, "Then run pi mcp login " ~ name ~ " to sign in."),
-  ("opencode", "opencode mcp add " ~ name ~ " --url " ~ example_address, "Then run opencode mcp auth " ~ name ~ " to sign in."),
+{% from "logos.html" import client_logo %}
+{% set steps = [
+  ("claude", "Claude", "Every plan works, and the Free plan allows one connector. Once added, Cliquet works on claude.ai and in the Claude apps, on your phone too.", [
+    "In Claude, open <b>Customize</b>, then <b>Connectors</b>. Click <b>+ Add</b>, then <b>Add custom connector</b>.",
+    "Name it <code>cliquet.dev</code>, paste the address above, and click <b>Continue</b>. Keep the recommended sign-in settings, and click <b>Continue</b> again.",
+    "Click <b>Add</b>, then sign in to Cliquet when Claude asks.",
+    "In a conversation, click <b>+</b> at the lower left of the message box, choose <b>Connectors</b>, and turn on cliquet.dev.",
+  ]),
+  ("chatgpt", "ChatGPT", "It needs a paid ChatGPT plan, and you set it up on the web. In a Business, Enterprise or Edu workspace, an admin must allow developer mode first.", [
+    "In ChatGPT's settings, turn on <b>Developer mode</b>, in the advanced settings of the apps section.",
+    "Create an app: name it <code>cliquet.dev</code>, paste the address above, and choose <b>OAuth</b> to sign in.",
+    "Sign in to Cliquet when ChatGPT asks.",
+    "In a conversation, choose developer mode from the <b>+</b> menu, and turn on cliquet.dev.",
+  ]),
+  ("gemini", "Gemini", "You add it in the Gemini web app, and then it works in the Gemini app on your phone too.", [
+    "On your computer, go to <b>gemini.google.com</b>. At the bottom, click <b>Settings</b>, then <b>Connected Apps</b>.",
+    "Under <b>Custom apps</b>, click <b>Add a custom app</b>, and paste the address above.",
+    "Click <b>Next</b>, and sign in to Cliquet when Gemini asks.",
+    "In a conversation, type <b>@</b> and choose cliquet.dev to make sure Gemini uses it.",
+  ]),
+  ("other", "Other apps", "Any app that connects to remote MCP servers works, such as Cursor or VS Code.", [
+    "Add the address above as a remote MCP server in your app.",
+    "Your browser opens to sign you in to Cliquet the first time it connects. There is no client ID or secret to enter.",
+  ]),
 ] %}
-{# One tab per assistant, Claude's open: radios, so they switch without JavaScript. #}
-<div class="tabs tabs-border clients" role="group" aria-label="How to add your address">
-  <input type="radio" name="clients" class="tab" aria-label="Claude" checked>
-  <div class="tab-content">
-      <ol class="steps-list">
-        <li>On claude.ai, open <a class="link" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener">Customize, then Connectors<span class="sr-only"> (opens in a new tab)</span></a>.</li>
-        <li>Click Add, then Add custom connector.</li>
-        <li>Name it {{ title }}, paste the address, and click Continue.</li>
-        <li>Sign in to Cliquet when Claude asks.</li>
-      </ol>
+{# The website's steps, one tab per assistant, Claude's open. Each tab is a radio in its label,
+   and the label's pane follows it, so they switch without JavaScript or ids. #}
+<div class="client-tabs" role="radiogroup" aria-label="How to add your address">
+  {% for key, label, intro, items in steps %}
+  <label class="client-tab"><input class="sr-only" type="radio" name="clients" value="{{ key }}"{% if loop.first %} checked{% endif %}>{{ client_logo(key) }}{{ label }}</label>
+  <div class="client-pane">
+    <p>{{ intro }}</p>
+    <ol class="client-steps">
+      {% for item in items %}<li>{{ item|safe }}</li>{% endfor %}
+    </ol>
   </div>
-  <input type="radio" name="clients" class="tab" aria-label="ChatGPT">
-  <div class="tab-content">
-      <p>Add a custom MCP server with the address, then sign in to Cliquet when ChatGPT asks. Where the
-        setting is, and which plans have it, changes often: see
-        <a class="link" href="https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt" target="_blank" rel="noopener">OpenAI's help<span class="sr-only"> (opens in a new tab)</span></a>.</p>
-  </div>
-  <input type="radio" name="clients" class="tab" aria-label="Other agents">
-  <div class="tab-content">
-      <p>Add a remote MCP server with the address, then sign in to Cliquet. For example:</p>
-      {% for agent, command, sign_in in agents %}
-      <div class="agent">
-        <span class="label-text">{{ agent }}</span>
-        <div class="join snippet">
-          <pre class="join-item" id="cmd-{{ loop.index }}">{{ command }}</pre>
-          <button class="btn join-item" type="button" data-copy="{{ command }}" aria-controls="cmd-{{ loop.index }}">Copy</button>
-        </div>
-        <small class="text-base-content/60">{{ sign_in }}</small>
-      </div>
-      {% endfor %}
-  </div>
+  {% endfor %}
 </div>
 {% endif %}

@@ -10,6 +10,7 @@ from cliquet.mcp_server import AppServer
 from cliquet_server.app import create_app
 from cliquet_server.db import PersonInfo
 from cliquet_server.executor import LocalExecutor
+from cliquet_server.pages import TEMPLATES
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
@@ -259,8 +260,9 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # First what to send an assistant, which opens the app by name, as staff.
     assert "It works as you, with the role staff" in text
     assert 'data-copy="Open Shop on Cliquet."' in text
-    # Then, folded, the person's own endpoint for their assistant, and how to add it.
-    assert "Not connected yet? Add Cliquet to your assistant" in text
+    # Then, step by step, the person's own endpoint for their assistant, and how to add it.
+    assert ">Step by step<" in text
+    assert "Not connected yet? Add Cliquet once, at your own address." in text
     assert f'data-copy="{address}"' in text
     # On the server's own machine, under the development login, a coding agent there connects
     # with the development token: an assistant in the cloud can't reach the address. This
@@ -274,10 +276,9 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     assert f"[mcp_servers.cliquet]\nurl = &#34;{address}&#34;\n" in text
     assert "cliquet-server mcp" not in text
     assert "an assistant in the cloud" in text
-    assert 'href="https://claude.ai/customize/connectors"' not in text
-    assert "type /mcp in a session to sign in" not in text
+    assert "Add custom connector" not in text and "client-tabs" not in text
     # The app's own address, for an agent that runs on its own, with a token for it.
-    assert "Running an agent on its own?" in text
+    assert ">For an agent that runs on its own<" in text
     assert f'data-copy="{agent}"' in text
     assert 'href="/tokens?app=etienne/shop"' in text
     assert "/owner/mcp" not in text and "/staff/mcp" not in text
@@ -288,6 +289,42 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # The owner may switch role, and manage the app.
     assert 'href="/apps/etienne/shop/staff"' in owner
     assert 'href="/manage/etienne/shop"' in owner
+
+
+def test_the_connection_dialog_follows_the_website_s_panel() -> None:
+    me = "https://app.cliquet.dev/me/mcp"
+    agent = "https://app.cliquet.dev/apps/etienne/shop/mcp"
+    text = (
+        TEMPLATES.env.get_template("connect_dialog.html")
+        .render(
+            title="Shop",
+            role="staff",
+            me_address=me,
+            app_address=agent,
+            token_link="/tokens?app=etienne/shop",
+            local_agents=None,
+        )
+        .strip()
+    )
+
+    assert text.startswith('<dialog id="connect"') and 'aria-labelledby="connect-title"' in text
+    assert 'id="connect-title">Use Shop from your AI assistant</h2>' in text
+    assert "It works as you, with the role staff, and every change follows" in text
+    assert 'data-copy="Open Shop on Cliquet."' in text
+    # Step by step, open: the person's address, then one tab per assistant, Claude's checked.
+    assert '<details class="fold" open>' in text and ">Step by step<" in text
+    assert f'data-copy="{me}"' in text
+    tabs = re.findall(r'name="clients" value="(\w+)"', text)
+    assert tabs == ["claude", "chatgpt", "gemini", "other"]
+    assert 'value="claude" checked>' in text and text.count(" checked>") == 1
+    for label in ("Claude", "ChatGPT", "Gemini", "Other apps"):
+        assert f"</svg>{label}</label>" in text
+    assert "Name it <code>cliquet.dev</code>, paste the address above" in text
+    # Folded, the app's own address for an agent that runs on its own, with a token for it.
+    assert '<details class="fold">' in text and ">For an agent that runs on its own<" in text
+    assert f'data-copy="{agent}"' in text
+    token = '<a class="link" href="/tokens?app=etienne/shop">a token for Shop</a>'
+    assert f"{token}: it reaches nothing else." in text
 
 
 def test_a_server_that_start_serves_connects_coding_agents_through_the_bridge(

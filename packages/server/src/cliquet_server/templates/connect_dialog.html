@@ -1,0 +1,18 @@
+{# Using an app from an assistant, laid out as the website's "Try it" panel: a title and a
+   close button, why to ask, then connect.html. It scrolls within the window. Needs title,
+   role, me_address, app_address, token_link and local_agents. #}
+<dialog id="connect" class="modal connect-dialog" aria-labelledby="connect-title">
+  <div class="modal-box">
+    <div class="connect-head">
+      <h2 id="connect-title">Use {{ title }} from your AI assistant</h2>
+      <form method="dialog">
+        <button class="connect-close" type="submit" aria-label="Close">{{ icon("x") }}</button>
+      </form>
+    </div>
+    <p class="connect-intro">{% include "connect_why.html" %}</p>
+    {% include "connect.html" %}
+  </div>
+  <form method="dialog" class="modal-backdrop">
+    <button type="submit" tabindex="-1" aria-hidden="true">Close</button>
+  </form>
+</dialog>
