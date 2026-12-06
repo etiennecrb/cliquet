@@ -7,6 +7,7 @@ import re
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -120,6 +121,11 @@ class Site:
         if read is None:
             read = await anyio.to_thread.run_sync(read_apps, self.apps.database, person)
         nav = _nav(read, person, previewing)
+        # An app's page counts its errors for the badge of its Errors tab, unless it has.
+        if "error_count" in context and context["error_count"] is None:
+            count = partial(self.apps.database.error_count, now=self.apps.now())
+            errors = await anyio.to_thread.run_sync(count, context["login"], context["name"])
+            context = {**context, "error_count": errors}
         csrf = self.auth.csrf_token(request) or ""
         # What a sign-in found, once. The starting page's probe of whether a page is ready
         # shows it to nobody: it takes none.
@@ -316,6 +322,8 @@ def manage_header(info: AppInfo, tab: str) -> dict[str, Any]:
         "published": day(published) if published else "",
         "tab": tab,
         "here": f"/manage/{info.login}/{info.name}",
+        # How many errors its Errors tab keeps: `Site.console` counts them while this is None.
+        "error_count": None,
     }
 
 

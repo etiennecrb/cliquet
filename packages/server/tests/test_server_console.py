@@ -512,6 +512,33 @@ def test_the_console_opens_the_app_in_a_new_tab(server) -> None:
     assert "(opens in a new tab)" in text
 
 
+def test_every_tab_of_an_app_shows_where_it_is_and_its_errors(server) -> None:
+    database = server.state.apps.database
+    tabs = ["", "/tools", "/sharing", "/history", "/errors", "/webhooks"]
+    with signed_in(server) as client:
+        calm = client.get("/manage/etienne/shop/tools").text
+        for number in range(2):
+            database.keep_error(
+                "etienne", "shop", f"e{number}", NOW, "sam", "staff", "record_sale", "Boom"
+            )
+        pages = {tab: client.get(f"/manage/etienne/shop{tab}").text for tab in tabs}
+
+    # No error kept: no count beside the Errors tab.
+    assert 'id="error-count"' not in calm
+    for tab, page in pages.items():
+        # Where the app is, under the Apps page.
+        crumbs = page.split('class="crumbs"')[1].split("</nav>")[0]
+        assert (
+            '<a href="/">Apps</a>' in crumbs and '<span aria-current="page">Shop</span>' in crumbs
+        )
+        assert '<p class="app-head-line">Published 11 November 2026</p>' in page
+        # Share opens the Sharing tab, as the owner manages who uses the app there.
+        assert '<a class="btn" href="/manage/etienne/shop/sharing">Share</a>' in page, tab
+        # The errors kept, counted beside the Errors tab, on every tab.
+        errors = page.split('href="/manage/etienne/shop/errors"')[1].split("</a>")[0]
+        assert 'id="error-count">2<span class="sr-only"> kept</span>' in errors, tab
+
+
 def test_the_overview_sums_up_the_app(server) -> None:
     a_member(server)
     with signed_in(server) as client:
