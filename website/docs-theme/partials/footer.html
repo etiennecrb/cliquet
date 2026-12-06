@@ -1,1 +1,19 @@
-{#- The docs have no footer: the top bar links back to the site. -#}
+{#-
+  The previous and the next page, as cards, and nothing else: the top bar links back to the site.
+  Zensical's partials/footer.html without its copyright line: compare it when upgrading Zensical.
+-#}
+{% if "navigation.footer" in features and (page.previous_page or page.next_page) %}
+  <footer class="md-footer">
+    <nav class="md-footer__inner md-grid" aria-label="{{ lang.t('footer') }}">
+      {% for link, kind in [(page.previous_page, "prev"), (page.next_page, "next")] if link %}
+        {% set direction = lang.t("footer.previous" if kind == "prev" else "footer.next") %}
+        <a href="{{ link.url | url }}" class="md-footer__link md-footer__link--{{ kind }}" aria-label="{{ direction }}: {{ link.title | e }}">
+          <div class="md-footer__title">
+            <span class="md-footer__direction">{{ direction }}</span>
+            <div class="md-ellipsis">{{ link.title }}</div>
+          </div>
+        </a>
+      {% endfor %}
+    </nav>
+  </footer>
+{% endif %}
