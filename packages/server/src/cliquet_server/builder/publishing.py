@@ -352,6 +352,8 @@ class Publishing:
             "data": checked.data if data is None else _first_data(data),
             "next": "Give the person the web page first: "
             f"{_page_links(app, manifest, addresses)}. {SHOW_ADDRESSES} "
+            "The page asks the person to sign in, so you can't fetch it: see the app's "
+            "screens with builder.screenshot(). "
             "To use it from their assistant, the person connects it once to assistant_url, "
             f"then asks it to open {app}. An agent that runs on its own, such as a routine, "
             "connects to agent_url with a token limited to this app, made at tokens_url. "

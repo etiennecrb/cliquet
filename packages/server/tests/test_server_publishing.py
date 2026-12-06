@@ -705,7 +705,8 @@ def test_publish_checks_the_live_data_as_it_is(shop, builder: Builder) -> None:
     assert (
         f"first: [Shop]({page}), [Shop - owner]({page}/owner), [Shop - staff]({page}/staff). "
         "Present web pages as Markdown links, and the MCP addresses, assistant_url and "
-        "agent_url, as code to copy, never as links."
+        "agent_url, as code to copy, never as links. The page asks the person to sign in, so "
+        "you can't fetch it: see the app's screens with builder.screenshot()."
     ) in result["next"]
     live = builder.apps.live("etienne", "shop").runtime.query_json(STAFF, "stock", {})
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 9
