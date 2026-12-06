@@ -21,3 +21,6 @@ cliquet-data/
 
 # The docs, which Zensical builds from website/docs
 /website/public/docs/
+
+# The evals' runs: transcripts, scores and summaries
+/evals/out/

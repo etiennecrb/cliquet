@@ -1,0 +1,14 @@
+# A screen: a chart and a data grid.
+name: budget
+wants_view: true
+expects: [chart, grid]
+opening: >-
+  Can you make me a household budget? I want to see where our money goes each month.
+brief: >-
+  You are Priya, in Toronto (time zone America/Toronto), sharing a flat with your
+  partner Sam. You both note expenses: date, amount in Canadian dollars, category
+  (rent, groceries, transport, eating out, other) and who paid. Each category has a
+  monthly limit. You want one screen: a bar chart of this month's spending by category
+  against its limit, and a table of the month's expenses you can sort. Both of you add
+  expenses; only you change the limits. Amounts are never negative. You have no file to
+  upload. Made-up sample data is fine to keep.

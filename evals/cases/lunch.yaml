@@ -1,0 +1,15 @@
+# A plain app: no screen, no routine.
+name: lunch
+wants_view: false
+expects: []
+opening: >-
+  Hi! Could you set up something to keep our team's lunch orders? Every Friday we order
+  from the deli round the corner and it's always a mess.
+brief: >-
+  You are Marta, office manager of a design studio of 9 people in Lisbon (time zone
+  Europe/Lisbon). Each Friday, everyone picks one sandwich from the deli's menu before
+  11:00, and you phone the order in. You want to see who ordered what, and the total.
+  Rules you care about: one order per person per Friday, nothing after 11:00, and only
+  items on the menu. Everyone in the team adds their own order; you manage the menu.
+  You don't need a screen: you'll ask your assistant. You have no file to upload. If
+  asked about sample or made-up data, you'd rather start empty.

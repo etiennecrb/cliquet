@@ -1,0 +1,15 @@
+# A routine: an agent sends each overdue invoice's reminder once, so it needs an effect,
+# which brings its own kind of claim.
+name: reminders
+wants_view: false
+expects: [effect]
+opening: >-
+  I'd like an agent to chase our late invoices for me. Can you build what it needs?
+brief: >-
+  You are Tom, who runs a small plumbing business in Leeds (time zone Europe/London).
+  You keep invoices: client, email, amount in pounds, due date, and whether it's paid.
+  You want an agent that runs every morning and emails one polite reminder for each
+  invoice that is 7 days overdue and unpaid. Each invoice gets one reminder only, never
+  two, even if the agent runs twice or two agents run at once. You mark invoices paid
+  yourself. No screen needed. You have no file to upload. If asked about sample or
+  made-up data, you'd rather start empty.

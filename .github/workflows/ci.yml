@@ -47,6 +47,10 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check
+      # The evals' harness needs its own group. It is checked and tested on a recorded
+      # transcript here: the evals themselves call a paid model, so they run only by hand.
+      - run: uv run --frozen --group evals ty check evals
+      - run: uv run --frozen --group evals pytest evals/tests
 
   # The suite, in shards on runners of their own. A runner gives its browser and slow tests
   # one worker, since they compete for its CPU, and the other tests the rest: so the shards
