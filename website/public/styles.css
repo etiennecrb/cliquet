@@ -92,8 +92,11 @@ code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 a.brand:hover { color: inherit; }
 .brand .tld { color: var(--muted); font-weight: 500; }
 .mark { width: 1.6rem; height: 1.6rem; }
-.mark-wheel { fill: var(--cq-accent); stroke: var(--cq-accent); stroke-width: 2;
-  stroke-linejoin: round; }
+.mark-wheel { fill: var(--mark-color, var(--cq-accent)); stroke: var(--mark-color, var(--cq-accent));
+  stroke-width: 2; stroke-linejoin: round; }
+/* The mark among the line icons is in ink, as they are. A <use> copy is out of the
+   selectors' reach, so the colour comes in through an inherited property. */
+.icon-md { --mark-color: var(--color-base-content); }
 .navlinks { display: none; margin-left: auto; gap: 1.5rem; font-size: 0.95rem; }
 .navlinks a { text-decoration: none; }
 .nav-ctas { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
@@ -134,7 +137,7 @@ a.brand:hover { color: inherit; }
   --btn-border: color-mix(in oklab, var(--color-base-content) 35%, var(--surface)); }
 /* Chat bubbles and badges, from daisyUI, in ink and soft tones. */
 .chat-bubble { --radius-field: var(--cq-site-radius-large); }
-.chat-bubble-primary { background-color: var(--cq-site-primary); color: var(--cq-site-on-primary); }
+.chat-bubble-primary { background-color: var(--color-base-200); color: var(--color-base-content); }
 .badge { --radius-selector: var(--cq-site-radius-small); font-weight: 500; }
 .badge-soft.badge-success { background: var(--ok-bg); color: var(--ok-ink); border-color: transparent; }
 
@@ -355,9 +358,9 @@ h3 { font-size: 1.05rem; font-weight: 600; }
 .ac-input { margin: 0 0.8rem 0.8rem; display: flex; align-items: center; justify-content: space-between;
   border: 1px solid var(--line); border-radius: var(--cq-site-radius-medium); padding: 0.55rem 0.55rem 0.55rem 0.85rem;
   color: var(--muted); }
-.ac-send { width: 1.8rem; height: 1.8rem; border-radius: var(--cq-site-radius-small); display: grid;
+.ac-send { width: 1.6rem; height: 1.6rem; border-radius: 999px; display: grid;
   place-items: center; background: var(--cq-site-primary); }
-.ac-send .icon { width: 1.1rem; stroke: var(--cq-site-on-primary); stroke-width: 2.5; }
+.ac-send .icon { width: 0.95rem; height: 0.95rem; stroke: var(--cq-site-on-primary); stroke-width: 2.4; }
 .stage .aw-kpis { grid-template-columns: 1fr 1fr; }
 .stage .tr { grid-template-columns: 1.3fr 0.9fr 0.9fr 1.15fr; }
 @media (max-width: 560px) { .stage .tr { grid-template-columns: 1.2fr 0.9fr 1.2fr; } }
