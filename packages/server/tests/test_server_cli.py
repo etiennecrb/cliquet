@@ -7,7 +7,7 @@ import socket
 import sqlite3
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 
 import anyio
@@ -24,6 +24,7 @@ from starlette.routing import Route
 from cliquet_server import cli, db
 from cliquet_server.app import LocalHosts, create_app
 from cliquet_server.bridge import Server, bridge
+from cliquet_server.build import this_build
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.cli import main
 from cliquet_server.executor import LocalExecutor, SandboxAway
@@ -650,19 +651,95 @@ def test_start_names_its_process_in_a_pid_file_while_it_serves(
     while_serving: list[object] = []
 
     def serve(app: object, **options: object) -> None:
-        while_serving.append(cli._running(pid_file))
+        assert cli._running(pid_file) == (os.getpid(), port)
+        while_serving.append(cli._holder(pid_file))
         # A second start on the same data waits for this one to stop.
         while_serving.append(main(["start", "--port", str(free_port()), "--no-browser"]))
 
     monkeypatch.setattr(cli, "create_app", lambda settings, **_: "app")
     monkeypatch.setattr(cli.uvicorn, "run", serve)
     assert main(["start", "--port", str(port), "--no-browser"]) == 0
-    assert while_serving == [(os.getpid(), port), 1]
+    assert while_serving[1:] == [1]
+    # Started in a terminal: nothing says an agent's `mcp` started it.
+    assert while_serving[0] == {"pid": os.getpid(), "port": port, "build": this_build().id}
     assert capsys.readouterr().err.endswith(
         f"cliquet-server: a Cliquet server runs already with its data in {pid_file.parent}: "
         f"stop it first, with cliquet-server stop --port {port}.\n"
     )
     assert not pid_file.exists()
+
+
+@pytest.mark.usefixtures("first_try")
+def test_a_start_by_an_agent_s_mcp_says_so_in_its_pid_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    port = free_port()
+    pid_file = Path(platformdirs.user_data_dir("cliquet")) / "server.pid"
+    while_serving: list[object] = []
+    monkeypatch.setattr(cli, "create_app", lambda settings, **_: "app")
+    monkeypatch.setattr(
+        cli.uvicorn, "run", lambda app, **options: while_serving.append(cli._holder(pid_file))
+    )
+    assert main(["start", "--port", str(port), "--no-browser", "--by-mcp"]) == 0
+    assert while_serving == [
+        {"pid": os.getpid(), "port": port, "build": this_build().id, "by": "mcp"}
+    ]
+
+
+@contextlib.contextmanager
+def _held(pid_file: Path, port: int, *, by_mcp: bool) -> Generator[None]:
+    """Hold the pid file, as a `start` on the port does while it serves."""
+    handle = cli._claim(pid_file, port, by_mcp=by_mcp)
+    assert handle is not None
+    with handle:
+        yield
+
+
+def test_the_bridge_stops_only_a_server_that_an_agent_s_mcp_started_here(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    stopped: list[int] = []
+
+    def stop(pid_file: Path, pid: int) -> bool:
+        stopped.append(pid)
+        return True
+
+    monkeypatch.setattr(cli, "_stopped", stop)
+    # What answers on the port: the server whose build the bridge saw, until it stops.
+    answering: list[dict[str, object]] = []
+    monkeypatch.setattr(cli, "health", lambda address: answering[0] if answering else None)
+    pid_file = cli._pid_file(settings)
+    replace = cli._replacer(settings, 8800)
+    own = this_build().id
+    refused = f"{pid_file} doesn't say that cliquet-server mcp started it"
+    # None holds the pid file, but it still answers: a server that `run` serves, say, or one
+    # of another data folder.
+    answering.append({"ok": True, "version": "0.0.1", "build": own})
+    assert replace(own) == refused
+    # One that `start` serves in a terminal.
+    with _held(pid_file, 8800, by_mcp=False):
+        assert replace(own) == refused
+    # One that an agent's `mcp` started, on another port.
+    with _held(pid_file, 8900, by_mcp=True):
+        assert replace(own) == refused
+    # A server from before builds had ids: no pid file names its build.
+    answering[0] = {"ok": True, "version": "0.0.1"}
+    with _held(pid_file, 8800, by_mcp=True):
+        assert replace("") == refused
+    with _held(pid_file, 8800, by_mcp=True):
+        # Of another build than the one that answered: another agent's bridge replaced it.
+        answering[0] = {"ok": True, "version": "0.0.1", "build": own}
+        assert replace("0123456789ab") is None
+        assert stopped == []
+        assert replace(own) is None
+        assert stopped == [os.getpid()]
+        monkeypatch.setattr(cli, "_stopped", lambda pid_file, pid: False)
+        with pytest.raises(TimeoutError, match=f"^it didn't stop within {cli._STOP_WAIT} seconds$"):
+            replace(own)
+    # Gone already, as another agent's bridge stopped it.
+    answering.clear()
+    assert replace(own) is None
+    assert stopped == [os.getpid()]
 
 
 def _bridge(port: int, log: Path) -> Client:
@@ -766,19 +843,22 @@ def test_stop_says_when_no_server_runs_or_one_it_didn_t_start(
         assert cli.health(address) is not None
 
 
-def test_the_bridge_says_once_that_the_server_is_of_another_version(
+def test_the_bridge_says_once_that_a_server_from_before_builds_is_older(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # As a server answered before it named its build.
     other = Starlette(
-        routes=[Route("/healthz", lambda request: JSONResponse({"ok": True, "version": "0.0.0"}))]
+        routes=[Route("/healthz", lambda request: JSONResponse({"ok": True, "version": "0.0.1"}))]
     )
     with running(other) as address:
         server = Server(address, 5)
         anyio.run(server.ready)
         anyio.run(server.ready)
+    own = this_build().id
     assert [record.getMessage() for record in caplog.records] == [
-        f"the server at {address} is version 0.0.0, and this command 0.0.1: it uses that "
-        "server all the same. To use 0.0.1, run cliquet-server stop, then reconnect your agent."
+        f"the server at {address} runs build with no id, older than this command's {own}, and "
+        "this command doesn't stop servers: it uses that server all the same. To use "
+        f"{own}, stop that server, then reconnect your agent."
     ]
 
 
@@ -833,6 +913,8 @@ def test_the_bridge_moves_a_large_log_aside_before_it_starts_the_server(
     assert (settings.data_dir / "server.log.1").read_text() == large
     assert log.read_text() == ""
     assert len(started) == 2
+    # Each says it is a server that an agent's `mcp` started.
+    assert all("--by-mcp" in command for command in started)
 
 
 def test_only_the_bridge_s_first_start_opens_the_console(

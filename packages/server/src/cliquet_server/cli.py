@@ -17,7 +17,7 @@ import webbrowser
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import httpx
 import platformdirs
@@ -30,7 +30,7 @@ from cliquet_server.accounts import Accounts
 from cliquet_server.app import LocalHosts, create_app
 from cliquet_server.app_auth import LOCAL_PORT, app_address, local_agents, me_address
 from cliquet_server.apps import Apps, PublishRefused
-from cliquet_server.bridge import Server, bridge, health
+from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument(
         "--no-browser", action="store_true", help="don't open the console in the browser"
     )
+    # Given by `mcp` only: it marks the server as one a newer `mcp` may stop and replace.
+    start.add_argument("--by-mcp", action="store_true", help=argparse.SUPPRESS)
 
     bridged = commands.add_parser(
         "mcp",
@@ -123,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             case "run":
                 return _run(args.host, args.port)
             case "start":
-                return _start(args.port, browser=not args.no_browser)
+                return _start(args.port, browser=not args.no_browser, by_mcp=args.by_mcp)
             case "mcp":
                 return _mcp(args.port, browser=not args.no_browser)
             case "stop":
@@ -367,9 +369,10 @@ def _serve(app: ASGIApp, settings: Settings, host: str, port: int) -> None:
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
-def _start(port: int, *, browser: bool) -> int:
+def _start(port: int, *, browser: bool, by_mcp: bool = False) -> int:
     """Serve a first try on this machine, say how to connect a coding agent to it, and open
-    the console in the browser once it answers."""
+    the console in the browser once it answers. With `by_mcp`, its pid file says that an
+    agent's `mcp` started it."""
     host = "127.0.0.1"
     settings = _start_settings(port)
     if _port_taken(host, port):
@@ -380,7 +383,7 @@ def _start(port: int, *, browser: bool) -> int:
         )
         return 1
     pid_file = _pid_file(settings)
-    claimed = _claim(pid_file, port)
+    claimed = _claim(pid_file, port, by_mcp=by_mcp)
     if claimed is None:
         running = _running(pid_file)
         print(
@@ -432,10 +435,11 @@ def _pid_file(settings: Settings) -> Path:
     return settings.data_dir / "server.pid"
 
 
-def _claim(pid_file: Path, port: int) -> TextIO | None:
-    """Lock the pid file, and write this process and its port in it: None when another
-    `start` holds it. The lock lasts while the file is open, and ends with the process,
-    however it ends, so a pid file nobody holds names nobody."""
+def _claim(pid_file: Path, port: int, *, by_mcp: bool = False) -> TextIO | None:
+    """Lock the pid file, and write this process, its port and its build in it, and with
+    `by_mcp` that an agent's `mcp` started it: None when another `start` holds it. The lock
+    lasts while the file is open, and ends with the process, however it ends, so a pid file
+    nobody holds names nobody."""
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     handle = pid_file.open("a+")
     try:
@@ -447,33 +451,51 @@ def _claim(pid_file: Path, port: int) -> TextIO | None:
         handle.close()
         return None
     handle.truncate(0)
-    handle.write(json.dumps({"pid": os.getpid(), "port": port}))
+    record = {"pid": os.getpid(), "port": port, "build": this_build().id}
+    handle.write(json.dumps(record | ({"by": "mcp"} if by_mcp else {})))
     handle.flush()
     return handle
 
 
-def _running(pid_file: Path) -> tuple[int, int] | None:
-    """The process and the port of the `start` that holds the pid file, if one does."""
+def _holder(pid_file: Path) -> dict[str, Any] | None:
+    """What the `start` that holds the pid file wrote in it, if one does."""
     try:
         with pid_file.open() as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                running = json.loads(handle.read())
-                return int(running["pid"]), int(running["port"])
-    except OSError, ValueError, TypeError, KeyError:
+                record = json.loads(handle.read())
+                return record if isinstance(record, dict) else None
+    except OSError, ValueError:
         pass
     return None
 
 
+def _running(pid_file: Path) -> tuple[int, int] | None:
+    """The process and the port of the `start` that holds the pid file, if one does."""
+    record = _holder(pid_file)
+    if record is None:
+        return None
+    try:
+        return int(record["pid"]), int(record["port"])
+    except ValueError, TypeError, KeyError:
+        return None
+
+
 def _mcp(port: int, *, browser: bool) -> int:
     """Pass an agent's MCP requests over stdio on to the server on the port, after starting
-    it in the background when nothing answers there."""
+    it in the background when nothing answers there, or in place of an older one that an
+    agent's `mcp` started."""
     settings = _start_settings(port, login=False)
     address = f"http://127.0.0.1:{port}"
     stopped = health(address) is None
     # Only a first start opens the console: not one when another agent's started it already.
-    server = Server(address, _SERVER_WAIT, _starter(settings, port, browser=browser and stopped))
+    server = Server(
+        address,
+        _SERVER_WAIT,
+        _starter(settings, port, browser=browser and stopped),
+        _replacer(settings, port),
+    )
     if stopped:
         server.start()
     bridge(server, f"{settings.base_url}/").run("stdio", show_banner=False)
@@ -508,7 +530,7 @@ def _start_in_background(
     with contextlib.suppress(FileNotFoundError):
         if log.stat().st_size > _LOG_LIMIT:
             log.replace(log.with_name("server.log.1"))
-    command = [sys.executable, "-m", "cliquet_server.cli", "start", "--port", str(port)]
+    command = [sys.executable, "-m", "cliquet_server.cli", "start", "--port", str(port), "--by-mcp"]
     if not browser:
         command.append("--no-browser")
     with log.open("ab") as output:
@@ -545,20 +567,57 @@ def _stop(port: int) -> int:
             file=sys.stderr,
         )
         return 1
+    if not _stopped(pid_file, running[0]):
+        print(
+            f"cliquet-server: the server on port {port} didn't stop within {_STOP_WAIT} "
+            f"seconds: stop its process, {running[0]}, yourself.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Stopped the Cliquet server on port {port}.")
+    return 0
+
+
+def _stopped(pid_file: Path, pid: int) -> bool:
+    """Ask the `start` process `pid` to stop, and wait up to `_STOP_WAIT` seconds for it to let
+    go of the pid file: whether it did."""
     with contextlib.suppress(ProcessLookupError):
-        os.kill(running[0], signal.SIGTERM)
+        os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + _STOP_WAIT
     while _running(pid_file) is not None:
         if time.monotonic() > deadline:
-            print(
-                f"cliquet-server: the server on port {port} didn't stop within {_STOP_WAIT} "
-                f"seconds: stop its process, {running[0]}, yourself.",
-                file=sys.stderr,
-            )
-            return 1
+            return False
         time.sleep(0.1)
-    print(f"Stopped the Cliquet server on port {port}.")
-    return 0
+    return True
+
+
+def _replacer(settings: Settings, port: int) -> Callable[[str], str | None]:
+    """What stops the server on the port for the bridge, to start its own build in its place:
+    only one of the build `/healthz` named, that an agent's `mcp` started with this data
+    folder, as its pid file says. It returns None once that server is gone, else why it
+    isn't, and raises TimeoutError when it didn't stop in time."""
+    pid_file = _pid_file(settings)
+    address = f"http://127.0.0.1:{port}"
+    refused = f"{pid_file} doesn't say that cliquet-server mcp started it"
+
+    def replace(build: str) -> str | None:
+        record = _holder(pid_file) or {}
+        if record.get("build") != build:
+            # The pid file names no server of that build: it stopped, or another agent's
+            # bridge replaced it, unless it still answers, as one that `run` serves does.
+            still = health(address)
+            return refused if still is not None and answered_build(still) == build else None
+        if record.get("by") != "mcp" or record.get("port") != port:
+            return refused
+        try:
+            stopped = _stopped(pid_file, int(record["pid"]))
+        except (OSError, ValueError, KeyError) as error:
+            return f"it can't be stopped: {error}"
+        if not stopped:
+            raise TimeoutError(f"it didn't stop within {_STOP_WAIT} seconds")
+        return None
+
+    return replace
 
 
 def _user_login() -> str:
