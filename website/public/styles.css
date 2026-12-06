@@ -289,8 +289,10 @@ h3 { font-size: 1.05rem; font-weight: 600; }
 .legal ul { display: grid; gap: 0.5rem; padding-left: 1.25rem; list-style: disc;
   color: var(--muted); }
 
-/* Small pages: not found */
-.page-small { min-height: 70vh; display: grid; place-content: center; justify-items: center;
+/* Small pages: not found. The page fills the window, so its footer ends it, as on the home page,
+   with no strip of paper under the ink. */
+body:has(> .page-small) { min-height: 100dvh; display: flex; flex-direction: column; }
+.page-small { flex: 1; min-height: 70vh; display: grid; place-content: center; justify-items: center;
   text-align: center; gap: 1rem; padding: 3rem 1rem; }
 .page-small h1 { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.1; letter-spacing: -0.035em; }
 .page-small p { color: var(--muted); }
