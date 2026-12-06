@@ -1302,15 +1302,20 @@ def compact(data: Any) -> str:
 
 
 def relayed(
-    result: types.CallToolResult, routes: dict[str, tuple[str, str]], fixed: dict[str, Any]
+    result: types.CallToolResult,
+    routes: dict[str, tuple[str, str]],
+    fixed: dict[str, Any],
+    meta: dict[str, Any] | None = None,
 ) -> types.CallToolResult:
     """A view's result, with its screen relayed: the screen's calls go through another
-    server's tools, by `views.relay_calls`. An error, or a client's line of text without a
-    screen, is returned as it is. Call it on a view's result only: an action's or a query's
-    is the app's own data, whatever its shape."""
+    server's tools, by `views.relay_calls`, and `meta` added to its `_meta`, which the model
+    never reads. An error, or a client's line of text without a screen, is returned as it is.
+    Call it on a view's result only: an action's or a query's is the app's own data, whatever
+    its shape."""
     screen = result.structured_content
     if result.is_error or not isinstance(screen, dict) or screen.get("screen") != FORMAT:
         return result
-    return result.model_copy(
-        update={"structured_content": views.relay_calls(screen, routes, fixed)}
-    )
+    update: dict[str, Any] = {"structured_content": views.relay_calls(screen, routes, fixed)}
+    if meta:
+        update["meta"] = {**(result.meta or {}), **meta}
+    return result.model_copy(update=update)

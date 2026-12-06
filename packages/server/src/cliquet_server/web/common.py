@@ -21,7 +21,7 @@ from cliquet_server.endpoints import role_label
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
 from cliquet_server.limiter import Limits, admitted, logged, why
-from cliquet_server.manifest import accent, checked_title, icon, label, title
+from cliquet_server.manifest import accent, icon, label, letter, title, view_label
 from cliquet_server.pages import problem, render
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import days_left, reminder
@@ -276,8 +276,7 @@ def app_identity(info: AppInfo, manifest: Mapping[str, Any] | None = None) -> di
         "name": info.name,
         "title": words or label(info.name),
         "tile": {
-            # The title's first letter or digit, so "(Beta) Stock" shows B, else the name's.
-            "letter": next((c for c in words or "" if c.isalnum()), info.name[:1]).upper(),
+            "letter": letter(words, info.name),
             "accent": tint,
             "icon": icon_svg(drawn),
         },
@@ -404,11 +403,6 @@ def readable_size(size: int) -> str:
 def app_label(info: AppInfo) -> str:
     """An app's name as people read it: the title it gave, or its name as a page shows it."""
     return info.title or label(info.name)
-
-
-def view_label(name: str, title: object) -> str:
-    """A view's tab: the title its app gave it, or its name as a page shows it."""
-    return checked_title(title) or label(name)
 
 
 def view_labels(manifest: Mapping[str, Any]) -> dict[str, str]:
