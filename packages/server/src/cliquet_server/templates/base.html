@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}cliquet.dev{% endblock %}</title>
-{# What Cliquet is, and its colours, as the website says them. An app's own page has its own. #}
+{# What Cliquet is, its colours and its fonts, as the website has them. An app's own page has #}
+{# its own, as its screens do. #}
 {% block site_meta %}
 <meta name="description" content="Ask your agent for a tracker, a dashboard or a whole workflow. Cliquet lets it build the app and run it safely, so you and your agents can use it from anywhere.">
 <meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#171613" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 {% endblock %}
 <script>
   // Follow the system's light or dark setting, as the screens do.
