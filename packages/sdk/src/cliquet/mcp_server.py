@@ -284,6 +284,12 @@ class AppServer:
         return self._access.adds
 
     @property
+    def handles(self) -> dict[str, dict[str, Any]]:
+        """The kinds of inbox item the caller may read, claim and complete, by name: those
+        whose `roles` holds its role, or every one for the app's owner."""
+        return self._access.handles
+
+    @property
     def views(self) -> list[types.Tool]:
         """The tools of the caller's views, in the app's order."""
         return [tool for tool in self.tools if tool.name in self._views]

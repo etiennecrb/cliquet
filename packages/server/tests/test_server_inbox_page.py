@@ -1,5 +1,6 @@
-"""The inbox panel of an app's page: shown to the roles that may add items, and the form that
-adds one, its files past what a message brings, within the inbox's own limits."""
+"""A role's inbox page: the items it sees, all of a kind it handles and its own of a kind it only
+adds, and the form that adds one, its files past what a message brings, within the inbox's own
+limits."""
 
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,9 @@ from starlette.testclient import TestClient
 from cliquet import Caller
 from cliquet.limits import MAX_INBOX_FILE, MB
 from cliquet_server.db import PersonInfo
-from cliquet_server.web import MAX_INBOX_UPLOAD
+from cliquet_server.web import MAX_INBOX_UPLOAD, app_pages
 
-from .server_helpers import NOW, act_as, csrf_for, member, signed_in
+from .server_helpers import NOW, act_as, csrf_for, member, sign_in, signed_in
 
 # The script block an app opens with, kept off the start of a line here: this file is no script.
 HEADER = '# /// script\n# dependencies = ["cliquet-sdk>=0.0.1,<0.1"]\n# ///\n'
@@ -98,9 +99,9 @@ def add(
     files: list[tuple[str, bytes]] | None = None,
     **fields: str,
 ) -> httpx2.Response:
-    """Post the panel's form on `role`'s page."""
+    """Post the inbox form on `role`'s inbox page."""
     return client.post(
-        f"/apps/etienne/desk/{role}/inbox?view=",
+        f"/apps/etienne/desk/{role}/inbox",
         data={"csrf": csrf, "kind": kind, **fields},
         files=[("files", one) for one in files or []] or None,
         follow_redirects=False,
@@ -116,25 +117,40 @@ def items(server: Starlette) -> list[dict[str, Any]]:
     ]
 
 
-def test_the_panel_shows_for_the_roles_that_add(desk: Starlette) -> None:
-    with signed_in(desk) as client:
-        # The owner adds any kind, in any role.
-        owner = client.get("/apps/etienne/desk/reader").text
-        as_member(desk, client, "sam", "clerk")
-        clerk = client.get("/apps/etienne/desk/clerk").text
-        as_member(desk, client, "max", "member")
-        only_notes = client.get("/apps/etienne/desk/member").text
-        for login, role in (("rae", "reader"), ("ida", "intake")):
-            as_member(desk, client, login, role)
-            page = client.get(f"/apps/etienne/desk/{role}")
-            assert page.status_code == 200 and TITLE not in page.text
+def page(client: TestClient, role: str) -> httpx2.Response:
+    """`role`'s inbox page."""
+    return client.get(f"/apps/etienne/desk/{role}/inbox")
 
-    for page in (owner, clerk):
-        assert TITLE in page
-        assert '<option value="note"' in page and '<option value="status"' in page
-    assert TITLE in only_notes and 'name="kind" value="note"' in only_notes
-    assert "status" not in only_notes
-    assert 'enctype="multipart/form-data"' in clerk and 'name="csrf"' in clerk
+
+def test_the_inbox_page_is_for_the_roles_that_add_or_handle(desk: Starlette) -> None:
+    with signed_in(desk) as client:
+        # The owner adds and reads any kind, in any role.
+        owner = page(client, "reader")
+        as_member(desk, client, "sam", "clerk")
+        clerk = page(client, "clerk")
+        as_member(desk, client, "max", "member")
+        only_notes = page(client, "member")
+        as_member(desk, client, "ida", "intake")
+        intake = page(client, "intake")
+        as_member(desk, client, "rae", "reader")
+        reader = page(client, "reader")
+
+    for answer in (owner, clerk, only_notes, intake):
+        assert answer.status_code == 200
+        assert 'href="/apps/etienne/desk/' in answer.text and "<h1>Inbox</h1>" in answer.text
+    assert 'class="inbox-back" href="/apps/etienne/desk/clerk"' in clerk.text
+    for answer in (owner, clerk):
+        assert TITLE in answer.text
+        assert '<option value="note"' in answer.text and '<option value="status"' in answer.text
+    assert TITLE in only_notes.text and 'name="kind" value="note"' in only_notes.text
+    assert "status" not in only_notes.text
+    assert 'enctype="multipart/form-data"' in clerk.text and 'name="csrf"' in clerk.text
+    assert 'action="/apps/etienne/desk/clerk/inbox"' in clerk.text
+    # A role that only handles reads the items, with no form; one that only adds, its own.
+    assert TITLE not in intake.text
+    assert "No item waits for an agent, and none is claimed." in intake.text
+    assert "No item you added waits for an agent, and none is claimed." in clerk.text
+    assert reader.status_code == 403 and "You can&#39;t use the inbox here" in reader.text
 
 
 def test_a_note_and_files_land_as_an_item(desk: Starlette) -> None:
@@ -144,17 +160,19 @@ def test_a_note_and_files_land_as_an_item(desk: Starlette) -> None:
         sent = add(client, "clerk", csrf, subject="Acme", text="Signed by both.", files=files)
         assert sent.status_code == 303
         where = urlsplit(sent.headers["location"])
-        assert (where.path, where.fragment) == ("/apps/etienne/desk/clerk", "inbox")
+        assert (where.path, where.fragment) == ("/apps/etienne/desk/clerk/inbox", "")
         assert parse_qs(where.query) == {"added": ["note:i-1"]}
         done = client.get(sent.headers["location"]).text
         # Reloading the page adds nothing.
         client.get(sent.headers["location"])
         # Another member reads nothing of it by its key.
         as_member(desk, client, "max", "member")
-        other = client.get("/apps/etienne/desk/member?added=note:i-1").text
+        other = client.get("/apps/etienne/desk/member/inbox?added=note:i-1").text
 
     assert "Added to the inbox as note:i-1. It waits for an agent." in done
-    assert "note:i-1" not in other
+    assert "<code>note:i-1</code>" in done and "Files: contract.pdf, notes.txt" in done
+    assert '<span class="inbox-subject">Acme</span>' in done
+    assert "note:i-1" not in other and "Acme" not in other
     (listed,) = items(desk)
     runtime = desk.state.apps.live("etienne", "desk").runtime
     item = runtime.inbox_item(INTAKE, listed["key"])
@@ -183,6 +201,10 @@ def test_a_kind_with_a_handler_is_applied(desk: Starlette) -> None:
         "Added to the inbox as status:i-2. The app didn&#39;t apply it, so it waits for an "
         "agent: &#39;maybe&#39; is no status: send open or solved."
     ) in waits
+    # The page lists the item still waiting, with why the app didn't apply it, not the done one.
+    assert "<code>status:i-1</code>" not in waits
+    assert "<code>status:i-2</code>" in waits
+    assert "The app didn't apply it: &#39;maybe&#39; is no status" in waits
     runtime = desk.state.apps.live("etienne", "desk").runtime
     assert runtime.query_json(INTAKE, "statuses", {}) == ["solved"]
     assert [(one["key"], one["status"]) for one in items(desk)] == [
@@ -191,8 +213,9 @@ def test_a_kind_with_a_handler_is_applied(desk: Starlette) -> None:
     ]
 
 
-def test_the_panel_refuses_what_the_inbox_doesn_t_keep(desk: Starlette) -> None:
+def test_the_form_refuses_what_the_inbox_doesn_t_keep(desk: Starlette) -> None:
     big = b"x" * (MAX_INBOX_FILE + 1)
+    twins = [("a.txt", b"1"), ("a.txt", b"2")]
     with signed_in(desk) as client:
         csrf = as_member(desk, client, "sam", "clerk")
         answers = {
@@ -200,7 +223,9 @@ def test_the_panel_refuses_what_the_inbox_doesn_t_keep(desk: Starlette) -> None:
             "six files": add(client, "clerk", csrf, files=[(f"{n}.txt", b"x") for n in range(6)]),
             "a long note": add(client, "clerk", csrf, text="x" * 100_001),
             "a longer note": add(client, "clerk", csrf, text="x" * (2 * MB)),
-            "the same name": add(client, "clerk", csrf, files=[("a.txt", b"1"), ("a.txt", b"2")]),
+            "the same name": add(
+                client, "clerk", csrf, "status", twins, subject="Kept", text="Still here."
+            ),
             "nothing": add(client, "clerk", csrf, subject=" "),
             "a stated size": client.post(
                 "/apps/etienne/desk/clerk/inbox",
@@ -225,10 +250,15 @@ def test_the_panel_refuses_what_the_inbox_doesn_t_keep(desk: Starlette) -> None:
         answer = answers[case]
         assert (answer.status_code, text in answer.text) == (status, True), case
         assert 'class="alert alert-error"' in answer.text, case
+        assert "Waiting and claimed" in answer.text, case
+    # A refused form holds what was sent, to send again.
+    kept = answers["the same name"].text
+    assert '<option value="status" selected>' in kept and 'value="Kept"' in kept
+    assert ">Still here.</textarea>" in kept
     assert items(desk) == []
 
 
-def test_the_panel_takes_only_its_own_site_s_form(desk: Starlette) -> None:
+def test_the_form_takes_only_its_own_site_s_form(desk: Starlette) -> None:
     with signed_in(desk) as client:
         csrf = as_member(desk, client, "sam", "clerk")
         forged = add(client, "clerk", "wrong", subject="Acme")
@@ -247,15 +277,85 @@ def test_a_role_that_may_not_add_is_refused(desk: Starlette) -> None:
     with signed_in(desk) as client:
         csrf = as_member(desk, client, "rae", "reader")
         reader = add(client, "reader", csrf, subject="Acme")
+        # A role that only handles items adds none.
+        csrf = as_member(desk, client, "ida", "intake")
+        intake = add(client, "intake", csrf, subject="Acme")
         csrf = as_member(desk, client, "max", "member")
         status = add(client, "member", csrf, kind="status", subject="solved")
         unknown = add(client, "member", csrf, kind="ticket", subject="Acme")
         # Nor in a role the person doesn't hold.
         clerk = add(client, "clerk", csrf, subject="Acme")
 
-    assert reader.status_code == 403 and "You can&#39;t add items here" in reader.text
+    for refused in (reader, intake):
+        assert refused.status_code == 403 and "You can&#39;t add items here" in refused.text
     for refused in (status, unknown):
         assert refused.status_code == 403
         assert "Choose one of the kinds of item offered here." in refused.text
     assert clerk.status_code == 403
     assert items(desk) == []
+
+
+def test_a_role_that_only_adds_sees_its_own_items(desk: Starlette) -> None:
+    people = {
+        "sam": person(desk, "sam", "clerk"),
+        "max": person(desk, "max", "member"),
+        "moe": person(desk, "moe", "member"),
+    }
+    pages = {}
+    # One client, one server lifespan: two at once would run the server's loops twice.
+    with signed_in(desk) as client:
+
+        def sign_in_as(login: str) -> str:
+            client.cookies.clear()
+            act_as(desk, client, people[login])
+            return csrf_for(desk, client)
+
+        add(client, "clerk", sign_in_as("sam"), subject="Acme")
+        # Two people in one role each see only their own.
+        add(client, "member", sign_in_as("max"), subject="Globex")
+        add(client, "member", sign_in_as("moe"), subject="Initech")
+        pages["moe"] = page(client, "member").text
+        sign_in_as("max")
+        pages["max"] = page(client, "member").text
+        # Sam's own item, claimed by the intake team, says it is claimed, not by whom:
+        # that is the handlers' to know.
+        runtime = desk.state.apps.live("etienne", "desk").runtime
+        runtime.take_claim(INTAKE, ["note:i-1"])
+        sign_in_as("sam")
+        pages["sam"] = page(client, "clerk").text
+        as_member(desk, client, "ida", "intake")
+        pages["ida"] = page(client, "intake").text
+        client.cookies.clear()
+        sign_in(client)
+        pages["owner"] = page(client, "reader").text
+
+    seen = {
+        login: {one for one in ("Acme", "Globex", "Initech") if one in text}
+        for login, text in pages.items()
+    }
+    assert seen == {
+        "sam": {"Acme"},
+        "max": {"Globex"},
+        "moe": {"Initech"},
+        "ida": {"Acme", "Globex", "Initech"},
+        "owner": {"Acme", "Globex", "Initech"},
+    }
+    assert "Claimed</span>" in pages["sam"] and "ida" not in pages["sam"]
+    # The kind's handlers, and the owner, see every item, the newest first.
+    intake = pages["ida"]
+    assert 0 < intake.index("Initech") < intake.index("Globex") < intake.index("Acme")
+    assert intake.count("Waiting</span>") == 2 and "Claimed by ida" in intake
+
+
+def test_the_page_lists_the_newest_items_and_says_how_many_more(
+    desk: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_pages, "_LISTED", 2)
+    with signed_in(desk) as client:
+        csrf = csrf_for(desk, client)
+        for subject in ("First", "Second", "Third"):
+            add(client, "clerk", csrf, subject=subject)
+        listed = page(client, "clerk").text
+
+    assert "First" not in listed and listed.index("Third") < listed.index("Second")
+    assert "1 older item not shown." in listed

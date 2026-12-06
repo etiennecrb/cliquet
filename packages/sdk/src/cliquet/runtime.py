@@ -2509,6 +2509,32 @@ class Runtime:
             ][:limit]
         return _bounded(INBOX, [self._listed(item, held) for item in found])
 
+    def inbox_current(self, caller: Caller, limit: int) -> tuple[list[dict[str, Any]], int]:
+        """The items waiting or claimed that the caller sees on the server's inbox page, the
+        newest first, as `_listed` gives them, with `claimed_by`, the login that claims one
+        of a kind it handles, and how many past `limit` there are. Of a kind its role handles,
+        or any for the app's owner, every item; of a kind it may only add, those it added in
+        this role, without who claims them. It takes no lock and writes nothing."""
+        self._authorize(caller, None, "the inbox")
+        handled = set(self._inbox_kinds(caller))
+        kinds = handled | set(self._inbox_kinds(caller, "add"))
+        now = self._now()
+        holders = {key: record.caller for record in self.claims.live(now) for key in record.keys}
+        seen = [
+            item
+            for item in reversed(self.inbox.waiting(kinds, now))
+            if item.kind in handled
+            or (item.by is not None and (item.by.id, item.by.role) == (caller.id, caller.role))
+        ]
+        listed = [
+            {
+                **self._listed(item, holders),
+                "claimed_by": holders.get(item.key) if item.kind in handled else None,
+            }
+            for item in seen[:limit]
+        ]
+        return listed, max(len(seen) - limit, 0)
+
     def inbox_item(self, caller: Caller, key: object) -> dict[str, Any]:
         """The item of `key`, whole, as `_listed` gives it, with its text, its fields, its
         files' names and sizes, and once done, when, and the commit that completed it. Raises

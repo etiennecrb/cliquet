@@ -1,6 +1,6 @@
-"""An app's own pages, where its owner and members use it: a page for each role, with its inbox
-panel for a role that may add items, the screen that draws a view, the screen's calls, and the
-web app a phone installs for each role."""
+"""An app's own pages, where its owner and members use it: a page for each role, the screen that
+draws a view, the screen's calls, the web app a phone installs for each role, and the inbox page
+of a role that may add items or handle them."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -49,6 +49,7 @@ from .common import (
     other_site,
     pick_view,
     readable_size,
+    readable_time,
     refusal_text,
     to_login,
 )
@@ -63,18 +64,18 @@ _WHITE = "#ffffff"
 _NO_MANIFEST = {"error": "there is no web app at this address"}
 # A manifest is the person's own, as the page it describes: no shared cache keeps it.
 _PRIVATE = {"cache-control": "private"}
-# Where a person adds an item to the app's inbox, from its page: its body may pass `MAX_BODY`,
-# up to `MAX_INBOX_UPLOAD`, which the server's `BodyLimit` checks.
+# A role's inbox page, where a person sees the items and adds one: the add's body may pass
+# `MAX_BODY`, up to `MAX_INBOX_UPLOAD`, which the server's `BodyLimit` checks.
 INBOX_PATH = "/apps/{login}/{app}/{role}/inbox"
 MAX_INBOX_UPLOAD = MAX_INBOX_FILES * MAX_INBOX_FILE + MAX_INBOX_CONTENT + MB
-"""The panel's request body: an item's files and content, and room for the form's other fields
-and the multipart framing."""
-# The panel's id, which the page scrolls to once an item is added.
-_PANEL = "inbox"
-# Files past the most an item keeps that the form may hold, so that the panel says how many it
+"""The inbox form's request body: an item's files and content, and room for the form's other
+fields and the multipart framing."""
+# The most items the inbox page lists, newest first: it says how many more there are.
+_LISTED = 100
+# Files past the most an item keeps that the form may hold, so that the page says how many it
 # takes rather than the form going unread.
 _SPARE_FILES = 5
-# A field of the form: the note, past the most an item keeps, so that the panel says so.
+# A field of the form: the note, past the most an item keeps, so that the page says so.
 _MAX_FIELD = MAX_INBOX_CONTENT + MB
 _TOO_MUCH = (
     f"An item takes a note and at most {MAX_INBOX_FILES} files of "
@@ -108,8 +109,8 @@ def _json_refusal(
 
 
 @dataclass(frozen=True)
-class InboxPanel:
-    """What the inbox panel shows: what came of the person's add, `said`, a refusal when
+class InboxForm:
+    """What the inbox form shows: what came of the person's add, `said`, a refusal when
     `failed`, and what their form held, to send again."""
 
     said: str | None = None
@@ -120,29 +121,36 @@ class InboxPanel:
 
 
 def _inbox_context(
-    kinds: Mapping[str, Mapping[str, Any]], panel: InboxPanel, action: str, view: str | None
+    kinds: Mapping[str, Mapping[str, Any]], action: str, form: InboxForm
 ) -> dict[str, Any] | None:
-    """The inbox panel's context: the kinds the role may add, and where its form goes, or None
-    for a role that may add none."""
+    """The inbox form's context: the kinds the role may add, where the form goes, what it
+    holds and its limits, or None for a role that may add none."""
     if not kinds:
         return None
-    query = f"?{urlencode({'view': view})}" if view else ""
     return {
-        "id": _PANEL,
-        "action": f"{action}{query}",
+        "id": "inbox",
+        "action": action,
         "kinds": [
             {"name": name, "description": kind["description"]} for name, kind in kinds.items()
         ],
-        "panel": panel,
+        "panel": form,
         "files": MAX_INBOX_FILES,
         "file_size": readable_size(MAX_INBOX_FILE),
     }
 
 
+def _listed_item(item: Mapping[str, Any]) -> dict[str, Any]:
+    """An item as the inbox page lists it: when it was added, as a person reads it, and why
+    the app didn't apply it, in their words when the month's sandbox time held its handler."""
+    held = item["refusal"] == HANDLER_HELD
+    refusal = "the month's sandbox time is used." if held else item["refusal"]
+    return {**item, "added_text": readable_time(item["added"]), "refusal": refusal}
+
+
 def _inbox_problem(
-    kinds: Mapping[str, Any], given: InboxPanel, files: list[UploadFile]
+    kinds: Mapping[str, Any], given: InboxForm, files: list[UploadFile]
 ) -> tuple[str, int] | None:
-    """Why the panel's form can't add an item, in a person's words, with its status, or None:
+    """Why the inbox form can't add an item, in a person's words, with its status, or None:
     a kind the role may not add, nothing to add, or past the inbox's limits."""
     if given.kind not in kinds:
         return "Choose one of the kinds of item offered here.", 403
@@ -228,23 +236,37 @@ class AppPages:
 
     async def role_page(self, request: Request) -> Response:
         """The app's page for one role: its screens, tools, rules and MCP address, and the
-        inbox panel for a role that may add items, with the item `?added` names once added."""
+        inbox panel for a role that may add items."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
         found = await self._opened(request, login, name, role, prompt=True)
         if isinstance(found, Response):
             return found
-        person, opened = found
+        return await self._page(request, *found)
+
+    async def inbox_page(self, request: Request) -> Response:
+        """The app's inbox for one role: the items waiting or claimed that it sees, and the
+        form to add one for a role that may, with what came of the item `?added` names."""
+        login, name = request.path_params["login"], request.path_params["app"]
+        role = request.path_params["role"]
+        found = await self._opened(request, login, name, role, prompt=True)
+        if isinstance(found, Response):
+            return found
+        _, opened = found
+        server = opened.server
+        if not (server.adds or server.handles):
+            why = "Your role can't add items to this app's inbox, nor read them."
+            return problem(request, 403, "You can't use the inbox here", why)
         added = request.query_params.get("added")
         said = None
         if added is not None:
-            said = await anyio.to_thread.run_sync(_added_text, opened.server, added)
-        return await self._page(request, person, opened, InboxPanel(said, failed=False))
+            said = await anyio.to_thread.run_sync(_added_text, server, added)
+        return await self._inbox(request, opened, InboxForm(said))
 
     async def inbox_add(self, request: Request) -> Response:
-        """Add an item to the app's inbox, as the signed-in person and role, from the panel's
-        form: a kind the role may add, a subject, a note and files, within the inbox's
-        limits. Then back to the page, which says what came of it.
+        """Add an item to the app's inbox, as the signed-in person and role, from the inbox
+        page's form: a kind the role may add, a subject, a note and files, within the inbox's
+        limits. Then back to the inbox page, which says what came of it.
 
         Everything that needs no body is checked before the body is read: the site the form
         came from, the person, their role, and the body's size. The form's token is checked
@@ -263,9 +285,9 @@ class AppPages:
             why = "Your role can't add items to this app's inbox."
             return problem(request, 403, "You can't add items here", why)
 
-        async def refused(said: str, status: int, form: InboxPanel | None = None) -> Response:
-            panel = replace(form or InboxPanel(), said=said, failed=True)
-            response = await self._page(request, person, opened, panel)
+        async def refused(said: str, status: int, form: InboxForm | None = None) -> Response:
+            given = replace(form or InboxForm(), said=said, failed=True)
+            response = await self._inbox(request, opened, given)
             response.status_code = status
             return response
 
@@ -276,14 +298,14 @@ class AppPages:
         except ValueError:
             length = None
         if length is None:
-            return problem(request, 411, "The form has no size", "Send it from the app's page.")
+            return problem(request, 411, "The form has no size", "Send it from the inbox page.")
         try:
             async with request.form(
                 max_files=MAX_INBOX_FILES + _SPARE_FILES, max_fields=8, max_part_size=_MAX_FIELD
             ) as form:
                 if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
                     return form_expired(request)
-                given = InboxPanel(
+                given = InboxForm(
                     kind=form_value(form.get("kind")),
                     subject=form_value(form.get("subject")),
                     text=form_value(form.get("text")),
@@ -310,17 +332,37 @@ class AppPages:
         if isinstance(answer, str):
             return await refused(answer, 400, given)
         # Post, redirect, get: reloading the page doesn't add the item again.
-        query = {"added": answer["key"]}
-        view = request.query_params.get("view")
-        if view:
-            query["view"] = view
-        here = f"/apps/{login}/{name}/{role}?{urlencode(query)}#{_PANEL}"
+        here = f"/apps/{login}/{name}/{role}/inbox?{urlencode({'added': answer['key']})}"
         return RedirectResponse(here, status_code=303)
 
-    async def _page(
-        self, request: Request, person: PersonInfo, opened: Opened, panel: InboxPanel
-    ) -> Response:
-        """The app's page for the role it was opened as, with its inbox `panel`."""
+    async def _inbox(self, request: Request, opened: Opened, form: InboxForm) -> Response:
+        """The inbox page of the role the app was opened as: the items it sees, newest first,
+        then the form to add one, holding `form`, for a role that may."""
+        login, name = request.path_params["login"], request.path_params["app"]
+        role = request.path_params["role"]
+        server = opened.server
+        read = partial(server.runtime.inbox_current, server.caller, _LISTED)
+        items, more = await anyio.to_thread.run_sync(read)
+        manifest = server.runtime.manifest
+        page = f"/apps/{login}/{name}/{role}"
+        context = {
+            **app_identity(opened.live.info, manifest),
+            "icon_href": icon_path(opened.live.info),
+            "accent": accent(manifest),
+            "page": page,
+            "items": [_listed_item(item) for item in items],
+            "more": more,
+            # Whether the role handles a kind, whose items it sees all of, and whether it only
+            # adds another, whose items it sees only those it added.
+            "handles": bool(server.handles),
+            "mine_only": bool(server.adds.keys() - server.handles.keys()),
+            "inbox": _inbox_context(server.adds, f"{page}/inbox", form),
+            "csrf": self.auth.csrf_token(request) or "",
+        }
+        return render(request, "inbox.html", context)
+
+    async def _page(self, request: Request, person: PersonInfo, opened: Opened) -> Response:
+        """The app's page for the role it was opened as."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
         server, live, held = opened.server, opened.live, opened.held
@@ -352,7 +394,7 @@ class AppPages:
             **picked,
             **addresses(self.site, live),
             "csrf": self.auth.csrf_token(request) or "",
-            "inbox": _inbox_context(server.adds, panel, f"{here}/{role}/inbox", picked["view"]),
+            "inbox": _inbox_context(server.adds, f"{here}/{role}/inbox", InboxForm()),
         }
         return render(request, "app.html", context)
 

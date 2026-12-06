@@ -108,11 +108,15 @@ cliquet.inbox_add(
 - **What needs you.** An item nobody claimed that waited longer than its kind's wait, a day unless the author says otherwise, is on [what needs you](#what-needs-you), with `source` `inbox`, for the kind's roles and the owner. A claim that ends without completing an item drops it, as for any claim. The owner may dismiss an item until it is claimed.
 - **Undo.** An [undo](history.md#undo-a-change) of the change that completed an item puts the item back to waiting.
 
-An item keeps its subject, its text, its fields, at most 5 files, and who added it and when. It is never the app's data: the app's queries, screens and rules never see it, and it enters the data only through an action. The owner and the kind's roles read it. Cliquet keeps each item for as long as the app exists, beside the data, so a [download](guides/account.md#download-an-app) doesn't hold it.
+An item keeps its subject, its text, its fields, at most 5 files, and who added it and when. It is never the app's data: the app's queries, screens and rules never see it, and it enters the data only through an action. The owner and the kind's roles read it. While it waits, whoever added it sees it listed on the app's [inbox page](#add-an-item-yourself), without its note. Cliquet keeps each item for as long as the app exists, beside the data, so a [download](guides/account.md#download-an-app) doesn't hold it.
 
 ### Add an item yourself
 
-When your role may add items of a kind, the app's screens, which **Open the app** opens, show **Add to the inbox**. Choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The panel then says which. Once the app owner's [sandbox time](guides/account.md#the-account-tab) is used, the item is still added, but its handler doesn't run: it waits for an agent, and the panel says why.
+When your role may add or handle items of a kind, the **…** menu of the app's screens, which **Open the app** opens, has **Add to the inbox**. It opens the app's inbox page.
+
+The page first lists the items that wait for an agent, or that an agent claimed, newest first. Your role sees every item of a kind it handles, and of a kind it may only add, the items you added. Each shows its kind, subject, files and status, when it was added, and why the app didn't apply it, if it didn't.
+
+Under the list, when your role may add items, choose the kind if there are several, type a subject and a note, add up to 5 files of 5 MB each, and press **Add**. The item waits in the inbox for the app's agents, or the app applies it at once when its kind has a handler. The page then says which. Once the app owner's [sandbox time](guides/account.md#the-account-tab) is used, the item is still added, but its handler doesn't run: it waits for an agent, and the page says why.
 
 ## Webhooks
 
