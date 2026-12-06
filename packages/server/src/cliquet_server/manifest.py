@@ -57,9 +57,20 @@ def label(name: str) -> str:
     return name.replace("_", " ").replace("-", " ").capitalize()
 
 
+def view_label(name: str, title: object) -> str:
+    """A view's tab: the title its app gave it, or its name as a page shows it."""
+    return checked_title(title) or label(name)
+
+
 def title(manifest: Mapping[str, Any]) -> str | None:
     """The app's name as people read it, from its manifest, or None when it gave none."""
     return checked_title(manifest.get("title"))
+
+
+def letter(words: str | None, name: str) -> str:
+    """The letter of an app's tile without an icon: its title's first letter or digit, so
+    "(Beta) Stock" shows B, else its name's."""
+    return next((c for c in words or "" if c.isalnum()), name[:1]).upper()
 
 
 def tool_rows(manifest: dict[str, Any], role: str | None = None) -> list[dict[str, Any]]:

@@ -44,6 +44,7 @@ from cliquet.tools import (
     listed,
 )
 from cliquet_server.access_tools import add_access_tools
+from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.apps import (
     SETTING_UP_TOLD,
     Apps,
@@ -537,8 +538,13 @@ class Me:
                 limiter=self.apps.calls,
             )
         # Only a view's answer is a screen: any other is the app's own data, left as it is.
+        # A screen wears the app's bar, in `_meta`, which the model never reads.
         if how == SHOW or (how == SCREEN and given["kind"] == "view"):
-            return relayed(result, {}, _fixed(opened))
+            address = opened.role or "-"
+            bar = app_bar(
+                "assistant", self.base_url, person, info, opened.server, address, opened.roles
+            )
+            return relayed(result, {}, _fixed(opened), {BAR: bar})
         return result
 
     @contextlib.contextmanager

@@ -1291,6 +1291,8 @@ def panel_host(
             "content": [part.model_dump(exclude_none=True) for part in result.content],
             "structuredContent": result.structured_content,
             "isError": result.is_error,
+            # What the model never reads, such as the app's bar.
+            **({"_meta": result.meta} if result.meta else {}),
         }
 
     class Pages(BaseHTTPRequestHandler):
