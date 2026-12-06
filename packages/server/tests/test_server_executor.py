@@ -15,7 +15,10 @@ import pytest
 from cliquet.errors import from_app, shown
 from cliquet.limits import MAX_ANSWER
 from cliquet.sandbox import version_id
+from cliquet.screenshot import NO_BROWSER
 from cliquet.wheels import Locked, Wheel, Wheels, WheelUnavailable, default_cache
+from cliquet_server import executor as executor_module
+from cliquet_server.app import create_app
 from cliquet_server.db import Database
 from cliquet_server.docker import DockerExecutor
 from cliquet_server.executor import (
@@ -30,6 +33,7 @@ from cliquet_server.executor import (
     UnknownVersion,
     WrongShard,
     make_executor,
+    no_screenshots,
     sandbox_environment,
     wait_until_healthy,
 )
@@ -530,10 +534,16 @@ def test_the_sandbox_is_started_again_if_it_stopped(tmp_path: Path) -> None:
         local.close()
 
 
-def test_make_executor(tmp_path: Path, database: Database) -> None:
+def test_make_executor(tmp_path: Path, database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only the local sandbox runs on this machine: Docker's image and the Sprites have Chromium.
+    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
     settings = Settings.from_env({"CLIQUET_DATA_DIR": str(tmp_path / "data")})
     made = make_executor(settings, database)
-    assert isinstance(made, LocalExecutor)
+    assert (
+        isinstance(made, LocalExecutor)
+        and no_screenshots(made)
+        == f"Screenshots and clicks can't be taken on this server: {NO_BROWSER}"
+    )
     assert made.root == settings.data_dir / "sandbox"
     assert made.sdk_root == SDK
     assert sandbox_environment("a-token", SDK)["CLIQUET_SDK_PATH"] == str(SDK)
@@ -546,7 +556,7 @@ def test_make_executor(tmp_path: Path, database: Database) -> None:
         }
     )
     made_sprites = make_executor(sprites, database)
-    assert isinstance(made_sprites, SpritesExecutor)
+    assert isinstance(made_sprites, SpritesExecutor) and no_screenshots(made_sprites) is None
     made_sprites.close()
     containers = Settings.from_env(
         {
@@ -556,7 +566,7 @@ def test_make_executor(tmp_path: Path, database: Database) -> None:
         }
     )
     made_docker = make_executor(containers, database)
-    assert isinstance(made_docker, DockerExecutor)
+    assert isinstance(made_docker, DockerExecutor) and no_screenshots(made_docker) is None
     assert made_docker._sockets == containers.data_dir / "sockets"
     assert made_docker._image == "mine:1"
     made_docker.close()
@@ -803,3 +813,20 @@ def test_an_unreachable_sandbox_logs_its_detail(caplog: pytest.LogCaptureFixture
     assert "refused by 10.0.0.7 for Landlord" in caplog.text
     # Met while a sandbox starts, too: below ERROR, so a normal boot raises no alarm.
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
+
+
+def test_the_server_warns_at_start_when_its_sandbox_can_t_take_screenshots(
+    settings: Settings,
+    executor: LocalExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def warned() -> list[str]:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="cliquet_server.app"):
+            create_app(settings, executor=executor)
+        return [one.getMessage() for one in caplog.records if one.name == "cliquet_server.app"]
+
+    assert warned() == []
+    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    assert warned() == [f"Screenshots and clicks can't be taken on this server: {NO_BROWSER}"]

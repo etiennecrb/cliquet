@@ -120,6 +120,21 @@ def no_browser_installed(monkeypatch: pytest.MonkeyPatch, playwright: Path) -> N
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(playwright))
 
 
+def test_no_browser_says_how_to_get_one(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    no_browser_installed(monkeypatch, tmp_path / "empty")
+    assert screenshot.no_browser() == screenshot.NO_BROWSER
+    monkeypatch.setenv(screenshot.BROWSER_VARIABLE, str(tmp_path / "missing"))
+    assert screenshot.no_browser() == (
+        f"CLIQUET_CHROME is set to {tmp_path / 'missing'}, which doesn't exist. Set it to a "
+        "browser's path, or unset it and get one with `uvx playwright install --with-deps "
+        "chromium`."
+    )
+    chrome = tmp_path / "chrome"
+    chrome.write_text("")
+    monkeypatch.setenv(screenshot.BROWSER_VARIABLE, str(chrome))
+    assert screenshot.no_browser() is None
+
+
 def test_screenshots_need_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     no_browser_installed(monkeypatch, tmp_path / "empty")
     with pytest.raises(StoreError) as error:
