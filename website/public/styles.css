@@ -65,8 +65,6 @@ code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 
 .icon { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.5;
   stroke-linecap: round; stroke-linejoin: round; display: inline-block; vertical-align: -0.125em; }
-.icon-lg { width: 1.75rem; height: 1.75rem; fill: none; stroke: var(--color-primary);
-  stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Top bar */
 .topbar {
@@ -119,8 +117,6 @@ code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 
 .lead { font-size: 1.15rem; color: var(--muted); max-width: 34rem; }
 
-.fine { font-size: 0.85rem; color: var(--muted); }
-
 /* Drawn windows */
 .window {
   background: var(--surface);
@@ -130,11 +126,6 @@ code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 }
 .app-head { display: flex; justify-content: space-between; align-items: center; }
 .app-name { font-weight: 700; }
-.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
-.kpis > div { display: grid; }
-.kpi-label { font-size: 0.7rem; color: var(--muted); }
-.kpi { font-size: 1.2rem; font-weight: 800; letter-spacing: -0.02em; }
-.kpi.up { color: var(--color-success); }
 /* Sections */
 .block { padding-block: 5rem; }
 .section-head { display: grid; gap: 0.75rem; max-width: 44rem; margin-bottom: 2.5rem; }
@@ -187,7 +178,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .d-file-fold { fill: none; stroke: color-mix(in srgb, var(--color-primary) 55%, var(--line)); stroke-width: 1.3; stroke-linejoin: round; }
 .d-file-t { fill: var(--color-primary); font: 800 8.5px ui-monospace, SFMono-Regular, Menlo, monospace; text-anchor: middle; text-transform: uppercase; }
 .d-note { fill: var(--color-error); font-size: 11.5px; font-weight: 600; text-anchor: middle; }
-.arch-foot { margin: 2rem auto 0; color: var(--muted); font-size: 1rem; max-width: 46rem; text-align: center; }
 
 /* Pieces drawn in several sections: commits, a spreadsheet, tools, faces */
 .commits { display: grid; font-size: 0.82rem; }
@@ -202,13 +192,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .commits.graph div:last-child::before { bottom: 50%; }
 .commits.graph div::after { content: ""; position: absolute; left: 0; top: 50%; width: 0.6rem; height: 0.6rem;
   margin-top: -0.3rem; border-radius: 999px; background: var(--surface); border: 2px solid var(--color-primary); }
-.xl { display: grid; grid-template-columns: 1.2rem 1fr 0.8fr 1fr; font-size: 0.72rem;
-  border: 1px solid var(--line); border-radius: 0.4rem; overflow: hidden; }
-.xl span { padding: 0.2rem 0.35rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
-  white-space: nowrap; overflow: hidden; }
-.xl .xh { background: var(--color-base-200); color: var(--muted); text-align: center; font-size: 0.65rem; }
-.xl .b { font-weight: 700; background: color-mix(in srgb, var(--color-success) 14%, var(--surface)); }
-.xl.in-bubble { margin-top: 0.5rem; background: var(--surface); color: var(--color-base-content); }
 .tool { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.45rem;
   font-size: 0.82rem; padding-top: 0.35rem; border-top: 1px solid var(--line); }
 .tool .icon { color: var(--color-primary); }
@@ -218,20 +201,12 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .tools-strip { border: 1px solid var(--line); border-radius: 0.7rem; padding: 0.55rem 0.7rem; display: grid;
   gap: 0.1rem; margin-bottom: 0.4rem; }
 .ts-label { font-size: 0.7rem; font-weight: 700; color: var(--muted); }
-.faces { display: flex; gap: 0.3rem; margin-bottom: 0.15rem; }
-.faces .sa-avatar, .faces .bot { width: 1.8rem; height: 1.8rem; border-radius: 999px; display: grid;
-  place-items: center; font-weight: 700; font-size: 0.75rem; }
-.sa-avatar.a4 { background: color-mix(in srgb, var(--color-info) 30%, var(--surface)); }
-.faces .bot { background: color-mix(in srgb, var(--color-primary) 18%, var(--surface)); color: var(--color-primary); }
-.faces .bot.clock { background: var(--color-base-200); }
-.kpi.warn { color: color-mix(in srgb, var(--color-warning) 70%, var(--color-base-content)); }
 
 .phone { width: 10.5rem; height: 21rem; flex: none; border-radius: 1.6rem; background: var(--color-neutral);
   padding: 0.4rem; box-shadow: 0 18px 40px -18px oklch(30% 0.08 285 / 0.45); }
 .phone-screen { height: 100%; border-radius: 1.25rem; background: var(--surface);
   padding: 1rem 0.75rem 0.75rem; display: grid; align-content: start; gap: 0.15rem; font-size: 0.72rem;
   overflow: hidden; }
-.ps-title { font-weight: 800; font-size: 0.95rem; }
 .ps-sub { color: var(--muted); margin-bottom: 0.25rem; line-height: 1.3; }
 .ps-row { display: flex; justify-content: space-between; padding-block: 0.3rem;
   border-top: 1px solid var(--line); }
@@ -241,12 +216,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .inline-view { display: grid; gap: 0.35rem; margin-top: 0.5rem; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius-field); padding: 0.5rem 0.6rem; }
 .iv-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-
-.sa-avatar { width: 1.5rem; height: 1.5rem; border-radius: 999px; display: grid; place-items: center;
-  font-weight: 700; font-size: 0.7rem; }
-.sa-avatar.a1 { background: color-mix(in srgb, var(--color-secondary) 35%, var(--surface)); }
-.sa-avatar.a2 { background: color-mix(in srgb, var(--color-accent) 35%, var(--surface)); }
-.sa-avatar.a3 { background: color-mix(in srgb, var(--color-primary) 20%, var(--surface)); color: var(--color-primary); }
 
 /* Everywhere: a phone and an assistant drawn side by side */
 .band { background: var(--color-base-200); border-block: 1px solid var(--line); }
@@ -343,7 +312,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .who-dot { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 999px;
   font-style: normal; font-size: 0.62rem; font-weight: 700; margin-right: 0.35rem; vertical-align: -0.3rem; }
 .who-dot.a1 { background: color-mix(in srgb, var(--color-secondary) 35%, var(--surface)); }
-.who-dot.a2 { background: color-mix(in srgb, var(--color-accent) 35%, var(--surface)); }
 .who-dot.bot { background: color-mix(in srgb, var(--color-primary) 18%, var(--surface)); color: var(--color-primary); }
 .who-dot .icon { width: 0.8rem; height: 0.8rem; }
 .st { font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; justify-self: start; }
@@ -369,11 +337,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .ac-app .aw-mark { width: 0.95rem; height: 0.95rem; }
 .ac-body { padding: 0.9rem 1rem; display: grid; gap: 0.1rem; align-content: start; }
 .ac-body .chat-bubble { max-width: 88%; }
-.ac-tool { background: var(--color-base-200); border: 1px solid var(--line); display: grid; gap: 0.4rem; }
-.ac-call { display: inline-flex; align-items: center; gap: 0.4rem; }
-.ac-call .aw-mark { width: 1rem; height: 1rem; }
-.ac-call code { font-weight: 700; color: var(--color-primary); }
-.ac-res { display: flex; gap: 0.35rem; }
 .ac-input { margin: 0 0.8rem 0.8rem; display: flex; align-items: center; justify-content: space-between;
   border: 1px solid var(--line); border-radius: 0.8rem; padding: 0.55rem 0.55rem 0.55rem 0.85rem; color: var(--muted); }
 .ac-send { width: 1.8rem; height: 1.8rem; border-radius: 0.55rem; display: grid; place-items: center;
@@ -383,28 +346,7 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .stage .tr { grid-template-columns: 1.3fr 0.9fr 0.9fr 1.15fr; }
 @media (max-width: 560px) { .stage .tr { grid-template-columns: 1.2fr 0.9fr 1.2fr; } }
 
-/* Notices floating over the app window */
-.float { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 0.9rem;
-  box-shadow: 0 24px 50px -20px oklch(30% 0.1 285 / 0.45); font-size: 0.82rem; }
 .appcol { position: relative; }
-.notice { right: -1rem; bottom: -3.6rem; display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.7rem 0.9rem;
-  max-width: 19rem; border-left: 4px solid var(--color-error); }
-.notice div { display: grid; gap: 0.1rem; } .notice span { color: var(--muted); }
-.t-icon { color: var(--color-error); margin-top: 0.15rem; }
-/* Narrower, the window can't carry the notice: the chat beside it shows the refusal already. */
-@media (max-width: 899px) { .notice { display: none; } }
-
-
-.section-head.center { margin-inline: auto; text-align: center; justify-items: center; }
-.limits { display: flex; gap: 1rem; }
-.lbot { width: 3rem; height: 3rem; border-radius: 999px; display: grid; place-items: center; flex: none;
-  background: color-mix(in srgb, var(--color-primary) 18%, var(--surface)); color: var(--color-primary); }
-.lbot .icon { width: 1.5rem; height: 1.5rem; }
-.lchips { display: grid; gap: 0.4rem; }
-.lc { display: flex; align-items: center; gap: 0.4rem; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 999px; padding: 0.25rem 0.7rem; font-size: 0.78rem; }
-.lc.ok .icon { color: var(--color-success); }
-.lc.no { color: var(--color-error); text-decoration: line-through; }
 
 /* Feature rows: a large drawn view on a gradient panel, four points beside it */
 .frow .section-head { margin-bottom: 2rem; }
@@ -443,18 +385,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .surfaces3 { grid-template-columns: auto 1fr; align-items: center; justify-items: center; }
 @media (max-width: 560px) { .surfaces3 { grid-template-columns: 1fr; } }
 .surfaces3 .assistant { max-width: 22rem; }
-.builder { gap: 0.8rem; }
-.builder .chat-bubble { max-width: 92%; }
-.att { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.45rem; font-size: 0.8rem;
-  background: color-mix(in srgb, var(--color-primary-content) 18%, transparent); border-radius: 0.4rem;
-  padding: 0.2rem 0.5rem; width: fit-content; }
-.steps-log { display: grid; gap: 0.45rem; padding: 0.6rem 0.2rem; }
-.steps-log p { display: flex; gap: 0.5rem; align-items: flex-start; }
-.steps-log .icon { margin-top: 0.25rem; flex: none; }
-.icon.ok { color: var(--color-success); }
-.publish-row { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line);
-  padding-top: 0.7rem; }
-
 
 /* Questions */
 .faq { max-width: 48rem; margin-inline: auto; }
@@ -475,15 +405,8 @@ h3 { font-size: 1.05rem; font-weight: 700; }
     linear-gradient(135deg, oklch(38% 0.2 285), oklch(30% 0.17 280)); color: oklch(98% 0.01 285);
   border-top: 0; }
 .band-violet { --mark: oklch(98% 0.01 285); }
-.band-violet .input { background: oklch(98% 0.005 285); color: oklch(20% 0.02 285); }
 .band-violet .btn-primary { background: oklch(98% 0.01 285); color: oklch(35% 0.2 285); border-color: transparent; }
 
-/* The release schedule in the hero, and the service catalog's tiers */
-.ac-res { flex-wrap: wrap; align-items: center; }
-.ac-why { font-size: 0.75rem; color: var(--muted); }
-.tier { font-size: 0.62rem; font-weight: 800; padding: 0.05rem 0.35rem; border-radius: 0.3rem; margin-left: 0.2rem;
-  background: color-mix(in srgb, var(--color-primary) 16%, var(--surface)); color: var(--color-primary); vertical-align: 0.1rem; }
-.tier.t2 { background: var(--color-base-200); color: var(--muted); }
 .st.new { background: color-mix(in srgb, var(--color-info) 16%, var(--surface)); color: var(--color-info); }
 .stage .rel .tr { grid-template-columns: 1.3fr 1.2fr 0.9fr 0.8fr; }
 .stage .rel .tr span:nth-child(3) { text-align: left; }
@@ -539,8 +462,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .use-art .ua-head { font-weight: 700; font-size: 0.75rem; color: var(--muted); margin-top: 0.2rem; }
 .use-art .ua-head:first-child { margin-top: 0; }
 @media (min-width: 1100px) { #what .section-head { max-width: none; } #what .section-head .sub { max-width: 46rem; } }
-.phone-screen .kpis { gap: 0.3rem; }
-.phone-screen .kpi { font-size: 1.05rem; }
 
 /* The four points under the diagram */
 .arch-steps { list-style: none; counter-reset: step; margin: 2.5rem auto 0; padding: 0; max-width: 72rem;
@@ -551,31 +472,16 @@ h3 { font-size: 1.05rem; font-weight: 700; }
   border-radius: 999px; display: grid; place-items: center; font-weight: 800; font-size: 0.85rem;
   background: var(--color-primary); color: var(--color-primary-content); }
 .arch-steps b { display: block; color: var(--color-base-content); margin-bottom: 0.15rem; }
-.phone-screen .kpi { font-size: 0.95rem; }
 
 /* Sign in and Try for free, beside the links; the contact address in the footer */
 @media (min-width: 960px) { .nav-ctas { margin-left: 0.75rem; } }
 .footer-links a.footer-mail { font-weight: 600; }
-.fine a, .faq-a a { color: var(--color-primary); }
+.faq-a a { color: var(--color-primary); }
 
 /* The hero's week, Friday blocked, and the change waiting for a person */
-.stage .wk-card, .stage .wait-card { gap: 0.45rem; }
-.wk { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.3rem; }
-.wk .d { display: grid; justify-items: center; align-content: start; gap: 0.25rem; min-height: 3.1rem;
-  padding: 0.35rem 0.2rem; border-radius: 0.5rem; background: var(--color-base-200); }
-.wk .d b { font-size: 0.68rem; color: var(--muted); }
-.wk .d i { width: 0.45rem; height: 0.45rem; border-radius: 999px; background: var(--color-primary); }
-.wk .d.no { background: color-mix(in srgb, var(--color-error) 12%, var(--surface)); }
-.wk .d.no .icon { width: 0.8rem; height: 0.8rem; color: var(--color-error); }
-.w-txt { font-size: 0.8rem; line-height: 1.45; }
-.w-btns { display: flex; gap: 0.4rem; }
 @media (min-width: 1100px) { #uses .section-head { max-width: none; } #uses .section-head .sub { max-width: 46rem; } }
 @media (max-width: 560px) { .stage .aw-kpis { grid-template-columns: 1fr; } }
 .hero2 .lead { text-wrap: balance; }
-
-/* The hero's second line, for developers, and its two doors: the connector and the local command */
-.tagline { font-size: clamp(1.05rem, 2.4vw, 1.3rem); font-weight: 700; color: var(--color-primary);
-  text-wrap: balance; margin-top: -0.2rem; }
 
 /* The hero's app: last night's numbers, and the list of what needs you */
 .stage .night-card, .stage .needs-card { gap: 0.45rem; }
@@ -586,9 +492,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .needs-card { border-left: 3px solid var(--color-warning) !important; }
 .need { font-size: 0.78rem; line-height: 1.4; }
 .need b { color: color-mix(in srgb, var(--color-warning) 55%, var(--color-base-content)); margin-right: 0.2rem; }
-.notice.ok-notice { border-left-color: var(--color-success); }
-.ok-notice .t-icon { color: var(--color-success); }
-
 
 /* Leave it running: a night, read from the history */
 .night-log code { min-width: 2.8rem; }
@@ -602,15 +505,11 @@ h3 { font-size: 1.05rem; font-weight: 700; }
   border-radius: 0.8rem; padding: 0.45rem 0.45rem 0.45rem 0.9rem; }
 .copy-box code { font-size: 0.95rem; overflow-x: auto; white-space: nowrap; text-align: left;
   scrollbar-width: thin; }
-.copy-box.wide { width: min(100%, 46rem); }
-.copy-box.wide code { font-size: 0.8rem; }
 .copy-btn { flex: none; }
 .cta-inner { grid-template-columns: minmax(0, 1fr); }
 .copy-box { min-width: 0; }
 .copy-box code { min-width: 0; }
 .acc-body .st { white-space: nowrap; flex: none; }
-.band-violet .fine { color: var(--muted); }
-.band-violet .fine a { color: oklch(98% 0.01 285); }
 /* On a phone, the hero's requests keep their status: every one was handled by the night run */
 @media (max-width: 560px) {
   .stage .rel .tr { grid-template-columns: 1fr 1.2fr 1fr; }
@@ -662,15 +561,9 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 
 /* Where Cliquet fits, next to what people use today */
 
-
 .d-opt { fill: none; stroke: color-mix(in srgb, var(--color-primary) 40%, var(--line)); stroke-width: 1.4; stroke-dasharray: 6 5; }
 .d-opt-node { stroke-dasharray: 5 4; }
 .d-dash { stroke-dasharray: 5 4; }
-
-/* What the hero works with */
-.works-with { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.35rem 0.75rem;
-  font-size: 0.85rem; color: var(--muted); text-wrap: balance; }
-.works-with .ww { font-weight: 600; color: var(--color-base-content); }
 
 /* The setup panel, which every "Get started" opens over the page */
 .setup { width: min(46rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; margin: auto;
@@ -703,7 +596,6 @@ h3 { font-size: 1.05rem; font-weight: 700; }
 .pb-top { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
 .pb-agents { display: flex; align-items: center; gap: 0.55rem; color: var(--muted); }
 .logo { width: 1.05rem; height: 1.05rem; fill: currentColor; stroke: none; flex: none; }
-
 
 /* Tabs in the setup panel: radio buttons, so they work without JavaScript */
 .tabs { display: grid; gap: 0.75rem; }
