@@ -36,7 +36,7 @@ scripts/check-examples.sh    # type-check and test each example, and each test a
 uv run python scripts/vendor-screens.py /tmp/vendor  # upgrade Chart.js, or the console's daisyUI: see the script
 uv run python scripts/vendor-icons.py /tmp/vendor    # upgrade Lucide's icons: see the script
 uv run python scripts/vendor-fonts.py  # upgrade Inter and Inter Tight, from Google Fonts
-uv run python scripts/website-tokens.py  # copy Cliquet's design tokens, in the SDK's tokens.css, to the website
+uv run python scripts/website-tokens.py  # copy Cliquet's design tokens, in the SDK's tokens.css, to the website and its docs
 examples=packages/server/src/cliquet_server/builder/examples
 uv run cliquet test $examples/meeting-rooms   # run one example's tests
 uv run cliquet check $examples/meeting-rooms  # check an app's definition, data and views
@@ -46,7 +46,7 @@ uv run cliquet preview $examples/meeting-rooms --role member --now 2026-11-23T09
 uv run cliquet new /tmp/rooms --from $examples/meeting-rooms  # copy an example into its own repository
 uv run zensical build --strict --config-file website/zensical.toml  # build the docs site
 uv run zensical serve --config-file website/zensical.toml  # or read it at localhost:8000/docs/
-uv run python scripts/docs-diagrams.py  # draw the docs' diagrams again
+uv run python scripts/docs-diagrams.py  # draw the docs' diagrams again, after a change to them or to the tokens
 npx wrangler dev                     # serve the website and the built docs at localhost:8787
 uv run alembic upgrade head          # bring the local database to the newest revision, then
 uv run alembic revision --autogenerate -m "add owners' last use"  # write one for a model change

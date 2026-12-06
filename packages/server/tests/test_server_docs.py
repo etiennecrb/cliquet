@@ -1,6 +1,7 @@
 """The docs at cliquet.dev/docs: they build, link only to pages that exist, and list them all."""
 
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,30 @@ def test_the_docs_build_with_no_broken_link(tmp_path: Path) -> None:
 
     config = tomllib.loads((WEBSITE / "zensical.toml").read_text())
     assert _nav_pages(config["project"]["nav"]) == pages
+
+
+def test_the_docs_take_their_colours_from_the_design_tokens() -> None:
+    config = tomllib.loads((WEBSITE / "zensical.toml").read_text())
+    css = config["project"]["extra_css"]
+    assert css.index("stylesheets/tokens.css") < css.index("stylesheets/cliquet.css")
+    # The docs' look writes no colour of its own, but for its terminal's, which is dark in both
+    # themes, and the white of the wordmark's tick: the rest are the tokens', by name.
+    stylesheet = (WEBSITE / "docs/stylesheets/cliquet.css").read_text()
+    assert not re.search(r"\b(?:oklch|oklab|lch|lab|rgba?|hsla?|hwb)\(", stylesheet)
+    for name, value in re.findall(r"([\w-]+):([^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*);", stylesheet):
+        terminal = name.startswith(("--cq-term-", "--md-code-hl-"))
+        assert terminal or value.strip() == "#fff", f"{name}: {value.strip()}"
+
+
+def test_the_docs_diagrams_are_drawn_from_the_design_tokens() -> None:
+    script = runpy.run_path(str(WEBSITE.parent / "scripts/docs-diagrams.py"))
+    folder = WEBSITE / "docs/assets/diagrams"
+    for draw in ("how_it_works", "change", "history", "roles"):
+        name = draw.replace("_", "-")
+        wide, tall = script[draw]()
+        message = "run: uv run python scripts/docs-diagrams.py"
+        assert (folder / f"{name}.svg").read_text() == wide, message
+        assert (folder / f"{name}-tall.svg").read_text() == tall, message
 
 
 def test_the_site_s_sitemaps_list_its_pages_to_find() -> None:

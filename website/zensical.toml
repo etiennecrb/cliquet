@@ -1,7 +1,9 @@
 # The docs at cliquet.dev/docs, built by Zensical. The pages are the Markdown files in docs/,
 # listed in `nav`, and the build writes them into public/docs/, which is not committed. The
 # header and the previous and next links are docs-theme/'s, the look is
-# docs/stylesheets/cliquet.css, and the diagrams are drawn by scripts/docs-diagrams.py.
+# docs/stylesheets/cliquet.css, in the colours of the design tokens that
+# scripts/website-tokens.py copies to docs/stylesheets/tokens.css, and the diagrams are drawn
+# from the same tokens by scripts/docs-diagrams.py.
 # AGENTS.md says how the pages are written.
 [project]
 site_name = "cliquet.dev docs"
@@ -9,7 +11,7 @@ site_url = "https://cliquet.dev/docs/"
 site_description = "How to ask your agent for an app, use it with your team, and let your agents run it within its rules."
 docs_dir = "docs"
 site_dir = "public/docs"
-extra_css = ["/vendor/fonts/fonts.css", "stylesheets/cliquet.css"]
+extra_css = ["/vendor/fonts/fonts.css", "stylesheets/tokens.css", "stylesheets/cliquet.css"]
 nav = [
   { "Quickstart" = "index.md" },
   { "Create and publish" = "create-and-publish.md" },
