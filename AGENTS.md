@@ -34,6 +34,7 @@ uv run ty check              # type check
 scripts/check-examples.sh    # type-check and test each example, and each test app, in its own environment
 uv run python scripts/vendor-screens.py /tmp/vendor  # upgrade Chart.js, or the console's daisyUI: see the script
 uv run python scripts/vendor-icons.py /tmp/vendor    # upgrade Lucide's icons: see the script
+uv run python scripts/vendor-fonts.py  # upgrade Inter and Inter Tight, from Google Fonts
 uv run python scripts/website-tokens.py  # copy Cliquet's design tokens, in the SDK's tokens.css, to the website
 examples=packages/server/src/cliquet_server/builder/examples
 uv run cliquet test $examples/meeting-rooms   # run one example's tests
@@ -73,7 +74,7 @@ uv run pytest -n 0         # one process, for debugging shared state
 
 - Typed Python 3.14+. Every public function has type hints and a one-line docstring. Lines are at most 100 characters.
 - Keep the public API small. If something can live in an example or a helper instead of the core, put it there.
-- A dependency is welcome when it is the simplest way to do the job, rather than a hundred lines of code or work moved to the wrong place. Say what it does, its licence, its size, and whether it needs system libraries. The SDK's runtime dependencies are the exception, as `ARCHITECTURE.md` says. Chart.js is vendored in the SDK, and daisyUI in the server and the website, by `scripts/vendor-screens.py`, Lucide's icons by `scripts/vendor-icons.py`, and screens and the builder's panels are drawn by Cliquet's fork of Oat, in `renderer/oat/`, which Cliquet edits itself. Example apps may have their own.
+- A dependency is welcome when it is the simplest way to do the job, rather than a hundred lines of code or work moved to the wrong place. Say what it does, its licence, its size, and whether it needs system libraries. The SDK's runtime dependencies are the exception, as `ARCHITECTURE.md` says. Chart.js is vendored in the SDK, and daisyUI in the server and the website, by `scripts/vendor-screens.py`, Lucide's icons by `scripts/vendor-icons.py`, the fonts Inter and Inter Tight, in the server and the website, by `scripts/vendor-fonts.py`, and screens and the builder's panels are drawn by Cliquet's fork of Oat, in `renderer/oat/`, which Cliquet edits itself. Example apps may have their own.
 - An error meant for an agent says what was wrong and what to do next, in one or two plain sentences.
 - The server's tests are a package: `packages/server/tests/` has an `__init__.py`, its files are named `test_server_<topic>.py`, and shared helpers go in `server_helpers.py`. Don't add an `__init__.py` to `packages/sdk/tests/`.
 - No sleeping in tests. Wait for a port, a file or a condition, with a deadline.
