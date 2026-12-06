@@ -1,9 +1,10 @@
-"""Draw the docs' diagrams as SVG files, in the site's style, for light and dark mode.
+"""Draw the docs' diagrams as SVG files, in the site's ink and paper, for light and dark mode.
 
 Each diagram comes in two shapes: a wide one, drawn at the width of the docs' text, and a tall
 one, `-tall.svg`, for phones. A page shows them with a `<picture class="cq-diagram">`. The
-colours are the site's, from `website/public/styles.css`, and each file follows the reader's
-light or dark mode by itself.
+colours are the site's (`--cq-site-*`), from `packages/sdk/src/cliquet/renderer/tokens.css`:
+neutral cards with ink arrows, violet only for an app's label, and green or red only for a change
+kept or refused. Each file follows the reader's light or dark mode by itself.
 
     uv run python scripts/docs-diagrams.py
 """
@@ -14,38 +15,37 @@ from pathlib import Path
 OUT = Path(__file__).parents[1] / "website/docs/assets/diagrams"
 
 STYLE = """
-svg{--bg:oklch(99.5% .004 85);--surface:#fff;--line:oklch(88% .015 85);
---ink:oklch(23% .02 285);--muted:oklch(48% .02 285);--p:oklch(50% .2 285);
---ok:oklch(55% .14 155);--no:oklch(56% .2 25);--a:oklch(70% .16 55);--b:oklch(72% .14 175)}
-@media (prefers-color-scheme:dark){svg{--bg:oklch(17% .015 285);--surface:oklch(21% .018 285);
---line:oklch(31% .02 285);--ink:oklch(93% .01 285);--muted:oklch(72% .02 285);
---p:oklch(74% .14 285);--ok:oklch(72% .14 155);--no:oklch(70% .17 25)}}
+svg{--bg:#F5F4F0;--surface:#fff;--line:#E3E1DA;--chip:#ECEAE4;--ink:#17171A;--muted:#65635D;
+--p:#5B3FD1;--ok:oklch(62% .135 163);--no:oklch(59% .22 13)}
+@media (prefers-color-scheme:dark){svg{--bg:oklch(20% .006 80);--surface:oklch(22.5% .006 80);
+--line:oklch(32% .008 80);--chip:oklch(28% .008 80);--ink:oklch(94.5% .005 90);
+--muted:oklch(73% .01 85);--p:oklch(72% .15 285);--ok:oklch(73% .145 163);
+--no:oklch(71% .18 13)}}
 text{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.node{fill:var(--surface);stroke:var(--line);stroke-width:1.25}
-.app{fill:color-mix(in srgb,var(--p) 5%,var(--bg));
-stroke:color-mix(in srgb,var(--p) 40%,var(--line));stroke-width:1.25;stroke-dasharray:5 4}
-.t{fill:var(--ink);font-size:15px;font-weight:650}
+.node{fill:var(--surface);stroke:var(--line);stroke-width:1}
+.app{fill:var(--bg);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.t{fill:var(--ink);font-size:15px;font-weight:600}
 .s{fill:var(--muted);font-size:13px}
-.lbl{fill:var(--p);font-size:11px;font-weight:700;letter-spacing:.08em}
-.icbg{fill:color-mix(in srgb,var(--p) 12%,var(--surface))}
-.ic{fill:none;stroke:var(--p);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.ln{fill:none;stroke:color-mix(in srgb,var(--p) 55%,var(--line));stroke-width:1.5}
-.hd{fill:color-mix(in srgb,var(--p) 55%,var(--line))}
-.pill{fill:var(--surface);stroke:color-mix(in srgb,var(--no) 45%,var(--line))}
-.pt{fill:var(--no);font-size:12px;font-weight:650;text-anchor:middle}
-.okn{fill:color-mix(in srgb,var(--ok) 7%,var(--surface));
-stroke:color-mix(in srgb,var(--ok) 55%,var(--line));stroke-width:1.25}
-.non{fill:color-mix(in srgb,var(--no) 6%,var(--surface));
-stroke:color-mix(in srgb,var(--no) 50%,var(--line));stroke-width:1.25}
+.lbl{fill:var(--p);font-size:11px;font-weight:600;letter-spacing:.08em}
+.icbg{fill:var(--chip)}
+.ic{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ln{fill:none;stroke:var(--ink);stroke-width:1.25}
+.hd{fill:var(--ink)}
+.pill{fill:var(--surface);stroke:var(--line)}
+.pt{fill:var(--ink);font-size:12px;font-weight:600;text-anchor:middle}
+.okn{fill:color-mix(in srgb,var(--ok) 6%,var(--surface));
+stroke:color-mix(in srgb,var(--ok) 45%,var(--line));stroke-width:1}
+.non{fill:color-mix(in srgb,var(--no) 5%,var(--surface));
+stroke:color-mix(in srgb,var(--no) 40%,var(--line));stroke-width:1}
 .okb{fill:color-mix(in srgb,var(--ok) 16%,var(--surface))}
 .okc{stroke:var(--ok)}
 .nob{fill:color-mix(in srgb,var(--no) 14%,var(--surface))}
 .noc{stroke:var(--no)}
-.fa{fill:color-mix(in srgb,var(--a) 50%,var(--surface));stroke:var(--surface);stroke-width:2}
-.fb{fill:color-mix(in srgb,var(--b) 50%,var(--surface));stroke:var(--surface);stroke-width:2}
-.ft{fill:var(--ink);font-size:10px;font-weight:700;text-anchor:middle}
-.dot{fill:var(--surface);stroke:var(--p);stroke-width:2.5}
-.undo{fill:none;stroke:var(--no);stroke-width:1.5;stroke-dasharray:4 4}
+.fa{fill:var(--chip);stroke:var(--surface);stroke-width:2}
+.fb{fill:var(--line);stroke:var(--surface);stroke-width:2}
+.ft{fill:var(--ink);font-size:10px;font-weight:600;text-anchor:middle}
+.dot{fill:var(--surface);stroke:var(--ink);stroke-width:2}
+.undo{fill:none;stroke:var(--muted);stroke-width:1.25;stroke-dasharray:4 4}
 """
 
 # Lucide's drawings, on a 24-unit grid.
@@ -219,7 +219,7 @@ def history() -> tuple[str, str]:
         wide += f'<text class="s" x="{x}" y="152" text-anchor="middle">{s}</text>'
     wide += '<path class="undo" d="M626 70C600 20 476 20 452 68" marker-end="url(#hd)"/>'
     wide += '<rect class="pill" x="508" y="20" width="68" height="24" rx="12"/>'
-    wide += '<use class="ic noc" href="#undo" x="516" y="25" width="14" height="14"/>'
+    wide += '<use class="ic" href="#undo" x="516" y="25" width="14" height="14"/>'
     wide += '<text class="pt" x="552" y="36">undo</text>'
     wide += '<text class="s" x="710" y="200" text-anchor="end">'
     wide += "Undoing adds a change: nothing is erased.</text>"
@@ -233,7 +233,7 @@ def history() -> tuple[str, str]:
         tall += f'<text class="s" x="140" y="{y + 48}">{s}</text>'
     tall += '<path class="undo" d="M90 410C30 390 30 300 88 292" marker-end="url(#hd)"/>'
     tall += '<rect class="pill" x="4" y="338" width="68" height="24" rx="12"/>'
-    tall += '<use class="ic noc" href="#undo" x="12" y="343" width="14" height="14"/>'
+    tall += '<use class="ic" href="#undo" x="12" y="343" width="14" height="14"/>'
     tall += '<text class="pt" x="48" y="354">undo</text>'
     tall += '<text class="s" x="0" y="530">Undoing adds a change: nothing is erased.</text>'
     return svg(720, 210, title, wide), svg(360, 540, title, tall)
