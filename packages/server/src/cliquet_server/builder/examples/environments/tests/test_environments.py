@@ -33,7 +33,7 @@ from app import (
     where_can_i,
 )
 
-from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given
+from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given, text
 
 NOW = datetime(2026, 11, 26, 9, 0, tzinfo=ZoneInfo("Europe/Paris"))
 
@@ -427,17 +427,18 @@ def test_bad_connections_are_refused() -> None:
 
 
 def test_the_catalog_grid() -> None:
-    screen = str(reader().view(catalog))
-    assert "contoso-acc1" in screen and "#contoso" in screen
-    assert "7 running, for 1 customer" in screen and "customers" not in screen
+    screen = reader().view(catalog)
+    # The grid's rows aren't in text(screen): str(screen) holds them.
+    assert "contoso-acc1" in str(screen) and "#contoso" in str(screen)
+    assert "7 running, for 1 customer" in text(screen) and "customers" not in str(screen)
 
 
 def test_details_opens_the_chosen_environment() -> None:
     screen = reader().view(details, name="contoso-acc1")
-    text = str(screen)
+    shown = text(screen)
     assert screen["arguments"] == {"name": "contoso-acc1"}
-    assert "Guardrails" in text and "Contoso ERP E2E1" in text and "contoso-acc2" in text
-    assert "Not recorded yet: Slack channel" in text
+    assert "Guardrails" in shown and "Contoso ERP E2E1" in shown and "contoso-acc2" in shown
+    assert "Not recorded yet: Slack channel" in shown
 
 
 def test_details_defaults_to_a_production_environment() -> None:
@@ -447,8 +448,8 @@ def test_details_defaults_to_a_production_environment() -> None:
 
 
 def test_details_shows_the_successor_and_the_extra_hosts() -> None:
-    text = str(reader().view(details, name="partner-prod"))
-    assert "portal-prod" in text and "(+ partner2.example.com)" in text
+    shown = text(reader().view(details, name="partner-prod"))
+    assert "portal-prod" in shown and "(+ partner2.example.com)" in shown
 
 
 def test_details_links_an_address_given_with_its_scheme() -> None:
@@ -457,8 +458,8 @@ def test_details_links_an_address_given_with_its_scheme() -> None:
         name="contoso-acc1", customer="Contoso", url="https://contoso-acc1.example.com/"
     )
     editor(w).call(upsert_environment, environment=wiki).expect_ok()
-    text = str(reader(w).view(details, name="contoso-acc1"))
-    assert "'href': 'https://contoso-acc1.example.com'" in text
+    screen = str(reader(w).view(details, name="contoso-acc1"))
+    assert "'href': 'https://contoso-acc1.example.com'" in screen
 
 
 def test_upsert_system_matches_a_name_without_its_spaces() -> None:
@@ -473,5 +474,5 @@ def test_upsert_system_matches_a_name_without_its_spaces() -> None:
 def test_the_screens_with_no_data() -> None:
     empty = given(register, {}, now=NOW).connect("reader")
     assert empty.query(environments) == []
-    assert "No environment is recorded yet" in str(empty.view(catalog))
-    assert "No environment is recorded yet" in str(empty.view(details))
+    assert "No environment is recorded yet" in text(empty.view(catalog))
+    assert "No environment is recorded yet" in text(empty.view(details))

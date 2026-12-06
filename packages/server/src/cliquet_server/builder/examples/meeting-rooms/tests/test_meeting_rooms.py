@@ -30,7 +30,7 @@ from app import (
     within_hours,
 )
 
-from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given
+from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given, text
 
 # Thursday 26 November 2026, 08:00 in Paris.
 NOW = datetime(2026, 11, 26, 8, 0, tzinfo=ZoneInfo("Europe/Paris"))
@@ -416,9 +416,9 @@ def test_an_empty_app() -> None:
     w = given(office, {}, now=NOW)
     assert w.connect("member").query(rooms) == []
     assert w.connect("member").query(closing_days) == []
-    assert "No meeting room yet." in str(w.connect("member").view(week))
-    assert "No meeting room yet." in str(w.connect("member").view(day))
-    assert "No meeting room yet." in str(w.connect("admin").view(administration))
+    assert "No meeting room yet." in text(w.connect("member").view(week))
+    assert "No meeting room yet." in text(w.connect("member").view(day))
+    assert "No meeting room yet." in text(w.connect("admin").view(administration))
     w.connect("admin").call(
         add_room, room="oak", name="Oak", capacity=8, opens="08:00", closes="19:00"
     ).expect_ok()
@@ -434,48 +434,51 @@ def test_the_week_shows_bookings_and_closing_days() -> None:
     m = member()
     this = m.view(week)
     assert this["arguments"] == {"week": "2026-11-23"}
-    text = str(this)
-    assert "This week" in text and "Client call" in text and "Standup" not in text
-    assert "Sat 28" not in text  # no room opens on weekends
-    later = str(m.view(week, week=date(2026, 12, 24)))
+    assert "This week" in text(this) and "Client call" in text(this)
+    assert "Standup" not in str(this)
+    assert "Sat 28" not in str(this)  # no room opens on weekends
+    later = text(m.view(week, week=date(2026, 12, 24)))
     assert "Week of 21 December" in later and "Christmas Day" in later
-    assert "Closed: Repainting" in str(m.view(week, week=date(2026, 12, 1)))
+    assert "Closed: Repainting" in text(m.view(week, week=date(2026, 12, 1)))
 
 
 def test_the_day_offers_cancel_only_for_own_bookings() -> None:
-    screen = str(member().view(day, day=FRIDAY))
-    assert "Client call" in screen and "Design review" in screen and "Standup" not in screen
-    assert "B-0002" in screen and "B-0001" not in screen  # only Sam's own booking has Cancel
+    screen = member().view(day, day=FRIDAY)
+    assert "Client call" in text(screen) and "Design review" in text(screen)
+    assert "Standup" not in str(screen)
+    # Only Sam's own booking has Cancel, which calls cancel with its number.
+    assert "B-0002" in str(screen) and "B-0001" not in str(screen)
     assert "B-0001" in str(member(who="camille").view(day, day=FRIDAY))
 
 
 def test_the_day_offers_book_only_where_a_room_is_open() -> None:
     m = member()
-    christmas = str(m.view(day, day=date(2026, 12, 25)))
-    assert "The office is closed: Christmas Day" in christmas and "find_room" not in christmas
-    saturday = str(m.view(day, day=date(2026, 11, 28)))
-    assert "Closed on Saturdays." in saturday and "find_room" not in saturday
-    repainting = str(m.view(day, day=date(2026, 12, 1)))
-    assert "Closed: Repainting." in repainting
-    both_open = str(m.view(day, day=date(2026, 12, 2)))
+    christmas = m.view(day, day=date(2026, 12, 25))
+    assert "The office is closed: Christmas Day" in text(christmas)
+    assert "find_room" not in str(christmas)
+    saturday = m.view(day, day=date(2026, 11, 28))
+    assert "Closed on Saturdays." in text(saturday) and "find_room" not in str(saturday)
+    repainting = m.view(day, day=date(2026, 12, 1))
+    assert "Closed: Repainting." in text(repainting)
+    both_open = m.view(day, day=date(2026, 12, 2))
     # One Book button fewer while Pine is being repainted.
-    assert 0 < repainting.count("find_room") < both_open.count("find_room")
+    assert 0 < str(repainting).count("find_room") < str(both_open).count("find_room")
     assert "find_room" in str(m.view(day))
-    past = str(m.view(day, day=date(2026, 11, 25)))
-    assert "This day is past" in past and "find_room" not in past
+    past = m.view(day, day=date(2026, 11, 25))
+    assert "This day is past" in text(past) and "find_room" not in str(past)
 
 
 def test_the_book_screen_lists_free_rooms_first_then_why_not() -> None:
     m = member()
     empty = m.view(find_room)
     assert empty["arguments"] == {"day": "2026-11-26"}
-    assert "Find a room" in str(empty) and "Free" not in str(empty)
+    assert "Find a room" in text(empty) and "Free" not in str(empty)
     asked = m.view(find_room, day=FRIDAY, start="10:30", end="11:30", attendees=3, title="Sync")
-    text = str(asked)
-    assert "Free 10:30–11:30" in text and "Not free" in text
+    shown = text(asked)
+    assert "Free 10:30–11:30" in shown and "Not free" in shown
     # Oak takes it, with a Book button; Pine says why it can't.
-    assert text.index("Oak") < text.index("Not free") < text.index("Pine is already booked")
-    assert text.count("'data-call': 'book'") == 1
+    assert shown.index("Oak") < shown.index("Not free") < shown.index("Pine is already booked")
+    assert str(asked).count("'data-call': 'book'") == 1
 
 
 def test_booking_from_the_book_screen_says_its_number() -> None:
@@ -486,11 +489,11 @@ def test_booking_from_the_book_screen_says_its_number() -> None:
     asked = str(m.view(find_room, day=FRIDAY, start="16:00", end="17:00", title="Sync"))
     assert asked.count("'data-then-result': '{\"booking\": \"id\"}'") == 2
     done = m.view(find_room, day=FRIDAY, start="14:00", end="15:00", booking=made.id)
-    assert "Booked B-0004: Pine, 14:00–15:00." in str(done) and "Book another" in str(done)
+    assert "Booked B-0004: Pine, 14:00–15:00." in text(done) and "Book another" in text(done)
     assert done["arguments"]["booking"] == "B-0004"
     # On another day, the links would open that day: the plain search instead.
-    later = str(m.view(find_room, day=date(2026, 11, 30), booking=made.id))
-    assert "Booked" not in later and "Find a room" in later
+    later = m.view(find_room, day=date(2026, 11, 30), booking=made.id)
+    assert "Booked" not in str(later) and "Find a room" in text(later)
 
 
 def test_the_book_screen_says_booked_only_for_the_caller_s_own_booking() -> None:
@@ -500,8 +503,8 @@ def test_the_book_screen_says_booked_only_for_the_caller_s_own_booking() -> None
     member(w).call(cancel, booking=cancel_me.id).expect_ok()
     # Someone else's, a cancelled one, one that doesn't exist: the plain search, no refusal.
     for who, number in [("camille", "B-0004"), ("sam", "B-0005"), ("sam", "B-0099")]:
-        screen = str(member(w, who).view(find_room, day=FRIDAY, booking=number))
-        assert "Booked" not in screen and "Find a room" in screen
+        screen = member(w, who).view(find_room, day=FRIDAY, booking=number)
+        assert "Booked" not in str(screen) and "Find a room" in text(screen)
 
 
 def test_the_book_screen_refuses_a_room_that_doesn_t_exist() -> None:
@@ -512,21 +515,21 @@ def test_the_book_screen_refuses_a_room_that_doesn_t_exist() -> None:
 def test_the_book_screen_shows_a_room_s_day_when_the_day_view_opened_it() -> None:
     pine = member().view(find_room, day=FRIDAY, room="pine")
     assert pine["arguments"] == {"day": "2026-11-27", "room": "pine"}
-    assert "Design review" in str(pine) and "Open 08:00–19:00, 4 seats" in str(pine)
+    assert "Design review" in text(pine) and "Open 08:00–19:00, 4 seats" in text(pine)
 
 
 def test_the_book_screen_says_why_it_cannot_search() -> None:
     m = member()
-    assert "The office is closed: Christmas Day." in str(
+    assert "The office is closed: Christmas Day." in text(
         m.view(find_room, day=date(2026, 12, 25), start="10:00", end="11:00")
     )
-    assert "Thu 26 November 2026 at 07:00 is already past." in str(
+    assert "Thu 26 November 2026 at 07:00 is already past." in text(
         m.view(find_room, start="07:00", end="08:00")
     )
-    assert "The meeting must end after it starts: 11:00–10:00." in str(
+    assert "The meeting must end after it starts: 11:00–10:00." in text(
         m.view(find_room, day=FRIDAY, start="11:00", end="10:00")
     )
-    saturday = str(m.view(find_room, day=date(2026, 11, 28), start="10:00", end="11:00"))
+    saturday = text(m.view(find_room, day=date(2026, 11, 28), start="10:00", end="11:00"))
     assert "No room is free then." in saturday and "Oak is closed on Saturdays" in saturday
 
 
@@ -535,11 +538,12 @@ def test_the_admin_screen() -> None:
     admin(w).call(
         close, date_=date(2026, 12, 28), until=date(2026, 12, 31), reason="Winter break"
     ).expect_ok()
-    screen = str(admin(w).view(administration))
-    assert "Mon–Fri, 08:00–19:00" in screen and "Add a room" in screen
-    assert '{"room":"oak"}' in screen  # Edit lays the screen out again with the room
-    assert "Christmas Day" in screen and "Repainting" in screen
-    assert "Mon 28 – Thu 31 December 2026" in screen and "Whole office" in screen
+    screen = admin(w).view(administration)
+    shown = text(screen)
+    assert "Mon–Fri, 08:00–19:00" in shown and "Add a room" in shown
+    assert '{"room":"oak"}' in str(screen)  # Edit lays the screen out again with the room
+    assert "Christmas Day" in shown and "Repainting" in shown
+    assert "Mon 28 – Thu 31 December 2026" in shown and "Whole office" in shown
 
 
 def test_the_admin_screen_adds_or_edits_a_room_as_a_step() -> None:
@@ -547,15 +551,16 @@ def test_the_admin_screen_adds_or_edits_a_room_as_a_step() -> None:
     a = admin(w)
     new = a.view(administration, add=True)
     assert new["arguments"] == {"add": True}
-    assert "Add a room" in str(new) and "add_room" in str(new) and "update_room" not in str(new)
+    assert "Add a room" in text(new) and "add_room" in str(new) and "update_room" not in str(new)
     oak = a.view(administration, room="oak")
     assert oak["arguments"] == {"room": "oak"}
-    assert "Edit Oak" in str(oak) and "update_room" in str(oak) and "Monday to Friday" in str(oak)
+    assert "Edit Oak" in text(oak) and "Monday to Friday" in text(oak)
+    assert "update_room" in str(oak)
     a.call(update_room, room="oak", days="mon,fri").expect_ok()
     # Days outside the presets stay offered.
-    assert "Mon, Fri" in str(a.view(administration, room="oak"))
-    assert "Changes saved." in str(a.view(administration, room="oak", saved=True))
-    assert "Room added." in str(a.view(administration, add=True, saved=True))
+    assert "Mon, Fri" in text(a.view(administration, room="oak"))
+    assert "Changes saved." in text(a.view(administration, room="oak", saved=True))
+    assert "Room added." in text(a.view(administration, add=True, saved=True))
     with pytest.raises(Refused):
         a.view(administration, room="cedar")
     with pytest.raises(Denied):

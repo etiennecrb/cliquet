@@ -134,18 +134,18 @@ When the app declares kinds of claim, show that a second run is refused. `given(
 
 ## Testing views
 
-`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default, and `str(screen)` holds every text it shows and every action it calls:
+`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default. `str(screen)` holds every action it calls and the data of its charts and grids, but pytest shortens its failures. Check what it shows with `text(screen)`, from `cliquet.testing`: the text a person reads on it.
 
 ```python
 def test_the_week_opens_on_this_week() -> None:
     screen = member().view(week)
     assert screen["arguments"] == {"week": "2026-11-23"}
-    assert "Client call" in str(screen) and "Oak" in str(screen)
+    assert "Client call" in text(screen) and "Oak" in text(screen)
 
 
 def test_only_admins_have_the_admin_screen() -> None:
     w = world()
-    assert "Add a room" in str(w.connect("admin").view(administration))
+    assert "Add a room" in text(w.connect("admin").view(administration))
     with pytest.raises(Denied):
         w.connect("member").view(administration)
 ```

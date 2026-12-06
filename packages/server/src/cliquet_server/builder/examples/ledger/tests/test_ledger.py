@@ -46,7 +46,7 @@ from app import (
     wealth,
 )
 
-from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given
+from cliquet.testing import Connection, Denied, InvalidArguments, Refused, World, given, text
 
 NOW = datetime(2026, 5, 20, 9, 0, tzinfo=ZoneInfo("Europe/Paris"))
 CHECKING = "Assets:Bank:Checking"
@@ -421,8 +421,10 @@ def test_the_balance_sheet_splits_money_moved_from_return() -> None:
     assert fund.value - fund.start_value - fund.flows == Decimal("200.00")
     loan = lines["Liabilities:Bank:Mortgage"]
     assert loan.value - loan.start_value - loan.flows == 0  # repaying capital is a move
-    screen = str(o.view(wealth))
-    assert "What it is made of" in screen and "Return 2026" in screen and "Paid in 2026" in screen
+    screen = o.view(wealth)
+    assert "What it is made of" in text(screen)
+    # A grid's columns aren't in text(screen): str(screen) holds them.
+    assert "Return 2026" in str(screen) and "Paid in 2026" in str(screen)
 
 
 def test_net_worth_results_and_performance() -> None:
@@ -609,17 +611,24 @@ def test_a_new_income_account_must_say_if_it_is_exceptional() -> None:
 
 def test_every_screen_lays_out_for_each_role() -> None:
     for conn in (owner(), reader()):
-        screen = str(conn.view(wealth))
-        assert "Net worth" in screen and "At cost" in screen and "Debts" in screen
-        assert "Net worth" in str(conn.view(wealth, span="all", basis="cost"))
-        assert "Net worth" in str(conn.view(wealth, span="10"))
-        screen = str(conn.view(budget))
-        assert "a month" in screen and "Recurring income" in screen and "Essentials" in screen
-        assert "1 Jan to 20 May 2026" in screen and "Recurring spending" in screen
-        assert "Change" in screen and "Split" in screen and "Trend" in screen
-        assert "'name': 'year'" in screen and "2024" in screen  # the year select
-        past = str(conn.view(budget, year=2025, period="q4"))
-        assert "Year 2025" in past and "2023" not in past  # no year before the first entry
+        screen = conn.view(wealth)
+        assert "Net worth" in text(screen) and "At cost" in text(screen)
+        assert "Debts" in str(screen)  # in its chart's or grid's data
+        assert "Net worth" in text(conn.view(wealth, span="all", basis="cost"))
+        assert "Net worth" in text(conn.view(wealth, span="10"))
+        budgeted = conn.view(budget)
+        shown = text(budgeted)
+        assert "a month" in shown and "1 Jan to 20 May 2026" in shown
+        assert "Split" in shown and "Trend" in shown
+        assert "'name': 'year'" in str(budgeted) and "2024" in shown  # the year select
+        # Its grids' rows and columns aren't in text(screen).
+        grids = str(budgeted)
+        assert "Recurring income" in grids and "Essentials" in grids
+        assert "Recurring spending" in grids and "Change" in grids
+        past = conn.view(budget, year=2025, period="q4")
+        # No year before the first entry.
+        assert "Year 2025" in text(past) and "2023" not in str(past)
+        # The assets' grid's columns aren't in text(screen).
         assert "Unrealised" in str(conn.view(assets, period="year", year=2025))
         assert "Paid in" in str(conn.view(assets, period="year", year=2024))
         cost = str(conn.view(assets, period="year", year=2024, basis="cost"))
@@ -629,10 +638,11 @@ def test_every_screen_lays_out_for_each_role() -> None:
 def test_transactions_list_income_and_spending_by_category() -> None:
     for conn in (owner(), reader()):
         screen = conn.view(transactions, year=2026)
-        text = str(screen)
-        assert "CORNER SHOP" in text and "Essentials" in text and "Work income" in text
+        # Its grid's rows aren't in text(screen).
+        rows = str(screen)
+        assert "CORNER SHOP" in rows and "Essentials" in rows and "Work income" in rows
         assert screen["arguments"] == {"year": 2026}
-        assert "Broker:FUND" not in text  # a purchase moves money between own accounts
+        assert "Broker:FUND" not in rows  # a purchase moves money between own accounts
         assert "BANK LOAN" in str(conn.view(transactions, year=2025))
 
 
@@ -655,7 +665,7 @@ def test_the_budget_on_new_year_s_day() -> None:
         "classes.csv": CLASSES,
     }
     o = given(ledger, files, now=new_year).connect("owner")
-    screen = str(o.view(budget))
+    screen = text(o.view(budget))
     assert "a month" in screen and "No spending, 1 Jan to 1 Jan 2027." in screen
     assert {y.months for y in o.query(results)} == {Decimal("0.1")}
 
@@ -663,7 +673,7 @@ def test_the_budget_on_new_year_s_day() -> None:
 def test_screens_with_no_ledger() -> None:
     o = given(ledger, {}, now=NOW).connect("owner")
     for screen in (o.view(budget), o.view(transactions), o.view(wealth), o.view(assets)):
-        assert "The ledger has no entries yet." in str(screen)
+        assert "The ledger has no entries yet." in text(screen)
 
 
 def test_a_bad_argument_is_invalid() -> None:
