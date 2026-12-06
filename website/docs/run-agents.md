@@ -112,7 +112,7 @@ An item keeps its subject, its text, its fields, at most 5 files, and who added 
 
 ### Add an item yourself
 
-When your role may add or handle items of a kind, the **…** menu of the app's screens, which **Open the app** opens, has **Add to the inbox**. It opens the app's inbox page.
+When your role may add or handle items of a kind, the **…** menu of the app's screens, which **Open the app** opens, has **Add to the inbox**, or **Inbox** when your role only handles them. It opens the app's inbox page.
 
 The page first lists the items that wait for an agent, or that an agent claimed, newest first. Your role sees every item of a kind it handles, and of a kind it may only add, the items you added. Each shows its kind, subject, files and status, when it was added, and why the app didn't apply it, if it didn't.
 
