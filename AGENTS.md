@@ -81,7 +81,7 @@ uv run pytest -n 0         # one process, for debugging shared state
 - The server's tests are a package: `packages/server/tests/` has an `__init__.py`, its files are named `test_server_<topic>.py`, and shared helpers go in `server_helpers.py`. Don't add an `__init__.py` to `packages/sdk/tests/`.
 - No sleeping in tests. Wait for a port, a file or a condition, with a deadline.
 - A real Fly Sprite costs money, so the tests against one run only by hand, from `.github/workflows/integration-sprites.yml`. A Sprite made for a test is named `cliquet-test-…`, and deleted when the test ends, even when it fails.
-- The evals in `evals/` call a paid model, so they too run only by hand. CI only type-checks the harness and tests it on a recorded transcript.
+- The evals in `evals/` call a paid model, so they too run only by hand: locally, or from `.github/workflows/evals.yml`, which keeps the builds and can compare with an earlier run. CI only type-checks the harness and tests it on a recorded transcript. Run them when a change touches what agents read: the builder's guides, a tool's description, or what the tools answer. Run only the cases it touches, such as `--case reminders` (under $1 for its 6 builds), and compare with the last run with `evals.compare`: a score that drops by a build or two in one group is noise, one that drops across groups is a regression.
 - The examples in `builder/examples/` are apps built with the builder, one for each kind of app the builder's guides teach from. A change to the SDK keeps them passing.
 
 ### The app-facing SDK
