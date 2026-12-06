@@ -8,7 +8,7 @@ Set the app's `language` to the language its screens are written in, as `docs("a
 
 ## When to write one
 
-Write a view only when the request asks for a screen. A view is a quick look at the data, such as a glance on a phone, and the few actions people do by hand. It is often shown inside the person's assistant. Most use goes through agents, which answer from the queries, so an app needs no view to be useful.
+Write a view when the person wants a screen, or didn't decline the overview screen offered for an app that tracks work through stages: see `docs("start", "When unsure")`. A view is a quick look at the data, such as a glance on a phone, and the few actions people do by hand. It is often shown inside the person's assistant. Most use goes through agents, which answer from the queries, so an app needs no view to be useful.
 
 A view is drawn on the app's web page, and in a conversation where the client shows MCP Apps, such as Claude Desktop. In other clients the view's tool answers that the screen can't be shown there. In both places Cliquet draws the app's bar above the screen. It holds the app's icon and title, a tab for each of the role's views, and a menu of the person's roles and the app's other pages. The builder's preview, its screenshots and the console's Screens tab draw the screen alone, with no bar.
 
