@@ -170,7 +170,8 @@ class Builder:
         return found_classes(text)
 
     def find_icons(self, text: str) -> str:
-        """Lucide's icons whose name or tags hold `text`: for an app or a screen."""
+        """Lucide's icons whose name or tags hold any word of `text`, those that hold the most
+        first: for an app or a screen."""
         return found_icons(text)
 
     # The draft's files: `DraftFiles`
@@ -361,18 +362,18 @@ _MAX_TAGS = 8
 
 
 def found_icons(text: str) -> str:
-    """The icons whose name or tags hold `text`, each with its tags: what `find_icons`
-    answers."""
+    """The icons whose name or tags hold any word of `text`, those that hold the most first,
+    each with its tags: what `find_icons` answers."""
     names = icons.find_icons(text)
     if not names:
         return (
-            f"No icon holds {text!r}. Look for one word for the app's subject, such as film, "
+            f"No icon holds {text!r}. Look for a word for the app's subject, such as film, "
             "money, book, plant or calendar."
         )
     tags = icons.tags()
     lines = [f"{name}: {', '.join(tags[name][:_MAX_TAGS])}" for name in names[:_MAX_ICONS]]
     if len(names) > _MAX_ICONS:
-        lines.append(f"... and {len(names) - _MAX_ICONS} more: look for a narrower word.")
+        lines.append(f"... and {len(names) - _MAX_ICONS} more: use a more specific word.")
     note = (
         f"Lucide's icons, each with the words it is filed under. Write the name as "
         f'App(..., icon="{names[0]}"), or in a view as <span data-icon="{names[0]}"></span>.'

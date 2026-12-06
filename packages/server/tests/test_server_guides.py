@@ -348,8 +348,16 @@ def test_find_icons(builder: Builder) -> None:
     names = [line.split(":")[0] for line in films.splitlines()[1:]]
     assert {"clapperboard", "film"} <= set(names)
     assert "clapperboard: movie, film" in films, "each icon with its tags"
-    assert "more: look for a narrower word" in builder.find_icons("arrow")
+    assert "more: use a more specific word" in builder.find_icons("arrow")
     assert builder.find_icons("zzzz").startswith("No icon holds 'zzzz'.")
+    todo = builder.find_icons("todo list check").splitlines()[1:]
+    assert todo[0].startswith("list-check: "), "the icons that hold every word first"
+    assert any(line.startswith("layout-list: ") for line in todo), "any of the words"
+    assert builder.find_icons("zzzz yyyy").startswith("No icon holds 'zzzz yyyy'.")
+    several = builder.find_icons("film, money or delete").splitlines()[1:]
+    names = [line.split(":")[0] for line in several]
+    assert {"film", "delete", "banknote-x"} <= set(names), "a comma ends a word"
+    assert "door-open" not in names, "or counts only alone"
 
 
 def test_docs_lists_and_reads_an_example(builder: Builder) -> None:
