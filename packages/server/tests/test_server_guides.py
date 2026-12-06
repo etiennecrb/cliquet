@@ -408,6 +408,7 @@ def test_docs_searches_every_word(builder: Builder) -> None:
     found = builder.docs(search="data grid")
     parts = found.splitlines()
 
+    assert re.match(r"\d+ parts of the docs hold every word of 'data grid': read", parts[0])
     assert 'docs("views", "Data grids")' in parts
     assert 'docs("ledger", "app.py")' in parts
     # Each part with the lines that hold one of the words, by their number in the guide.
@@ -419,9 +420,95 @@ def test_docs_searches_every_word(builder: Builder) -> None:
     # Within one topic only.
     ledger = builder.docs("ledger", search="grid").splitlines()
     assert 'docs("ledger", "app.py")' in ledger and 'docs("views", "Data grids")' not in ledger
-    assert builder.docs(search="zzzz qqqq").startswith("Nothing in the docs holds every word")
+    nothing = builder.docs(search="zzzz qqqq")
+    assert nothing.startswith("Nothing in the docs holds every word of 'zzzz qqqq'. Search for")
     with pytest.raises(BuilderError):
         builder.docs(search="  ")
+
+
+def test_a_search_of_the_docs_groups_its_parts_by_guide(builder: Builder) -> None:
+    parts = builder.docs(search="data grid").splitlines()
+
+    # By guide, in their order, then by example, each part under the path of its headings.
+    groups = [line for line in parts if line.startswith("In the ")]
+    guides = [one for one in docs.GUIDES if f"In the {one} guide:" in groups]
+    assert groups[: len(guides)] == [f"In the {one} guide:" for one in guides]
+    assert groups[len(guides) :] == [
+        f"In the {one} example:" for one in docs.EXAMPLES if f"In the {one} example:" in groups
+    ]
+    grids = parts.index('docs("views", "Data grids")')
+    assert parts[grids - 1] == "views \u203a Data grids"
+    assert parts.index("In the views guide:") < grids < parts.index("In the ledger example:")
+    hierarchy = parts.index('docs("views", "Hierarchy")')
+    assert parts[hierarchy - 1] == "views \u203a Design rules \u203a Hierarchy"
+    # An example's files need no path: their call names them.
+    ledger = parts.index('docs("ledger", "app.py")')
+    assert parts[ledger - 1] == ""
+    # A search that finds too many says how to narrow it.
+    many = builder.docs(search="the").splitlines()
+    assert len([line for line in many if line.startswith("docs(")]) == docs.MAX_FOUND
+    assert many[-1].endswith("more: add a word, or name a topic.")
+
+
+def test_a_search_of_one_guide_answers_its_outline(builder: Builder) -> None:
+    found = builder.docs("views", search="scatter").splitlines()
+    marks = docs.sections("views")
+
+    assert found[0] == (
+        f"2 of the views guide's {len(marks) + 1} parts hold every word of 'scatter'. Its "
+        "outline, with the call and the lines of each part found:"
+    )
+    # Every heading, in order and marked by its level, the guide's title first.
+    outline = [line for line in found[2:] if not line.startswith("  ")]
+    assert outline == [
+        builder.docs("views").splitlines()[0],
+        *(f"{'#' * one.level} {one.heading}" for one in marks),
+    ]
+    # Under each part found, its call and its lines; under the others, nothing.
+    scatter = found.index("### Scatter")
+    assert found[scatter + 1] == '  docs("views", "Scatter")'
+    number = next(one.start for one in marks if one.heading == "Scatter") + 1
+    assert found[scatter + 2] == f"  {number}: ### Scatter"
+    axes = found.index("### Axes")
+    assert found[axes + 1] == "### Scatter"
+    assert '  docs("views", "Charts")' in found
+
+
+def test_a_search_without_every_word_answers_those_with_the_most(builder: Builder) -> None:
+    # Within one guide, the outline still, with the parts that hold the most of the words.
+    found = builder.docs("views", search="scatter grid zzzz").splitlines()
+    assert found[0].startswith(
+        "Nothing in the views guide holds every word of 'scatter grid zzzz'; "
+    )
+    parts = len(docs.sections("views")) + 1
+    assert f"; 1 of its {parts} parts holds 2 of the 3. Its outline" in found[0]
+    # Charts names a scatter and a grid; Scatter, a scatter alone.
+    assert '  docs("views", "Charts")' in found
+    assert '  docs("views", "Scatter")' not in found
+    # Across the docs, a part holding one word only is listed when none holds more.
+    one = builder.docs(search="scatter zzzz").splitlines()
+    assert re.fullmatch(
+        r"Nothing in the docs holds every word of 'scatter zzzz'; \d+ parts hold 1 of the 2: "
+        r"read one with its call\.",
+        one[0],
+    )
+    # The part whose heading holds the word first.
+    calls = [line for line in one if line.startswith("docs(")]
+    assert calls[0] == 'docs("views", "Scatter")' and 'docs("views", "Charts")' in calls
+
+
+def test_a_search_of_one_example_lists_its_files(builder: Builder) -> None:
+    found = builder.docs("meeting-rooms", search="room").splitlines()
+
+    assert found[0].endswith(
+        " of the meeting-rooms example hold every word of 'room': read one with its call."
+    )
+    calls = [line for line in found if line.startswith("docs(")]
+    assert 'docs("meeting-rooms", "app.py")' in calls
+    assert all(line.startswith('docs("meeting-rooms", ') for line in calls)
+    # Flat: no group, and no path of headings.
+    heads = [line for line in found[1:] if line and not line.startswith("  ")]
+    assert heads == calls
 
 
 def _pointers(text: str) -> list[str]:
@@ -443,7 +530,7 @@ def test_every_pointer_to_the_docs_resolves(builder: Builder) -> None:
             given = [ast.literal_eval(one) for one in call.value.args]
             search = {one.arg: ast.literal_eval(one.value) for one in call.value.keywords}
             answer = builder.docs(*given, search=search.get("search"))
-            assert not answer.startswith("Nothing in"), (where, pointer)
+            assert not answer.startswith("Nothing"), (where, pointer)
             seen.add(pointer)
     # The guides point to sections, and the answers too.
     assert 'docs("publishing", "Who can use the app")' in seen

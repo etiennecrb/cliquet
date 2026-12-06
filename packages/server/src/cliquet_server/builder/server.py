@@ -332,7 +332,8 @@ def add_builder(
         annotations=READS,
         description='The guides and examples: docs() the steps, docs("views") a guide, '
         'docs("views", "Charts") a section, docs("ledger", "app.py") a file, '
-        'docs(search="data grid") the parts with every word.',
+        'docs(search="data grid") the parts with every word, or the most of them, by guide '
+        'with their headings, and docs("views", search="grid") the guide\'s outline with them.',
     )
     async def docs(
         topic: Topic | None = None,

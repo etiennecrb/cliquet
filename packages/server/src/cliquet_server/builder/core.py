@@ -162,7 +162,7 @@ class Builder:
         self, topic: str | None = None, part: str | None = None, search: str | None = None
     ) -> str:
         """A guide or one of its sections, an example's files or one of them, or the parts of
-        either that hold every word of `search`: the start guide by default."""
+        either that hold the words of `search`: the start guide by default."""
         return docs.read(topic, part, search)
 
     def find_classes(self, text: str = "") -> str:
