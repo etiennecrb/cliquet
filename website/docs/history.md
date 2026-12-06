@@ -58,6 +58,8 @@ What an [effect](run-agents.md#effects) sent can't be taken back. So an undo of 
     ![A change's page: the booking it added, row by row, and the Undo this change button](assets/screens/console-change-light.webp#only-light){ .cq-shot }
     ![A change's page: the booking it added, row by row, and the Undo this change button](assets/screens/console-change-dark.webp#only-dark){ .cq-shot }
 
+    The latest changes also sit under **Recent changes**, on the app's **Overview** tab. Click **Undo** beside one, and confirm, to undo it without opening it.
+
 An undo is refused when a later change touched the same lines. Undo the later change first.
 
 There is no single step that puts all the data back as it was on a given day. Undo the changes one by one, newest first, or [download the app](guides/account.md#download-an-app) to read the data as it was.
