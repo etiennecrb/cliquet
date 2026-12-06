@@ -155,7 +155,8 @@ def test_a_known_person_accepts_a_share_first(server) -> None:
     assert response.headers["location"] == "/manage/etienne/shop/sharing?notice=shared"
     # Before it is accepted: the app's name, its owner and the role, and nothing it wrote.
     waiting = home.split('id="pending-shares"')[1].split('id="own-apps"')[0]
-    assert "<strong>shop</strong>, shared by etienne" in waiting and ">staff<" in waiting
+    assert "<strong>etienne</strong> shared <strong>shop</strong> with you" in waiting
+    assert ">staff<" in waiting
     assert 'action="/shares/etienne/shop/accept"' in waiting
     description = server.state.apps.database.app("etienne", "shop").description
     assert description and description not in home

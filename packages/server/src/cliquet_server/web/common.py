@@ -5,6 +5,7 @@ import contextlib
 import json
 import re
 from collections.abc import Generator, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -16,7 +17,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from cliquet_server.app_auth import app_address, local_agents, me_address, tokens_link
 from cliquet_server.apps import Apps, Live, UnknownApp
 from cliquet_server.builder.previews import Previews
-from cliquet_server.db import AppInfo, Database, PersonInfo, Right, may
+from cliquet_server.db import AppInfo, Database, MembershipInfo, PersonInfo, Right, may
 from cliquet_server.endpoints import role_label
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
@@ -103,14 +104,22 @@ class Site:
         yield JSONResponse({"error": why(refusal, what)}, status_code=429, headers=headers)
 
     async def console(
-        self, request: Request, person: PersonInfo, name: str, context: dict[str, Any]
+        self,
+        request: Request,
+        person: PersonInfo,
+        name: str,
+        context: dict[str, Any],
+        read: AppsRead | None = None,
     ) -> Response:
         """Render a console page, with the sidebar's apps and drafts, the links to build
-        and manage them for a person who may build, and what Cliquet tells the person."""
+        and manage them for a person who may build, and what Cliquet tells the person. The
+        sidebar's apps are `read`, when the page read them already, else read here."""
         builds = may(person, Right.BUILD)
         # Without the builder there is no draft to preview or fill: the console shows none.
         previewing = self.previews.open_for(person.login) if self.previews and builds else None
-        nav = await anyio.to_thread.run_sync(_nav, self.apps.database, person, previewing)
+        if read is None:
+            read = await anyio.to_thread.run_sync(read_apps, self.apps.database, person)
+        nav = _nav(read, person, previewing)
         csrf = self.auth.csrf_token(request) or ""
         # What a sign-in found, once. The starting page's probe of whether a page is ready
         # shows it to nobody: it takes none.
@@ -218,20 +227,34 @@ class Site:
         return person, info
 
 
+@dataclass(frozen=True)
+class AppsRead:
+    """The apps a person may open, drafts included, and their memberships, as one page reads
+    them from the database once."""
+
+    visible: list[AppInfo]
+    memberships: list[MembershipInfo]
+
+
+def read_apps(database: Database, person: PersonInfo) -> AppsRead:
+    """The person's apps and memberships, read from the database."""
+    return AppsRead(database.visible_apps(person.login), database.memberships(person.id))
+
+
 def _nav(
-    database: Database, person: PersonInfo, previewing: set[str] | None
+    read: AppsRead, person: PersonInfo, previewing: set[str] | None
 ) -> dict[str, list[dict[str, Any]]]:
     """The person's published apps, the published apps shared with them, with roles, and the
-    person's drafts that were never published. An app of `previewing` has a preview open; with
-    None, the builder is off or the person may not build, and no draft is listed. Only a
-    person who may build has their own apps link to the pages that manage them."""
+    person's drafts that were never published, from `read`. An app of `previewing` has a
+    preview open; with None, the builder is off or the person may not build, and no draft is
+    listed. Only a person who may build has their own apps link to the pages that manage
+    them."""
     roles = roles_by_app(
-        (held.app.login, held.app.name, role_label(held.role))
-        for held in database.memberships(person.id)
+        (held.app.login, held.app.name, role_label(held.role)) for held in read.memberships
     )
     own, shared, drafts = [], [], []
     manages = may(person, Right.BUILD)
-    for info in database.visible_apps(person.login):
+    for info in read.visible:
         mine = info.login == person.login
         draft: dict[str, Any] = {}
         if mine and previewing is not None:
@@ -413,6 +436,29 @@ def view_labels(manifest: Mapping[str, Any]) -> dict[str, str]:
 def day(moment: datetime) -> str:
     """A day, as a page shows it."""
     return f"{moment.day} {moment:%B %Y}"
+
+
+def short_day(moment: datetime, now: datetime) -> str:
+    """A day in a list, short: its month's name cut, and its year only when not this one."""
+    return f"{moment.day} {moment:%b}" + ("" if moment.year == now.year else f" {moment.year}")
+
+
+def ago(text: str, now: datetime) -> str:
+    """A time in ISO 8601, as a list shows how long ago it was: in minutes, hours or days for
+    the past week, else its day."""
+    moment = datetime.fromisoformat(text)
+    seconds = (now - moment).total_seconds()
+    if seconds < 0 or seconds >= 7 * 86400:
+        return short_day(moment, now)
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    # Counted in whole days elapsed, not calendar days: 30 hours ago is "1 day ago".
+    days = int(seconds // 86400)
+    return f"{days} day{'' if days == 1 else 's'} ago"
 
 
 def readable_time(text: str) -> str:

@@ -40,6 +40,17 @@ def latest_changes(live: Live, owner: PersonInfo, limit: int) -> list[dict[str, 
     return [_row(store, entry) for entry in live.runtime.history(caller, limit=limit)]
 
 
+def last_change(repo: AppRepo, caller: str | None) -> dict[str, Any] | None:
+    """The app's latest change, as the console lists it, read from its repository, so it
+    starts nothing: any change for its owner, with `caller` None, else only the caller's own,
+    as the history built-in shows a member. None when there is none."""
+    if not repo.exists():
+        return None
+    store = repo.data_store()
+    entries = store.log(limit=1, caller=caller)
+    return {**_row(store, entries[0]), "time": entries[0].time} if entries else None
+
+
 def change_page(live: Live, commit: str) -> dict[str, Any] | None:
     """What the page of one change shows, or None when the app's history lists no such change."""
     store = live.runtime.store

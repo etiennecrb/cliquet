@@ -21,7 +21,6 @@ from cliquet_server.builder.panel import file_panel_uri, panel_uri, token_panel_
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.builder.server import NOT_A_BUILDER
 from cliquet_server.db import PersonInfo, Right, may
-from cliquet_server.executor import SandboxError
 from cliquet_server.me import (
     ACCEPT,
     ASK_FILE,
@@ -38,6 +37,7 @@ from cliquet_server.me import (
 )
 
 from .server_helpers import (
+    COMPLETED,
     NOW,
     a_shop_member,
     app_client,
@@ -49,6 +49,7 @@ from .server_helpers import (
     published_before_roles_were_kept,
     text,
     texts,
+    unreachable,
 )
 from .test_server_builder import TOOLS
 
@@ -301,20 +302,6 @@ def test_list_apps_says_what_is_published_and_what_changed(server: Starlette) ->
     assert not {"published", "changed"} & set(staff["etienne/shop"])
 
 
-def unreachable(server: Starlette, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Stop the shop, and make its owner's sandbox unreachable: it gives each login asked."""
-    apps = server.state.apps
-    apps.forget("etienne", "shop")
-    asked: list[str] = []
-
-    def away(login: str) -> None:
-        asked.append(login)
-        raise SandboxError("the sandbox can't be reached")
-
-    monkeypatch.setattr(apps.executor, "sandbox", away)
-    return asked
-
-
 def test_the_owner_s_roles_are_listed_without_a_start(
     server: Starlette, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -456,18 +443,6 @@ def test_describe_app_lists_the_kinds_a_role_may_claim(server: Starlette) -> Non
     told = owner.structured_content["functions"]
     assert "cliquet.take_claim(keys" not in told and "cliquet.release_claim(" in told
     assert "As the app's owner, you may release anyone's claim" in told
-
-
-# A kind of claim added to the stock example that an action completes, which the owner claims.
-COMPLETED = b"""
-
-DELIVERIES = shop.claimable("delivery", "A delivery, by its supplier's note", roles=["owner"])
-
-
-@shop.action(roles=["owner"], completes={"note": DELIVERIES})
-def check_delivery(ctx: ActionContext, note: str) -> None:
-    \"\"\"Say a delivery was checked against its supplier's note.\"\"\"
-"""
 
 
 def test_list_apps_counts_what_needs_each_person_without_a_start(

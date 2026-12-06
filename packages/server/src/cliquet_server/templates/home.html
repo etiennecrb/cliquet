@@ -3,14 +3,25 @@
 {% block title %}Your apps - cliquet.dev{% endblock %}
 {% block main %}
 {% set guide = makes_apps and (asked or not nav.own) %}
+{% set listed = nav.own + nav.shared %}
 <header class="app-head">
   <div class="app-head-text">
     <h1>Apps</h1>
     <p class="text-base-content/70">{% if builds or nav.own %}The apps you built, and the apps people shared with you.{% else %}The apps people shared with you.{% endif %}</p>
   </div>
-  {% if makes_apps and not guide %}
-  <a class="btn btn-primary" href="/?new#new-app"><span class="nav-icon">{{ icon("plus") }}</span>New app</a>
-  {% endif %}
+  <div class="app-head-actions">
+    {% if listed | length > 1 %}
+    {# Shown by its script: without it, every app stays listed. #}
+    <label class="input app-search" hidden>
+      <span class="nav-icon">{{ icon("search") }}</span>
+      <span class="sr-only">Search apps</span>
+      <input type="search" id="app-search" placeholder="Search apps" autocomplete="off" aria-controls="apps">
+    </label>
+    {% endif %}
+    {% if makes_apps and not guide %}
+    <a class="btn btn-primary" href="/?new#new-app"><span class="nav-icon">{{ icon("plus") }}</span>New app</a>
+    {% endif %}
+  </div>
 </header>
 
 {% if notice %}
@@ -18,31 +29,27 @@
 {% endif %}
 
 {% if pending %}
-<section class="card card-border waiting" id="pending-shares" aria-labelledby="pending-title">
-  <div class="card-body">
-    <h2 class="card-title" id="pending-title">Waiting for you</h2>
-    <p class="text-base-content/70">Someone shared these apps with you. Until you accept one, it gives you nothing, and your assistant can't see it.</p>
-    <ul class="list">
-      {% for share in pending %}
-      <li class="list-row">
-        <div class="list-col-grow row-text">
-          <span><strong>{{ share.name }}</strong>, shared by {{ share.login }}</span>
-          <span class="row-badges">{{ roles_badges(share.roles) }}</span>
-        </div>
-        <div class="row-end">
-          <form method="post" action="/shares/{{ share.login }}/{{ share.name }}/accept">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn btn-primary btn-sm" type="submit">Accept</button>
-          </form>
-          <form method="post" action="/shares/{{ share.login }}/{{ share.name }}/decline">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="btn btn-sm row-button" type="submit">Decline</button>
-          </form>
-        </div>
-      </li>
-      {% endfor %}
-    </ul>
-  </div>
+<section id="pending-shares" aria-labelledby="pending-title">
+  <h2 class="sr-only" id="pending-title">Waiting for you</h2>
+  <ul class="waiting-list">
+    {% for share in pending %}
+    <li class="card waiting-row">
+      <span class="waiting-dot" aria-hidden="true"></span>
+      <p class="waiting-text"><span><strong>{{ share.login }}</strong> shared <strong>{{ share.name }}</strong> with you as {{ roles_badges(share.roles) }}</span>
+        <span class="text-base-content/70">Waiting for you: until you accept it, it gives you nothing, and your assistant can't see it.</span></p>
+      <div class="row-end">
+        <form method="post" action="/shares/{{ share.login }}/{{ share.name }}/accept">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-primary btn-sm" type="submit">Accept<span class="sr-only"> {{ share.name }}</span></button>
+        </form>
+        <form method="post" action="/shares/{{ share.login }}/{{ share.name }}/decline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-tertiary btn-sm" type="submit">Decline<span class="sr-only"> {{ share.name }}</span></button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 
@@ -50,22 +57,44 @@
 {% include "first_app.html" %}
 {% endif %}
 
-{% if nav.own %}
-<section class="group" id="own-apps" aria-labelledby="own-title">
-  <h2 id="own-title">Your apps</h2>
-  <div class="app-grid">
-    {% for app in nav.own %}
-    <a class="card card-border app-card" href="{{ app.href }}">
-      <div class="card-body">
-        {{ mark(app.tile) }}
-        <div class="app-card-text">
-          <h3 class="card-title">{{ app.title }}{{ roles_badges(app.roles) }}</h3>
-          <p>{{ app.description }}</p>
-          <p class="text-base-content/60"><small>Published {{ app.published }}</small></p>
-        </div>
+{# One row per app: the person's role there, what needs them, its latest change they may see,
+   and when it was published. #}
+{% macro app_row(app, shared) -%}
+{% set fact = facts.get(app.login ~ "/" ~ app.name, {}) %}
+<tr data-search="{{ [app.title, app.name, app.description or '', app.login if shared else ''] | join(' ') | lower }}">
+  <td>
+    <div class="app-cell">
+      {{ mark(app.tile) }}
+      <div class="row-text">
+        <a class="app-link" href="{{ app.href }}">{{ app.title }}</a>
+        {% if app.description or shared %}<span class="app-line">{% if shared %}Shared by {{ app.login }}{% if app.description %} · {% endif %}{% endif %}{{ app.description or "" }}</span>{% endif %}
       </div>
-    </a>
-    {% endfor %}
+    </div>
+  </td>
+  <td>{{ roles_badges(app.roles) }}</td>
+  <td>{% if fact.needs_you %}<span class="badge badge-soft badge-warning nowrap">{{ fact.needs_you }} for you</span>{% else %}<span class="none">—<span class="sr-only">nothing</span></span>{% endif %}</td>
+  <td>{% if fact.last %}{% set last = fact.last %}{% if last.publish %}{{ last.publish.title }}{% else %}<code>{{ last.action }}</code>{% endif %}<span class="text-base-content/70"> · {{ last.agent or last.caller }}, <time class="nowrap" datetime="{{ last.time }}" title="{{ last.when }}">{{ last.ago }}</time></span>{% else %}<span class="none">—<span class="sr-only">no change</span></span>{% endif %}</td>
+  <td class="published"><span class="nowrap" title="{{ app.published }}">{{ fact.published or app.published }}</span></td>
+</tr>
+{%- endmacro %}
+
+{% if listed %}
+<section class="card apps-table" aria-label="Apps">
+  <div class="table-scroll">
+    <table class="table" id="apps">
+      <thead><tr><th scope="col">App</th><th scope="col">Role</th><th scope="col">Needs you</th><th scope="col">Last change</th><th scope="col" class="published">Published</th></tr></thead>
+      {% if nav.own %}
+      <tbody id="own-apps">
+        {% for app in nav.own %}{{ app_row(app, false) }}{% endfor %}
+      </tbody>
+      {% endif %}
+      {% if nav.shared %}
+      <tbody id="shared-apps">
+        {% for app in nav.shared %}{{ app_row(app, true) }}{% endfor %}
+      </tbody>
+      {% endif %}
+      <tbody id="no-match" hidden><tr><td colspan="5" class="text-base-content/70">No app matches your search.</td></tr></tbody>
+    </table>
   </div>
 </section>
 {% endif %}
@@ -95,33 +124,35 @@
 </section>
 {% endif %}
 
-{% if nav.shared or not makes_apps %}
-<section class="group" id="shared-apps" aria-labelledby="shared-title">
-  <h2 id="shared-title">Shared with you</h2>
-  {% if nav.shared %}
-  <div class="app-grid">
-    {% for app in nav.shared %}
-    <a class="card card-border app-card" href="{{ app.href }}">
-      <div class="card-body">
-        {{ mark(app.tile) }}
-        <div class="app-card-text">
-          <h3 class="card-title">{{ app.title }}{{ roles_badges(app.roles) }}</h3>
-          <p>{{ app.description }}</p>
-          <p class="text-base-content/60"><small>Shared by {{ app.login }}</small></p>
-        </div>
-      </div>
-    </a>
-    {% endfor %}
+{% if not nav.shared and not makes_apps %}
+<section class="card card-dash empty-box" id="shared-apps" aria-label="Shared with you">
+  <div class="card-body">
+    <p>No app is shared with you yet. When someone shares one, it waits for you here.</p>
+    <p class="text-base-content/70"><small>To use your apps from your AI assistant, connect it in
+      <a class="link" href="/assistants">Settings</a>.</small></p>
   </div>
-  {% else %}
-  <div class="card card-dash empty-box">
-    <div class="card-body">
-      <p>No app is shared with you yet. When someone shares one, it waits for you here.</p>
-      <p class="text-base-content/70"><small>To use your apps from your AI assistant, connect it in
-        <a class="link" href="/assistants">Settings</a>.</small></p>
-    </div>
-  </div>
-  {% endif %}
 </section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{{ super() }}
+{% if (nav.own + nav.shared) | length > 1 %}
+<script>
+  // Search apps: keep the rows whose name, description or owner holds every word typed.
+  (() => {
+    const search = document.getElementById("app-search");
+    const rows = [...document.querySelectorAll("#apps tr[data-search]")];
+    search.closest(".app-search").hidden = false;
+    search.addEventListener("input", () => {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const row of rows) {
+        row.hidden = !words.every((word) => row.dataset.search.includes(word));
+        if (!row.hidden) shown += 1;
+      }
+      document.getElementById("no-match").hidden = shown > 0;
+    });
+  })();
+</script>
 {% endif %}
 {% endblock %}
