@@ -216,22 +216,33 @@ class DraftFiles:
             return {"path": path, "next": "Call builder.list_files() to see what is left."}
 
 
+# Why an edit without `new` is refused.
+NO_NEW = (
+    "`new` wasn't given. Give the text that replaces `old` or the lines, or an empty `new` to "
+    "remove them."
+)
+
+
 @dataclass(frozen=True)
 class Edit:
     """One edit of a draft's file, as `builder.edit_file` takes it: the exact text `old`, every
     one with `replace_all`, or lines `first_line` to `last_line`, given with their whole text,
-    replaced by `new`. With `size`, the file's size as it was read, an edit of a file changed
-    since is refused."""
+    replaced by `new`, refused when left out, before anything is read or written. With `size`,
+    the file's size as it was read, an edit of a file changed since is refused."""
 
     path: str
-    new: str
     old: str = ""
+    new: str | None = None
     replace_all: bool = False
     first_line: int | None = None
     last_line: int | None = None
     first_text: str | None = None
     last_text: str | None = None
     size: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.new is None:
+            raise BuilderError(NO_NEW)
 
     def lines(self) -> LineRange | None:
         """The range of lines it replaces, or None when it replaces `old`: refused when only
@@ -263,6 +274,8 @@ def _edited(
 ) -> tuple[str, str, dict[str, Any]]:
     """The edit's path, its file's text once edited, and what it did: on the text the changes
     before it left, or else on the draft's file."""
+    new = edit.new
+    assert new is not None  # refused when the edit was made
     lines = edit.lines()
     path = edit.path
     kind = check_path(path)
@@ -298,9 +311,9 @@ def _edited(
                 "have the person upload a data file with ask_for_data_file."
             ) from None
     if lines is None:
-        changed, done = _replace_text(text, path, edit.old, edit.new, edit.replace_all)
+        changed, done = _replace_text(text, path, edit.old, new, edit.replace_all)
     else:
-        changed, done = _replace_lines(text, path, lines, edit.new)
+        changed, done = _replace_lines(text, path, lines, new)
     return path, changed, done
 
 

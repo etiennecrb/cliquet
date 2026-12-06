@@ -49,7 +49,7 @@ them starts; execute and show_app use the live app's data. When the person has d
 own, call ask_for_data_file; never retype it. Publish an app, delete one, or discard a draft \
 only once the person agreed: before a publish, show them what builder.check() says it changes."""
 
-# One of build_app's edits, as its tool lists it: edit_file's arguments, path and new first.
+# One of build_app's edits, as its tool lists it: edit_file's arguments, path, old then new.
 # Its call checks each one as edit_file does, in plain words.
 EDIT = STEPS["edit_file"].schema()
 
