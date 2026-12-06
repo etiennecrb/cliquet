@@ -1,0 +1,87 @@
+# Run the builder's evals: a model builds each case's app for a simulated person on a local
+# server, and the harness scores each build, as evals/README.md says. Only by hand, from the
+# Actions tab, on the branch to measure: a full run, 18 builds, costs about $2.50 of Fireworks AI
+# and takes about an hour. Run it after changing the builder's guides, a tool's description or
+# what the tools answer, with only the cases the change touches. It needs the repository
+# secret FIREWORKS_API_KEY. The run's builds and report are kept as an artifact; give an
+# earlier run's id in `compare_with` to compare with it.
+name: Evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Cases, space-separated, such as `reminders budget`; empty for all"
+        default: ""
+      mode:
+        description: "With the server's instructions, without, or both"
+        type: choice
+        options: [both, with, without]
+        default: both
+      repeat:
+        description: "Builds per case and mode"
+        default: "3"
+      compare_with:
+        description: "The id of an earlier Evals run to compare with; empty for none"
+        default: ""
+
+permissions:
+  contents: read
+  # To download an earlier run's artifact.
+  actions: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+      CLIQUET_CHROME: /usr/bin/google-chrome
+    steps:
+      - name: Look for the key
+        run: |
+          if [ -z "$FIREWORKS_API_KEY" ]; then
+            echo "::error::Set the FIREWORKS_API_KEY repository secret."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Name the commits the server makes
+        run: |
+          git config --global user.name "Cliquet evals"
+          git config --global user.email "evals@cliquet.invalid"
+      - run: uv sync --all-packages --frozen --group evals
+      - name: Run the evals
+        env:
+          CASES: ${{ inputs.cases }}
+          MODE: ${{ inputs.mode }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          args=(--mode "$MODE" --repeat "$REPEAT" --out out)
+          for case in $CASES; do args+=(--case "$case"); done
+          uv run --frozen --group evals python -m evals.run "${args[@]}"
+          cat out/summary.md >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals
+          path: out/
+          if-no-files-found: ignore
+      - uses: actions/download-artifact@v4
+        if: inputs.compare_with != ''
+        with:
+          name: evals
+          path: before/
+          run-id: ${{ inputs.compare_with }}
+          github-token: ${{ github.token }}
+      - name: Compare with the earlier run
+        if: inputs.compare_with != ''
+        run: |
+          uv run --frozen --group evals python -m evals.compare before/summary.json \
+            out/summary.json >>"$GITHUB_STEP_SUMMARY"

@@ -37,6 +37,10 @@ uv run --group evals python -m evals.rescore evals/out/A
 
 `--judge MODEL` has that model judge each build's last message again: it calls the model, once a build, and nothing else.
 
+## From GitHub
+
+The **Evals** workflow, `.github/workflows/evals.yml`, runs them from the Actions tab, on the branch you pick, with the repository secret `FIREWORKS_API_KEY`. Its inputs are the cases, the mode and the repeats, and the id of an earlier Evals run to compare with. It writes the report, and the comparison, on the run's summary page, and keeps the builds as the `evals` artifact.
+
 ## The cases
 
 Each case in `evals/cases/` is a person's brief, their first message, whether they want a screen, and the features their app needs:
