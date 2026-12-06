@@ -124,7 +124,7 @@ Apps depend on these things. Changing one breaks apps, so mark the commit `!` an
   - In an app with `claimables`, the manifest says `"reads_listed": true`, and each query's and view's entry lists what it reads as `reads`, sorted and only when it reads any.
   - Reading one not built raises an error naming the function and the attribute, in a request or in the check of a version.
   - A manifest without `reads_listed` has all three built.
-- How a screen calls the app and how it is drawn, as the builder's views guide describes them:
+- How a screen calls the app and how it is drawn, as the builder's views and charts guides describe them:
   - the hidden `screen_call(kind, name, arguments)` tool it calls on the server that showed it;
   - the `data-call`, `data-view`, `data-args`, `data-then`, `data-then-result`, `data-chart`, `data-grid` and `data-icon` attributes, and the `<data value data-format>` element;
   - the vocabulary's elements, attributes and classes, `data-variant` and its tones, and the `layout-` classes;

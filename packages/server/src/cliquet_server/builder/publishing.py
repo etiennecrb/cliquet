@@ -567,10 +567,12 @@ class Publishing:
 
 def _pages(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:
     """The app's web pages, and how to show the person the app on any host: some never give
-    the model the server's instructions, so an answer that gives the pages says it."""
+    the model the server's instructions, so an answer that gives the pages says it. show_app
+    shows a view, so it is named only for an app that has one."""
+    shown = "If this chat draws views, show the person the app with show_app. Otherwise: "
     return (
-        f"The web pages: {_page_links(app, manifest, addresses)}. If this chat draws views, "
-        f"show the person the app with show_app. Otherwise: {OPEN_PAGE} {SHOW_ADDRESSES}"
+        f"The web pages: {_page_links(app, manifest, addresses)}. "
+        f"{shown if manifest['views'] else ''}{OPEN_PAGE} {SHOW_ADDRESSES}"
     )
 
 
