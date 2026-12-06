@@ -5,7 +5,7 @@
 - `changes`: what changes for the people and agents who use the app: the actions, queries, views, rules, roles, kinds of claim and data files added, removed or changed;
 - `data`: what happens to the data, such as "First data: items.csv." or "The migration rewrites: items.csv.".
 
-Show both to the person, in your own words: which actions, queries and views were added, removed or changed, which rules were removed, and what happens to the data. Publish only when they agree.
+Tell the person what changes in a few short bullets, in their words, with no function names and no raw output: what they and their agents can now do or no longer do, which rules were removed, and what happens to the data. Publish only when they agree.
 
 `builder.publish(remark)` then runs every check: preparing the app, the tests, the migration if there is one, and the data and the views. If one fails, nothing is published, and the answer says which check failed and why. Otherwise the version is live, and the answer repeats `changes` and `data`, with the app's web pages and MCP addresses. Checks and publish use the real current data, never a preview's.
 

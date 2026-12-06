@@ -1,10 +1,20 @@
 # Building a Cliquet app
 
+Build as the one who will keep this app running, for a person who can't read its code.
+
 A Cliquet app keeps a small dataset under rules. It is one Python file, `app.py`: actions change the data, invariants say what must always hold, queries answer questions, and views lay out a screen. Every change runs on a copy of the data. Then every invariant runs on the result, and the change is kept or refused with the reasons. Agents use the app with a short Python program over its functions, such as `app.book(...)`. Its screens give people a quick look, often inside their assistant.
 
 You build it on a draft, with `build_app`. Nothing is live until `builder.publish(remark)`.
 
 `docs` reads the guides and the examples. `docs("app")` reads a whole guide, and `docs("publishing", "Who can use the app")` one of its sections, by its heading. `docs("ledger")` lists an example's files, and `docs("ledger", "app.py")` reads one. `docs(search="data grid")` finds the sections and the files that hold every word, or else the most of them, each under its headings and with the call that reads it. `docs("views", search="grid")` searches one guide, and shows its outline.
+
+## When unsure
+
+Follow the person's own words first, then the guides' rules, then the examples, then your own choices. What `builder.check()` refuses is never negotiable.
+
+- Write no view unless the person asks for a screen.
+- Declare no claim unless two agents can work on the same record.
+- When you don't know where a rule goes, write first the query that says what would pass, then let the action and the invariant call its rule: see `docs("app", "Where each rule goes")`.
 
 ## Build with build_app
 
@@ -65,17 +75,17 @@ What a view may use:
 
 ## The steps
 
-- [ ] 1. Agree with the person on what the app keeps, who uses it, and the rules that must always hold, and ask their time zone, for the app's dates. If they want screens, ask what each one is for. Ask when it isn't clear.
+- [ ] 1. Agree with the person on what the app keeps, who uses it, and the rules that must always hold, and ask their time zone, for the app's dates. If they want screens, ask what each one is for. Ask when it isn't clear, and ask all your questions in one message.
 - [ ] 2. `build_app(app, code="builder.create()")` starts a draft from a small template. `docs(example)` shows an example file by file: read the one closest to the app, from `docs("start", "The examples")`, for patterns, and write only what the person asked for. When the person has data of their own, get it now: see `docs("start", "First data")`.
 - [ ] 3. Read `docs("app")`. Read `docs("routines")` too before an action asks for something outside the app, such as an email or a message, when several agents may work on the same records, or when items arrive from outside to be handled. Write `app.py` with `files` or `edits`. Give the app an accent and an icon, as the app guide says, even without a screen: they mark its tile wherever people pick it. Choose the icon with `builder.find_icons(text)`, by a word for the app's subject.
-- [ ] 4. Check it in the same call, with `builder.check()`. Fix what it reports, and check again until it passes.
+- [ ] 4. Check it in the same call, with `builder.check()`. Fix what it reports, and check again until it passes, and when the same problem comes back after a fix, tell the person: see `docs("start", "What agents get wrong")`.
 - [ ] 5. Read `docs("tests")`. Write `tests/test_<name>.py`. Every invariant must refuse at least once in the tests.
-- [ ] 6. `builder.test()`. Fix and run again until they pass.
-- [ ] 7. The preview runs the draft on a copy of the current data: the draft's `data/` files before the first publish, the live data after. The first call of the draft's functions, `builder.click`, `builder.screenshot` or `preview_app` starts it. A program calls the draft's actions and queries as `app.<name>(...)`, as `build_app`'s `role`, and may call one it has just written. What they change, for any role, is kept in the preview, and never reaches the live data. Changing the code keeps the preview's data. Call `builder.restart_preview()` to start over from the current data, and `builder.stop_preview()` when you are done. The person's own tools, `execute` and `show_app`, use the live app's data, never the preview's. The preview's link opens it in the person's browser.
-- [ ] 8. If the person asked for a screen: read `docs("views")`, then write the view. Follow `docs("views", "Design rules")`. Before a chart, read `docs("views", "Charts")`, and before a table people sort and filter, `docs("views", "Data grids")`. Use `builder.find_classes(text)` to look up a component's classes. Look at it with `builder.screenshot(role=...)` at both widths, for each role whose screen differs, and once with `theme="dark"`, click through it with `builder.click`, and show it with `preview_app` before publishing. Fix what looks or works wrong. If the client can't draw views, ask the person to open the preview's link.
+- [ ] 6. `builder.test()`. Fix and run again until they pass, and when the same test fails again after a fix, tell the person, as in step 4.
+- [ ] 7. The preview runs the draft on a copy of the current data: the draft's `data/` files before the first publish, the live data after. The first call of the draft's functions, `builder.click`, `builder.screenshot` or `preview_app` starts it. A program calls the draft's actions and queries as `app.<name>(...)`, as `build_app`'s `role`, and may call one it has just written. What they change, for any role, is kept in the preview, and never reaches the live data. Changing the code keeps the preview's data. Call `builder.restart_preview()` to start over from the current data, and `builder.stop_preview()` when you are done. The person's own tools, `execute` and `show_app`, use the live app's data, never the preview's. Open the preview's link in a preview pane beside the chat if you have one, else in a browser.
+- [ ] 8. If the person asked for a screen: read `docs("views")`, then write the view. Follow `docs("views", "Design rules")`. Before a chart, read `docs("views", "Charts")`, and before a table people sort and filter, `docs("views", "Data grids")`. Use `builder.find_classes(text)` to look up a component's classes. Look at it: one round of `builder.screenshot(role=...)` for each role whose screen differs, at both widths, plus one with `theme="dark"`, and click through it with `builder.click`. Then make one pass of fixes, and show it to the person with `preview_app` before publishing: they are waiting. If the client can't draw views, ask the person to open the preview's link.
 - [ ] 9. Read `docs("instructions")`. Write `instructions.md`.
-- [ ] 10. Read `docs("publishing")`. Call `builder.check()` and show the person its `changes` and `data`, in your own words. Before the first publish, also tell them what its first data will be: see `docs("start", "First data")`. When they agree, call `builder.publish(remark)`. It runs every check again, the tests included, and publishes only if they all pass.
-- [ ] 11. Give the person the app's web page for each role, from the links in the publish's answer: `builder.overview()` gives them again later. Say how to use it from an assistant: see `docs("publishing", "Who can use the app")`. This connection reaches it already: `list_apps` lists it, and `describe_app` describes it.
+- [ ] 10. Read `docs("publishing")`. Call `builder.check()`, and tell the person what publishing changes, from its `changes` and `data`: a few short bullets in their words, with no function names and no raw output of `builder.check()`. Before the first publish, also tell them what its first data will be: see `docs("start", "First data")`. When they agree, call `builder.publish(remark)`. It runs every check again, the tests included, and publishes only if they all pass.
+- [ ] 11. Tell the person in one sentence what the app is, then show it. If the app has a view and this chat draws views, show it with `show_app`. Otherwise open the app's page in this turn: in a preview pane beside the chat if you have one, where the person sees the app and the chat together, else in a browser. If you can open neither, give them its address and say it opens in their browser. The publish's answer has each role's page, and `builder.overview()` gives them again later. Say how to use it from an assistant: see `docs("publishing", "Who can use the app")`. This connection reaches it already: `list_apps` lists it, and `describe_app` describes it.
 
 ## The examples
 
@@ -109,9 +119,11 @@ When the person says the live app failed, or gives you an error id such as `e-1a
 
 When the person wants an earlier version back, call `builder.restore(version)`, try it, then publish it: see `docs("publishing", "Restoring an earlier version")`.
 
-## Rules
+## What agents get wrong
 
-- Don't publish before `builder.check()` and `builder.test()` pass, and before the person saw what `builder.check()` says changes.
-- Don't say a view looks right unless someone looked at it: see `docs("views", "Looking at it")`.
-- Don't stop at an error. Each one says what was wrong and what to call next.
-- If the request needs something Cliquet can't do yet, stop and say so: see `docs("app", "Not possible yet: stop and say so")`.
+- **Publishing too early.** Don't publish before `builder.check()` and `builder.test()` pass, before the person saw what `builder.check()` says changes, and before they said what the first data is: see `docs("start", "First data")`.
+- **Saying a view looks right unseen.** Don't, unless someone looked at it: see `docs("views", "Looking at it")`.
+- **Stopping at an error.** Each one says what was wrong and what to call next. But when the same failure comes back after a fix, tell the person what blocks it and what you tried, instead of looping: they are waiting.
+- **Working around what Cliquet can't do yet.** Stop and say so: see `docs("app", "Not possible yet: stop and say so")`.
+- **Adding views when the person asked for none.** Write a view only when the person asks for a screen.
+- **Talking like a developer.** Most people who ask for an app don't write code. Tell them what they can do, in their words: no endpoint, MCP, token, server or function name unless they used it first. When they must copy an address into their assistant, say what it is for in one sentence.
