@@ -32,6 +32,7 @@ from cliquet.execution import (
 )
 from cliquet.interpreter import (
     NO_CLOCK,
+    NOTHING_RAN,
     MontyInterpreter,
     ProcessInterpreter,
     answer_json,
@@ -59,15 +60,15 @@ class Day(TypedDict):
     bookings: list[Booking]
 
 class _App:
-    def bookings(self, *, room: str) -> list[Booking]:
+    def bookings(self, room: str) -> list[Booking]:
         """The bookings of a room."""
-    def move(self, *, booking: str, room: str) -> Booking:
+    def move(self, booking: str, room: str) -> Booking:
         """Move a booking to another room."""
-    def book(self, *, bookings: list[Booking]) -> int:
+    def book(self, bookings: list[Booking]) -> int:
         """Book each of them."""
-    def keep(self, *, booking: Booking) -> int:
+    def keep(self, booking: Booking) -> int:
         """Keep one booking."""
-    def plan(self, *, day: Day) -> int:
+    def plan(self, day: Day) -> int:
         """Book a day's bookings."""
 
 app: _App
@@ -296,15 +297,134 @@ move = app.move
     assert [call.arguments["booking"] for call in calls] == ["b1", "b3"]
 
 
-def test_arguments_are_named_and_plain() -> None:
-    ended, calls = run('app.move("b1", room="pine")', stubs=None)
+MOVE_AS = "app.move takes booking, room: call it as app.move(booking=..., room=...)."
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'app.move("b1", "pine")',
+        'app.move("b1", room="pine")',
+        'app.move(room="pine", booking="b1")',
+        'move = app.move\nmove("b1", "pine")',
+    ],
+    ids=["positional", "mixed", "named", "taken"],
+)
+def test_arguments_are_given_by_position_or_by_name(code: str) -> None:
+    ended, calls = run(code)
+    assert ended == Finished({"id": "b1", "room": "pine"})
+    assert [(call.arguments, call.positional) for call in calls] == [
+        ({"booking": "b1", "room": "pine"}, ())
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        (
+            'app.move("b1", "pine", "oak")',
+            "line 1: Too many positional arguments to `app.move`: expected 2, got 3",
+        ),
+        (
+            'app.move("b1", "pine", booking="b2")',
+            "line 1: Multiple values provided for parameter `booking` of `app.move`",
+        ),
+        (
+            'app.move("b1")',
+            "line 1: No argument provided for required parameter `room` of `app.move`",
+        ),
+        (
+            'app.move(booking="b1", room="pine", rooms="oak")',
+            "line 1: Argument `rooms` does not match any known parameter of `app.move`",
+        ),
+    ],
+    ids=["too-many", "twice", "missing", "unknown"],
+)
+def test_a_call_with_arguments_its_function_doesn_t_take_says_the_call_to_write(
+    code: str, said: str
+) -> None:
+    ended, calls = run(code)
     assert calls == []
     assert ended == Failed(
         WRONG_ARGUMENTS,
-        "app.move() takes named arguments only: write app.move(name=value, ...).",
+        f"{said}\n{MOVE_AS}\nNothing ran: fix the program, then send it again.",
         1,
-        'app.move("b1", room="pine")',
+        code,
     )
+
+
+def test_values_given_by_position_that_the_check_can_t_count_are_counted_at_the_call() -> None:
+    # The type check can't tell how many values a list spreads: the call counts them.
+    ended, calls = run('given = ["b1", "pine", "oak"]\napp.move(*given)')
+    assert calls == []
+    message = f"app.move takes at most 2 by position, and got 3. {MOVE_AS}"
+    assert ended == Failed(WRONG_ARGUMENTS, message, 2, "app.move(*given)")
+    code = 'given = ["b1"]\napp.move(*given, booking="b2", room="pine")'
+    ended, calls = run(code)
+    message = f"app.move got booking both by position and by name. {MOVE_AS}"
+    assert calls == [] and ended == Failed(WRONG_ARGUMENTS, message, 2, code.splitlines()[1])
+    # As does a run unchecked, for records built as plain dicts.
+    code = 'rows = [{"id": "b1", "room": "oak"}, {"id": "b2", "room": "oak"}]\napp.book(rows)'
+    ended, calls = run(code)
+    assert ended == Finished(2) and calls[0].arguments == {"bookings": OAK}
+
+
+def test_a_function_that_takes_one_record_takes_it_by_name_only() -> None:
+    stubs = """\
+from typing import NotRequired, TypedDict, Unpack
+
+Span = TypedDict("Span", {"from": str, "to": NotRequired[str]})
+
+class _App:
+    def span(self, **kwargs: Unpack[Span]) -> int: ...
+
+app: _App
+"""
+    as_one = "app.span takes its arguments as one dict, as one is named like a Python keyword: "
+    as_one += 'call it as app.span(**{"from": ..., ...}).'
+    ended, calls = run('app.span("mon")', stubs=stubs)
+    assert calls == [] and isinstance(ended, Failed) and ended.kind == WRONG_ARGUMENTS
+    assert ended.message.splitlines()[-2:] == [as_one, NOTHING_RAN]
+    assert "expected 0, got 1" in ended.message
+    code = 'given = ["mon"]\napp.span(*given, **{"from": "mon"})'
+    ended, calls = run(code, stubs=stubs)
+    message = f"app.span takes none by position, and got 1. {as_one}"
+    assert calls == [] and ended == Failed(WRONG_ARGUMENTS, message, 2, code.splitlines()[1])
+    ended, calls = run('app.span(**{"from": "mon"})', stubs=stubs, answer=lambda _: Returned(1))
+    assert ended == Finished(1) and calls[0].arguments == {"from": "mon"}
+
+
+def test_values_given_by_position_stop_where_the_stubs_take_names_only() -> None:
+    # As the stubs write `def add(ctx, title, note="", *, tag)`: a second value is the note,
+    # never the tag that follows it.
+    stubs = """\
+class _App:
+    def add(self, title: str, note: str = ..., *, tag: str) -> str: ...
+
+app: _App
+"""
+    add_as = "app.add takes title, note=..., *, tag: call it as app.add(title=..., tag=...)."
+    ended, calls = run('app.add("t", "n", tag="x")', stubs=stubs, answer=lambda _: Returned("ok"))
+    assert ended == Finished("ok") and calls[0].arguments == {"title": "t", "note": "n", "tag": "x"}
+    for code in ('app.add("t", "n")', 'app.add("t", "n", "x")'):
+        ended, calls = run(code, stubs=stubs)
+        assert calls == [] and isinstance(ended, Failed) and ended.kind == WRONG_ARGUMENTS
+        assert ended.message.splitlines()[-2:] == [add_as, NOTHING_RAN], code
+    code = 'given = ["t", "n", "x"]\napp.add(*given, tag="x")'
+    ended, calls = run(code, stubs=stubs)
+    message = f"app.add takes at most 2 by position, and got 3. {add_as}"
+    assert calls == [] and ended == Failed(WRONG_ARGUMENTS, message, 2, code.splitlines()[1])
+
+
+def test_a_namespace_without_stubs_passes_on_the_values_given_by_position() -> None:
+    ended, calls = run(
+        'app.added("b1", ("oak", 2), room="pine")', stubs=None, answer=lambda _: Returned(None)
+    )
+    assert ended == Finished(None)
+    assert calls == [Call("app", "added", {"room": "pine"}, 1, ("b1", ["oak", 2]))]
+
+
+def test_arguments_are_plain() -> None:
     code = 'import datetime\napp.note(on=datetime.date(2026, 11, 23), rooms=("oak", "pine"))'
     _, calls = run(code, stubs=None, answer=lambda call: Returned(None))
     assert calls[0].arguments == {"on": "2026-11-23", "rooms": ["oak", "pine"]}
@@ -464,6 +584,9 @@ def test_programs_calls_and_answers_cross_as_json_and_back() -> None:
     assert program_of(json.loads(json.dumps(program_json(program)))) == program
     call = Call("app", "move", {"booking": "b1"}, 3)
     assert call_of(call_json(call)) == call
+    assert "positional" not in call_json(call)
+    given = Call("app", "added", {"room": "oak"}, 3, ("b1", [1, 2]))
+    assert call_of(json.loads(json.dumps(call_json(given)))) == given
     for answer in (Returned({"id": "b1"}), Returned(None), Raised(REFUSED, "full")):
         assert answer_of(answer_json(answer)) == answer
     for ended in (

@@ -33,6 +33,9 @@ from cliquet.execution import (
     Program,
     Raised,
     Returned,
+    keyword_only,
+    not_named,
+    signatures,
 )
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text, size_text
 from cliquet.programs import printed_block
@@ -77,7 +80,9 @@ def stubs() -> str:
             f"{name}: {_type_text(one.annotation)}{'' if one.is_required() else ' = ...'}"
             for name, one in step.arguments.model_fields.items()
         ]
-        given = ", ".join(["self", *(["*"] if parameters else []), *parameters])
+        # By position or by name, then by name only: the interpreter names those given by
+        # position from these.
+        given = ", ".join(["self", *keyword_only(parameters, step.by_position())])
         answer = _RETURNS.get(step.name) or _type_text(step.run.__annotations__["return"])
         lines.append(f"    def {step.name}({given}) -> {answer}:")
         lines.append(f"        {json.dumps(step.does)}")
@@ -89,10 +94,14 @@ def functions_text() -> str:
     """The builder's functions, by what they work on, as a tool's description lists them."""
     parts: dict[str, list[str]] = {}
     for step in STEPS.values():
-        required = [name for name, one in step.arguments.model_fields.items() if one.is_required()]
-        more = len(required) < len(step.arguments.model_fields)
-        shown = ", ".join([*required, *(["..."] if more else [])])
-        parts.setdefault(step.part, []).append(f"{step.name}({shown})")
+        # In their order, the optional ones as one `...`, and those by name only as `name=...`.
+        shown: list[str] = []
+        for index, (name, one) in enumerate(step.arguments.model_fields.items()):
+            if not one.is_required():
+                shown += [] if shown[-1:] == ["..."] else ["..."]
+            else:
+                shown.append(name if index < step.by_position() else f"{name}=...")
+        parts.setdefault(step.part, []).append(f"{step.name}({', '.join(shown)})")
     return "; ".join(f"{part}: {', '.join(names)}" for part, names in parts.items())
 
 
@@ -226,6 +235,10 @@ class BuildRun:
                 WRONG_ARGUMENTS,
                 f"{NAME} has no function {call.function}. Its functions are {listed(list(STEPS))}.",
             )
+        if call.positional:
+            # The interpreter names them from the stubs: one that didn't sent them unnamed.
+            known = signatures((Namespace(NAME, stubs()),))
+            return Raised(WRONG_ARGUMENTS, not_named(call, known))
         try:
             given = step.given(call.arguments)
         except WrongArguments as error:
@@ -472,9 +485,15 @@ def _index(calls: list[Call], call: Call) -> int | None:
 
 def call_text(call: Call) -> str:
     """A call as a program writes it, its arguments shortened: `builder.check()`."""
+
+    def shown(value: Any) -> str:
+        return shortened(json.dumps(value, ensure_ascii=False), 80)
+
     given = ", ".join(
-        f"{name}={shortened(json.dumps(value, ensure_ascii=False), 80)}"
-        for name, value in call.arguments.items()
+        [
+            *(shown(value) for value in call.positional),
+            *(f"{name}={shown(value)}" for name, value in call.arguments.items()),
+        ]
     )
     return f"{call.namespace}.{call.function}({given})"
 

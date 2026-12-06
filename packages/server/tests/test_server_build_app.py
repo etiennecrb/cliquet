@@ -1,6 +1,7 @@
 """build_app: one call writes the draft, then runs a program over the builder's functions and
 the draft's own, on the local executor's sandbox, as an assistant reaches it over MCP."""
 
+import ast
 import contextlib
 import json
 import re
@@ -14,6 +15,7 @@ from mcp_types import CallToolResult, ImageContent, TextContent
 
 from cliquet import screenshot
 from cliquet.errors import AppFailed
+from cliquet.execution import WRONG_ARGUMENTS, Call, Namespace, Raised, signatures
 from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.screens import FORMAT
 from cliquet_server import executor as executor_module
@@ -23,6 +25,8 @@ from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,
+    BuildRun,
+    Built,
     clicked_call,
     kept_call,
     stubs,
@@ -224,6 +228,59 @@ def test_a_program_calls_a_function_it_just_added_on_the_preview(
     assert "The draft has no function app.nothing" in texts(missing)[0]
     view = build_app(apps, app="shop", code="app.till()", role="staff")
     assert "till is a view" in texts(view)[0]
+
+
+def test_a_program_gives_arguments_by_position_or_by_name(
+    shop, apps: Apps, builder: Builder
+) -> None:
+    code = (
+        "def units():\n"
+        '    return [one["quantity"] for one in app.stock() if one["sku"] == "TEA-SEN"][0]\n'
+        "before = units()\n"
+        'builder.write_file("instructions.md", content="kept")\n'
+        'app.record_sale("TEA-SEN", 2, receipt="R-0950")\n'
+        '[builder.read_file("instructions.md")["text"], before - units()]'
+    )
+
+    answer = build_app(apps, app="shop", code=code, role="staff")
+
+    assert built(answer) == ["kept", 2]
+    # The draft's functions are named on the server, from the draft as it is: too many values,
+    # or one given twice, says the call to write.
+    record_as = (
+        "app.record_sale takes sku, quantity, receipt: "
+        "call it as app.record_sale(sku=..., quantity=..., receipt=...)."
+    )
+    too_many = build_app(apps, app="shop", code='app.record_sale("A", 1, "R", 2)', role="staff")
+    said = texts(too_many)[0]
+    assert f"TypeError: app.record_sale takes at most 3 by position, and got 4. {record_as}" in said
+    assert '1. line 1: app.record_sale("A", 1, "R", 2) <- this one raised' in said
+    twice = build_app(apps, app="shop", code='app.record_sale("A", sku="B")', role="staff")
+    assert f"app.record_sale got sku both by position and by name. {record_as}" in texts(twice)[0]
+    # One the role may not call has no order to name them by: refused, never dropped.
+    owners = build_app(apps, app="shop", code='app.sales("2026-11")', role="staff")
+    unnamed = "TypeError: app.sales got values by position that couldn't be named, so it "
+    assert f"{unnamed}wasn't called. Call app.sales with each argument named." in texts(owners)[0]
+    # Nor does a step that a call reached with values unnamed, as from an older interpreter.
+    run = BuildRun(builder, None, "etienne", "shop", None, Built())
+    refused = run.answer(Call(NAME, "edit_file", {}, 1, ("app.py", "a", "b")))
+    assert refused == Raised(
+        WRONG_ARGUMENTS,
+        "builder.edit_file got values by position that couldn't be named, so it wasn't "
+        "called. builder.edit_file takes path, *, new, old=..., replace_all=..., "
+        "first_line=..., last_line=..., first_text=..., last_text=..., size=...: call it as "
+        "builder.edit_file(path=..., new=...).",
+    )
+    wrong = build_app(apps, app="shop", code='builder.edit_file("app.py", "a", "b")')
+    assert (
+        "Too many positional arguments to `builder.edit_file`: expected 1, got 3"
+        in (texts(wrong)[0])
+    )
+    # The builder's own are checked before the program runs.
+    wrong = build_app(apps, app="shop", code='builder.delete_file("a", "b")')
+    said = texts(wrong)[0]
+    assert "Too many positional arguments to `builder.delete_file`: expected 1, got 2" in said
+    assert "builder.delete_file takes path: call it as builder.delete_file(path=...)." in said
 
 
 def test_a_failed_program_says_its_calls_and_line_and_its_files_stay(
@@ -499,7 +556,21 @@ def test_the_builder_s_functions_are_typed_from_the_table() -> None:
     text = stubs()
     for step in STEPS.values():
         assert f"    def {step.name}(self" in text
-    assert "def read_file(self, *, path: str, offset: int = ..., limit: int | None = ...)" in text
+    assert "def read_file(self, path: str, offset: int = ..., limit: int | None = ...)" in text
+    # The stubs parse, whatever order the steps declare their arguments in.
+    ast.parse(text)
+    # A call gives them by position in the table's order, up to the first required one after
+    # an optional one, or the step's own `*`: then by name only.
+    known = signatures((Namespace(NAME, text),))
+    for step in STEPS.values():
+        fields = tuple(step.arguments.model_fields)
+        signature = known[f"{NAME}.{step.name}"]
+        assert (*signature.parameters, *signature.keywords) == fields, step.name
+        assert len(signature.parameters) == step.by_position()
+    # A call can't give edit_file's `new` and `old` by position, which would swap them.
+    assert "def edit_file(self, path: str, *, new: str, old: str = ...," in text
+    assert known[f"{NAME}.edit_file"].parameters == ("path",)
+    assert "edit_file(path, new=..., ...)" in BUILD_APP
     assert 'theme: Literal["light", "dark"] = ...' in text
     assert text.endswith(f"{NAME}: _Builder\n")
     assert all(f"{name}(" in BUILD_APP for name in STEPS)

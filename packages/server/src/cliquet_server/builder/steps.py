@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal, get_type_hints
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from pydantic import ValidationError as PydanticValidationError
 
+from cliquet.execution import by_position
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text
 from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME, listed, wrong_arguments
@@ -65,6 +66,16 @@ class Step:
     sandbox: bool
     # Whether it acts on one app. One that doesn't, such as find_icons, takes none.
     on_app: bool
+
+    def by_position(self) -> int:
+        """How many of its arguments, the first ones, a call may give by position: those
+        before its function's `*`, if it has one, and `by_position` says. The rest are by
+        name only."""
+        kinds = [one.kind for one in list(inspect.signature(self.run).parameters.values())[3:]]
+        star = inspect.Parameter.KEYWORD_ONLY
+        fields = self.arguments.model_fields.values()
+        found = by_position([field.is_required() for field in fields])
+        return min(found, kinds.index(star)) if star in kinds else found
 
     def signature(self) -> str:
         """How a list names it: its arguments, each optional one with its default."""
@@ -268,6 +279,9 @@ def edit_file(
     login: str,
     app: str,
     path: str,
+    # The rest by name only: given by position, `new` before `old` would swap them, as an edit
+    # reads old then new.
+    *,
     new: Annotated[str, Field(description="Empty removes `old` or the lines.")],
     old: str = "",
     replace_all: bool = False,

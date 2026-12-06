@@ -7,8 +7,9 @@ program goes on with the answer. Three parts meet here: the runtime, which keeps
 change; the text of an app's functions, made from its manifest; and the interpreter.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
+import ast
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, Protocol
 
 type Kind = Literal["AssertionError", "NotImplementedError", "TypeError", "ValueError"]
@@ -67,10 +68,14 @@ class Call:
     namespace: str
     function: str
     arguments: dict[str, Any]
-    """Keyword arguments only, as JSON values. A call with positional arguments never
-    reaches the server: the program gets a `TypeError` saying to name them."""
+    """Its arguments by name, as JSON values. The interpreter names those given by position
+    from the namespace's stubs (`named_call`), and refuses a call they don't fit with a
+    `TypeError` saying the call to write."""
     line: int
     """The line of the program that made the call, from 1."""
+    positional: tuple[Any, ...] = ()
+    """Values given by position, as JSON values, that the interpreter couldn't name: only on
+    a namespace without stubs, whose host names them with `named_call` before it answers."""
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,163 @@ def printed_text(text: str) -> str:
     if len(text) <= MAX_PRINTED:
         return text
     return text[: MAX_PRINTED - len(CUT_PRINTED)] + CUT_PRINTED
+
+
+@dataclass(frozen=True)
+class Signature:
+    """What one of a namespace's functions takes, as its stubs declare it."""
+
+    shown: str
+    """How a program calls it: `builder.write_file`."""
+    parameters: tuple[str, ...]
+    """What a call may give by position, in that order, which is the order declared."""
+    keywords: tuple[str, ...]
+    """What a call gives by name only, after `*`, in their order."""
+    required: tuple[str, ...]
+    """Those a call must give, in their order: of a record, its required keys."""
+    record: bool
+    """Whether it takes its arguments as one dict, `**{"from": ...}`, as one is named like a
+    Python keyword: then by name only."""
+
+    def call_it_as(self) -> str:
+        """The sentence that says what it takes, in order, and the call to write."""
+        if self.record:
+            keys = ", ".join([*(f'"{name}": ...' for name in self.required), "..."])
+            return (
+                f"{self.shown} takes its arguments as one dict, as one is named like a Python "
+                f"keyword: call it as {self.shown}(**{{{keys}}})."
+            )
+        shown = [
+            name if name in self.required else f"{name}=..."
+            for name in (*self.parameters, *self.keywords)
+        ]
+        takes = ", ".join(keyword_only(shown, len(self.parameters))) or "no arguments"
+        given = ", ".join(f"{name}=..." for name in self.required)
+        return f"{self.shown} takes {takes}: call it as {self.shown}({given})."
+
+
+def by_position(required: Sequence[bool]) -> int:
+    """How many of a function's parameters, `required` saying of each in their declared
+    order whether a call must give it, a call may give by position: those before the first
+    required one that follows an optional one. From there, stubs take them by name only, so
+    that a value given by position always fills the parameter the order shows."""
+    optional = False
+    for index, needed in enumerate(required):
+        if needed and optional:
+            return index
+        optional = optional or not needed
+    return len(required)
+
+
+def keyword_only(parameters: Sequence[str], count: int) -> list[str]:
+    """`parameters`, as a signature writes them, with `*` after the first `count`, those a
+    call may give by position, when any follow."""
+    return [*parameters[:count], *(["*"] if count < len(parameters) else []), *parameters[count:]]
+
+
+def signatures(namespaces: tuple[Namespace, ...]) -> dict[str, Signature]:
+    """Each function the namespaces' stubs declare, by how a program calls it,
+    `builder.write_file`, and by its class's name, `_Builder.write_file`, as a type error
+    names it. A namespace without stubs has none."""
+    bodies = {space.name: ast.parse(space.stubs).body for space in namespaces if space.stubs}
+    records = dict(
+        record for body in bodies.values() for one in body if (record := _record(one)) is not None
+    )
+    found: dict[str, Signature] = {}
+    for name, body in bodies.items():
+        classes = {one.name: one for one in body if isinstance(one, ast.ClassDef)}
+        for one in body:
+            if not (
+                isinstance(one, ast.AnnAssign)
+                and isinstance(one.target, ast.Name)
+                and one.target.id == name
+                and isinstance(one.annotation, ast.Name)
+                and one.annotation.id in classes
+            ):
+                continue
+            kind = classes[one.annotation.id]
+            for method in kind.body:
+                if isinstance(method, ast.FunctionDef):
+                    signature = _signature(f"{name}.{method.name}", method.args, records)
+                    found[signature.shown] = found[f"{kind.name}.{method.name}"] = signature
+    return found
+
+
+def _record(statement: ast.stmt) -> tuple[str, tuple[str, ...]] | None:
+    """A record the stubs declare with TypedDict's call, as one whose key is named like a
+    Python keyword is, with its required keys: else None."""
+    match statement:
+        case ast.Assign(
+            targets=[ast.Name(id=name)],
+            value=ast.Call(
+                func=ast.Name(id="TypedDict"), args=[_, ast.Dict(keys=keys, values=types)]
+            ),
+        ):
+            return name, tuple(
+                key.value
+                for key, kind in zip(keys, types, strict=True)
+                if isinstance(key, ast.Constant)
+                and isinstance(key.value, str)
+                and not (
+                    isinstance(kind, ast.Subscript) and ast.unparse(kind.value) == "NotRequired"
+                )
+            )
+    return None
+
+
+def _signature(shown: str, given: ast.arguments, records: dict[str, tuple[str, ...]]) -> Signature:
+    """A method's signature from its stubs' arguments, `self` left out: those it takes by
+    position or by name, then by name only, or one record, `**kwargs: Unpack[Record]`."""
+    if given.kwarg is not None:
+        unpacked = given.kwarg.annotation
+        record = unpacked.slice if isinstance(unpacked, ast.Subscript) else None
+        required = records.get(record.id, ()) if isinstance(record, ast.Name) else ()
+        return Signature(shown, (), (), required, record=True)
+    positional = given.args[1:]
+    needed = len(positional) - len(given.defaults)
+    names = tuple(one.arg for one in positional)
+    keywords = tuple(one.arg for one in given.kwonlyargs)
+    required = names[:needed] + tuple(
+        one.arg
+        for one, default in zip(given.kwonlyargs, given.kw_defaults, strict=True)
+        if default is None
+    )
+    return Signature(shown, names, keywords, required, record=False)
+
+
+def named_call(call: Call, known: Mapping[str, Signature]) -> Call:
+    """`call` with the values it gave by position named, in the order its function's
+    signature lists them, when `known` has it: else as it is. Raises `TypeError` saying the
+    call to write when they don't fit: more than it takes, or one also given by name."""
+    signature = known.get(f"{call.namespace}.{call.function}")
+    if not call.positional or signature is None:
+        return call
+    values, shown = call.positional, signature.shown
+    most = len(signature.parameters)
+    if len(values) > most:
+        takes = f"at most {most}" if most else "none"
+        raise TypeError(
+            f"{shown} takes {takes} by position, and got {len(values)}. " + signature.call_it_as()
+        )
+    given = dict(zip(signature.parameters, values, strict=False))
+    twice = [name for name in given if name in call.arguments]
+    if twice:
+        raise TypeError(
+            f"{shown} got {', '.join(twice)} both by position and by name. "
+            + signature.call_it_as()
+        )
+    return replace(call, arguments={**given, **call.arguments}, positional=())
+
+
+def not_named(call: Call, known: Mapping[str, Signature]) -> str:
+    """What a call is told whose values given by position reached its host unnamed, as from
+    an interpreter that couldn't name them: it wasn't made, and the call to write."""
+    shown = f"{call.namespace}.{call.function}"
+    signature = known.get(shown)
+    how = f"Call {shown} with each argument named."
+    return f"{shown} got values by position that couldn't be named, so it wasn't called. " + (
+        how if signature is None else signature.call_it_as()
+    )
 
 
 class Lost(Exception):

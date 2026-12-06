@@ -14,12 +14,21 @@ import pytest
 from conftest import APPS, EXAMPLES, WriteApp, module_name
 from pydantic_monty import Monty, MontyTypingError
 
-from cliquet.execution import ALIASES, Call, Finished, Limits, Program, Returned
+from cliquet.execution import (
+    ALIASES,
+    Call,
+    Finished,
+    Limits,
+    Program,
+    Returned,
+    by_position,
+    signatures,
+)
 from cliquet.functions import NAME, app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
 from cliquet.scaffold import local_sdk, set_sdk_source
-from cliquet.tools import BUILT_IN, CLIQUET, access
+from cliquet.tools import BUILT_IN, CHANGES_SINCE, CLIQUET, access
 
 # Every example agents read, and every app the tests run, with the roles each has. The ledger
 # needs its own libraries: its manifest comes from its own environment.
@@ -187,6 +196,33 @@ def test_stubs_check_and_take_every_call_the_schemas_allow(
 
 
 @pytest.mark.parametrize(("app", "role"), each_role())
+def test_a_call_gives_arguments_by_position_in_the_order_the_text_shows(
+    app: str, role: str
+) -> None:
+    functions = app_functions(manifest(app), role)
+    known = signatures(functions.namespaces)
+    lines = functions.text.splitlines()
+    for on, table in ((NAME, functions.functions), (CLIQUET, functions.built_ins)):
+        for name, function in table.items():
+            signature = known[f"{on}.{name}"]
+            declared = tuple(function.arguments.get("properties", {}))
+            # In the order declared: by position up to the first required one after an
+            # optional one, then by name only.
+            assert (*signature.parameters, *signature.keywords) == declared
+            assert set(signature.required) == set(function.arguments.get("required", []))
+            required = [one in signature.required for one in declared]
+            assert len(signature.parameters) == by_position(required)
+            # As the text shows the call, with its `*`.
+            line = next(one for one in lines if one.startswith(f"{on}.{name}("))
+            shown = [line.index(f"{one}: ") for one in declared]
+            assert shown == sorted(shown), line
+            assert ("*, " in line) == bool(signature.keywords), line
+    if CHANGES_SINCE in functions.built_ins:
+        assert known[f"{CLIQUET}.{CHANGES_SINCE}"].parameters == ("query", "arguments")
+        assert "arguments: dict[str, Any] = {}, *, since: str)" in functions.text
+
+
+@pytest.mark.parametrize(("app", "role"), each_role())
 def test_stubs_refuse_what_the_app_does_not_take(app: str, role: str, monty: Monty) -> None:
     functions = app_functions(manifest(app), role)
     stubs = functions.stubs
@@ -196,8 +232,10 @@ def test_stubs_refuse_what_the_app_does_not_take(app: str, role: str, monty: Mon
     for name in ["nope", *sorted(everything - set(functions.functions))]:
         found = type_errors(monty, stubs, f"{NAME}.{name}()")
         assert found is not None and "unresolved-attribute" in found, name
-    # A positional argument, and a key no change has.
-    assert "positional" in (type_errors(monty, stubs, "cliquet.history(5)") or "")
+    # More positional arguments than it takes, and a key no change has.
+    assert type_errors(monty, stubs, "cliquet.history(5)") is None
+    too_many = type_errors(monty, stubs, 'cliquet.history(5, "abc", 1)') or ""
+    assert "too-many-positional-arguments" in too_many
     unknown = type_errors(monty, stubs, 'cliquet.history()[0]["nope"]')
     assert unknown is not None and "invalid-key" in unknown
     # A number for each text argument.
@@ -354,7 +392,7 @@ def test_names_python_reads_otherwise_still_type_check(
     assert 'ReopenArguments = TypedDict("ReopenArguments", {' in functions.text
     assert 'Window = TypedDict("Window", {' in functions.text
     # A method named like a type doesn't hide it.
-    assert "def list(self, *, window: Window2 | None = ...) -> _builtins.list[Node]:" in stubs
+    assert "def list(self, window: Window2 | None = ...) -> _builtins.list[Node]:" in stubs
     assert "    files: list[str]\n" in stubs  # outside the class, `list` is itself
     program = """
 window = app.reopen(**{"from": "2026-11-23", "until": "2026-11-30"})
@@ -396,6 +434,48 @@ def test_an_app_without_roles_and_queries_gets_no_changes_since(write_app: Write
         "rollback_transaction",
     ]
     assert "app.note(text: str) -> None  # action" in functions.text
+
+
+def test_arguments_go_by_position_in_their_declared_order_up_to_names_only(
+    write_app: WriteApp, monty: Monty
+) -> None:
+    path = write_app(
+        '''
+        """Tasks."""
+
+        from cliquet import ActionContext, App
+
+        tasks = App("tasks", files=["tasks.txt"])
+
+
+        @tasks.action
+        def add(ctx: ActionContext, title: str, note: str = "", *, tag: str) -> None:
+            """Add a task."""
+
+
+        @tasks.action
+        def label(ctx: ActionContext, task: str, *, label: str, color: str = "") -> None:
+            """Label a task."""
+
+
+        @tasks.action
+        def done(ctx: ActionContext, task: str, when: str = "", by: str = "") -> None:
+            """Mark a task done."""
+        '''
+    )
+    made = build_manifest(path, module_name(path))
+    functions = app_functions(made, None)
+    stubs = functions.stubs
+    # `tag` follows an optional argument, so it is by name only.
+    assert "def add(self, title: str, note: str = ..., *, tag: str) -> None:" in stubs
+    # An author's own `*` doesn't limit a call: only the declared order does.
+    assert "def label(self, task: str, label: str, color: str = ...) -> None:" in stubs
+    assert "def done(self, task: str, when: str = ..., by: str = ...) -> None:" in stubs
+    assert 'app.label(task: str, label: str, color: str = "") -> None' in functions.text
+    assert type_errors(monty, stubs, 'app.done("t", "mon", "sam")') is None
+    assert type_errors(monty, stubs, 'app.label("t", "urgent")') is None
+    found = type_errors(monty, stubs, 'app.add("t", "n", "x")') or ""
+    assert "too-many-positional-arguments" in found
 
 
 def test_a_list_of_records_built_before_the_call_runs() -> None:

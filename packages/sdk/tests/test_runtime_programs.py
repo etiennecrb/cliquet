@@ -663,6 +663,18 @@ def test_a_direct_call_is_kept_at_once_as_a_write_of_its_own(rt: Runtime) -> Non
     assert isinstance(undone, Returned) and undone.value["commit"] == rt.store.head() != noted
     assert not (rt.store.data_dir / "extra" / "notes.txt").exists()
     assert data(rt, "log.txt") == "start\none\n" and branches(rt) == []
+    # Values given by position that reach it unnamed are refused, never dropped.
+    head = rt.store.head()
+    unnamed = rt.answer(OWNER, Call("app", "append", {}, 1, ("two",)))
+    assert unnamed == Raised(
+        WRONG_ARGUMENTS,
+        "app.append got values by position that couldn't be named, so it wasn't called. "
+        "app.append takes line: call it as app.append(line=...).",
+    )
+    denied = rt.answer(READER, Call("app", "append", {}, 1, ("two",)))
+    assert isinstance(denied, Raised) and denied.kind == WRONG_ARGUMENTS
+    assert denied.message.endswith("Call app.append with each argument named.")
+    assert rt.store.head() == head
     rt.close()
 
 

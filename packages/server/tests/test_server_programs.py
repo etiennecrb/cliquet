@@ -144,6 +144,28 @@ def test_a_week_of_moves_is_kept_as_one_change_that_one_revert_undoes(office: St
     assert rooms_now(office) == before
 
 
+def test_a_program_gives_arguments_by_position_or_by_name(office: Starlette) -> None:
+    done = run(office, 'app.move("B-0003", room="oak")["room"]', remark="moved by position")
+    assert value(done) == "oak"
+    # The app's functions get them by name, as the history keeps them.
+    (latest,) = value(run(office, "cliquet.history(1)", read_only=True))
+    assert latest["calls"] == [
+        {"action": "move", "arguments": {"booking": "B-0003", "room": "oak"}}
+    ]
+    # More than it takes, or one given twice, says the call to write, and nothing runs.
+    move_as = (
+        "app.move takes booking, date=..., start=..., end=..., room=..., attendees=...: "
+        "call it as app.move(booking=...)."
+    )
+    for code in (
+        'app.move("B-0005", None, None, None, "oak", 4, 5)',
+        'app.move("B-0005", booking="B-0008")',
+    ):
+        failed = run(office, code)
+        assert failed.is_error and move_as in text(failed), code
+    assert rooms_now(office)["B-0005"] != "oak"
+
+
 def test_an_uncaught_refusal_keeps_nothing_and_says_which_call_and_line(
     office: Starlette,
 ) -> None:

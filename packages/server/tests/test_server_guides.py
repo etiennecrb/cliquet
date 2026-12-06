@@ -275,8 +275,8 @@ def _placeholder(node: ast.expr) -> bool:
 
 
 def _positional(said: str) -> list[str]:
-    """Each builder call in `said` written with a positional argument, which a program can't
-    make. A list of what one takes, `builder.read_file(path, offset=1, limit=None)`, names its
+    """Each builder call in `said` written with a positional argument: the guides name each
+    one. A list of what one takes, `builder.read_file(path, offset=1, limit=None)`, names its
     arguments in their order, each optional one with its default: it isn't a call."""
     wrong = []
     for found in re.finditer(r"\bbuilder\.(\w+)\(([^()]*)\)", said):
@@ -314,7 +314,7 @@ def test_no_guide_answer_or_page_names_a_builder_tool_that_went() -> None:
             # And each builder function it names is one of the table's.
             named = set(re.findall(r"\bbuilder\.(\w+)\(", said))
             assert named <= set(STEPS), (path, named - set(STEPS))
-            # With its arguments by name, as a program must call it.
+            # With its arguments by name, as the guides write each call.
             assert _positional(said) == [], path
 
 
