@@ -2,9 +2,11 @@
 
 Each diagram comes in two shapes: a wide one, drawn at the width of the docs' text, and a tall
 one, `-tall.svg`, for phones. A page shows them with a `<picture class="cq-diagram">`. The
-colours are the site's (`--cq-site-*`), from `packages/sdk/src/cliquet/renderer/tokens.css`:
-neutral cards with ink arrows, violet only for an app's label, and green or red only for a change
-kept or refused. Each file follows the reader's light or dark mode by itself.
+colours are the site's (`--cq-site-*`), its accent's and its tones', read from the design tokens
+in `packages/sdk/src/cliquet/renderer/tokens.css`: neutral cards with ink arrows, violet only for
+an app's label, and green or red only for a change kept or refused. Each file follows the
+reader's light or dark mode by itself, with both themes' colours written in it, as a picture
+can't load the tokens. Run this again after a change to the tokens:
 
     uv run python scripts/docs-diagrams.py
 """
@@ -12,16 +14,36 @@ kept or refused. Each file follows the reader's light or dark mode by itself.
 from dataclasses import dataclass
 from pathlib import Path
 
+from cliquet.views import token_themes
+
 OUT = Path(__file__).parents[1] / "website/docs/assets/diagrams"
 
-STYLE = """
-svg{--bg:#F5F4F0;--surface:#fff;--line:#E3E1DA;--chip:#ECEAE4;--ink:#17171A;--muted:#65635D;
---p:#5B3FD1;--ok:oklch(62% .135 163);--no:oklch(59% .22 13)}
-@media (prefers-color-scheme:dark){svg{--bg:oklch(20% .006 80);--surface:oklch(22.5% .006 80);
---line:oklch(32% .008 80);--chip:oklch(28% .008 80);--ink:oklch(94.5% .005 90);
---muted:oklch(73% .01 85);--p:oklch(72% .15 285);--ok:oklch(73% .145 163);
---no:oklch(71% .18 13)}}
-text{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+# Each of the diagrams' colours, by its token in the light theme, then in the dark one. The chip
+# under an icon is the docs' grey: the site's bg-2, or its bg-3 on the dark page.
+COLOURS = {
+    "bg": ("site-bg", "site-bg"),
+    "surface": ("site-surface", "site-surface"),
+    "line": ("site-line", "site-line"),
+    "chip": ("site-bg-2", "site-bg-3"),
+    "ink": ("site-ink", "site-ink"),
+    "muted": ("site-muted", "site-muted"),
+    "p": ("accent", "accent"),
+    "ok": ("success", "success"),
+    "no": ("error", "error"),
+}
+
+
+def palette(theme: int) -> str:
+    """The diagrams' colours in one theme, 0 for light and 1 for dark, as CSS variables."""
+    tokens = token_themes()[theme]
+    return ";".join(f"--{name}:{tokens[f'--cq-{pair[theme]}']}" for name, pair in COLOURS.items())
+
+
+STYLE = f"""
+svg{{{palette(0)}}}
+@media (prefers-color-scheme:dark){{svg{{{palette(1)}}}}}
+"""
+STYLE += """text{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .node{fill:var(--surface);stroke:var(--line);stroke-width:1}
 .app{fill:var(--bg);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
 .t{fill:var(--ink);font-size:15px;font-weight:600}

@@ -21,8 +21,10 @@
 
    Each theme is a block: `data-theme` on <html> picks one, and without it the reader's light
    or dark setting does, by a copy of the dark block that `cliquet.views.tokens_css()` adds.
-   The website serves that whole text as `website/public/tokens.css`, which
-   `scripts/website-tokens.py` writes and a test keeps equal. */
+   The website serves that whole text as `website/public/tokens.css`, and its docs as
+   `website/docs/stylesheets/tokens.css`, which `scripts/website-tokens.py` writes and a test
+   keeps equal. The docs' diagrams have the site's colours written in them, by
+   `scripts/docs-diagrams.py`, which a test keeps drawn from these. */
 
 :root {
   --cq-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,

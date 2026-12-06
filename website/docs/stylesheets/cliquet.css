@@ -1,7 +1,9 @@
 /* The docs' look: the site's ink and paper on Zensical's theme, with the site's top bar. The
-   colours are the site's (`--cq-site-*`) and accent's, from packages/sdk/.../renderer/tokens.css:
-   the docs don't link it, as `zensical serve` serves only the docs, so change them there and
-   here together. The fonts are the site's own, from /vendor/fonts/fonts.css. */
+   colours are the site's (`--cq-site-*`), its accent's and its tones', from the design tokens in
+   packages/sdk/.../renderer/tokens.css, which scripts/website-tokens.py copies to tokens.css
+   beside this file: change them there, never here. The tokens follow the reader's light or dark
+   setting, as Zensical's scheme does, by the palettes in zensical.toml. The fonts are the site's
+   own, from /vendor/fonts/fonts.css. */
 
 :root {
   --md-text-font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -14,34 +16,21 @@
   --cq-term-muted: #a8a59c;
 }
 
-[data-md-color-scheme="default"] {
-  --cq-bg: oklch(96.7% 0.005 95);
-  --cq-bg-2: oklch(93.7% 0.008 91);
-  --cq-surface: oklch(100% 0 0);
-  --cq-ink: oklch(20.6% 0.006 286);
-  --cq-line: oklch(90.9% 0.01 94);
-  --cq-muted: oklch(50% 0.01 92);
-  --cq-on-primary: oklch(100% 0 0);
-  --cq-accent: oklch(50% 0.2 285);
-  --cq-success: oklch(62% 0.135 163);
-  --cq-warning: oklch(77% 0.16 84);
-  --cq-error: oklch(59% 0.22 13);
+[data-md-color-scheme] {
+  /* The site's surface, by shorter names; the accent and the tones keep the tokens' own. */
+  --cq-bg: var(--cq-site-bg);
+  --cq-bg-2: var(--cq-site-bg-2);
+  --cq-surface: var(--cq-site-surface);
+  --cq-ink: var(--cq-site-ink);
+  --cq-line: var(--cq-site-line);
+  --cq-muted: var(--cq-site-muted);
+  --cq-on-primary: var(--cq-site-on-primary);
 }
 
 [data-md-color-scheme="slate"] {
   --md-hue: 80;
-  --cq-bg: oklch(20% 0.006 80);
   /* The site's bg-3: its bg-2 hardly shows on the docs' page, which is lighter than its paper. */
-  --cq-bg-2: oklch(28% 0.008 80);
-  --cq-surface: oklch(22.5% 0.006 80);
-  --cq-ink: oklch(94.5% 0.005 90);
-  --cq-line: oklch(32% 0.008 80);
-  --cq-muted: oklch(73% 0.01 85);
-  --cq-on-primary: oklch(20% 0.006 80);
-  --cq-accent: oklch(72% 0.15 285);
-  --cq-success: oklch(73% 0.145 163);
-  --cq-warning: oklch(81% 0.15 84);
-  --cq-error: oklch(71% 0.18 13);
+  --cq-bg-2: var(--cq-site-bg-3);
 }
 
 [data-md-color-scheme] {

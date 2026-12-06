@@ -1,10 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 540" width="360" height="540" role="img"><title>The history of an app</title><style>
-svg{--bg:#F5F4F0;--surface:#fff;--line:#E3E1DA;--chip:#ECEAE4;--ink:#17171A;--muted:#65635D;
---p:#5B3FD1;--ok:oklch(62% .135 163);--no:oklch(59% .22 13)}
-@media (prefers-color-scheme:dark){svg{--bg:oklch(20% .006 80);--surface:oklch(22.5% .006 80);
---line:oklch(32% .008 80);--chip:oklch(28% .008 80);--ink:oklch(94.5% .005 90);
---muted:oklch(73% .01 85);--p:oklch(72% .15 285);--ok:oklch(73% .145 163);
---no:oklch(71% .18 13)}}
+svg{--bg:oklch(96.7% 0.005 95);--surface:oklch(100% 0 0);--line:oklch(90.9% 0.01 94);--chip:oklch(93.7% 0.008 91);--ink:oklch(20.6% 0.006 286);--muted:oklch(50% 0.01 92);--p:oklch(50% 0.2 285);--ok:oklch(62% 0.135 163);--no:oklch(59% 0.22 13)}
+@media (prefers-color-scheme:dark){svg{--bg:oklch(20% 0.006 80);--surface:oklch(22.5% 0.006 80);--line:oklch(32% 0.008 80);--chip:oklch(28% 0.008 80);--ink:oklch(94.5% 0.005 90);--muted:oklch(73% 0.01 85);--p:oklch(72% 0.15 285);--ok:oklch(73% 0.145 163);--no:oklch(71% 0.18 13)}}
 text{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .node{fill:var(--surface);stroke:var(--line);stroke-width:1}
 .app{fill:var(--bg);stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}

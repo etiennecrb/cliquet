@@ -1,0 +1,224 @@
+/* Cliquet's design tokens: the one place its colours, radii and fonts are set, as CSS
+   variables, for the screens, the server's pages and the website alike. Each page maps them
+   onto the variables of what draws it: the renderer's cliquet.css for the screens, the
+   server's static/cliquet.css for its pages, and the website's styles.css.
+
+   - The accent, the tones, the radii and the fonts are shared by every page, so a screen in
+     the console looks like one product with it. The accent is Cliquet's violet, or an app's
+     own on an element with the class `s-accent` and the colour in `--s-accent`. A screen
+     without an app's accent takes its own default, `--cq-screen-accent`: the indigo screens
+     have always had, a shade darker in the dark theme so its text reads at 4.5:1.
+   - The site's surface (`--cq-site-`) is the console's and the website's: ink on a warm
+     paper, or near-white on a warm charcoal in the dark theme. Ink, not the accent, fills
+     their primary buttons. Their headings take the display font, Inter Tight, and their
+     corners the site's own radii, smaller than a screen's. The server and the website serve
+     both fonts themselves, from `vendor/fonts/`.
+   - The screen's surface (`--cq-screen-`) is the screens' and an app's own pages': a neutral
+     white, or a blue-grey in the dark theme.
+   - The chart colours are written out for each theme, as a canvas reads a colour, never
+     light-dark(): a series takes one of seven by its name, or its tone's. Each hue is clear of
+     every tone's, as a test of the SDK checks, so a category never reads as a tone.
+
+   Each theme is a block: `data-theme` on <html> picks one, and without it the reader's light
+   or dark setting does, by a copy of the dark block that `cliquet.views.tokens_css()` adds.
+   The website serves that whole text as `website/public/tokens.css`, and its docs as
+   `website/docs/stylesheets/tokens.css`, which `scripts/website-tokens.py` writes and a test
+   keeps equal. The docs' diagrams have the site's colours written in them, by
+   `scripts/docs-diagrams.py`, which a test keeps drawn from these. */
+
+:root {
+  --cq-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --cq-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* A badge or a checkbox, a field or a button, and a card or an alert. */
+  --cq-radius-small: 0.5rem;
+  --cq-radius-medium: 0.6rem;
+  --cq-radius-large: 1rem;
+  /* The site's headings, and its chips, controls and cards. */
+  --cq-site-font-display: "Inter Tight", "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --cq-site-radius-small: 0.375rem;
+  --cq-site-radius-medium: 0.5rem;
+  --cq-site-radius-large: 0.75rem;
+}
+
+:root, [data-theme="light"] {
+  color-scheme: light;
+  /* Shared: the accent and the tones, each with the colour of text on it. */
+  --cq-accent: oklch(50% 0.2 285);
+  --cq-on-accent: oklch(98% 0.01 285);
+  --cq-success: oklch(62% 0.135 163);
+  --cq-on-success: oklch(98% 0.02 163);
+  --cq-warning: oklch(77% 0.16 84);
+  --cq-on-warning: oklch(25% 0.05 84);
+  --cq-error: oklch(59% 0.22 13);
+  --cq-on-error: oklch(98% 0.01 13);
+  --cq-info: oklch(64% 0.13 233);
+  --cq-on-info: oklch(98% 0.01 233);
+  --cq-neutral: oklch(25% 0.02 285);
+  --cq-on-neutral: oklch(96% 0.01 285);
+  /* The site's surface: its page, two shades darker, its text, a raised card, its lines, its
+     secondary text, its primary button with the text on it, and the website's two other
+     colours. */
+  --cq-site-bg: oklch(96.7% 0.005 95);
+  --cq-site-bg-2: oklch(93.7% 0.008 91);
+  --cq-site-bg-3: oklch(90.9% 0.01 94);
+  --cq-site-ink: oklch(20.6% 0.006 286);
+  --cq-site-surface: oklch(100% 0 0);
+  --cq-site-line: oklch(90.9% 0.01 94);
+  --cq-site-muted: oklch(50% 0.01 92);
+  --cq-site-primary: oklch(20.6% 0.006 286);
+  --cq-site-on-primary: oklch(100% 0 0);
+  --cq-site-secondary: oklch(70% 0.16 55);
+  --cq-site-on-secondary: oklch(22% 0.04 55);
+  --cq-site-highlight: oklch(72% 0.14 175);
+  --cq-site-on-highlight: oklch(20% 0.04 175);
+  /* The screen's surface: its default accent, its page, two shades darker, its text, its
+     lines and its secondary text. */
+  --cq-screen-accent: oklch(45% 0.24 277.023);
+  --cq-screen-on-accent: oklch(93% 0.034 272.788);
+  --cq-screen-bg: oklch(100% 0 0);
+  --cq-screen-bg-2: oklch(98% 0 0);
+  --cq-screen-bg-3: oklch(95% 0 0);
+  --cq-screen-ink: oklch(21% 0.006 285.885);
+  --cq-screen-line: oklch(21% 0.006 285.885 / 0.12);
+  --cq-screen-muted: oklch(21% 0.006 285.885 / 0.6);
+  /* How a screen writes a tone: how much of it tints a soft background, the lightness of a
+     word in it, keeping its hue and its chroma, the same for every tone so each reads at 4.5:1
+     on its soft background, and how much of it, with black, fills a solid button. */
+  --cq-screen-tint: 18%;
+  --cq-screen-tone-ink: 48%;
+  --cq-screen-solid: 80%;
+  /* The charts: rust, orange, teal, indigo, violet, orchid and plum, each as vivid as its hue
+     allows short of neon, at 3:1 or more on the screen's page, and set apart by lightness so
+     that any two stay distinct with deuteranopia or protanopia; and the grey of a neutral
+     series, halfway between the screen's text and its page. */
+  --cq-chart-1: #a14301;
+  --cq-chart-2: #d86807;
+  --cq-chart-3: #069fa6;
+  --cq-chart-4: #6778ff;
+  --cq-chart-5: #711ec6;
+  --cq-chart-6: #bd46cf;
+  --cq-chart-7: #b52b90;
+  --cq-chart-neutral: oklch(60.5% 0.003 286);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --cq-accent: oklch(72% 0.15 285);
+  --cq-on-accent: oklch(18% 0.04 285);
+  --cq-success: oklch(73% 0.145 163);
+  --cq-on-success: oklch(18% 0.04 163);
+  --cq-warning: oklch(81% 0.15 84);
+  --cq-on-warning: oklch(25% 0.05 84);
+  --cq-error: oklch(71% 0.18 13);
+  --cq-on-error: oklch(18% 0.04 13);
+  --cq-info: oklch(74% 0.14 233);
+  --cq-on-info: oklch(18% 0.04 233);
+  --cq-neutral: oklch(30% 0.02 285);
+  --cq-on-neutral: oklch(94% 0.01 285);
+  --cq-site-bg: oklch(20% 0.006 80);
+  --cq-site-bg-2: oklch(23.5% 0.007 80);
+  --cq-site-bg-3: oklch(28% 0.008 80);
+  --cq-site-ink: oklch(94.5% 0.005 90);
+  --cq-site-surface: oklch(22.5% 0.006 80);
+  --cq-site-line: oklch(32% 0.008 80);
+  --cq-site-muted: oklch(73% 0.01 85);
+  --cq-site-primary: oklch(94.5% 0.005 90);
+  --cq-site-on-primary: oklch(20% 0.006 80);
+  --cq-site-secondary: oklch(78% 0.13 60);
+  --cq-site-on-secondary: oklch(20% 0.04 60);
+  --cq-site-highlight: oklch(72% 0.14 175);
+  --cq-site-on-highlight: oklch(20% 0.04 175);
+  --cq-screen-accent: oklch(55% 0.233 277.117);
+  --cq-screen-on-accent: oklch(96% 0.018 272.314);
+  --cq-screen-bg: oklch(25.33% 0.016 252.42);
+  --cq-screen-bg-2: oklch(23.26% 0.014 253.1);
+  --cq-screen-bg-3: oklch(21.15% 0.012 254.09);
+  --cq-screen-ink: oklch(97.807% 0.029 256.847);
+  --cq-screen-line: oklch(97.807% 0.029 256.847 / 0.12);
+  --cq-screen-muted: oklch(97.807% 0.029 256.847 / 0.6);
+  --cq-screen-tint: 28%;
+  --cq-screen-tone-ink: 84%;
+  --cq-screen-solid: 100%;
+  /* The same hues as the light theme's, lighter, by the same rules. */
+  --cq-chart-1: #db6a2b;
+  --cq-chart-2: #ff8a3c;
+  --cq-chart-3: #00b4bb;
+  --cq-chart-4: #7689fc;
+  --cq-chart-5: #934fed;
+  --cq-chart-6: #f08fff;
+  --cq-chart-7: #c941a3;
+  --cq-chart-neutral: oklch(61.6% 0.022 255);
+}
+
+/* An app's accent is a dark shade, for white text on it: in the dark theme, a lighter one with
+   dark text reads better, as a link or a soft button on a dark page. */
+.s-accent {
+  --cq-accent: var(--s-accent);
+  --cq-on-accent: #fff;
+  --cq-screen-accent: var(--cq-accent);
+  --cq-screen-on-accent: var(--cq-on-accent);
+}
+.s-accent[data-theme="dark"] {
+  --cq-accent: color-mix(in oklab, var(--s-accent) 62%, white);
+  --cq-on-accent: color-mix(in oklab, var(--s-accent) 45%, black);
+}
+
+/* Without data-theme, the reader's setting picks the theme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --cq-accent: oklch(72% 0.15 285);
+    --cq-on-accent: oklch(18% 0.04 285);
+    --cq-success: oklch(73% 0.145 163);
+    --cq-on-success: oklch(18% 0.04 163);
+    --cq-warning: oklch(81% 0.15 84);
+    --cq-on-warning: oklch(25% 0.05 84);
+    --cq-error: oklch(71% 0.18 13);
+    --cq-on-error: oklch(18% 0.04 13);
+    --cq-info: oklch(74% 0.14 233);
+    --cq-on-info: oklch(18% 0.04 233);
+    --cq-neutral: oklch(30% 0.02 285);
+    --cq-on-neutral: oklch(94% 0.01 285);
+    --cq-site-bg: oklch(20% 0.006 80);
+    --cq-site-bg-2: oklch(23.5% 0.007 80);
+    --cq-site-bg-3: oklch(28% 0.008 80);
+    --cq-site-ink: oklch(94.5% 0.005 90);
+    --cq-site-surface: oklch(22.5% 0.006 80);
+    --cq-site-line: oklch(32% 0.008 80);
+    --cq-site-muted: oklch(73% 0.01 85);
+    --cq-site-primary: oklch(94.5% 0.005 90);
+    --cq-site-on-primary: oklch(20% 0.006 80);
+    --cq-site-secondary: oklch(78% 0.13 60);
+    --cq-site-on-secondary: oklch(20% 0.04 60);
+    --cq-site-highlight: oklch(72% 0.14 175);
+    --cq-site-on-highlight: oklch(20% 0.04 175);
+    --cq-screen-accent: oklch(55% 0.233 277.117);
+    --cq-screen-on-accent: oklch(96% 0.018 272.314);
+    --cq-screen-bg: oklch(25.33% 0.016 252.42);
+    --cq-screen-bg-2: oklch(23.26% 0.014 253.1);
+    --cq-screen-bg-3: oklch(21.15% 0.012 254.09);
+    --cq-screen-ink: oklch(97.807% 0.029 256.847);
+    --cq-screen-line: oklch(97.807% 0.029 256.847 / 0.12);
+    --cq-screen-muted: oklch(97.807% 0.029 256.847 / 0.6);
+    --cq-screen-tint: 28%;
+    --cq-screen-tone-ink: 84%;
+    --cq-screen-solid: 100%;
+    --cq-chart-1: #db6a2b;
+    --cq-chart-2: #ff8a3c;
+    --cq-chart-3: #00b4bb;
+    --cq-chart-4: #7689fc;
+    --cq-chart-5: #934fed;
+    --cq-chart-6: #f08fff;
+    --cq-chart-7: #c941a3;
+    --cq-chart-neutral: oklch(61.6% 0.022 255);
+  }
+  /* An app's accent outweighs the theme's, in its dark shade. */
+  :root.s-accent:not([data-theme]) {
+    --cq-accent: color-mix(in oklab, var(--s-accent) 62%, white);
+    --cq-on-accent: color-mix(in oklab, var(--s-accent) 45%, black);
+    --cq-screen-accent: var(--cq-accent);
+    --cq-screen-on-accent: var(--cq-on-accent);
+  }
+}

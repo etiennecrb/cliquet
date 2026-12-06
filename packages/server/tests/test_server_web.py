@@ -184,8 +184,10 @@ def _theme(css: str, selector: str) -> list[dict[str, str]]:
 
 
 def test_the_website_serves_the_sdk_s_tokens() -> None:
-    website = (ROOT / "website/public/tokens.css").read_text()
-    assert website == views.tokens_css(), "run: uv run python scripts/website-tokens.py"
+    # The website's copy, and the docs', which `zensical serve` serves without the website.
+    for copy in ("public/tokens.css", "docs/stylesheets/tokens.css"):
+        text = (ROOT / "website" / copy).read_text()
+        assert text == views.tokens_css(), f"{copy}: run: uv run python scripts/website-tokens.py"
 
 
 def test_the_console_and_the_website_serve_their_own_fonts(server) -> None:
