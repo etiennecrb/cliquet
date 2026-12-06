@@ -4,8 +4,8 @@
   // tall as it asks to be, so its own bar would scroll out of sight. On an app's own page, the
   // screen fills the window and draws the app's bar: the page opens what the bar asks, the
   // pages of its links in place or the dialog to connect an assistant, and its address follows
-  // the view shown, with a step in the history for each view the address opens again, which
-  // Back and Forward ask the screen to show.
+  // the view shown, with a step in the history for each view, which keeps the view's arguments:
+  // Back and Forward ask the screen to show it again, laid out with them.
   (() => {
     const screen = document.getElementById("screen");
     if (!screen) return;
@@ -19,30 +19,59 @@
     const views = JSON.parse(screen.dataset.views || "[]");
     // The view an address names: a plain address opens the first view.
     const named = (address) => address.searchParams.get("view") || views[0].name;
-    // The view the screen shows, once it is drawn.
+    // A view's arguments, as a step in the history keeps them: a plain JSON object of at most
+    // 10 KB, or null.
+    function plainArguments(value) {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+      try {
+        const text = JSON.stringify(value);
+        return text.length <= 10240 ? JSON.parse(text) : null;
+      } catch {
+        return null;
+      }
+    }
+    // What the screen shows, once it is drawn: its view and arguments, in JSON.
     let current = null;
-    // The view shown, in the address and the title. Another view laid out with no arguments,
-    // as a tab does, is a step in the history; the first one drawn, or one with arguments,
-    // which the address can't open again, takes the address's place.
-    function showing(view, plain) {
+    // While Back or Forward wait for the screen: the view they asked for last, and the views
+    // shown or asked for before it. A late draw of one of those is stale, and leaves the
+    // history alone.
+    let asked = null;
+    const stale = new Set();
+    // The view shown, in the address and the title, and with its arguments in the history's
+    // step. Another view is a step of its own; the first one drawn, or the same view laid out
+    // again, with other arguments too, as Back shows it, takes the step's place. The address
+    // names only the view: a reload opens it with none.
+    function showing(view, given) {
       const shown = views.find((one) => one.name === view);
       if (!shown) return;
       const address = new URL(location.href);
       address.searchParams.delete("added");
-      const step = current !== null && plain && view !== named(address);
       if (view !== named(address)) address.searchParams.set("view", view);
-      if (step) history.pushState(null, "", address);
-      else if (address.href !== location.href) history.replaceState(history.state, "", address);
-      current = view;
+      const state = { view, arguments: plainArguments(given) || {} };
+      if (asked !== null && view !== asked && stale.has(view)) return;
+      if (asked !== null && view === asked) {
+        asked = null;
+        stale.clear();
+        history.replaceState(state, "", address);
+      } else if (current !== null && view !== history.state?.view) {
+        history.pushState(state, "", address);
+      } else {
+        history.replaceState(state, "", address);
+      }
+      current = JSON.stringify(state);
       document.title = `${screen.dataset.title} - ${shown.label}`;
       screen.title = shown.label;
     }
-    // Back and Forward change the address: the screen shows the view it names.
-    window.addEventListener("popstate", () => {
+    // Back and Forward move to another step: the screen shows its view, with its arguments.
+    window.addEventListener("popstate", (event) => {
       if (current === null) return;
-      const view = named(new URL(location.href));
-      if (view !== current && views.some((one) => one.name === view)) {
-        screen.contentWindow?.postMessage({ cliquet: "show", view }, location.origin);
+      const view = event.state?.view ?? named(new URL(location.href));
+      const state = { view, arguments: plainArguments(event.state?.arguments) || {} };
+      if (JSON.stringify(state) !== current && views.some((one) => one.name === view)) {
+        stale.add(asked ?? JSON.parse(current).view);
+        current = JSON.stringify(state);
+        asked = view;
+        screen.contentWindow?.postMessage({ cliquet: "show", ...state }, location.origin);
       }
     });
     window.addEventListener("message", (event) => {
@@ -53,7 +82,7 @@
       } else if (message.cliquet === "working") {
         bar.hidden = message.working !== true;
       } else if (message.cliquet === "view" && typeof message.view === "string") {
-        showing(message.view, message.plain === true);
+        showing(message.view, message.arguments);
       } else if (message.cliquet === "open" && typeof message.url === "string") {
         location.assign(message.url);
       } else if (message.cliquet === "open" && message.dialog === "connect") {

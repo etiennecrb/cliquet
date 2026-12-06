@@ -512,11 +512,11 @@ def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
         )
         host = "document.getElementById('page').contentWindow"
         screen = f"{host}.document.getElementById('frame')"
-        # Once as the screen is replayed, then as it is laid out again: with no arguments, so
-        # the page's address opens it again.
+        # Once as the screen is replayed, then as it is laid out again, with its arguments,
+        # which the page's history keeps.
         views = "window.told.filter((one) => one.cliquet === 'view')"
         wait_for(browser, f"{views}.length === 2")
-        assert browser.evaluate(views)[-1] == {"cliquet": "view", "view": "due", "plain": True}
+        assert browser.evaluate(views)[-1] == {"cliquet": "view", "view": "due", "arguments": {}}
         # The screen fills the window, whatever its height: the page around is told none.
         assert browser.evaluate(f"{screen}.getBoundingClientRect().height") == 400
         assert not any(one["cliquet"] == "height" for one in browser.evaluate("window.told"))
@@ -535,16 +535,28 @@ def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
             {"cliquet": "open", "dialog": "connect"},
         ]
 
-        # The page around asks for one of the bar's views, as Back changed its address: the
-        # host page hands it on, and the screen lays it out. A view the bar doesn't list is
-        # dropped.
-        calls = f"{host}.cliquetCalls.length"
-        before = browser.evaluate(calls)
-        for view in ("other", "due"):
-            asked = json.dumps({"cliquet": "show", "view": view})
+        # The page around asks for one of the bar's views, with the arguments its step in the
+        # history keeps, as Back moved to it: the host page hands it on, and the screen lays it
+        # out with them. A view the bar doesn't list is dropped, and so are arguments that
+        # aren't a plain JSON object of at most 10 KB.
+        calls = f"{host}.cliquetCalls"
+        before = browser.evaluate(f"{calls}.length")
+        day = {"day": "2026-11-30"}
+        for view, arguments in [
+            ("other", {}),
+            ("due", ["2026-11-30"]),
+            ("due", {"note": "x" * 10240}),
+            ("due", day),
+        ]:
+            asked = json.dumps({"cliquet": "show", "view": view, "arguments": arguments})
             browser.evaluate(f"{host}.postMessage({asked}, location.origin)")
+        wait_for(browser, f"{calls}.length === {before + 1}")
+        # With no arguments, the view is laid out with none: as a step kept before them.
+        asked = json.dumps({"cliquet": "show", "view": "due"})
+        browser.evaluate(f"{host}.postMessage({asked}, location.origin)")
         wait_for(browser, f"{views}.length === 3")
-        assert browser.evaluate(calls) == before + 1
+        made = browser.evaluate(f"{calls}.slice({before}).map((one) => one.arguments)")
+        assert made == [day, {}]
 
 
 NOTES = (

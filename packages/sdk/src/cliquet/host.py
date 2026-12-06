@@ -337,27 +337,40 @@ async function answer(message) {
   if (method === "ui/open-link") return openLink(params.url);
   if (method === "ui/update-model-context") {
     window.cliquetContext = params;  // what an assistant would be told the person sees
-    // Told once each view is drawn: the page around follows it in its address, which opens
-    // it again when it is `plain`, laid out with no arguments.
+    // Told once each view is drawn, with the arguments it was laid out with: the page around
+    // follows it in its address and its history, whose Back shows it again.
     const view = params?.structuredContent?.view;
     const given = params?.structuredContent?.arguments;
-    const plain = !given || Object.keys(given).length === 0;
-    if (bar && typeof view === "string") tellPage({cliquet: "view", view, plain});
+    if (bar && typeof view === "string") tellPage({cliquet: "view", view, arguments: given});
     return {};
   }
   if (method === "ui/message") return {};  // An assistant would act on it. The preview logs it.
   throw new Error("the preview doesn't handle " + method);
 }
-// The page around asks for one of the bar's views, as its address names it again once Back
-// or Forward changed it: the renderer lays it out, as its tab does.
+// The page around asks for one of the bar's views, with the arguments it was laid out with, as
+// Back or Forward moved to its step: the renderer lays it out so. Arguments that aren't a plain
+// JSON object of at most 10 KB drop the ask.
 window.addEventListener("message", (event) => {
   if (!bar || !inPage || event.source !== window.parent) return;
   if (event.origin !== location.origin || event.data?.cliquet !== "show") return;
   const view = event.data.view;
-  if (bar.views.some((one) => one.name === view)) {
-    send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", params: {view}});
+  const args = plainArguments(event.data.arguments ?? {});
+  if (args && bar.views.some((one) => one.name === view)) {
+    const params = {view, arguments: args};
+    send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", params});
   }
 });
+// A copy of a view's arguments the page around sent: a plain JSON object of at most 10 KB,
+// or null.
+function plainArguments(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  try {
+    const text = JSON.stringify(value);
+    return text.length <= 10240 ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
 window.addEventListener("message", async (event) => {
   if (event.source !== frame.contentWindow) return;
   const message = event.data;
