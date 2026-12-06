@@ -80,10 +80,10 @@ The person signs in at [app.cliquet.dev](https://app.cliquet.dev), or connects t
 
 === "In the console"
 
-    The **Apps** page lists the share under **Waiting for you**. Click **Accept**, or **Decline**. The app's link, if you received one, offers the same choice.
+    The share waits on one line at the top of the **Apps** page: who shared which app with you, and your role. Click **Accept**, or **Decline**. The app's link, if you received one, offers the same choice.
 
-    ![The Apps page in the console, with an app shared by someone else waiting under Waiting for you](assets/screens/console-apps-light.webp#only-light){ .cq-shot }
-    ![The Apps page in the console, with an app shared by someone else waiting under Waiting for you](assets/screens/console-apps-dark.webp#only-dark){ .cq-shot }
+    ![The Apps page in the console, with a share from someone else waiting at the top, beside Accept and Decline](assets/screens/console-apps-light.webp#only-light){ .cq-shot }
+    ![The Apps page in the console, with a share from someone else waiting at the top, beside Accept and Decline](assets/screens/console-apps-dark.webp#only-dark){ .cq-shot }
 
 === "With an assistant"
 
