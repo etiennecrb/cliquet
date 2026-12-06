@@ -4,7 +4,7 @@ A Cliquet app keeps a small dataset under rules. It is one Python file, `app.py`
 
 You build it on a draft, with `build_app`. Nothing is live until `builder.publish(remark)`.
 
-`docs` reads the guides and the examples. `docs("app")` reads a whole guide, and `docs("publishing", "Who can use the app")` one of its sections, by its heading. `docs("ledger")` lists an example's files, and `docs("ledger", "app.py")` reads one. `docs(search="data grid")` finds the sections and the files that hold every word, each with the call that reads it.
+`docs` reads the guides and the examples. `docs("app")` reads a whole guide, and `docs("publishing", "Who can use the app")` one of its sections, by its heading. `docs("ledger")` lists an example's files, and `docs("ledger", "app.py")` reads one. `docs(search="data grid")` finds the sections and the files that hold every word, or else the most of them, each under its headings and with the call that reads it. `docs("views", search="grid")` searches one guide, and shows its outline.
 
 ## Build with build_app
 
