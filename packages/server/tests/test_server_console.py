@@ -28,7 +28,7 @@ from cliquet.runtime import Committed
 from cliquet_server import repos
 from cliquet_server.builder import BuilderError
 from cliquet_server.builder.drafts import MAX_DATA_FILE, check_path
-from cliquet_server.db import AppInfo, PersonInfo, Right
+from cliquet_server.db import AppInfo, PersonInfo, Right, TokenLimit
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
 from cliquet_server.manifest import accent, icon, title
@@ -544,17 +544,18 @@ def test_the_overview_sums_up_the_app(server) -> None:
     with signed_in(server) as client:
         text = client.get("/manage/etienne/shop").text
 
-    # What happened lately comes first: the latest changes, each linked to its page.
+    # The numbers first, then what happened lately, each change linked to its page.
+    assert text.index('id="tiles"') < text.index('id="recent"')
     recent = text.split('id="recent"')[1].split("</ul>")[0]
     assert "Published the first version" in recent and "/manage/etienne/shop/history/" in recent
-    assert text.index('id="recent"') < text.index('id="summary"')
-    # How many of each, on one line, with links to the tabs that list them, and who holds it.
-    count = '<a class="link link-hover" href="/manage/etienne/shop/tools#{}"><strong>{}</strong> {}'
-    assert count.format("actions", 5, "actions") in text
-    assert count.format("rules", 3, "rules") in text
-    assert ">You and 1 member</a>" in text
-    # No error, no warning.
+    # The rules, counted, with what the app is made of linked to the tab that lists it.
+    rules = tile(text, "rules")
+    assert '<span class="tile-number">3</span>' in rules
+    assert 'href="/manage/etienne/shop/tools">5 actions, 6 queries, 5 screens</a>' in rules
+    # No error, no warning, and no list of what needs you in this app.
     assert 'id="overview-errors"' not in text
+    assert '<span class="tile-number">0</span>' in tile(text, "errors")
+    assert "This app lists nothing to do." in tile(text, "needs-you")
     # The data files, and each role with what it may use and who holds it.
     assert "<code>products.csv</code>" in text and "<code>movements.csv</code>" in text
     assert "3 actions, 4 queries, 3 screens · you and 1 member" in text
@@ -563,6 +564,177 @@ def test_the_overview_sums_up_the_app(server) -> None:
     assert "http://127.0.0.1:8800/apps/etienne/shop/mcp" in text
     assert 'href="/tokens?app=etienne/shop"' in text
     assert "/staff/mcp" not in text
+
+
+def tile(page: str, which: str) -> str:
+    """One of the overview's tiles, by its id's end."""
+    return page.split(f'id="tile-{which}"')[1].split("</li>")[0]
+
+
+def recent_rows(page: str) -> list[str]:
+    """The rows of the overview's recent changes, newest first."""
+    return page.split('id="recent"')[1].split("</ul>")[0].split('<li class="change-row">')[1:]
+
+
+def test_the_overview_counts_the_week_s_changes_and_what_needs_you(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    apps = server.state.apps
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += COMPLETED
+    apps.publish("etienne", "shop", code, note="Deliveries")
+    runtime = anyio.run(lambda: apps.started("etienne", "shop")).runtime
+    for number, agent in enumerate([None, "Stock bot", None]):
+        sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": f"R-07{number}0"}
+        outcome = runtime.call(Caller("sam", "staff"), "record_sale", sale, agent=agent)
+        assert isinstance(outcome, Committed)
+    owner = Caller("etienne", "owner")
+    taken = runtime.take_claim(owner, ["delivery:n-7"])
+    assert isinstance(taken, Record)
+    runtime.release_claim(owner, taken.id)
+
+    with signed_in(server) as client:
+        now = client.get("/manage/etienne/shop").text
+        monkeypatch.setattr(console, "_COUNTED", 2)
+        capped = client.get("/manage/etienne/shop").text
+        monkeypatch.setattr(apps, "now", lambda: NOW + timedelta(days=8))
+        later = client.get("/manage/etienne/shop").text
+
+    # The three sales, one made with a token: the first publish, which brought the data, is
+    # a publish, not a change, and the second changed no data.
+    changes = tile(now, "changes")
+    assert '<span class="tile-number">3</span>' in changes
+    assert "1 with a token, 2 by people" in changes
+    # Past the most it counts, it says there are more, and splits none.
+    assert '<span class="tile-number">2+</span>' in tile(capped, "changes")
+    assert "with a token" not in tile(capped, "changes")
+    # A week on, none is of the last 7 days, though the latest are still listed.
+    assert '<span class="tile-number">0</span>' in tile(later, "changes")
+    assert len(recent_rows(later)) == 4
+    # The delivery dropped before it was completed waits for the owner, with what it is.
+    waiting = tile(now, "needs-you")
+    assert '<span class="tile-number tile-waiting">1</span>' in waiting
+    assert "delivery:n-7 was dropped" in waiting
+
+
+def test_the_overview_offers_to_undo_what_the_change_page_does(server) -> None:
+    runtime = server.state.apps.live("etienne", "shop").runtime
+    sale = {"sku": "TEA-SEN", "quantity": 1, "receipt": "R-0600"}
+    made = runtime.call(Caller("sam", "staff"), "record_sale", sale, remark="At the till")
+    assert isinstance(made, Committed)
+    history = "/manage/etienne/shop/history"
+
+    with signed_in(server) as client:
+        page = client.get("/manage/etienne/shop").text
+        csrf = csrf_for(server, client)
+        (first,) = [one.commit for one in runtime.history(Caller("etienne", "owner"))[1:]]
+        refused = client.post(f"{history}/{first}/undo", data={"csrf": csrf})
+        undone = client.post(
+            f"{history}/{made.commit}/undo", data={"csrf": csrf}, follow_redirects=False
+        )
+
+    sold, published = recent_rows(page)
+    # The sale: by sam, just now, and its undo, the change page's form, which asks first.
+    assert "<code>record_sale</code>" in sold and "At the till" in sold
+    assert "sam · " in sold and ">just now</span>" in sold
+    form = f'<form method="post" action="{history}/{made.commit}/undo"'
+    assert form in sold and "data-confirm=" in sold
+    assert f'<input type="hidden" name="csrf" value="{csrf}">' in sold
+    # A publish has none, as the undo refuses it: a restore undoes it.
+    assert "Published the first version" in published and "/undo" not in published
+    assert refused.status_code == 409
+    assert undone.status_code == 303
+    assert runtime.history(Caller("etienne", "owner"))[0].reverts == made.commit
+
+
+def test_the_overview_lists_who_uses_the_app_and_its_rules(server) -> None:
+    database = server.state.apps.database
+    # sam holds both roles: one row, with both.
+    member(database, a_member(server), "etienne", "shop", "owner")
+    database.share("etienne", "shop", "priya@example.com", "staff", NOW)
+    etienne = database.person_by_login("etienne")
+    assert etienne is not None
+    database.create_app("etienne", "notes", NOW)
+    database.mark_published("etienne", "notes", NOW, "Notes kept by Etienne")
+    database.create_token(etienne.id, "Stock bot", NOW, [TokenLimit("etienne", "shop", "staff")])
+    # Tokens that work everywhere, or for this app and another, aren't this app's own.
+    database.create_token(etienne.id, "Elsewhere", NOW)
+    both = [TokenLimit("etienne", "notes", "-"), TokenLimit("etienne", "shop", "staff")]
+    database.create_token(etienne.id, "Two apps", NOW, both)
+
+    with signed_in(server) as client:
+        text = client.get("/manage/etienne/shop").text
+
+    users = text.split('id="users"')[1].split("</section>")[0]
+    # The owner, the member, the share not yet accepted, then the owner's token for this app.
+    rows = [
+        "etienne</span><span",
+        'sam</span><span class="none">owner, staff',
+        'priya@example.com</span><span class="none">invited, staff',
+        'Stock bot <span class="none">· token</span>',
+    ]
+    places = [users.index(row) for row in rows]
+    assert places == sorted(places)
+    assert users.count(">sam</span>") == 1 and users.count("<li>") == 4
+    assert "Elsewhere" not in users and "Two apps" not in users and "more →" not in users
+    rules = text.split('id="rules"')[1].split("</section>")[0]
+    assert '<code title="Stock never goes below zero">never_negative</code>' in rules
+    assert "more →" not in rules
+
+
+def test_the_overview_stays_when_what_needs_you_can_t_be_read(
+    server, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    apps = server.state.apps
+
+    def broken(*args: Any, **kwargs: Any) -> int:
+        raise OSError("a claims file can't be read")
+
+    monkeypatch.setattr(apps, "needs_you_count", broken)
+    with signed_in(server) as client:
+        page = client.get("/manage/etienne/shop")
+
+    # The tile says nothing waits, the rest of the overview shows, and the error is logged.
+    assert page.status_code == 200
+    assert '<span class="tile-number none">—</span>' in tile(page.text, "needs-you")
+    assert 'id="recent"' in page.text and 'id="users"' in page.text
+    assert "what needs you in etienne/shop" in one_unexpected(caplog, OSError).getMessage()
+
+
+def test_the_overview_shows_at_most_a_few_people_and_rules(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(6):
+        a_member(server, f"person{number}", f"person{number}@example.com")
+    monkeypatch.setattr(console, "_SHOWN_RULES", 2)
+    with signed_in(server) as client:
+        text = client.get("/manage/etienne/shop").text
+
+    users = text.split('id="users"')[1].split("</section>")[0]
+    assert users.count("<li>") == 6
+    assert '<a class="more-link" href="/manage/etienne/shop/sharing">1 more →</a>' in users
+    rules = text.split('id="rules"')[1].split("</section>")[0]
+    assert rules.count("<li>") == 2
+    assert '<a class="more-link" href="/manage/etienne/shop/tools#rules">1 more →</a>' in rules
+
+
+def test_a_member_never_sees_the_overview(server) -> None:
+    runtime = server.state.apps.live("etienne", "shop").runtime
+    price = {"sku": "TEA-SEN", "price": "9.50"}
+    assert isinstance(runtime.call(Caller("etienne", "owner"), "set_price", price), Committed)
+    sam = a_member(server)
+
+    with TestClient(server) as client:
+        act_as(server, client, sam)
+        page = client.get("/manage/etienne/shop")
+        sharing = client.get("/manage/etienne/shop/sharing")
+
+    # The app's pages are its owner's: a member is told there is no such app, and sees none
+    # of its changes, people or rules.
+    assert page.status_code == sharing.status_code == 404
+    for text in (page.text, sharing.text):
+        assert "set_price" not in text and 'id="tiles"' not in text
+        assert 'id="users"' not in text and "never_negative" not in text
 
 
 def test_the_history_tab_shows_each_change_s_remark(server) -> None:
@@ -1567,6 +1739,7 @@ def test_the_console_lists_drafts_and_leads_to_their_preview(server) -> None:
 def test_without_the_builder_the_console_lists_no_draft(server) -> None:
     database = server.state.apps.database
     database.create_app("etienne", "notes", NOW)
+    database.mark_published("etienne", "notes", NOW, "Notes kept by Etienne")
     person = database.person_by_login("etienne")
     nav = common._nav(common.read_apps(database, person), person, None)
     assert nav["drafts"] == []

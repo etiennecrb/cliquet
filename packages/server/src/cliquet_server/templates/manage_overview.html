@@ -13,39 +13,102 @@
 </div>
 {% endif %}
 
-<section class="card card-border" aria-labelledby="recent-title">
-  <div class="card-body">
-    <h2 class="card-title" id="recent-title">Recent changes</h2>
+<div class="tiles-box">
+<ul class="tiles" id="tiles" aria-label="{{ title }} at a glance">
+  <li class="tile" id="tile-changes">
+    <a class="tile-label" href="{{ base }}/history">Changes, last 7 days</a>
+    <span class="tile-number">{{ "{:,}".format(week.count) }}{% if week.more %}+{% endif %}</span>
+    {% if week.count and not week.more %}<span class="tile-line">{{ week.tokens }} with a token, {{ week.people }} by people</span>{% endif %}
+  </li>
+  <li class="tile" id="tile-errors">
+    <a class="tile-label" href="{{ base }}/errors">Errors</a>
+    <span class="tile-number">{{ errors.count }}</span>
+    <span class="tile-line">in the last {{ errors.days }} days</span>
+  </li>
+  <li class="tile" id="tile-needs-you">
+    <span class="tile-label">Waiting on you</span>
+    {% if needs_you is none %}
+    <span class="tile-number none">—</span>
+    <span class="tile-line">This app lists nothing to do.</span>
+    {% elif needs_you.count %}
+    <span class="tile-number tile-waiting">{{ "{:,}".format(needs_you.count) }}</span>
+    {% if needs_you.first %}<span class="tile-line clamp-1" title="{{ needs_you.first }}">{{ needs_you.first }}</span>{% endif %}
+    {% else %}
+    <span class="tile-number">0</span>
+    <span class="tile-line">nothing</span>
+    {% endif %}
+  </li>
+  <li class="tile" id="tile-rules">
+    <a class="tile-label" href="{{ base }}/tools#rules">Rules</a>
+    <span class="tile-number">{{ rule_count }}</span>
+    <a class="tile-line" href="{{ base }}/tools">{{ made_of }}</a>
+  </li>
+</ul>
+</div>
+
+<div class="overview-grid">
+  <section class="card card-border overview-recent" aria-labelledby="recent-title">
+    <div class="side-head">
+      <h2 class="card-title" id="recent-title">Recent changes</h2>
+      <a class="more-link" href="{{ base }}/history">Every change →</a>
+    </div>
     {% if recent %}
-    <ul class="list" id="recent">
+    <ul class="change-list" id="recent">
       {% for entry in recent %}
-      <li class="list-row">
-        <div class="list-col-grow row-text">
+      <li class="change-row">
+        <span class="who-mark" aria-hidden="true">{{ (entry.caller or "?")[:1]|upper }}</span>
+        <div class="row-text">
           <a class="link" href="{{ base }}/history/{{ entry.commit }}">{% if entry.publish %}{{ entry.publish.title }}{% else %}<code>{{ entry.action }}</code>{% endif %}</a>
-          {% if entry.remark %}<small class="text-base-content/70">{{ entry.remark }}</small>{% endif %}
+          {% if entry.remark %}<span class="change-remark">{{ entry.remark }}</span>{% endif %}
         </div>
-        <span class="text-base-content/70 row-meta">{{ entry.caller }}, {{ entry.when }}</span>
+        <div class="change-meta">
+          <span>{{ entry.caller }}{% if entry.agent %} with {{ entry.agent }}{% endif %} · <span title="{{ entry.when }}">{{ entry.ago }}</span></span>
+          {% if not entry.publish %}
+          <form method="post" action="{{ base }}/history/{{ entry.commit }}/undo"
+                data-confirm="Undo this change? The undo is checked against the app's rules, and kept as a new change.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="undo-button" type="submit">Undo<span class="sr-only"> this change</span></button>
+          </form>
+          {% endif %}
+        </div>
       </li>
       {% endfor %}
     </ul>
-    <div class="card-actions"><a class="link" href="{{ base }}/history">Every change</a></div>
     {% else %}
-    <p class="text-base-content/70">No change yet.</p>
+    <p class="side-empty">No change yet.</p>
     {% endif %}
-  </div>
-</section>
+  </section>
 
-<section class="card card-border" aria-labelledby="summary-title">
-  <div class="card-body">
-    <h2 class="card-title" id="summary-title">What it is made of</h2>
-    <ul class="summary-line" id="summary">
-      {% for title, count in counts %}
-      <li><a class="link link-hover" href="{{ base }}/tools#{{ title|lower }}"><strong>{{ count }}</strong> {{ title|lower }}</a></li>
-      {% endfor %}
-      <li><a class="link link-hover" href="{{ base }}/sharing">{{ people }}</a></li>
-    </ul>
+  <div class="overview-side">
+    <section class="card card-border side-card" aria-labelledby="users-title">
+      <div class="side-head"><h2 class="card-title" id="users-title">Who uses it</h2></div>
+      <ul class="side-list" id="users">
+        {% for one in users.people %}
+        <li><span class="side-name" title="{{ one.who }}">{{ one.who }}</span><span class="none">{% if one.waiting %}invited, {% endif %}{{ one.role }}</span></li>
+        {% endfor %}
+        {% for one in users.tokens %}
+        <li><span class="side-name" title="{{ one.who }}">{{ one.who }} <span class="none">· token</span></span><span class="none">{{ one.role }}</span></li>
+        {% endfor %}
+      </ul>
+      {% if users.more_people %}<a class="more-link" href="{{ base }}/sharing">{{ users.more_people }} more →</a>{% endif %}
+      {% if users.more_tokens %}<a class="more-link" href="/tokens">{{ users.more_tokens }} more token{{ "s" if users.more_tokens != 1 }} →</a>{% endif %}
+    </section>
+
+    <section class="card card-border side-card" aria-labelledby="rules-title">
+      <div class="side-head"><h2 class="card-title" id="rules-title">Rules</h2></div>
+      {% if rules %}
+      <ul class="side-list" id="rules">
+        {% for rule in rules %}
+        <li><code title="{{ rule.description }}">{{ rule.name }}</code></li>
+        {% endfor %}
+      </ul>
+      {% if rule_count > rules|length %}<a class="more-link" href="{{ base }}/tools#rules">{{ rule_count - rules|length }} more →</a>{% endif %}
+      {% else %}
+      <p class="side-empty">No rule yet.</p>
+      {% endif %}
+    </section>
   </div>
-</section>
+</div>
 
 <section class="card card-border" aria-labelledby="data-title">
   <div class="card-body">

@@ -193,7 +193,7 @@ def test_the_first_publish_is_listed_with_the_data_it_brought(server) -> None:
         '<p class="text-base-content/60">Imported from stock</p></td>'
     ) in history
     recent = overview.split('id="recent"')[1].split("</ul>")[0]
-    assert "Published the first version</a>" in recent and "etienne, " in recent
+    assert "Published the first version</a>" in recent and "etienne · " in recent
     assert '<h2 class="card-title" id="change-title">Published the first version</h2>' in page
     assert "<p>It brought the data.</p>\n    <p>Imported from stock</p>" in page
     # Each file it brought is new, with every line added.

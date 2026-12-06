@@ -8,6 +8,7 @@ that changed no data isn't one: the history of the data never holds it.
 """
 
 import json
+from datetime import datetime
 from typing import Any
 
 from cliquet.context import Caller
@@ -34,10 +35,31 @@ _RESTORED = (
 def latest_changes(live: Live, owner: PersonInfo, limit: int) -> list[dict[str, Any]]:
     """The app's latest changes, newest first, as the console lists them to its owner, who sees
     every change."""
-    roles = list(live.runtime.manifest["roles"])
-    caller = Caller(owner.login, roles[0] if roles else None)
     store = live.runtime.store
-    return [_row(store, entry) for entry in live.runtime.history(caller, limit=limit)]
+    history = live.runtime.history(owner_caller(live, owner), limit=limit)
+    return [_row(store, entry) for entry in history]
+
+
+def changes_since(live: Live, owner: PersonInfo, since: datetime, most: int) -> dict[str, Any]:
+    """How many changes the app's owner sees made since `since` by calls, not by publishes,
+    counted up to `most`, and, while that many weren't passed (`more`), how many were made
+    with a token or without one: by a person, through a screen or their own assistant. It
+    reads git, not the rows: at most `most` commits and one more, publishes included, so a
+    week of more than that many says `more`."""
+    history = live.runtime.history(
+        owner_caller(live, owner), limit=most + 1, since=since.isoformat()
+    )
+    calls = [entry for entry in history if not is_publish(entry)]
+    if len(history) > most:
+        return {"count": min(len(calls), most), "more": True}
+    tokens = sum(1 for entry in calls if entry.agent)
+    return {"count": len(calls), "more": False, "tokens": tokens, "people": len(calls) - tokens}
+
+
+def owner_caller(live: Live, owner: PersonInfo) -> Caller:
+    """The app's owner as the history's caller: they hold every role, and see every change."""
+    roles = list(live.runtime.manifest["roles"])
+    return Caller(owner.login, roles[0] if roles else None)
 
 
 def last_change(repo: AppRepo, caller: str | None) -> dict[str, Any] | None:
@@ -48,7 +70,7 @@ def last_change(repo: AppRepo, caller: str | None) -> dict[str, Any] | None:
         return None
     store = repo.data_store()
     entries = store.log(limit=1, caller=caller)
-    return {**_row(store, entries[0]), "time": entries[0].time} if entries else None
+    return _row(store, entries[0]) if entries else None
 
 
 def change_page(live: Live, commit: str) -> dict[str, Any] | None:
@@ -84,6 +106,7 @@ def _row(store: GitStore, entry: Entry) -> dict[str, Any]:
         publish = {"title": title, "detail": detail}
     return {
         "commit": entry.commit,
+        "time": entry.time,
         "when": readable_time(entry.time),
         "caller": entry.caller or "",
         "role": entry.role,

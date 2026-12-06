@@ -15,7 +15,7 @@ from starlette.responses import RedirectResponse, Response
 
 from cliquet.errors import report_unexpected
 from cliquet.files import is_pattern, matches
-from cliquet.tools import REVERT, NoSuchRole, access, app_role, listed
+from cliquet.tools import REVERT, NoSuchRole, access, app_role
 from cliquet_server import person_tokens, sharing
 from cliquet_server import tokens as api_tokens
 from cliquet_server.app_auth import limit_value
@@ -62,7 +62,7 @@ from cliquet_server.webhook_calls import (
 from cliquet_server.webhooks import Refusal as WebhookRefusal
 from cliquet_server.webhooks import webhook_key
 
-from .changes import change_page, last_change, latest_changes, versions
+from .changes import change_page, changes_since, last_change, latest_changes, owner_caller, versions
 from .common import (
     AppsRead,
     Site,
@@ -84,7 +84,14 @@ from .common import (
 )
 
 # How many of the latest changes the overview lists.
-_RECENT = 3
+_RECENT = 5
+# The overview counts the changes of the last week, up to this many: past it, it says so.
+_WEEK = timedelta(days=7)
+_COUNTED = 1000
+# How many people, tokens and rules the overview's side lists, before a link to the rest.
+_SHOWN_PEOPLE = 6
+_SHOWN_TOKENS = 3
+_SHOWN_RULES = 5
 # How many apps the home page reads the files of at once.
 _FACTS_AT_ONCE = 8
 # The widths the preview offers: a phone, a conversation, and the whole window.
@@ -335,41 +342,63 @@ class Console:
         return await self.site.console(request, person, "manage_overview.html", context)
 
     def _overview(self, live: Live, person: PersonInfo) -> dict[str, Any]:
-        """The overview page's context: what happened lately first, then what the app is."""
+        """The overview page's context: what happened lately first, then what the app is. The
+        page is its owner's alone, who sees every change, person and rule."""
         manifest = live.runtime.manifest
         roles = list(manifest["roles"])
         login, name = live.info.login, live.info.name
         database = self.apps.database
         members = database.members(login, name)
-        invited = len(database.pending_invitations(login, name)) + len(
-            database.waiting_shares(login, name)
-        )
         now = self.apps.now()
         latest = database.errors(login, name, now, limit=1)
         error_count = database.error_count(login, name, now) if latest else 0
-        counts = [
-            (kind["title"], len(kind["tools"]))
+        made_of = [
+            f"{len(kind['tools'])} {kind['title'].lower()}"
             for kind in _kinds(tool_rows(manifest, None), roles, None)
         ]
-        counts.append(("Rules", len(rule_texts(manifest))))
+        recent = latest_changes(live, person, _RECENT)
+        for entry in recent:
+            entry["ago"] = ago(entry["time"], now)
         context = manage_context(live, "overview")
         context.update(
             {
-                "recent": latest_changes(live, person, _RECENT),
+                "recent": recent,
+                "week": changes_since(live, person, now - _WEEK, _COUNTED),
+                "needs_you": self._needs_you(live, person),
                 "errors": {
                     "count": error_count,
                     "latest": _error_row(latest[0]) if latest else None,
                     "days": ERRORS_KEPT_FOR.days,
                 },
                 "error_count": error_count,
-                "counts": counts,
-                "people": _people(len(members), invited),
+                "made_of": ", ".join(made_of),
+                "users": _users(database, live, person, members, now),
+                "rules": manifest["invariants"][:_SHOWN_RULES],
+                "rule_count": len(manifest["invariants"]),
                 **_files(self.apps, live),
                 "roles": [_role_summary(live, role, members) for role in roles or ["-"]],
             }
         )
         context.update(addresses(self.site, live))
         return context
+
+    def _needs_you(self, live: Live, owner: PersonInfo) -> dict[str, Any] | None:
+        """What needs the app's owner, as the Apps page counts it, with the first item's text
+        when there is one; None for an app without that list, or whose list can't be read, as
+        the Apps page shows it, so the rest of the overview stays."""
+        login, name = live.info.login, live.info.name
+        try:
+            count = self.apps.needs_you_count(login, name, owner=True, roles=())
+            if count is None:
+                return None
+            first = ""
+            if count:
+                items = live.runtime.needs_you(owner_caller(live, owner), limit=1)["items"]
+                first = items[0]["what"] if items else ""
+        except Exception as error:
+            report_unexpected(error, f"what needs you in {login}/{name}")
+            return None
+        return {"count": count, "first": first}
 
     async def delete_page(self, request: Request) -> Response:
         """The page that deletes one of the owner's apps, published or a draft, once they type
@@ -1041,14 +1070,37 @@ def _role_summary(live: Live, role: str, members: list[Any]) -> dict[str, Any]:
     }
 
 
-def _people(members: int, invited: int) -> str:
-    """Who holds the app, as the overview says it: "You, 2 members and 1 invited"."""
-    said = ["You"]
-    if members:
-        said.append(f"{members} member{'s' if members != 1 else ''}")
-    if invited:
-        said.append(f"{invited} invited")
-    return listed(said)
+def _users(
+    database: Database, live: Live, owner: PersonInfo, members: list[Any], now: datetime
+) -> dict[str, Any]:
+    """Who uses the app, as the overview lists them: its owner, then each person the Sharing
+    tab lists, a member or a share not yet accepted, at most `_SHOWN_PEOPLE` of them in all,
+    with how many more there are, each once with their roles; and the owner's own tokens made
+    for the app alone, at most `_SHOWN_TOKENS`, with how many more."""
+    login, name = live.info.login, live.info.name
+    held: dict[tuple[str, bool], list[str]] = {(owner.login, False): ["owner"]}
+    for who, role, waiting in [
+        *((one.person.login, one.role, False) for one in members),
+        *((one.who, one.role, True) for one in sharing.waiting(database, login, name)),
+    ]:
+        held.setdefault((who, waiting), []).append(role_label(role))
+    people = [
+        {"who": who, "role": ", ".join(roles), "waiting": waiting}
+        for (who, waiting), roles in held.items()
+    ]
+    tokens = [
+        {"who": token.name, "role": role_label(only.role)}
+        for token in database.tokens(owner.id)
+        if not token.expired(now) and token.limits is not None and len(token.limits) == 1
+        for only in token.limits
+        if (only.login, only.name) == (login, name)
+    ]
+    return {
+        "people": people[:_SHOWN_PEOPLE],
+        "more_people": max(0, len(people) - _SHOWN_PEOPLE),
+        "tokens": tokens[:_SHOWN_TOKENS],
+        "more_tokens": max(0, len(tokens) - _SHOWN_TOKENS),
+    }
 
 
 # The most data files the overview lists. A pattern may match any number of them.
