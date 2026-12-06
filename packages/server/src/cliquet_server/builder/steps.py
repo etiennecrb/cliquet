@@ -397,15 +397,15 @@ def stop_preview(builder: Builder, login: str, app: str) -> dict[str, Any]:
 
 @_step(
     "what a view may use",
-    "List Lucide's icons whose name or tags hold the text, for App(..., icon=...) or a view's "
-    "data-icon.",
+    "List Lucide's icons whose name or tags hold any of the words, those that hold the most "
+    "first, for App(..., icon=...) or a view's data-icon.",
     on_app=False,
 )
 def find_icons(
     builder: Builder,
     login: str,
     app: str,
-    text: Annotated[str, Field(description="A word, such as film, money or delete.")],
+    text: Annotated[str, Field(description="One or more words, such as film, money or delete.")],
 ) -> str:
     return builder.find_icons(text)
 

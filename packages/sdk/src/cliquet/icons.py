@@ -10,6 +10,7 @@ the app's code answered. The renderer draws them, and the server draws an app's 
 import json
 from functools import cache
 from importlib.resources import files
+from string import punctuation
 from typing import Any
 
 from cliquet import vocabulary
@@ -66,21 +67,31 @@ def icon_problem(name: str) -> str | None:
     )
 
 
+# A word shorter than this counts in a search only when the search has no longer one.
+_SHORTEST = 3
+
+
 def find_icons(text: str) -> list[str]:
-    """The icons whose name or tags hold `text`: those whose name holds it first, then those
-    that list it sooner among their tags, which Lucide lists from the closest."""
-    words = text.strip().lower()
-    if not words:
-        return []
+    """The icons whose name or tags hold any word of `text`: those that hold every word first,
+    then by how many they hold, and among those, the ones whose name holds a word first, then
+    those that list one sooner among their tags, which Lucide lists from the closest."""
+    # "film, money" is film and money, but a search of "€" or "&" finds the icons filed under it.
+    words = list(dict.fromkeys(word.strip(punctuation) or word for word in text.lower().split()))
+    # A short word, such as "or", is held by many icons: it counts only when it is all there is.
+    words = [word for word in words if len(word) >= _SHORTEST] or words
     ranked = []
     for name, found in tags().items():
-        if words in name:
-            ranked.append((-1, name))
-        else:
-            rank = next((index for index, tag in enumerate(found) if words in tag), None)
-            if rank is not None:
-                ranked.append((rank, name))
-    return [name for _, name in sorted(ranked)]
+        held = [rank for word in words if (rank := _rank(word, name, found)) is not None]
+        if held:
+            ranked.append((-len(held), min(held), name))
+    return [name for *_, name in sorted(ranked)]
+
+
+def _rank(word: str, name: str, found: tuple[str, ...]) -> int | None:
+    """-1 when the icon's name holds `word`, else the first of its tags that does, or None."""
+    if word in name:
+        return -1
+    return next((index for index, tag in enumerate(found) if word in tag), None)
 
 
 def for_renderer() -> dict[str, list[str]]:

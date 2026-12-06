@@ -155,6 +155,22 @@ def test_find_icons_searches_names_then_tags() -> None:
     assert find_icons("") == [] and find_icons("zzzz") == []
 
 
+def test_find_icons_ranks_by_the_words_each_holds() -> None:
+    found = find_icons("todo list check")
+    assert found[:3] == ["list-check", "list-checks", "list-todo"], "every word, names first"
+    assert "layout-list" in found[:40], "filed under todo, with list in its name"
+    assert found.index("layout-list") < found.index("list"), "two words before one"
+    assert find_icons("film zzzz") == find_icons("film"), "a word nothing holds changes nothing"
+    assert find_icons("  FILM  film, ") == find_icons("film"), "case, punctuation and repeats"
+
+
+def test_find_icons_counts_a_short_word_only_alone() -> None:
+    assert find_icons("film or money") == find_icons("film money"), "or is in door, monitor…"
+    assert "door-open" in find_icons("or"), "a search of one short word still counts"
+    assert find_icons("to do"), "a search of short words alone keeps them"
+    assert find_icons("€") and find_icons("&"), "a sign is a word"
+
+
 def test_an_app_s_timezone_is_utc_unless_it_declares_one() -> None:
     assert App("demo", files=["data.csv"]).timezone == "UTC"
     assert App("demo", files=["data.csv"], timezone="Asia/Tokyo").timezone == "Asia/Tokyo"
