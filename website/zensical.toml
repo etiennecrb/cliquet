@@ -1,14 +1,15 @@
 # The docs at cliquet.dev/docs, built by Zensical. The pages are the Markdown files in docs/,
 # listed in `nav`, and the build writes them into public/docs/, which is not committed. The
-# header is docs-theme/'s, the look is docs/stylesheets/cliquet.css, and the diagrams are drawn
-# by scripts/docs-diagrams.py. AGENTS.md says how the pages are written.
+# header and the previous and next links are docs-theme/'s, the look is
+# docs/stylesheets/cliquet.css, and the diagrams are drawn by scripts/docs-diagrams.py.
+# AGENTS.md says how the pages are written.
 [project]
 site_name = "cliquet.dev docs"
 site_url = "https://cliquet.dev/docs/"
 site_description = "How to ask your agent for an app, use it with your team, and let your agents run it within its rules."
 docs_dir = "docs"
 site_dir = "public/docs"
-extra_css = ["stylesheets/cliquet.css"]
+extra_css = ["/vendor/fonts/fonts.css", "stylesheets/cliquet.css"]
 nav = [
   { "Quickstart" = "index.md" },
   { "Create and publish" = "create-and-publish.md" },
@@ -37,11 +38,13 @@ nav = [
 language = "en"
 # The header and the home page, made to match the site: see docs-theme/.
 custom_dir = "docs-theme"
-# The site's fonts are the system's: no font is fetched from Google.
+# The site's own fonts, Inter and Inter Tight, from /vendor/fonts/fonts.css in extra_css:
+# none is fetched from Google.
 font = false
 favicon = "/favicon.svg"
 features = [
   "content.code.copy",
+  "navigation.footer",
   "navigation.indexes",
   "navigation.instant",
   "navigation.path",
