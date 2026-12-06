@@ -1,5 +1,7 @@
 # Views: an app's screens
 
+Design for someone who glances at the screen on a phone, between two other things.
+
 Read this guide, `docs("views")`, before writing a view, and follow its `docs("views", "Design rules")`. Its Charts and Data grids sections are for a screen that has one: skip them otherwise, and read `docs("views", "Charts")` before a chart, and `docs("views", "Data grids")` before a table people sort and filter. A screen is semantic HTML: a `<button>`, a `<table>`, a `<label>` around its field, `role="tablist"`. Cliquet draws each as it is, so a screen needs few classes, which `builder.find_classes(text)` lists.
 
 Set the app's `language` to the language its screens are written in, as `docs("app")` says. Without it, a French app's data grids, numbers and dates are in English.
@@ -520,7 +522,7 @@ Tests show that a view lays out. They don't show how it looks: a table can pass 
 
 Every function below works on the preview, as step 7 of `docs("start", "The steps")` says. For a new app, write made-up first data first, so that its screen isn't empty: see `docs("start", "First data")`.
 
-**Take screenshots.** `builder.screenshot(role=...)` takes each view of that role, and needs `role` when the app has several, as two pictures: one as wide as a conversation, 768 pixels, and one as wide as a phone or a side panel, 390 pixels, drawn as `builder.click` draws them. It answers their names, and the pictures follow the program's answer, each after its name. Look at both. A picture shows at most the top 1,600 pixels of a screen, and the line before it says when it was cut. So does `builder.click`'s. Check that nothing is cut off, that numbers and labels read well, and that an empty list says so. Fix the view and take them again. Take them for each role whose screen differs. `builder.screenshot(view=..., role=...)` takes one view only.
+**Take screenshots.** `builder.screenshot(role=...)` takes each view of that role, and needs `role` when the app has several, as two pictures: one as wide as a conversation, 768 pixels, and one as wide as a phone or a side panel, 390 pixels, drawn as `builder.click` draws them. It answers their names, and the pictures follow the program's answer, each after its name. Look at both. A picture shows at most the top 1,600 pixels of a screen, and the line before it says when it was cut. So does `builder.click`'s. Check that nothing is cut off, that numbers and labels read well, and that an empty list says so. Take one round for each role whose screen differs, plus one in the dark theme, below. Then fix what is wrong in one pass, and show the view to the person: they are waiting. When the same failure comes back after a fix, tell them what blocks it and what you tried, instead of trying again. `builder.screenshot(view=..., role=...)` takes one view only.
 
 The pictures are in the light theme. A person whose assistant is in dark mode sees the dark theme, so before you publish, take them once with `theme="dark"` and check that every text still reads.
 
