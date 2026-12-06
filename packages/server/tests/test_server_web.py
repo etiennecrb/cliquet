@@ -124,7 +124,7 @@ def test_an_app_s_page_shows_the_latest_changes(server, tmp_path: Path) -> None:
     assert "record_sale" in text
     assert "till" in text
     recent = overview.split('id="recent"')[1].split("</ul>")[0]
-    assert "<code>record_sale</code>" in recent and "till, " in recent
+    assert "<code>record_sale</code>" in recent and "till · " in recent
 
 
 def test_text_from_an_app_is_escaped(server, tmp_path: Path) -> None:
