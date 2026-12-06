@@ -88,8 +88,6 @@ body:not(.app-page) {
         stroke: var(--color-primary); stroke-width: 2; stroke-linejoin: round; }
 .label-text { font-size: 0.875rem; font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 1rem; }
-.connect { display: flex; flex-direction: column; }
-.connect > .copy-field { margin-bottom: 0.5rem; }
 .stack-lg, .tab-body { display: flex; flex-direction: column; gap: 1.5rem; }
 
 /* An app's mark: its icon, or the first letter of its name, in the app's accent with white
@@ -265,15 +263,8 @@ form .input, form .select, form .file-input { width: 100%; }
                            font-family: var(--cq-font-mono);
                            font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
 .address { min-height: 2.5rem; user-select: all; }
-/* An address in a line of text: one click selects it whole. */
-.address-inline { user-select: all; overflow-wrap: anywhere; }
-.agent-line { margin-top: 0.75rem; }
-/* One tab per assistant: its steps under the row of tabs. */
+/* On the server's own machine, one tab per coding agent: its command under the row of tabs. */
 .clients > .tab-content { padding-top: 0.75rem; font-size: 0.875rem; }
-/* A sentence to send an assistant, in the text's own font. */
-.ask { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 2.75rem;
-       padding: 0.5rem 0.875rem; background: var(--color-base-200); user-select: all;
-       border-color: color-mix(in oklab, var(--color-base-content) 20%, #0000); }
 .copy-field > .btn, .snippet > .btn { height: auto; min-height: var(--size); }
 .snippet > pre { font-size: 0.75rem; white-space: pre-wrap; }
 
@@ -387,23 +378,66 @@ form .input, form .select, form .file-input { width: 100%; }
                                  box-shadow: 0 4px 16px rgb(0 0 0 / 0.08); }
 .role-menu .menu a { min-height: 2.5rem; }
 
-/* Using an app from an assistant: the address, then how to add it, client by client. A closed
-   dialog takes no room, so nothing in it counts as on the page. */
+/* Using an app from an assistant, as the website's "Try it" panel: what to copy in a soft box
+   with its button inside, folds with a chevron, and one tab per assistant, each with its logo
+   and numbered steps. A closed dialog takes no room, so nothing in it counts as on the page. */
+.copy-box { display: flex; align-items: center; gap: 0.625rem; min-width: 0;
+            padding: 0.375rem 0.375rem 0.375rem 0.875rem; border: var(--border) solid var(--line);
+            border-radius: 0.75rem; background: var(--color-base-200); }
+.copy-box > :first-child { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
+                           scrollbar-width: thin; user-select: all; }
+.copy-box > code { font-size: 0.8125rem; }
+.copy-box > .btn { flex: none; }
+.eyebrow { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+           color: var(--color-primary); }
+.fold { border: var(--border) solid var(--line); border-radius: var(--radius-box); }
+.fold > summary { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem;
+                  cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary > .eyebrow { flex: 1; min-width: 0; }
+.fold-chevron { display: flex; flex: none; width: 1.125rem; height: 1.125rem; color: var(--muted);
+                transition: transform 0.15s; }
+.fold[open] .fold-chevron { transform: rotate(180deg); }
+.fold-body { display: flex; flex-direction: column; gap: 0.75rem; padding: 0 1rem 1rem;
+             font-size: 0.875rem; }
+.fold-body > p, .client-pane > p, .connect-intro { color: var(--muted); }
+/* The tabs are radios in their labels, each followed by its pane: the labels line up on the
+   first row, over a hairline, and the checked one's pane takes the row under it. */
+.client-tabs { display: flex; flex-wrap: wrap; column-gap: 0.25rem; }
+.client-tabs::after { content: ""; order: 1; flex-basis: 100%; margin-top: -1px;
+                      border-top: var(--border) solid var(--line); }
+.client-tab { position: relative; z-index: 1; display: flex; align-items: center; gap: 0.4rem;
+              padding: 0.45rem 0.65rem; border-bottom: 2px solid transparent;
+              font-size: 0.8125rem; color: var(--muted); cursor: pointer; }
+.client-tab:hover { color: var(--color-base-content); }
+.client-tab:has(:checked) { border-bottom-color: var(--color-primary); font-weight: 600;
+                            color: var(--color-base-content); }
+.client-tab:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.client-pane { display: none; order: 2; flex-basis: 100%; flex-direction: column; gap: 0.625rem;
+               padding-top: 0.75rem; font-size: 0.875rem; }
+.client-tab:has(:checked) + .client-pane { display: flex; }
+.client-tab > svg { flex: none; width: 0.95rem; height: 0.95rem; }
+.client-logo { fill: currentColor; }
+.client-steps { display: flex; flex-direction: column; gap: 0.45rem; padding-left: 1.3rem;
+                list-style: decimal; }
+.client-steps li::marker { color: var(--color-primary); font-weight: 700; }
 .modal:not([open]) { display: none; }
 .connect-dialog > .modal-box { display: flex; flex-direction: column; gap: 1rem;
-                               max-width: 36rem; }
-.connect-dialog h2 { padding-inline-end: 2.5rem; font-size: 1.125rem; }
+                               width: min(46rem, calc(100vw - 1.5rem)); max-width: none;
+                               max-height: calc(100dvh - 2rem); overflow-y: auto;
+                               border: var(--border) solid var(--line); }
+@media (width < 560px) { .connect-dialog > .modal-box { padding: 1.125rem; } }
+.connect-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.connect-head > h2 { font-size: 1.375rem; letter-spacing: -0.01em; }
+.connect-close { display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem;
+                 border: var(--border) solid var(--line); border-radius: 999px;
+                 background: transparent; color: var(--muted); cursor: pointer; }
+.connect-close:hover { color: var(--color-base-content); }
+.connect-close > svg { width: 1.125rem; height: 1.125rem; }
+.connect-intro { font-size: 0.875rem; }
+/* The app's page's own dialog, until it takes connect_dialog.html. */
+.connect-dialog > .modal-box > h2 { padding-inline-end: 2.5rem; }
 .modal-close { position: absolute; top: 1rem; right: 1rem; }
-.connect > .fold { border-top: var(--border) solid var(--line);
-                                             border-radius: 0; }
-.fold > .collapse-title { min-height: 2.75rem; padding: 0.625rem 2.5rem 0.625rem 0;
-                          font-size: 0.875rem; font-weight: 600; }
-.fold > .collapse-content { padding-inline: 0; font-size: 0.875rem; }
-.fold.collapse-arrow > .collapse-title::after { inset-inline-end: 0.75rem; }
-.fold .link { overflow-wrap: anywhere; }
-.steps-list { display: flex; flex-direction: column; gap: 0.375rem; padding-left: 1.25rem;
-              list-style: decimal; }
-.agent { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.75rem; }
 
 /* An app's page: its buttons beside its name; a draft's card: its links under its text. */
 .app-head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

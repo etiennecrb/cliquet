@@ -565,10 +565,9 @@ def test_the_build_page_warns_about_a_remote_development_login(
         assert "can build as etienne" in text
         assert "https://cliquet.example/me/mcp" in text
         # The steps are for a server reached over the internet: no development token.
-        assert "claude mcp add --transport http cliquet https://cliquet.example/me/mcp" in text
-        assert 'href="https://claude.ai/customize/connectors"' in text
-        assert "pi mcp add cliquet --url https://cliquet.example/me/mcp" in text
-        assert "opencode mcp add cliquet --url https://cliquet.example/me/mcp" in text
+        assert 'data-copy="https://cliquet.example/me/mcp"' in text
+        assert "then <b>Add custom connector</b>" in text
+        assert "Add the address above as a remote MCP server in your app." in text
         assert "Bearer dev" not in text and "cliquet-server mcp" not in text
 
 
