@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{# An app's own pages: the icon its endpoint gives a client, or Cliquet's mark, and the
+   screen's colours, so a page and the screen it frames look like one. #}
+{% block icons %}
+{% if icon_href %}
+<link rel="icon" href="{{ icon_href }}" type="image/svg+xml">
+{# The app's icon is an SVG alone, so a browser that wants a raster still has the mark's. #}
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+{% else %}
+{{ super() }}
+{% endif %}
+{% endblock %}
+{% block site_meta %}{% endblock %}
+{% block body_class %}app-page{% endblock %}

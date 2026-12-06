@@ -1,6 +1,8 @@
+import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from starlette.testclient import TestClient
 
@@ -32,17 +34,42 @@ def git(folder: Path, *args: str) -> str:
     ).stdout
 
 
-def test_a_role_s_page_has_a_tab_per_view(server) -> None:
+def bar_in(page: str) -> dict[str, Any] | None:
+    """The app's bar a screen's host page hands the renderer, or None for a screen alone."""
+    found = re.search(r"^const bar = (.+);$", page, re.MULTILINE)
+    assert found is not None
+    return json.loads(found[1])
+
+
+def test_a_role_s_page_is_its_screen_which_draws_the_app_s_bar(server) -> None:
     with signed_in(server) as client:
         response = client.get("/apps/etienne/shop/staff")
+        screen = client.get("/apps/etienne/shop/staff/screen?view=till&width=full&embed&bar")
     assert response.status_code == 200
-    assert "Till" in response.text and "Shelves" in response.text and "Delivery" in response.text
-    assert 'aria-current="page">Till<' in response.text
-    # The first view opens first. The page shows, along the top of its window, that a click on
-    # the screen works: a long screen would scroll the screen's own bar out of sight.
-    frame = 'data-src="/apps/etienne/shop/staff/screen?view=till&width=full&embed"'
+    # The first view opens first, in a frame that asks for the app's bar: the page has no
+    # header, no tabs and no inbox form of its own.
+    frame = 'data-src="/apps/etienne/shop/staff/screen?view=till&width=full&embed&bar"'
     assert frame in response.text
+    assert 'class="app-page app-fill"' in response.text
+    assert '<a class="tab"' not in response.text and "<header" not in response.text
+    assert "inbox-form" not in response.text
+    # The page shows, along the top of its window, that a click on the screen works, and opens
+    # the dialog the bar's menu asks for.
     assert '"progress progress-primary working-bar"' in response.text
+    assert '<dialog id="connect"' in response.text
+
+    bar = bar_in(screen.text)
+    assert screen.text == host_page(bar=bar)
+    assert bar is not None
+    assert bar["host"] == "browser" and bar["role"] == "staff" and bar["title"] == "Shop"
+    assert [view["name"] for view in bar["views"]] == ["till", "shelves", "delivery"]
+    # Its links are the site's own paths, which the page opens in place.
+    assert bar["links"] == {
+        "page": "/apps/etienne/shop/staff",
+        "manage": "/manage/etienne/shop",
+        "inbox": None,
+        "roles": {"owner": "/apps/etienne/shop/owner", "staff": "/apps/etienne/shop/staff"},
+    }
 
 
 def test_a_tab_reads_as_the_view_s_title_in_the_order_the_views_are_written(server) -> None:
@@ -55,22 +82,26 @@ def test_a_tab_reads_as_the_view_s_title_in_the_order_the_views_are_written(serv
     server.state.apps.publish("etienne", "shop", code, note="a title")
 
     with signed_in(server) as client:
-        page = client.get("/apps/etienne/shop/staff").text
+        screen = client.get("/apps/etienne/shop/staff/screen?view=shelves&embed&bar").text
         opened = client.get("/apps/etienne/shop/staff?view=shelves").text
         manage = client.get("/manage/etienne/shop/views?role=staff&view=shelves").text
 
-    # A view without a title reads as its name, and the tabs follow app.py's order.
-    tabs = [page.index(f">{label}</a>") for label in ("Till", "En rayon", "Delivery")]
-    assert tabs == sorted(tabs)
-    assert "Shelves" not in page
-    # The address still names the view by its function.
-    assert '<a class="tab" href="?view=shelves">En rayon</a>' in page
-    assert '<a class="tab" href="?view=shelves" aria-current="page">En rayon</a>' in opened
-    assert 'title="En rayon"' in opened
+    # A view without a title reads as its name, and the tabs follow app.py's order. The
+    # address still names the view by its function.
+    bar = bar_in(screen)
+    assert bar is not None
+    assert bar["views"] == [
+        {"name": "till", "label": "Till"},
+        {"name": "shelves", "label": "En rayon"},
+        {"name": "delivery", "label": "Delivery"},
+    ]
+    assert "<title>Shop - En rayon</title>" in opened and 'title="En rayon"' in opened
+    assert "screen?view=shelves&width=full&embed&bar" in opened
     assert 'aria-current="page">En rayon</a>' in manage and "Shelves" not in manage
 
 
 def test_the_screen_is_the_sdk_s_host_page(server) -> None:
+    # Without `bar`, as the console's Screens tab frames it, the screen alone.
     with signed_in(server) as client:
         response = client.get("/apps/etienne/shop/staff/screen?view=shelves&embed")
     assert response.status_code == 200
@@ -202,6 +233,9 @@ def test_an_app_without_views_shows_its_tools(server, tmp_path: Path) -> None:
         text = client.get("/apps/etienne/list/-").text
     assert "has no screen" in text
     assert "/apps/etienne/list/mcp" in text
+    # No screen draws the app's bar: a line names the app, with a link to manage it.
+    assert '<header class="app-line">' in text and "<iframe" not in text
+    assert 'href="/manage/etienne/list">Manage</a>' in text
     # It says what to send an assistant, which lists the app's tools: the page doesn't.
     assert 'data-copy="Open List on Cliquet."' in text
     assert "add_item" not in text
@@ -251,8 +285,9 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     with TestClient(server) as client:
         act_as(server, client, person)
         text = client.get("/apps/etienne/shop/staff").text
+        bar = bar_in(client.get("/apps/etienne/shop/staff/screen?view=till&bar").text)
     with signed_in(server) as client:
-        owner = client.get("/apps/etienne/shop/owner").text
+        owner = bar_in(client.get("/apps/etienne/shop/owner/screen?view=till&bar").text)
 
     # The address and how to add it are in a dialog, opened from the app's bar.
     assert '<dialog id="connect"' in text
@@ -286,9 +321,13 @@ def test_a_member_sees_both_mcp_addresses(server) -> None:
     # owner's.
     assert "record_receipt" not in text and "set_price" not in text
     assert "/manage/etienne/shop" not in text
-    # The owner may switch role, and manage the app.
-    assert 'href="/apps/etienne/shop/staff"' in owner
-    assert 'href="/manage/etienne/shop"' in owner
+    # The bar's menu: a member with one role has no other to switch to, and doesn't manage
+    # the app; the owner may switch role, and manage it.
+    assert bar is not None and owner is not None
+    assert bar["links"]["roles"] == {"staff": "/apps/etienne/shop/staff"}
+    assert bar["links"]["manage"] is None
+    assert owner["links"]["roles"]["staff"] == "/apps/etienne/shop/staff"
+    assert owner["links"]["manage"] == "/manage/etienne/shop"
 
 
 def test_the_connection_dialog_follows_the_website_s_panel() -> None:

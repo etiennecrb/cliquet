@@ -264,7 +264,7 @@ def test_an_app_s_tile_takes_the_accent_of_its_published_manifest(server) -> Non
     with signed_in(server) as client:
         owner_home = client.get("/").text
         manage = client.get("/manage/etienne/shop").text
-        page = client.get("/apps/etienne/shop/owner").text
+        screen = client.get("/apps/etienne/shop/owner/screen?view=till&bar").text
 
     # The stock example's accent, kept from the manifest when it was published.
     own, shared = groups(member_home)
@@ -273,7 +273,8 @@ def test_an_app_s_tile_takes_the_accent_of_its_published_manifest(server) -> Non
     assert shop in groups(owner_home)[0]
     assert shop_sm in owner_home and shop_sm in manage, "the sidebar"
     assert '<span class="mark mark-lg" style="--mark: #0f766e"' in manage
-    assert shop in page
+    # The app's page draws it in the app's bar, in its screen.
+    assert '"letter":"S","accent":"#0f766e","icon":null' in screen
 
 
 def test_an_app_s_tile_shows_its_icon_on_its_accent(server) -> None:
@@ -292,7 +293,7 @@ def test_an_app_s_tile_shows_its_icon_on_its_accent(server) -> None:
     with signed_in(server) as client:
         pages = [
             client.get(page).text
-            for page in ("/", "/manage/etienne/shop", "/apps/etienne/shop/owner")
+            for page in ("/", "/manage/etienne/shop", "/apps/etienne/shop/owner/screen?bar")
         ]
 
     drawing = str(icon_svg("clapperboard"))
@@ -300,8 +301,11 @@ def test_an_app_s_tile_shows_its_icon_on_its_accent(server) -> None:
     assert '<path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>' in drawing
     tile = f'<span class="mark" style="--mark: #be123c" aria-hidden="true">{drawing}</span>'
     assert tile in groups(member_home)[1]
-    home, manage, page = pages
-    assert tile in groups(home)[0] and tile in page
+    home, manage, screen = pages
+    assert tile in groups(home)[0]
+    # The app's page draws it in the app's bar, in its screen, with the icon's drawing.
+    assert '"accent":"#be123c","icon":"clapperboard"' in screen
+    assert '"clapperboard":[[' in screen
     assert f'<span class="mark mark-sm" style="--mark: #be123c" aria-hidden="true">{drawing}' in (
         manage
     ), "the sidebar"
@@ -326,14 +330,15 @@ def test_an_app_reads_as_its_own_title(server) -> None:
     apps.publish("etienne", "shop", code, note="A title")
 
     with signed_in(server) as client:
-        pages = [
-            client.get(page).text
-            for page in ("/", "/manage/etienne/shop", "/apps/etienne/shop/owner")
-        ]
+        pages = [client.get(page).text for page in ("/", "/manage/etienne/shop")]
+        own = client.get("/apps/etienne/shop/owner").text
+        screen = client.get("/apps/etienne/shop/owner/screen?bar").text
     for page in pages:
         assert "<span>ShopStock &amp; Co</span>" in page
         assert "<span>Shop</span>" not in page
-    assert "<title>ShopStock &amp; Co" in pages[2]
+    # The app's page is named after it, and its screen's bar too.
+    assert "<title>ShopStock &amp; Co" in own
+    assert '"title":"ShopStock & Co"' in screen
     # The server keeps only a title the SDK would accept, whatever a sandbox's manifest says.
     assert title({"title": "FoodBank HQ"}) == "FoodBank HQ"
     assert title({"title": "x" * 41}) is None and title({"title": 3}) is None
@@ -661,7 +666,7 @@ def test_the_preview_page_follows_the_draft(server) -> None:
 
 
 # Where a preview of a draft with an inbox says what it can't do with one.
-NO_INBOX = "A preview has no inbox panel, and can't pass an inbox item's file to an action."
+NO_INBOX = "A preview has no inbox page, and can't pass an inbox item's file to an action."
 
 
 def test_the_preview_page_says_it_can_t_pass_an_inbox_item_s_file(server) -> None:

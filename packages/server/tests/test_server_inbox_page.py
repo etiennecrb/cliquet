@@ -138,7 +138,7 @@ def test_the_inbox_page_is_for_the_roles_that_add_or_handle(desk: Starlette) -> 
     for answer in (owner, clerk, only_notes, intake):
         assert answer.status_code == 200
         assert 'href="/apps/etienne/desk/' in answer.text and "<h1>Inbox</h1>" in answer.text
-    assert 'class="inbox-back" href="/apps/etienne/desk/clerk"' in clerk.text
+    assert 'class="app-line-name" href="/apps/etienne/desk/clerk"' in clerk.text
     for answer in (owner, clerk):
         assert TITLE in answer.text
         assert '<option value="note"' in answer.text and '<option value="status"' in answer.text
@@ -151,6 +151,20 @@ def test_the_inbox_page_is_for_the_roles_that_add_or_handle(desk: Starlette) -> 
     assert "No item waits for an agent, and none is claimed." in intake.text
     assert "No item you added waits for an agent, and none is claimed." in clerk.text
     assert reader.status_code == 403 and "You can&#39;t use the inbox here" in reader.text
+
+
+def test_a_role_s_page_with_no_screen_links_its_inbox(desk: Starlette) -> None:
+    with signed_in(desk) as client:
+        pages = {}
+        for login, role in (("sam", "clerk"), ("ida", "intake"), ("rae", "reader")):
+            as_member(desk, client, login, role)
+            pages[role] = client.get(f"/apps/etienne/desk/{role}").text
+
+    # The desk has no screen, so no bar: its line links the inbox of a role that adds or
+    # handles items.
+    for role in ("clerk", "intake"):
+        assert f'href="/apps/etienne/desk/{role}/inbox">Inbox</a>' in pages[role]
+    assert "/inbox" not in pages["reader"]
 
 
 def test_a_note_and_files_land_as_an_item(desk: Starlette) -> None:

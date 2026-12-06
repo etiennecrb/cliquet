@@ -810,7 +810,7 @@ def test_each_call_of_an_app_s_server_nudges_its_webhooks(desk: Desk) -> None:
 
     async def main() -> None:
         server = await registry.app_server("etienne", "desk", "clerk", "cleo")
-        # From the app's page, its inbox panel and the console's undo, and from a program.
+        # From the app's page, its inbox page and the console's undo, and from a program.
         server.inbox_add_from_page("ticket", "From the page", "", {})
         server.call_built_in("history", {})
         server.call("count", {})

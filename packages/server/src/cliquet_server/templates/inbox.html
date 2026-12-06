@@ -1,21 +1,9 @@
-{% extends "base.html" %}
-{% from "parts.html" import count, mark %}
+{% extends "app_base.html" %}
+{% from "parts.html" import app_line, count %}
 {# A role's inbox page: a line back to the app, the items it sees, then the form to add one. #}
-{% block icons %}
-{% if icon_href %}
-<link rel="icon" href="{{ icon_href }}" type="image/svg+xml">
-<link rel="icon" href="/favicon.ico" sizes="48x48">
-{% else %}
-{{ super() }}
-{% endif %}
-{% endblock %}
 {% block title %}{{ title }} - Inbox{% endblock %}
-{% block site_meta %}{% endblock %}
-{% block body_class %}app-page{% endblock %}
 {% block body %}
-<header class="inbox-head">
-  <a class="inbox-back" href="{{ page }}" aria-label="Back to {{ title }}">{{ icon("arrow-left") }}{{ mark(tile) }}<span>{{ title }}</span></a>
-</header>
+{{ app_line(tile, title, back=page) }}
 <main class="inbox-page">
   <h1>Inbox</h1>
   {% set panel = inbox.panel if inbox else none %}

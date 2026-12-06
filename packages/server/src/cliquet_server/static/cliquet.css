@@ -331,7 +331,14 @@ form .input, form .select, form .file-input { width: 100%; }
    in dark mode. */
 .screen { display: block; width: 100%; height: 60vh; border: 0; color-scheme: normal; }
 
-/* An app's own pages: a slim bar, then the screen at the width it was designed for. */
+/* An app's own page: the screen fills the window, and scrolls inside its frame under the app's
+   bar, which it draws itself. The window doesn't scroll, so the bar stays in sight, and dvh
+   follows a phone's toolbars as they come and go. */
+.app-fill { overflow: hidden; }
+.app-fill > .screen { height: 100vh; height: 100dvh; }
+
+/* The builder's preview: a slim bar, then the screen at the width it was designed for, in a
+   column that an app's page without a screen keeps too. */
 .app-bar { position: sticky; top: 0; z-index: 10; background: var(--color-base-100);
            border-bottom: var(--border) solid var(--line); }
 .app-bar-row { justify-content: space-between; gap: 0.75rem; max-width: 48rem; min-height: 0;
@@ -344,16 +351,9 @@ form .input, form .select, form .file-input { width: 100%; }
 @media (width < 480px) { .app-bar-actions .btn { --btn-p: 0.5rem; } }
 .app-tabs { max-width: 48rem; margin: 0 auto; padding: 0 1rem; }
 .app-main { max-width: 48rem; margin: 0 auto; padding-bottom: 3rem; }
-/* Added to a phone's home screen, a role's page is the app itself: the bar's name, roles,
-   Manage and assistant button are the browser's page's, and only the tabs stay, if any. The
-   screen's frame takes its height from its content, so it needs nothing more. */
-@media (display-mode: standalone) {
-  .app-bar-row, .app-bar:not(:has(.app-tabs)) { display: none; }
-}
 /* While a click on a screen works: daisyUI's running progress, as a slim bar along the top of
    the window, in the accent, as the renderer draws one along the top of a screen in an
-   assistant. A frame is as tall as its screen, so the screen's own bar would scroll out of
-   sight under the app's bar. */
+   assistant. A frame as tall as its screen would scroll the screen's own bar out of sight. */
 .working-bar { position: fixed; inset: 0 0 auto; z-index: 30; height: 2px; border-radius: 0;
                pointer-events: none; }
 /* daisyUI's stroke stands still, or in Firefox isn't drawn, for less motion: a solid bar. */
@@ -361,24 +361,25 @@ form .input, form .select, form .file-input { width: 100%; }
 .preview-banner { margin: 1rem 1rem 0; }
 .app-empty { display: flex; flex-direction: column; gap: 0.75rem; padding: 2rem 1rem 0; }
 .app-empty h1 { font-size: 1.25rem; }
-/* The inbox panel, under the screen, for a role that may add items. */
-.inbox-panel { margin: 1.5rem 1rem 0; scroll-margin-top: 4rem; }
-/* A role's inbox page: a line back to the app, then the items and the form in one column. */
-.inbox-head { border-bottom: var(--border) solid var(--line); }
-.inbox-back { display: flex; align-items: center; gap: 0.625rem; max-width: 48rem;
-              min-height: 3.25rem; margin: 0 auto; padding: 0.375rem 1rem; font-weight: 600; }
-.inbox-back > svg { flex: none; width: 1.125rem; height: 1.125rem; }
-.inbox-back > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The line atop an app's own page that no screen's bar tops, a role's inbox or a role without
+   screens: the app's mark and name, then links to its other pages. */
+.app-line { border-bottom: var(--border) solid var(--line); }
+.app-line-row { display: flex; align-items: center; justify-content: space-between;
+                gap: 0.5rem 1rem; max-width: 48rem; min-height: 3.25rem; margin: 0 auto;
+                padding: 0.375rem 1rem; }
+.app-line-name { display: flex; align-items: center; gap: 0.625rem; min-width: 0;
+                 font-weight: 600; }
+.app-line-name > svg { flex: none; width: 1.125rem; height: 1.125rem; }
+.app-line-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-line-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem 1rem;
+                  font-size: 0.875rem; }
+/* A role's inbox page: the items and the form in one column. */
 .inbox-page { display: flex; flex-direction: column; gap: 1rem; max-width: 48rem;
               margin: 0 auto; padding: 1.5rem 1rem 3rem; }
 .inbox-page h1 { font-size: 1.25rem; }
 .inbox-items .row-text > * { overflow-wrap: anywhere; }
 .inbox-form { display: flex; flex-direction: column; gap: 0.25rem; }
 .inbox-form :is(.input, .select, .textarea, .file-input) { width: 100%; }
-@media (width < 480px) {
-  .connect-label { display: none; }
-  .connect-button { width: 2.5rem; }
-}
 .role-menu > summary { list-style: none; }
 .role-menu > summary::-webkit-details-marker { display: none; }
 .role-menu > .dropdown-content { z-index: 20; min-width: 10rem; margin-top: 0.25rem;
@@ -445,9 +446,6 @@ form .input, form .select, form .file-input { width: 100%; }
 .connect-close:hover { color: var(--color-base-content); }
 .connect-close > svg { width: 1.125rem; height: 1.125rem; }
 .connect-intro { font-size: 0.875rem; }
-/* The app's page's own dialog, until it takes connect_dialog.html. */
-.connect-dialog > .modal-box > h2 { padding-inline-end: 2.5rem; }
-.modal-close { position: absolute; top: 1rem; right: 1rem; }
 
 /* An app's page: its buttons beside its name; a draft's card: its links under its text. */
 .app-head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

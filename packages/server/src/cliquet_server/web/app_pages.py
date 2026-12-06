@@ -19,7 +19,9 @@ from cliquet.inbox import WAITING
 from cliquet.limits import MAX_INBOX_CONTENT, MAX_INBOX_FILE, MAX_INBOX_FILES, MB
 from cliquet.mcp_server import AppServer
 from cliquet.tools import INBOX_PAGE, listed
+from cliquet_server.app_bar import app_bar
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path
+from cliquet_server.apps import Live
 from cliquet_server.db import PersonInfo, Right, may
 from cliquet_server.endpoints import (
     NoRole,
@@ -235,8 +237,8 @@ class AppPages:
         return RedirectResponse(f"/apps/{login}/{name}/{opened.address}", status_code=303)
 
     async def role_page(self, request: Request) -> Response:
-        """The app's page for one role: its screens, tools, rules and MCP address, and the
-        inbox panel for a role that may add items."""
+        """The app's page for one role: its screens, which draw the app's bar, and how to use
+        it from an assistant."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
         found = await self._opened(request, login, name, role, prompt=True)
@@ -365,15 +367,11 @@ class AppPages:
         """The app's page for the role it was opened as."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
-        server, live, held = opened.server, opened.live, opened.held
+        server = opened.server
         picked = pick_view(request, server)
         if isinstance(picked, Response):
             return picked
-        # The app the server was made from, if a publish just replaced it.
-        if live.runtime is not server.runtime:
-            current = self.apps.current(login, name)
-            live = current if current is not None else await self.apps.started(login, name)
-            held = await anyio.to_thread.run_sync(self.apps.held_roles, person, live)
+        live, held = await self._made_from(person, opened)
         manifest = server.runtime.manifest
         identity = app_identity(live.info, manifest)
         here = f"/apps/{login}/{name}"
@@ -388,15 +386,27 @@ class AppPages:
             "home_name": home_name(identity["title"], role, held),
             "accent": accent(manifest),
             "role": role,
+            # A role without screens has no bar: its page links the person's other roles, and
+            # Manage for the owner, while they may build.
             "roles": held,
-            # The owner's link to manage the app, while they may build.
             "owner": person.login == login and may(person, Right.BUILD),
+            "inbox": bool(server.adds or server.handles),
             **picked,
             **addresses(self.site, live),
-            "csrf": self.auth.csrf_token(request) or "",
-            "inbox": _inbox_context(server.adds, f"{here}/{role}/inbox", InboxForm()),
         }
         return render(request, "app.html", context)
+
+    async def _made_from(self, person: PersonInfo, opened: Opened) -> tuple[Live, list[str]]:
+        """The app the opened server was made from, and the roles the person holds there: the
+        app now live, if a publish just replaced the one the server was opened on."""
+        live, server = opened.live, opened.server
+        if live.runtime is server.runtime:
+            return live, opened.held
+        login, name = live.info.login, live.info.name
+        current = self.apps.current(login, name)
+        live = current if current is not None else await self.apps.started(login, name)
+        held = await anyio.to_thread.run_sync(self.apps.held_roles, person, live)
+        return live, held
 
     async def web_manifest(self, request: Request) -> Response:
         """The role's page as a web app a phone installs: its name, address, colours and
@@ -450,13 +460,21 @@ class AppPages:
         return JSONResponse(content, media_type="application/manifest+json", headers=_PRIVATE)
 
     async def screen(self, request: Request) -> Response:
-        """The frame that draws the app's screens for one role."""
+        """The frame that draws the app's screens for one role. With `?bar`, as the role's
+        page asks, the screen wears the app's bar and fills the window; without it, as in the
+        console's Screens tab, it is the screen alone."""
         login, name = request.path_params["login"], request.path_params["app"]
         role = request.path_params["role"]
         found = await self._opened(request, login, name, role)
         if isinstance(found, Response):
             return found
-        return HTMLResponse(host_page())
+        if "bar" not in request.query_params:
+            return HTMLResponse(host_page())
+        person, opened = found
+        live, held = await self._made_from(person, opened)
+        # Its links are the site's own paths: the page opens them where it is served.
+        bar = app_bar("browser", "", person, live.info, opened.server, role, held)
+        return HTMLResponse(host_page(bar=bar))
 
     async def rpc(self, request: Request) -> Response:
         """Answer a call from a screen, as the signed-in person and role."""

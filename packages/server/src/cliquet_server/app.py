@@ -148,7 +148,7 @@ def _host_name(scope: Scope) -> str | None:
 
 
 # The routes whose body may pass `MAX_BODY`: the upload pages, a draft's and a reference's, and
-# an app page's inbox panel, whose files Starlette spools to disk.
+# a role's inbox page, whose files Starlette spools to disk.
 BODY_LIMITS = {
     UPLOAD_PATH: MAX_UPLOAD,
     FILE_UPLOAD_PATH: MAX_FILE_UPLOAD,

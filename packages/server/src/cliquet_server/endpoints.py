@@ -235,7 +235,7 @@ class NudgingServer(AppServer):
     """An app's server that calls `nudge` once each of its calls ends, whatever it answers,
     since one may have changed the app's work: added an item to its inbox, kept a change, or
     asked for an effect. Every way to call an app goes through one of these three: its own
-    endpoint, the person's, its page's screens and inbox panel, and the console's undo."""
+    endpoint, the person's, its page's screens, its inbox page, and the console's undo."""
 
     def __init__(self, *args: Any, nudge: Callable[[], None], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
