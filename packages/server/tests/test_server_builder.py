@@ -30,6 +30,7 @@ from cliquet_server.me import (
     UPLOAD_FILE,
 )
 from cliquet_server.settings import Settings, SettingsError
+from cliquet_server.tooling import OPEN_PAGE
 
 from .server_helpers import (
     NOW,
@@ -73,6 +74,8 @@ def test_read_app_overview_of_a_published_app(shop, builder: Builder) -> None:
         f"[Shop - owner]({BASE}/apps/etienne/shop/owner), "
     )
     assert "MCP addresses, assistant_url and agent_url, as code to copy" in info["next"]
+    # How to show the app on any host, said where every host gives it to the model.
+    assert f"show the person the app with show_app. Otherwise: {OPEN_PAGE}" in info["next"]
     tools = {tool["name"]: tool for tool in info["tools"]}
     assert tools["record_sale"]["kind"] == "action"
     assert tools["record_sale"]["roles"] == ["owner", "staff"]
@@ -281,14 +284,15 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 
 # What a model reads of each tool before its first call, in bytes: its name, title,
 # description and input schema, never the host's own `_meta`. Every conversation carries them
-# all, so details go in the guides and in the answers.
-# The person's tools are everyone's, a user's who never builds too: about 6.2 KB, of which
-# ask_for_app_file is 0.65 KB and execute 2.5 KB.
-MAX_ME_TOOLS_SIZE = 7_400
-# The builder's tools that a model calls, besides the person's: about 9.7 KB, of which
-# build_app is 2.6 KB with the arguments of each edit and the list of the builder's functions,
-# and the webhooks' three 1.4 KB.
-MAX_BUILDER_TOOLS_SIZE = 9_900
+# all, so details go in the guides and in the answers. The rules of the server's instructions
+# are in them too, as some hosts never give the model the instructions.
+# The person's tools are everyone's, a user's who never builds too: about 7.4 KB, of which
+# ask_for_app_file is 0.65 KB and execute 3 KB, with the positional arguments it describes.
+MAX_ME_TOOLS_SIZE = 7_500
+# The builder's tools that a model calls, besides the person's: about 10.3 KB, of which
+# build_app is 2.9 KB with the arguments of each edit and the list of the builder's functions,
+# and the webhooks' three 1.5 KB.
+MAX_BUILDER_TOOLS_SIZE = 10_500
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:

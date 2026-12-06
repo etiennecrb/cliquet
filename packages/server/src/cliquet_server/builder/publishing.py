@@ -26,6 +26,7 @@ from cliquet_server.engine import AppFailed
 from cliquet_server.executor import BuildProblems, SandboxError, no_screenshots
 from cliquet_server.manifest import label, rule_texts, title, tool_rows
 from cliquet_server.repos import Publish, changed, remark_of
+from cliquet_server.tooling import OPEN_PAGE
 
 from .errors import BuilderError
 from .workshop import Build, Workshop, migration_changes
@@ -183,7 +184,7 @@ class Publishing:
             "versions": [
                 version_row(one) for one in self.apps.repo(login, app).publishes(limit=10)
             ],
-            "next": f"The web pages: {_page_links(app, manifest, addresses)}. {SHOW_ADDRESSES}",
+            "next": _pages(app, manifest, addresses),
         }
 
     def check_app(self, login: str, app: str) -> dict[str, Any]:
@@ -227,7 +228,7 @@ class Publishing:
             "changes": None,
             "data": data,
             "next": "Run the tests with builder.test(). Before builder.publish(remark), tell the "
-            "person what changes and data say."
+            "person what changes and data say, and publish only once they agree."
             if ok
             else "Fix the problems, then call builder.check() again.",
         }
@@ -352,8 +353,7 @@ class Publishing:
             **addresses,
             "changes": checked.changes,
             "data": checked.data if data is None else _first_data(data),
-            "next": "Give the person the web page first: "
-            f"{_page_links(app, manifest, addresses)}. {SHOW_ADDRESSES} "
+            "next": f"{_pages(app, manifest, addresses)} Show them the app before the rest. "
             f"The page asks the person to sign in, so you can't fetch it{see} "
             "To use it from their assistant, the person connects it once to assistant_url, "
             f"then asks it to open {app}. An agent that runs on its own, such as a routine, "
@@ -563,6 +563,15 @@ class Publishing:
             ],
             "waiting": waiting,
         }
+
+
+def _pages(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:
+    """The app's web pages, and how to show the person the app on any host: some never give
+    the model the server's instructions, so an answer that gives the pages says it."""
+    return (
+        f"The web pages: {_page_links(app, manifest, addresses)}. If this chat draws views, "
+        f"show the person the app with show_app. Otherwise: {OPEN_PAGE} {SHOW_ADDRESSES}"
+    )
 
 
 def _page_links(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:

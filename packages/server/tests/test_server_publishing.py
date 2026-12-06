@@ -16,6 +16,7 @@ from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.publishing import NO_CHANGE, manifest_changes
 from cliquet_server.executor import SandboxError
+from cliquet_server.tooling import OPEN_PAGE
 
 from .server_helpers import (
     STAFF,
@@ -368,7 +369,11 @@ def test_publish_in_one_step(builder: Builder) -> None:
     assert "assistant_url" in result["next"] and "agent_url" in result["next"]
     assert result["web_urls"] == {"-": "http://127.0.0.1:8800/apps/etienne/tasks/-"}
     # An app without roles has one page to give, named by the app.
-    assert "first: [Tasks](http://127.0.0.1:8800/apps/etienne/tasks). Present" in result["next"]
+    assert result["next"].startswith(
+        "The web pages: [Tasks](http://127.0.0.1:8800/apps/etienne/tasks). To show the person "
+        f"the app, use show_app if this chat draws views. {OPEN_PAGE} Present"
+    )
+    assert "Show them the app before the rest." in result["next"]
     assert "/tasks/-" not in result["next"]
     live = builder.apps.live("etienne", "tasks")
     assert live.runtime.query_json(Caller("etienne", None), "items", {}) == []
@@ -707,10 +712,13 @@ def test_publish_checks_the_live_data_as_it_is(
     # The app's page, then each role's, as links named by the app: the MCP addresses are code.
     page = "http://127.0.0.1:8800/apps/etienne/shop"
     assert (
-        f"first: [Shop]({page}), [Shop - owner]({page}/owner), [Shop - staff]({page}/staff). "
-        "Present web pages as Markdown links, and the MCP addresses, assistant_url and "
-        "agent_url, as code to copy, never as links. The page asks the person to sign in, so "
-        "you can't fetch it: see the app's screens with builder.screenshot()."
+        f"The web pages: [Shop]({page}), [Shop - owner]({page}/owner), [Shop - staff]"
+        f"({page}/staff). If this chat draws views, show the person the app with show_app. "
+        f"Otherwise: "
+        f"{OPEN_PAGE} Present web pages as Markdown links, and the MCP addresses, assistant_url "
+        "and agent_url, as code to copy, never as links. Show them the app before the rest. "
+        "The page asks the person to sign in, so you can't fetch it: see the app's screens "
+        "with builder.screenshot()."
     ) in result["next"]
     live = builder.apps.live("etienne", "shop").runtime.query_json(STAFF, "stock", {})
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 9
