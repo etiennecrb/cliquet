@@ -21,6 +21,7 @@ Cliquet gives people and their agents an app: a tracker, a dashboard or a whole 
 | `website/`, `wrangler.jsonc` | The website: its static files in `public/`, its legal and privacy notices, and its Cloudflare configuration, which says how it is deployed |
 | `website/docs/` | The docs at cliquet.dev/docs, built by Zensical: the only documentation for people, from the quickstart to self-hosting |
 | `.github/workflows/` | CI: the definition of done, and the integration tests against a real Sprite and a real Docker |
+| `evals/` | LLM evals of the builder's guides: a real model builds each case's app for a simulated person on a local server, then the harness scores the transcript. They need the `evals` dependency group: pydantic-ai and pydantic-evals, MIT-licensed, needing no system libraries, about 55 MB installed with what they pull in |
 
 ## Commands
 
@@ -49,6 +50,7 @@ uv run python scripts/docs-diagrams.py  # draw the docs' diagrams again
 npx wrangler dev                     # serve the website and the built docs at localhost:8787
 uv run alembic upgrade head          # bring the local database to the newest revision, then
 uv run alembic revision --autogenerate -m "add owners' last use"  # write one for a model change
+FIREWORKS_API_KEY=... uv run --group evals python -m evals.run  # the builder evals: see evals/README.md
 ```
 
 Examples are templates: copy one with `cliquet new` before serving it with `cliquet serve`.
@@ -79,6 +81,7 @@ uv run pytest -n 0         # one process, for debugging shared state
 - The server's tests are a package: `packages/server/tests/` has an `__init__.py`, its files are named `test_server_<topic>.py`, and shared helpers go in `server_helpers.py`. Don't add an `__init__.py` to `packages/sdk/tests/`.
 - No sleeping in tests. Wait for a port, a file or a condition, with a deadline.
 - A real Fly Sprite costs money, so the tests against one run only by hand, from `.github/workflows/integration-sprites.yml`. A Sprite made for a test is named `cliquet-test-…`, and deleted when the test ends, even when it fails.
+- The evals in `evals/` call a paid model, so they too run only by hand. CI only type-checks the harness and tests it on a recorded transcript.
 - The examples in `builder/examples/` are apps built with the builder, one for each kind of app the builder's guides teach from. A change to the SDK keeps them passing.
 
 ### The app-facing SDK
