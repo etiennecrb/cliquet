@@ -24,6 +24,7 @@ from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
 from cliquet_server.app_auth import AppAuth
 from cliquet_server.apps import Apps, AppStarting
+from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.callers import EndpointAuth, RefuseTokens
 from cliquet_server.db import open_database
@@ -394,6 +395,9 @@ def create_app(
     app.state.settings = settings
     app.state.database = database
     app.state.health = Health(database, settings.data_dir)
+    # Read as the server starts: the code it runs, not a checkout's edits made since.
+    build = this_build()
+    app.state.build = {"build": build.id, "built_at": build.built_at.isoformat()}
     app.state.executor = used
     app.state.apps = apps
     app.state.registry = registry
@@ -408,9 +412,10 @@ def create_app(
 
 
 async def _healthz(request: Request) -> JSONResponse:
-    """Answer whether the server can work, with its version, and 503 with the failing parts."""
+    """Answer whether the server can work, with its version and build, and 503 with the failing
+    parts."""
     health: Health = request.app.state.health
+    named = {"version": __version__, **request.app.state.build}
     if failing := await health.failing():
-        body = {"ok": False, "version": __version__, "failing": failing}
-        return JSONResponse(body, status_code=503)
-    return JSONResponse({"ok": True, "version": __version__})
+        return JSONResponse({"ok": False, **named, "failing": failing}, status_code=503)
+    return JSONResponse({"ok": True, **named})
