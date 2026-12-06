@@ -43,7 +43,8 @@ WHEN_ASKED = (
 OPEN_PAGE = (
     "To show the person a page, open it in this turn: in a preview pane beside the chat if you "
     "have one, where they see the app and the chat together, else in a browser. If you can open "
-    "neither, give them the address and say it opens in their browser."
+    "neither, give it as a Markdown link named by what it shows, never a bare address, and say "
+    "it opens in their browser."
 )
 
 

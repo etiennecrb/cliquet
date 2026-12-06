@@ -370,11 +370,14 @@ def test_publish_in_one_step(builder: Builder) -> None:
     assert result["web_urls"] == {"-": "http://127.0.0.1:8800/apps/etienne/tasks/-"}
     # An app without roles has one page to give, named by the app; without a view, show_app,
     # which shows one, isn't named.
+    # An app with no view has nothing to see: its page is given only when the person asks.
     assert result["next"].startswith(
-        f"The web pages: [Tasks](http://127.0.0.1:8800/apps/etienne/tasks). {OPEN_PAGE} Present"
+        "The app has no screen: the person uses it by asking you, in this chat. Its web pages, "
+        "[Tasks](http://127.0.0.1:8800/apps/etienne/tasks), only say how to connect another "
+        "assistant to it: give them only when the person asks for that."
     )
     assert "show_app" not in result["next"]
-    assert "Show them the app before the rest." in result["next"]
+    assert "Show them the app" not in result["next"]
     assert "/tasks/-" not in result["next"]
     live = builder.apps.live("etienne", "tasks")
     assert live.runtime.query_json(Caller("etienne", None), "items", {}) == []
@@ -728,7 +731,7 @@ def test_publish_checks_the_live_data_as_it_is(
     again = builder.publish_app("etienne", "shop", "Same version again")
     assert (
         "The page asks the person to sign in, so you can't fetch it. Screenshots and clicks "
-        f"can't be taken on this server: {NO_BROWSER} To use it"
+        f"can't be taken on this server: {NO_BROWSER} Only when"
     ) in again["next"]
     assert "builder.screenshot()" not in again["next"]
 

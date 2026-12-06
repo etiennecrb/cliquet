@@ -345,6 +345,12 @@ class Publishing:
         restored = {} if checked.restores is None else {"restores": checked.restores}
         cant = no_screenshots(self.apps.executor)
         see = ": see the app's screens with builder.screenshot()." if cant is None else f". {cant}"
+        shown = (
+            "Show them the app before the rest. The page asks the person to sign in, so you "
+            f"can't fetch it{see} "
+            if manifest["views"]
+            else ""
+        )
         return {
             "app": app,
             "published": True,
@@ -353,12 +359,12 @@ class Publishing:
             **addresses,
             "changes": checked.changes,
             "data": checked.data if data is None else _first_data(data),
-            "next": f"{_pages(app, manifest, addresses)} Show them the app before the rest. "
-            f"The page asks the person to sign in, so you can't fetch it{see} "
-            "To use it from their assistant, the person connects it once to assistant_url, "
-            f"then asks it to open {app}. An agent that runs on its own, such as a routine, "
-            "connects to agent_url with a token limited to this app, made at tokens_url. "
-            "Both are MCP endpoints, not browser links. "
+            "next": f"{_pages(app, manifest, addresses)} {shown}"
+            "Only when the person asks to use the app from another assistant: they connect it "
+            f"once to assistant_url, then ask it to open {app}. Only when they ask for an agent "
+            "that runs on its own, such as a routine: it connects to agent_url with a token "
+            "limited to this app, made at tokens_url. Both are MCP endpoints, not browser "
+            "links. "
             "An agent with a session at agent_url must connect again to see the new tools, "
             "and an assistant opens the app again." + (f" {PREVIEW_ENDED}" if ended else ""),
         }
@@ -567,12 +573,18 @@ class Publishing:
 
 def _pages(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:
     """The app's web pages, and how to show the person the app on any host: some never give
-    the model the server's instructions, so an answer that gives the pages says it. show_app
-    shows a view, so it is named only for an app that has one."""
-    shown = "If this chat draws views, show the person the app with show_app. Otherwise: "
+    the model the server's instructions, so an answer that gives the pages says it. An app with
+    no view has nothing to see: its page only says how to connect another assistant."""
+    links = _page_links(app, manifest, addresses)
+    if not manifest["views"]:
+        return (
+            "The app has no screen: the person uses it by asking you, in this chat. Its web "
+            f"pages, {links}, only say how to connect another assistant to it: give them only "
+            f"when the person asks for that. {SHOW_ADDRESSES}"
+        )
     return (
-        f"The web pages: {_page_links(app, manifest, addresses)}. "
-        f"{shown if manifest['views'] else ''}{OPEN_PAGE} {SHOW_ADDRESSES}"
+        f"The web pages: {links}. If this chat draws views, show the person the app with "
+        f"show_app. Otherwise: {OPEN_PAGE} {SHOW_ADDRESSES}"
     )
 
 
