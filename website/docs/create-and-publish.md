@@ -95,7 +95,7 @@ Ask your assistant, in your own words:
 
 Your assistant may ask you to confirm a change before it makes it. A change that breaks a rule is refused, with the reason, and nothing changes. A booking of Oak from 15:00 to 16:00, when it is already booked from 14:00 to 15:30, is refused: bookings of a room never overlap.
 
-You and your colleagues can also use the app's screens, in a browser or on a phone. Open them with **Open the app** on the app's page in the console.
+You and your colleagues can also use the app's screens, in a browser or on a phone. Open them with **Open the app** on the app's page in the console. The app's bar holds a tab for each screen and a **…** menu. The menu switches role, and opens **Manage**, the app's inbox and **Use from your AI assistant** when they apply to you.
 
 ![The meeting rooms' Week screen: every room's bookings, day by day](assets/screens/app-week-light.webp#only-light){ .cq-shot }
 ![The meeting rooms' Week screen: every room's bookings, day by day](assets/screens/app-week-dark.webp#only-dark){ .cq-shot }
@@ -142,7 +142,7 @@ Each role's screens can sit on your phone's home screen, like an app of their ow
 
     </div>
 
-The app on your home screen shows only the screens, with their tabs. To switch role, manage the app or connect your assistant, open it in the browser. With several roles, add each one you use: each is named after the app and its role. The first time you open it, it may ask you to sign in again. It needs a connection, since your data stays in Cliquet.
+The app on your home screen shows the same bar as in the browser. Its **…** menu switches role, manages the app or connects your assistant. With several roles, add each one you use: each is named after the app and its role. The first time you open it, it may ask you to sign in again. It needs a connection, since your data stays in Cliquet.
 
 ## Manage your app
 
