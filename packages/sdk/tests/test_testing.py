@@ -17,8 +17,7 @@ from test_runtime import CLOCK_APP, DAYS_APP, after
 from cliquet.errors import AppFailed
 from cliquet.manifest import load_app
 from cliquet.runtime import CHANGED, Committed
-from cliquet.screens import text
-from cliquet.testing import Denied, InvalidArguments, World, given, refused
+from cliquet.testing import Denied, InvalidArguments, World, given, refused, text
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 
@@ -257,7 +256,7 @@ def test_views_are_laid_out_through_the_runtime(write_app: WriteApp) -> None:
     m = load(write_app)
     w = world(m, {"notes.txt": "first\nsecond\n"})
     owner, reader = w.connect("owner"), w.connect("reader")
-    assert text(reader.view(m.board)["body"]) == "2 notes first second"
+    assert text(reader.view(m.board)) == "2 notes first second"
     # The screen is laid out for the caller: only the owner gets the form that adds.
     assert "'data-call': 'add'" in str(owner.view(m.board))
     assert "add" in owner.view(m.board)["tools"]
@@ -265,7 +264,7 @@ def test_views_are_laid_out_through_the_runtime(write_app: WriteApp) -> None:
     # A view takes its arguments as a query does, and says how to draw it again.
     found = reader.view(m.board, containing="sec")
     assert found["arguments"] == {"containing": "sec"}
-    assert text(found["body"]) == "2 notes second"
+    assert text(found) == "2 notes second"
     with pytest.raises(InvalidArguments):
         reader.view(m.board, containing=3)
     with pytest.raises(TypeError, match="is not a view of notes"):
@@ -518,11 +517,11 @@ def test_a_transaction_in_the_harness(write_app: WriteApp) -> None:
     assert refused[str(Path(m.__file__).resolve())] == {"no_secret"}
     inside.call(m.add, text="second").expect_ok()
     screen = inside.view(m.board)
-    assert "2 notes" in text(screen["body"])
+    assert "2 notes" in text(screen)
     # The screen's calls stay in the transaction.
     assert screen["transaction"] == inside.id
     outside = notes_owner.view(m.board)
-    assert "1 notes" in text(outside["body"]) and outside["transaction"] is None
+    assert "1 notes" in text(outside) and outside["transaction"] is None
     with pytest.raises(TypeError):
         inside.call(len)  # ty: ignore[invalid-argument-type]
     inside.rollback()
