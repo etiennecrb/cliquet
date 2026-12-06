@@ -368,11 +368,12 @@ def test_publish_in_one_step(builder: Builder) -> None:
     assert result["download_url"] == "http://127.0.0.1:8800/manage/etienne/tasks/download"
     assert "assistant_url" in result["next"] and "agent_url" in result["next"]
     assert result["web_urls"] == {"-": "http://127.0.0.1:8800/apps/etienne/tasks/-"}
-    # An app without roles has one page to give, named by the app.
+    # An app without roles has one page to give, named by the app; without a view, show_app,
+    # which shows one, isn't named.
     assert result["next"].startswith(
-        "The web pages: [Tasks](http://127.0.0.1:8800/apps/etienne/tasks). To show the person "
-        f"the app, use show_app if this chat draws views. {OPEN_PAGE} Present"
+        f"The web pages: [Tasks](http://127.0.0.1:8800/apps/etienne/tasks). {OPEN_PAGE} Present"
     )
+    assert "show_app" not in result["next"]
     assert "Show them the app before the rest." in result["next"]
     assert "/tasks/-" not in result["next"]
     live = builder.apps.live("etienne", "tasks")

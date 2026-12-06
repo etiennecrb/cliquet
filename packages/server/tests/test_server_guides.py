@@ -57,8 +57,7 @@ def test_start_is_the_default(builder: Builder) -> None:
         'docs("views")',
         # Each part an app may not need, with when to read it.
         'docs("routines")',
-        'docs("views", "Charts")',
-        'docs("views", "Data grids")',
+        'docs("charts")',
         "builder.find_classes(",
         "builder.find_icons(",
         "builder.publish(remark)",
@@ -413,17 +412,17 @@ def test_docs_searches_every_word(builder: Builder) -> None:
     parts = found.splitlines()
 
     assert re.match(r"\d+ parts of the docs hold every word of 'data grid': read", parts[0])
-    assert 'docs("views", "Data grids")' in parts
+    assert 'docs("charts", "Data grids")' in parts
     assert 'docs("ledger", "app.py")' in parts
     # Each part with the lines that hold one of the words, by their number in the guide.
-    lines = builder.docs("views").splitlines()
+    lines = builder.docs("charts").splitlines()
     number = next(n for n, line in enumerate(lines, 1) if line == "## Data grids")
     assert f"  {number}: ## Data grids" in found
     # Only where every word is.
     assert 'docs("publishing", "Who can use the app")' not in parts
     # Within one topic only.
     ledger = builder.docs("ledger", search="grid").splitlines()
-    assert 'docs("ledger", "app.py")' in ledger and 'docs("views", "Data grids")' not in ledger
+    assert 'docs("ledger", "app.py")' in ledger and 'docs("charts", "Data grids")' not in ledger
     nothing = builder.docs(search="zzzz qqqq")
     assert nothing.startswith("Nothing in the docs holds every word of 'zzzz qqqq'. Search for")
     with pytest.raises(BuilderError):
@@ -440,9 +439,9 @@ def test_a_search_of_the_docs_groups_its_parts_by_guide(builder: Builder) -> Non
     assert groups[len(guides) :] == [
         f"In the {one} example:" for one in docs.EXAMPLES if f"In the {one} example:" in groups
     ]
-    grids = parts.index('docs("views", "Data grids")')
-    assert parts[grids - 1] == "views \u203a Data grids"
-    assert parts.index("In the views guide:") < grids < parts.index("In the ledger example:")
+    grids = parts.index('docs("charts", "Data grids")')
+    assert parts[grids - 1] == "charts \u203a Data grids"
+    assert parts.index("In the charts guide:") < grids < parts.index("In the ledger example:")
     hierarchy = parts.index('docs("views", "Hierarchy")')
     assert parts[hierarchy - 1] == "views \u203a Design rules \u203a Hierarchy"
     # An example's files need no path: their call names them.
@@ -455,40 +454,40 @@ def test_a_search_of_the_docs_groups_its_parts_by_guide(builder: Builder) -> Non
 
 
 def test_a_search_of_one_guide_answers_its_outline(builder: Builder) -> None:
-    found = builder.docs("views", search="scatter").splitlines()
-    marks = docs.sections("views")
+    found = builder.docs("charts", search="scatter").splitlines()
+    marks = docs.sections("charts")
 
     assert found[0] == (
-        f"2 of the views guide's {len(marks) + 1} parts hold every word of 'scatter'. Its "
+        f"2 of the charts guide's {len(marks) + 1} parts hold every word of 'scatter'. Its "
         "outline, with the call and the lines of each part found:"
     )
     # Every heading, in order and marked by its level, the guide's title first.
     outline = [line for line in found[2:] if not line.startswith("  ")]
     assert outline == [
-        builder.docs("views").splitlines()[0],
+        builder.docs("charts").splitlines()[0],
         *(f"{'#' * one.level} {one.heading}" for one in marks),
     ]
     # Under each part found, its call and its lines; under the others, nothing.
     scatter = found.index("### Scatter")
-    assert found[scatter + 1] == '  docs("views", "Scatter")'
+    assert found[scatter + 1] == '  docs("charts", "Scatter")'
     number = next(one.start for one in marks if one.heading == "Scatter") + 1
     assert found[scatter + 2] == f"  {number}: ### Scatter"
     axes = found.index("### Axes")
     assert found[axes + 1] == "### Scatter"
-    assert '  docs("views", "Charts")' in found
+    assert '  docs("charts", "Charts")' in found
 
 
 def test_a_search_without_every_word_answers_those_with_the_most(builder: Builder) -> None:
     # Within one guide, the outline still, with the parts that hold the most of the words.
-    found = builder.docs("views", search="scatter grid zzzz").splitlines()
+    found = builder.docs("charts", search="scatter donut zzzz").splitlines()
     assert found[0].startswith(
-        "Nothing in the views guide holds every word of 'scatter grid zzzz'; "
+        "Nothing in the charts guide holds every word of 'scatter donut zzzz'; "
     )
-    parts = len(docs.sections("views")) + 1
+    parts = len(docs.sections("charts")) + 1
     assert f"; 1 of its {parts} parts holds 2 of the 3. Its outline" in found[0]
-    # Charts names a scatter and a grid; Scatter, a scatter alone.
-    assert '  docs("views", "Charts")' in found
-    assert '  docs("views", "Scatter")' not in found
+    # Charts names a scatter and a donut; Scatter, a scatter alone.
+    assert '  docs("charts", "Charts")' in found
+    assert '  docs("charts", "Scatter")' not in found
     # Across the docs, a part holding one word only is listed when none holds more.
     one = builder.docs(search="scatter zzzz").splitlines()
     assert re.fullmatch(
@@ -498,7 +497,7 @@ def test_a_search_without_every_word_answers_those_with_the_most(builder: Builde
     )
     # The part whose heading holds the word first.
     calls = [line for line in one if line.startswith("docs(")]
-    assert calls[0] == 'docs("views", "Scatter")' and 'docs("views", "Charts")' in calls
+    assert calls[0] == 'docs("charts", "Scatter")' and 'docs("charts", "Charts")' in calls
 
 
 def test_a_search_of_one_example_lists_its_files(builder: Builder) -> None:
@@ -558,7 +557,7 @@ def test_the_guide_is_served_over_mcp(builder: Builder) -> None:
             example = await client.session.call_tool("docs", {"topic": "meeting-rooms"})
             assert "app.py" in text(example)
             found = await client.session.call_tool("docs", {"search": "data grid"})
-            assert 'docs("views", "Data grids")' in text(found)
+            assert 'docs("charts", "Data grids")' in text(found)
             listed = (await client.session.list_tools()).tools
             assert next(tool for tool in listed if tool.name == "docs").output_schema is None
 
