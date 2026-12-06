@@ -15,9 +15,10 @@ from cliquet_server import me as me_module
 from cliquet_server.app_bar import BAR, MENU_ICONS, app_bar
 from cliquet_server.me import SCREEN, SHOW
 
-from .server_helpers import a_shop_member, call, text, tools
+from .server_helpers import a_shop_member, app_client, app_token, call, text, tools
 from .test_server_inbox_page import DESK as DESK_CODE
 from .test_server_inbox_page import HEADER, person
+from .test_server_protocol_versions import DRAWS
 
 SHOP = "http://127.0.0.1:8800/apps/etienne/shop"
 DESK = "http://127.0.0.1:8800/apps/etienne/desk"
@@ -101,6 +102,42 @@ def test_the_owner_switches_role_by_a_screen_s_call_of_a_view(server: Starlette)
     assert not query.is_error and not query.meta
     # Nor does a client that draws no screen get one: it has no screen to wear it.
     assert not call(server, "etienne", SHOW, shop).meta
+
+
+def test_the_app_s_own_address_sends_the_bar_for_the_token_s_one_role(
+    server: Starlette, address: str
+) -> None:
+    owner = app_token(server, "owner")
+    staff = app_token(server, "staff", person=a_shop_member(server, "staff"))
+    shop = "/apps/etienne/shop/mcp"
+    view = {"kind": "view", "name": "shelves", "arguments": {}}
+    query = {"kind": "query", "name": "stock", "arguments": {}}
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any]]:
+        async with app_client(address, shop, owner, extensions=[DRAWS]) as client:
+            by_tool = bar_of(await client.call_tool("till"))
+            by_screen = bar_of(await client.call_tool(SCREEN, view))
+            asked = await client.call_tool(SCREEN, query)
+        async with app_client(address, shop, staff, extensions=[DRAWS]) as client:
+            return by_tool, by_screen, asked, bar_of(await client.call_tool("till"))
+
+    by_tool, by_screen, asked, as_staff = anyio.run(scenario)
+    # The owner's token is limited to one of the roles they hold: the bar offers no other,
+    # since the address's `screen_call` takes no role. Manage is theirs.
+    assert by_tool == by_screen
+    assert (by_tool["host"], by_tool["role"]) == ("assistant", "owner")
+    assert by_tool["roles"] == [{"name": "owner", "first_view": "till"}]
+    assert by_tool["links"] == {
+        "page": f"{SHOP}/owner",
+        "manage": "http://127.0.0.1:8800/manage/etienne/shop",
+        "inbox": None,
+        "roles": {"owner": f"{SHOP}/owner"},
+    }
+    # A query's answer is the app's own data: no bar.
+    assert not asked.is_error and BAR not in (asked.meta or {})
+    assert as_staff["roles"] == [{"name": "staff", "first_view": "till"}]
+    assert as_staff["links"]["manage"] is None
+    assert [one["name"] for one in as_staff["views"]] == ["till", "shelves", "delivery"]
 
 
 def test_the_bar_sends_the_drawings_of_the_icons_the_renderer_draws() -> None:

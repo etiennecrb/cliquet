@@ -84,7 +84,7 @@ A program sent with `build_app` calls these as `builder.check()`, the draft's ow
 At an app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp`, an agent connects with an [API token](../agents.md#api-tokens) limited to that app. There is no app to open first. It gets:
 
 - `execute(code, read_only, request_id, remark, if_unchanged_since, transaction, claims)`, which runs a [program](../agents.md#programs) over the app's functions, as `execute` does at your MCP server URL. Its description gives the functions of the token's role. The program runs in the sandbox of the token's person, never in the app owner's.
-- the app's screens for the token's role, as tools named after them, such as `week`.
+- the app's screens for the token's role, as tools named after them, such as `week`. Above a screen, the app's bar has a tab per screen, and a **…** menu with **Manage** for the owner and **Open in browser**. It offers no other role: the token has one.
 - `ask_for_file`, when one of the role's actions takes a file.
 
 An app's screens never take these names: a screen may not be named `execute`, `ask_for_file` or `screen_call`.
