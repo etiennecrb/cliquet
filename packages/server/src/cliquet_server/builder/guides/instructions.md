@@ -85,20 +85,20 @@ Leave it out for a write that is right whatever the others did, such as recordin
 
 ## When to tell agents to claim
 
-In an app that declares a kind of claim (see `docs("app", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it or complete it:
+In an app that declares a kind of claim (see `docs("routines", "Claims")`), an agent claims a record before it works on it, so no other run works on it meanwhile. Cliquet already tells agents how. Say in `instructions.md` *which* work to claim, and when to release it or complete it:
 
 - **Work that takes several programs,** such as a routine that frees a room: "Before you move a booking out of Pine, claim it with `cliquet.take_claim(keys=["booking:B-0007"])`, and send each later program that calls `app.move(...)` with the claim's id in `claims`. Release it in a later program, once the move is kept."
 - **Work several runs may pick up,** such as the bookings left to move: "Take only the bookings `to_move` lists as unclaimed, and claim them before you start." The app's query reads `ctx.claims` for that.
 - **Work no action names,** an advisory lock, such as a weekly report: "Claim `report:2026-W48` before you write the week's report, and send nothing if the claim is refused."
 
-In an app whose actions complete what they finish (see `docs("app", "Completing claimed work")`), say which action finishes each piece of work, done or set aside, and teach the habits:
+In an app whose actions complete what they finish (see `docs("routines", "Completing claimed work")`), say which action finishes each piece of work, done or set aside, and teach the habits:
 
 - **Claim before you work:** "Claim `investigation:r-12` before you investigate request r-12."
 - **Complete what you finish, done or set aside:** "End each investigation with `app.record_findings(...)`, or with `app.set_aside(...)` and the reason when it isn't worth investigating." A completion takes the key out of the claim by itself.
 - **Never release what you didn't finish:** a key released unfinished is dropped, and listed for someone else to pick up.
 - **Read what needs you:** "Start each run with `cliquet.needs_you()`, and take up the dropped investigations first."
 
-In an app with effects (see `docs("app", "Effects")`), say which effects the agent performs, with which of its tools, and teach the habits:
+In an app with effects (see `docs("routines", "Effects")`), say which effects the agent performs, with which of its tools, and teach the habits:
 
 - **Perform only what is claimed for you:** "When a program's `effects` lists `tell_customer:d-7` with a claim, send the draft's text with your mail connector. When it lists one with no claim, send nothing: another run has it, or it was asked already."
 - **Report every effect you perform:** "Report it with `cliquet.effect_done(claim=..., result={"message_id": ...})` once it is sent, or `cliquet.effect_failed(claim=..., reason=...)` when nothing went out, before its claim ends." An effect left unreported turns ambiguous, and someone must check by hand.
@@ -108,7 +108,7 @@ In an app with effects (see `docs("app", "Effects")`), say which effects the age
 - **Claim what a screen asked for:** an effect asked from a screen waits, with no claim: "Claim each waiting effect with `cliquet.take_claim(keys=[...])`, then send it."
 - **Find what you asked before:** "Start each run with `cliquet.effects(status="waiting")` and `cliquet.needs_you()`."
 
-In an app with an inbox (see `docs("app", "The inbox")`), write for the collector and for the agent that decides, each in its own procedure:
+In an app with an inbox (see `docs("routines", "The inbox")`), write for the collector and for the agent that decides, each in its own procedure:
 
 - **What a collector collects, and as what:** "Every 10 minutes, fetch the helpdesk's tickets changed since your last run, with your helpdesk connector. Add each new ticket with `cliquet.inbox_add(kind="ticket", source="helpdesk", id=<the ticket's number>, subject=<its subject>, text=<its first message>)`, and each status change as `kind="status"`, with `fields={"status": ...}`." Name the source, which id, and which fields go where. The collector decides nothing: it adds everything, and a repeat adds nothing.
 - **Which action completes each kind:** "Claim each ticket the inbox lists, then turn it into a request with `app.open_request(item="i-41", ...)`, or set it aside with `app.ignore_ticket(item="i-41", reason=...)`." Say what decides between them.

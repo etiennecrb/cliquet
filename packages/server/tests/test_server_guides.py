@@ -26,7 +26,7 @@ RULES = (
     "### The accent",
 )
 
-TOPICS = ("start", "app", "tests", "views", "instructions", "publishing")
+TOPICS = docs.GUIDES
 
 
 def test_every_topic_has_a_guide(builder: Builder) -> None:
@@ -55,6 +55,10 @@ def test_start_is_the_default(builder: Builder) -> None:
         "builder.click",
         "preview_app",
         'docs("views")',
+        # Each part an app may not need, with when to read it.
+        'docs("routines")',
+        'docs("views", "Charts")',
+        'docs("views", "Data grids")',
         "builder.find_classes(",
         "builder.find_icons(",
         "builder.publish(remark)",

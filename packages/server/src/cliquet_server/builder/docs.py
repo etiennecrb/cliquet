@@ -27,7 +27,7 @@ from .drafts import check_path
 from .errors import BuilderError
 
 # What docs reads: its schema lists them.
-Guide = Literal["start", "app", "tests", "views", "instructions", "publishing"]
+Guide = Literal["start", "app", "tests", "views", "instructions", "publishing", "routines"]
 Example = Literal["meeting-rooms", "environments", "ledger"]
 Topic = Literal[Guide, Example]
 GUIDES: tuple[str, ...] = get_args(Guide)
