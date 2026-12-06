@@ -131,6 +131,7 @@ class AppServer:
         interpreter: Interpreter | None = None,
         person: str | None = None,
         handlers_held: Callable[[str | None, str], str | None] | None = None,
+        screen_meta: Callable[[AppServer], dict[str, Any]] | None = None,
     ) -> None:
         """Serve `runtime` for `caller`. A server that keeps the errors of the app's code for
         the app's owner gives `keep_error`. `interpreter` runs the programs `execute` takes,
@@ -144,12 +145,14 @@ class AppServer:
         action: a server without it takes no file. `handlers_held` says why a kind's handler
         may not run now on an item added, by a program `person` sent, or with None, by the
         server's own page, and the item's key: the item keeps it as its refusal
-        (`Runtime.inbox_add`)."""
+        (`Runtime.inbox_add`). `screen_meta` gives what the screens this server answers its MCP
+        clients carry in their `_meta`, such as the app's bar: not those `call` answers."""
         self.runtime = runtime
         self.files = files
         self.interpreter = interpreter
         self.person = person or caller.id
         self._handlers_held = handlers_held
+        self._screen_meta = screen_meta
         self.limiter = limiter
         self.caller = caller
         self._keep_error = keep_error
@@ -361,8 +364,19 @@ class AppServer:
         async with self._admit(params.name) as refused:
             if refused is not None:
                 return _error(refused)
-            call = partial(self.call, params.name, arguments, draws)
+            call = partial(self._client_call, params.name, arguments, draws)
             return await anyio.to_thread.run_sync(call, limiter=self.limiter)
+
+    def _client_call(
+        self, name: str, arguments: dict[str, Any], draws_screens: bool
+    ) -> types.CallToolResult:
+        """`call`, for an MCP client: a view's screen, by its tool or by `screen_call`, carries
+        `screen_meta` in its `_meta`."""
+        shows = name in self._views or (name == SCREEN_CALL and arguments.get("kind") == "view")
+        result = self.call(name, arguments, draws_screens)
+        if self._screen_meta is None or not shows or _screen_of(result) is None:
+            return result
+        return _with_meta(result, self._screen_meta(self))
 
     def unlisted(self, name: str) -> types.CallToolResult | None:
         """The answer to a client's call of a tool this caller isn't listed, such as one of the
@@ -1312,10 +1326,26 @@ def relayed(
     never reads. An error, or a client's line of text without a screen, is returned as it is.
     Call it on a view's result only: an action's or a query's is the app's own data, whatever
     its shape."""
+    screen = _screen_of(result)
+    if screen is None:
+        return result
+    routed = result.model_copy(
+        update={"structured_content": views.relay_calls(screen, routes, fixed)}
+    )
+    return _with_meta(routed, meta or {})
+
+
+def _with_meta(result: types.CallToolResult, meta: dict[str, Any]) -> types.CallToolResult:
+    """A view's result that carries a screen, with `meta` added to its `_meta`, which the
+    model never reads."""
+    if not meta:
+        return result
+    return result.model_copy(update={"meta": {**(result.meta or {}), **meta}})
+
+
+def _screen_of(result: types.CallToolResult) -> dict[str, Any] | None:
+    """The screen a view's result carries, or None for an error or a line of text."""
     screen = result.structured_content
     if result.is_error or not isinstance(screen, dict) or screen.get("screen") != FORMAT:
-        return result
-    update: dict[str, Any] = {"structured_content": views.relay_calls(screen, routes, fixed)}
-    if meta:
-        update["meta"] = {**(result.meta or {}), **meta}
-    return result.model_copy(update=update)
+        return None
+    return screen

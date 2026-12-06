@@ -45,7 +45,7 @@ from cliquet_server.app_errors import keeper, where_kept
 from cliquet_server.app_icon import app_icons
 from cliquet_server.apps import SETTING_UP_TOLD, Apps, Live, SandboxStarting, UnknownApp
 from cliquet_server.callers import bearer, challenge
-from cliquet_server.db import MembershipInfo, PersonInfo, TokenExpired
+from cliquet_server.db import AppInfo, MembershipInfo, PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
@@ -467,10 +467,23 @@ class Registry:
                 person=who,
                 handlers_held=programs.handlers_held,
                 nudge=partial(self._nudge, login, name),
+                screen_meta=partial(self._bar, live.info, role, who),
             )
             self._servers[key] = server
             self._used[key] = self.monotonic()
             return server
+
+    def _bar(self, info: AppInfo, role: str, who: str, server: AppServer) -> dict[str, Any]:
+        """The `_meta` of a screen the app's own address shows: the app's bar, for `who` as
+        the token's one role, so it offers no other. Read in a worker thread: the person's
+        right to build, which Manage needs, as it is now."""
+        # Imported here: the bar's module reads this one's roles.
+        from cliquet_server.app_bar import BAR, app_bar
+
+        person = self._apps.database.person_by_login(who)
+        if person is None:
+            return {}
+        return {BAR: app_bar("assistant", self._base_url, person, info, server, role, [role])}
 
     async def tell_expired(self, login: str, name: str, expired: TokenExpired) -> None:
         """Keep a refusal of an expired token at the app's address as an error of the app,

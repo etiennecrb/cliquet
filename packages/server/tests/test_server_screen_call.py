@@ -133,10 +133,11 @@ def test_a_screen_s_form_button_link_and_refusal_go_through_screen_call(
     shop = {"app": SHOP, "role": "owner"} if endpoint == "person_s" else {}
 
     show(browser, url, "till", **shop)
-    # The person's endpoint sends the app's bar, which the screen draws: the app's own address
-    # sends none.
-    bar = browser.evaluate(f"!!{DOC}.querySelector('.s-appbar:not([hidden])')")
-    assert bar == (endpoint == "person_s")
+    # Both send the app's bar, which the screen draws. The app's own address, whose
+    # `screen_call` takes no role, offers no role but its token's: no switch.
+    assert browser.evaluate(f"!!{DOC}.querySelector('.s-appbar:not([hidden])')")
+    roles = browser.evaluate(f"{DOC}.querySelectorAll('.s-appbar [role=menuitemradio]').length")
+    assert roles == (2 if endpoint == "person_s" else 0)
     sell(browser, "TEA-SEN", 2, "R-0950")
     shows(browser, "Receipt R-0950")
     # More than the shelves hold: the app's refusal, under the form.
