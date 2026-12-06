@@ -28,7 +28,7 @@ from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.callers import EndpointAuth, RefuseTokens
 from cliquet_server.db import open_database
 from cliquet_server.endpoints import AppEndpoint, Registry, builder_gone, moved, rpc_error
-from cliquet_server.executor import Executor, make_executor
+from cliquet_server.executor import Executor, make_executor, no_screenshots
 from cliquet_server.health import Health
 from cliquet_server.limiter import Limits
 from cliquet_server.me import make_me
@@ -323,6 +323,11 @@ def create_app(
             "anyone can build as that login",
             settings.dev_login,
         )
+
+    # The local executor takes screenshots on this machine: say once when it can't.
+    said = no_screenshots(used) if builder is not None else None
+    if said is not None:
+        logger.warning("%s", said)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None]:

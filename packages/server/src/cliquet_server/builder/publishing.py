@@ -23,7 +23,7 @@ from cliquet_server.apps import (
 from cliquet_server.db import AppInfo
 from cliquet_server.diffs import LONG_LINE, FileDiff, change_entry, read_diff
 from cliquet_server.engine import AppFailed
-from cliquet_server.executor import BuildProblems, SandboxError
+from cliquet_server.executor import BuildProblems, SandboxError, no_screenshots
 from cliquet_server.manifest import label, rule_texts, title, tool_rows
 from cliquet_server.repos import Publish, changed, remark_of
 
@@ -342,6 +342,8 @@ class Publishing:
         manifest = live.runtime.manifest
         addresses = self._addresses(login, app, manifest["roles"])
         restored = {} if checked.restores is None else {"restores": checked.restores}
+        cant = no_screenshots(self.apps.executor)
+        see = ": see the app's screens with builder.screenshot()." if cant is None else f". {cant}"
         return {
             "app": app,
             "published": True,
@@ -352,8 +354,7 @@ class Publishing:
             "data": checked.data if data is None else _first_data(data),
             "next": "Give the person the web page first: "
             f"{_page_links(app, manifest, addresses)}. {SHOW_ADDRESSES} "
-            "The page asks the person to sign in, so you can't fetch it: see the app's "
-            "screens with builder.screenshot(). "
+            f"The page asks the person to sign in, so you can't fetch it{see} "
             "To use it from their assistant, the person connects it once to assistant_url, "
             f"then asks it to open {app}. An agent that runs on its own, such as a routine, "
             "connects to agent_url with a token limited to this app, made at tokens_url. "

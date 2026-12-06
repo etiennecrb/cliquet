@@ -16,6 +16,7 @@ from cliquet import screenshot
 from cliquet.errors import AppFailed
 from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.screens import FORMAT
+from cliquet_server import executor as executor_module
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
 from cliquet_server.builder.errors import no_such_app
@@ -159,6 +160,36 @@ def test_a_program_that_made_no_call_says_why_it_may_have_done_nothing(shop, app
         assert len(texts(build_app(apps, app="shop", code=code))) == 1, code
     called = build_app(apps, app="shop", code='builder.list_files()\n"builder.create()"')
     assert len(texts(called)) == 1
+
+
+def test_a_draft_with_views_says_once_when_no_screenshot_can_be_taken(
+    shop, apps: Apps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor_module, "no_browser", lambda: screenshot.NO_BROWSER)
+    text = apps.repo("etienne", "shop").code()["app.py"].decode()
+    said = (
+        f"Screenshots and clicks can't be taken on this server: {screenshot.NO_BROWSER} Until "
+        "then, you can't see the app's views: tell the person."
+    )
+
+    # Only a program that looks at the views, checks or publishes them is told, once.
+    answer = build_app(apps, app="shop", files={"instructions.md": "Kept."}, code="1")
+    assert built(answer) == 1
+    assert texts(answer)[1:] == ["Wrote instructions.md: 5 bytes."]
+    answer = build_app(apps, app="shop", code="builder.check()\nbuilder.check()\n1")
+    assert texts(answer)[-1].count(said) == 1
+    # Without views, or without a draft, there is nothing to see.
+    viewless = text.replace("@shop.view(", "@shop.query(")
+    answer = build_app(apps, app="shop", files={"app.py": viewless}, code="builder.check()")
+    assert said not in texts(answer)[-1]
+    answer = build_app(
+        apps, app="dummy", code="try:\n    builder.check()\nexcept ValueError:\n    1"
+    )
+    assert said not in texts(answer)[-1]
+    # A server that finds a browser says nothing.
+    monkeypatch.setattr(executor_module, "no_browser", lambda: None)
+    answer = build_app(apps, app="shop", files={"app.py": text}, code="builder.check()")
+    assert said not in texts(answer)[-1]
 
 
 def test_a_program_calls_a_function_it_just_added_on_the_preview(

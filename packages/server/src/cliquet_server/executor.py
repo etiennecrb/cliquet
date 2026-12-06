@@ -28,7 +28,7 @@ from cliquet.files import LOCK, declared_problem
 from cliquet.limits import MAX_ANSWER, TEST_OUTPUT
 from cliquet.sandbox import OWNER_ID_HEADER, SHARD_HEADER
 from cliquet.scaffold import local_sdk, sdk_code_hash, sdk_files
-from cliquet.screenshot import Theme
+from cliquet.screenshot import Theme, no_browser
 from cliquet.wheels import Locked, WheelError, Wheels, WheelUnavailable, default_cache
 from cliquet_server.db import LOGIN, AccountDeleted, Database, Shard
 from cliquet_server.manifest import claim_problems, reads_problems
@@ -746,6 +746,15 @@ class LocalExecutor:
         except FileNotFoundError:
             return ""
         return "\n".join(text.splitlines()[-20:])
+
+
+def no_screenshots(executor: Executor) -> str | None:
+    """That `executor`'s sandbox can take no screenshot nor click, why, and how to get a
+    browser, when the server can tell: only the local executor's sandbox runs on this machine,
+    with what `find_browser` reads of its environment. Docker's image and each Sprite's setup
+    install Chromium."""
+    why = no_browser() if isinstance(executor, LocalExecutor) else None
+    return None if why is None else f"Screenshots and clicks can't be taken on this server: {why}"
 
 
 def owned(owner: str) -> str:

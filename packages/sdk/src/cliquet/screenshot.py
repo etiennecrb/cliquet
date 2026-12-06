@@ -338,15 +338,28 @@ class Browser:
         return height
 
 
+NO_BROWSER = (
+    "no Chrome, Chromium or Edge was found to take screenshots with. Get one with "
+    f"`{_GET_ONE}`, or set {BROWSER_VARIABLE} to a browser's path."
+)
+"""Why no screenshot can be taken, and how to get a browser."""
+
+
+def no_browser() -> str | None:
+    """Why no screenshot can be taken on this machine, and how to get a browser, or None when
+    there is one."""
+    try:
+        return None if find_browser() else NO_BROWSER
+    except StoreError as error:
+        return f"{error}. Set it to a browser's path, or unset it and get one with `{_GET_ONE}`."
+
+
 def browser_or_none_found(browser_path: str | None = None) -> str:
     """`browser_path`, or the browser found on this machine: a `StoreError` says how to get
     one when there is none."""
     path = browser_path or find_browser()
     if path is None:
-        raise StoreError(
-            "no Chrome, Chromium or Edge was found to take screenshots with. Get one with "
-            f"`{_GET_ONE}`, or set {BROWSER_VARIABLE} to a browser's path."
-        )
+        raise StoreError(NO_BROWSER)
     return path
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from starlette.applications import Starlette
 
+from cliquet_server import executor as executor_module
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps, Live
 from cliquet_server.builder import Builder
@@ -23,6 +24,13 @@ def settings(tmp_path: Path) -> Settings:
             "CLIQUET_DEV_LOGIN": "etienne",
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def browser_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The local sandbox finds a browser, whatever this machine has: the tests of a server
+    without one say so."""
+    monkeypatch.setattr(executor_module, "no_browser", lambda: None)
 
 
 @pytest.fixture
