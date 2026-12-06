@@ -34,7 +34,7 @@ The owner shares the app by email and role, from the Sharing tab of its page in 
 - `assistant_url`, the person's own endpoint, is for their assistant, such as Claude or ChatGPT. They connect it once and sign in, then ask it to open the app by name. It reaches every app they use, as one of their roles. It is where `build_app` is too, so the owner's assistant reaches each app they publish without a new connection.
 - `agent_url`, the app's own address, is for an agent that runs on its own, such as a routine or a scheduled job. It takes only a token limited to this app and one of the person's roles, which they make at `tokens_url`. One token may also be limited to other apps, with one role in each, for an agent that uses several: it reaches only those apps, each at its own address. A sign-in doesn't work there.
 
-Give the person `assistant_url` unless they ask for an agent that runs on its own.
+Give `assistant_url` only when the person asks to use the app from another assistant, and `agent_url` only when they ask for an agent that runs on its own. This connection reaches the app already.
 
 Present the web pages as Markdown links named by the app's title, as `builder.publish(remark)` and `builder.overview()` write them in `next`, such as `[Shop · staff](…/apps/sam/shop/staff)`. Present `assistant_url` and `agent_url` as code to copy, never as links: they are MCP endpoints, not pages to open in a browser.
 
