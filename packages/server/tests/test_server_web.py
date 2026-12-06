@@ -188,6 +188,29 @@ def test_the_website_serves_the_sdk_s_tokens() -> None:
     assert website == views.tokens_css(), "run: uv run python scripts/website-tokens.py"
 
 
+def test_the_console_and_the_website_serve_their_own_fonts(server) -> None:
+    with signed_in(server) as client:
+        console, app = client.get("/").text, client.get("/apps/etienne/shop/staff").text
+        rules = client.get("/static/vendor/fonts/fonts.css")
+        names = re.findall(r"url\(([\w.-]+)\)", rules.text)
+        fonts = [client.get(f"/static/vendor/fonts/{name}") for name in names]
+    assert '<link rel="stylesheet" href="/static/vendor/fonts/fonts.css">' in console
+    assert rules.headers["content-type"].startswith("text/css")
+    assert len(fonts) == 4
+    assert all(font.headers["content-type"] == "font/woff2" for font in fonts)
+    # An app's own page looks as its screens do, in the reader's own fonts.
+    assert "fonts.css" not in app
+    # The website has the same files, and links them from each of its pages.
+    server_fonts, website_fonts = (
+        {one.name: one.read_bytes() for one in (ROOT / folder / "vendor/fonts").iterdir()}
+        for folder in ("packages/server/src/cliquet_server/static", "website/public")
+    )
+    assert server_fonts == website_fonts, "run: uv run python scripts/vendor-fonts.py"
+    for page in ("index", "404", "legal", "privacy"):
+        text = (ROOT / f"website/public/{page}.html").read_text()
+        assert '<link rel="stylesheet" href="/vendor/fonts/fonts.css">' in text, page
+
+
 def test_the_console_wears_the_website_theme() -> None:
     website = (ROOT / "website/public/styles.css").read_text()
     console = (ROOT / "packages/server/src/cliquet_server/static/cliquet.css").read_text()
