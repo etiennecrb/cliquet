@@ -3,8 +3,9 @@
    token, through `cliquet-server mcp` on a server that `start` serves, and an assistant in the
    cloud can't reach the server. Else to Claude, ChatGPT, Gemini or another app, from anywhere,
    with the website's steps: the server is reached over the internet, and the assistant signs
-   in to Cliquet. It goes under the address, which the steps call "the address above". Needs
-   local_agents. #}
+   in to Cliquet, and the Other apps tab adds the commands that add the address to a coding
+   agent. It goes under the address, which the steps call "the address above". Needs
+   me_address and local_agents. #}
 {% if local_agents %}
 <div class="tabs tabs-border clients" role="group" aria-label="How to connect a coding agent">
   {% for agent, (how, command) in local_agents.items() %}
@@ -22,6 +23,7 @@
   such as claude.ai or ChatGPT, can't reach it.</small></p>
 {% else %}
 {% from "logos.html" import client_logo %}
+{% from "parts.html" import copy_box %}
 {% set steps = [
   ("claude", "Claude", "Every plan works, and the Free plan allows one connector. Once added, Cliquet works on claude.ai and in the Claude apps, on your phone too.", [
     "In Claude, open <b>Customize</b>, then <b>Connectors</b>. Click <b>+ Add</b>, then <b>Add custom connector</b>.",
@@ -46,6 +48,11 @@
     "Your browser opens to sign you in to Cliquet the first time it connects. There is no client ID or secret to enter.",
   ]),
 ] %}
+{# A coding agent adds the address from a terminal, then signs in, as the docs say. #}
+{% set commands = [
+  ("Claude Code", "claude mcp add --transport http --scope user cliquet " ~ me_address, "Then run /mcp in Claude Code, and choose cliquet to sign in."),
+  ("opencode", "opencode mcp add cliquet --global --url " ~ me_address, "Then run opencode mcp auth cliquet to sign in."),
+] %}
 {# The website's steps, one tab per assistant, Claude's open. Each tab is a radio in its label,
    and the label's pane follows it, so they switch without JavaScript or ids. #}
 <div class="client-tabs" role="radiogroup" aria-label="How to add your address">
@@ -56,6 +63,14 @@
     <ol class="client-steps">
       {% for item in items %}<li>{{ item|safe }}</li>{% endfor %}
     </ol>
+    {% if key == "other" %}
+    <p>A coding agent adds it from a terminal:</p>
+    <ul class="client-commands">
+      {% for agent, command, sign_in in commands %}
+      <li><b>{{ agent }}</b>{{ copy_box("client-command-" ~ loop.index, command, agent ~ "'s command") }}<small>{{ sign_in }}</small></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </div>
   {% endfor %}
 </div>
