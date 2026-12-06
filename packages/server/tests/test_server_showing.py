@@ -13,6 +13,7 @@ from cliquet_server.builder.previews import rewrite_calls
 from cliquet_server.builder.trying import OUT_OF_DATE
 from cliquet_server.engine import UnknownName
 from cliquet_server.executor import SandboxAway, SandboxError, SandboxFault
+from cliquet_server.tooling import OPEN_PAGE
 
 from .server_helpers import STAFF, draft_example, me_server, on_preview, stock_quantity
 
@@ -290,6 +291,8 @@ def test_a_client_that_can_t_draw_gets_text(builder: Builder) -> None:
         assert result.content[0].text.startswith("This assistant can't draw views.")
         assert "builder.screenshot" in result.content[0].text
         assert "/build/shop/preview" in result.content[0].text
+        # What to do with the preview's page, which every host gives the model.
+        assert f"/build/shop/preview. {OPEN_PAGE}" in result.content[0].text
         assert result.structured_content is None
 
     anyio.run(main)

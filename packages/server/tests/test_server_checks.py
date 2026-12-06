@@ -22,7 +22,7 @@ def test_check_app_on_the_template(builder: Builder) -> None:
     assert "app.py.lock" in draft_files(builder.drafts, "etienne", "tasks")
     assert checked["next"] == (
         "Run the tests with builder.test(). Before builder.publish(remark), tell the person what "
-        "changes and data say."
+        "changes and data say, and publish only once they agree."
     )
 
 

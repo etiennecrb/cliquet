@@ -30,7 +30,7 @@ from cliquet_server.limiter import Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
-from cliquet_server.tooling import DESTROYS, READS, WRITES, answer, idempotent
+from cliquet_server.tooling import DESTROYS, OPEN_PAGE, READS, WRITES, answer, idempotent
 
 from .core import Builder
 from .docs import Topic
@@ -372,7 +372,8 @@ def add_builder(
     async def preview_app(
         app: App, view: FirstView = None, role: Role = None, arguments: Arguments = None
     ) -> CallToolResult:
-        """Show a draft's view to the person in the conversation, on the preview."""
+        """Show a draft's view to the person in the conversation, on the preview. A host
+        that draws no views gets the preview's page."""
         login, app = owned(app)
         # Showing a view starts the preview when none runs: a run of its own.
         admit_try(core, limits, login, app)
@@ -381,8 +382,8 @@ def add_builder(
             link = core.workshop.build_url(app, "preview")
             text = (
                 "This assistant can't draw views. Look at the view yourself with "
-                "builder.screenshot, and click through it with builder.click. The person can "
-                f"also open the preview in their browser: {link}"
+                "builder.screenshot, and click through it with builder.click. The person uses "
+                f"the preview on its page, {link}. {OPEN_PAGE}"
             )
             return answer(noticed(text, notice))
         text = (
@@ -429,15 +430,17 @@ def add_builder(
 
 
 # What build_app says it does: a model reads it in every conversation, and docs() the rest.
+# Some hosts never give the model the builder's instructions, so their rules are here too.
 BUILD_APP = (
-    "Write the draft's files, then run a Python program over builder, the builder's functions, "
-    "app, the draft's actions and queries on its preview as role, and cliquet, its built-ins "
-    "there, such as cliquet.history(). files and edits are "
-    "written first, all or nothing: put code there, never in the program's strings. The "
-    "program's last expression is the answer, and what it prints follows it. A function that "
-    "can't do what was asked raises ValueError saying what to call next. builder has "
-    f"{functions_text()}. docs() teaches them. If the call timed out, call builder.overview() "
-    "to see what it did."
+    "Build an app. Start with docs(): it gives the steps. Each call writes files and edits "
+    "first, all or nothing: put code there, never in the program's strings. Then it runs code, "
+    "a Python program over builder, the builder's functions, app, the draft's actions and "
+    "queries on its preview as role, and cliquet, its built-ins there. Its last expression is "
+    "the answer, and what it prints follows. A function that can't do what was asked raises "
+    f"ValueError saying what to call next. builder has {functions_text()}. execute and show_app "
+    "use the live app. For the person's own data, call ask_for_data_file: never retype it. "
+    "Publish, delete or discard only once the person agreed, after telling them what "
+    "builder.check() says it changes. If a call timed out, builder.overview() says what it did."
 )
 
 

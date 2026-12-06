@@ -63,7 +63,7 @@ from cliquet_server.executor import (
     SdkArchive,
 )
 from cliquet_server.limiter import Limits
-from cliquet_server.me import RUN, SCREEN, SHOW, Me, answered, make_me
+from cliquet_server.me import LIST, RUN, SCREEN, SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 from cliquet_server.sprites import SpritesApi, SpritesExecutor
@@ -456,7 +456,7 @@ def call(
     state = server.state
     me = Me(state.apps, state.registry, state.settings.base_url, state.builder)
     person = state.apps.database.person_by_login(login)
-    extra = {"draws_screens": draws} if name in (SHOW, SCREEN) else {}
+    extra = {"draws_screens": draws} if name in (LIST, SHOW, SCREEN) else {}
     return anyio.run(lambda: answered(name, getattr(me, name)(person, **arguments, **extra)))
 
 
