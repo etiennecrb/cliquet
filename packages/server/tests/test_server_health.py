@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet_server.app import create_app
+from cliquet_server.build import this_build
 from cliquet_server.db import Database
 from cliquet_server.health import MIN_FREE, Health
 from cliquet_server.settings import Settings
@@ -40,7 +41,9 @@ def failing(answer: httpx2.Response) -> list[str]:
     body = answer.json()
     assert body["ok"] is False
     assert body["version"] == "0.0.1"
-    assert set(body) == {"ok", "version", "failing"}
+    # A failing server names its build too: the bridge compares it with its own.
+    assert body["build"] == this_build().id
+    assert set(body) == {"ok", "version", "build", "built_at", "failing"}
     return body["failing"]
 
 

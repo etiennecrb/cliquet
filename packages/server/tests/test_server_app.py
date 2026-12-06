@@ -6,6 +6,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from cliquet_server.app import create_app
+from cliquet_server.build import this_build
 from cliquet_server.settings import Settings, SettingsError
 
 
@@ -208,7 +209,13 @@ def test_webhooks_call_only_public_https_addresses_unless_allowed() -> None:
 def test_healthz(settings: Settings) -> None:
     response = TestClient(create_app(settings)).get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "version": "0.0.1"}
+    build = this_build()
+    assert response.json() == {
+        "ok": True,
+        "version": "0.0.1",
+        "build": build.id,
+        "built_at": build.built_at.isoformat(),
+    }
 
 
 def test_the_data_folder_is_created(settings: Settings) -> None:
@@ -222,7 +229,7 @@ def test_the_command_prints_its_version() -> None:
         [sys.executable, "-m", "cliquet_server.cli", "--version"], capture_output=True, text=True
     )
     assert result.returncode == 0
-    assert result.stdout.strip() == "cliquet-server 0.0.1"
+    assert result.stdout.strip() == f"cliquet-server 0.0.1 ({this_build().id})"
 
 
 def test_the_shared_executor_outlives_the_app(settings: Settings, executor) -> None:

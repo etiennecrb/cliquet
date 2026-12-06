@@ -31,6 +31,7 @@ from cliquet_server.app import LocalHosts, create_app
 from cliquet_server.app_auth import LOCAL_PORT, app_address, local_agents, me_address
 from cliquet_server.apps import Apps, PublishRefused
 from cliquet_server.bridge import Server, bridge, health
+from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
@@ -56,7 +57,7 @@ _LOG_LIMIT = 1_000_000
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="cliquet-server", description="Run the Cliquet server.")
-    parser.add_argument("--version", action="version", version=f"cliquet-server {__version__}")
+    parser.add_argument("--version", action=_Version)
     commands = parser.add_subparsers(dest="command", required=True)
 
     run = commands.add_parser("run", help="run the server")
@@ -146,6 +147,26 @@ def main(argv: list[str] | None = None) -> int:
             _log.error("unexpected: %s", e, exc_info=e.__cause__)
         return 1
     return 2
+
+
+class _Version(argparse.Action):
+    """`--version`: print the version and the build, and exit. The build is read only then,
+    not for every command."""
+
+    def __init__(self, option_strings: list[str], dest: str, **_: object) -> None:
+        super().__init__(
+            option_strings, dest, nargs=0, help="show the version and the build, and exit"
+        )
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        print(f"cliquet-server {__version__} ({this_build().id})")
+        parser.exit()
 
 
 def _import(folder: Path, owner: str, name: str | None, email: str | None) -> int:
