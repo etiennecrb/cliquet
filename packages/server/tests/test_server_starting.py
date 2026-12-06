@@ -721,7 +721,7 @@ def test_the_starting_page_opens_the_app_once_it_started(
             assert blocked.building.wait(timeout=30)
             blocked.release()
             # The page asks again until the app has started, then opens the app's own page.
-            wait_for(browser, "document.querySelector('.app-bar') !== null")
+            wait_for(browser, "document.getElementById('screen') !== null")
         assert browser.evaluate("location.pathname") == "/apps/etienne/shop/staff"
     finally:
         browser.close()

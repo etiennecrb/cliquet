@@ -4,6 +4,21 @@
 <span class="mark{% if size %} mark-{{ size }}{% endif %}"{% if tile.accent %} style="--mark: {{ tile.accent }}"{% endif %} aria-hidden="true">{% if tile.icon %}{{ tile.icon }}{% else %}{{ tile.letter }}{% endif %}</span>
 {%- endmacro %}
 
+{# The line atop an app's own page where no screen draws the app's bar: its mark and name, as
+   a link back to the app's page `back` when given, then what the caller puts beside them. #}
+{% macro app_line(tile, title, back=None) -%}
+<header class="app-line">
+  <div class="app-line-row">
+    {% if back %}
+    <a class="app-line-name" href="{{ back }}" aria-label="Back to {{ title }}">{{ icon("arrow-left") }}{{ mark(tile) }}<span>{{ title }}</span></a>
+    {% else %}
+    <span class="app-line-name">{{ mark(tile) }}<span>{{ title }}</span></span>
+    {% endif %}
+    {% if caller %}{{ caller() }}{% endif %}
+  </div>
+</header>
+{%- endmacro %}
+
 {% macro copy_field(id, address, label, size="") -%}
 <div class="join copy-field">
   <code class="join-item address" id="{{ id }}" aria-label="{{ label }}">{{ address }}</code>

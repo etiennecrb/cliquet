@@ -1,7 +1,11 @@
 <script>
-  // Load the screen in the system's light or dark, and give it the height it asks for. While a
-  // click on it works, show daisyUI's running progress along the top of the window: the frame is
-  // as tall as its screen, so the screen's own bar would scroll out of sight.
+  // Load the screen in the system's light or dark. While a click on it works, show daisyUI's
+  // running progress along the top of the window. A screen alone, as in the console, is as
+  // tall as it asks to be, so its own bar would scroll out of sight. On an app's own page, the
+  // screen fills the window and draws the app's bar: the page opens what the bar asks, the
+  // pages of its links in place or the dialog to connect an assistant, and its address follows
+  // the view shown, with a step in the history for each view the address opens again, which
+  // Back and Forward ask the screen to show.
   (() => {
     const screen = document.getElementById("screen");
     if (!screen) return;
@@ -12,12 +16,48 @@
     bar.hidden = true;
     bar.setAttribute("aria-hidden", "true");
     document.body.append(bar);
+    const views = JSON.parse(screen.dataset.views || "[]");
+    // The view an address names: a plain address opens the first view.
+    const named = (address) => address.searchParams.get("view") || views[0].name;
+    // The view the screen shows, once it is drawn.
+    let current = null;
+    // The view shown, in the address and the title. Another view laid out with no arguments,
+    // as a tab does, is a step in the history; the first one drawn, or one with arguments,
+    // which the address can't open again, takes the address's place.
+    function showing(view, plain) {
+      const shown = views.find((one) => one.name === view);
+      if (!shown) return;
+      const address = new URL(location.href);
+      address.searchParams.delete("added");
+      const step = current !== null && plain && view !== named(address);
+      if (view !== named(address)) address.searchParams.set("view", view);
+      if (step) history.pushState(null, "", address);
+      else if (address.href !== location.href) history.replaceState(history.state, "", address);
+      current = view;
+      document.title = `${screen.dataset.title} - ${shown.label}`;
+      screen.title = shown.label;
+    }
+    // Back and Forward change the address: the screen shows the view it names.
+    window.addEventListener("popstate", () => {
+      if (current === null) return;
+      const view = named(new URL(location.href));
+      if (view !== current && views.some((one) => one.name === view)) {
+        screen.contentWindow?.postMessage({ cliquet: "show", view }, location.origin);
+      }
+    });
     window.addEventListener("message", (event) => {
       if (event.origin !== location.origin || event.source !== screen.contentWindow) return;
-      if (event.data && event.data.cliquet === "height") {
-        screen.style.height = event.data.height + "px";
-      } else if (event.data && event.data.cliquet === "working") {
-        bar.hidden = event.data.working !== true;
+      const message = event.data || {};
+      if (message.cliquet === "height") {
+        screen.style.height = message.height + "px";
+      } else if (message.cliquet === "working") {
+        bar.hidden = message.working !== true;
+      } else if (message.cliquet === "view" && typeof message.view === "string") {
+        showing(message.view, message.plain === true);
+      } else if (message.cliquet === "open" && typeof message.url === "string") {
+        location.assign(message.url);
+      } else if (message.cliquet === "open" && message.dialog === "connect") {
+        document.getElementById("connect")?.showModal();
       }
     });
   })();

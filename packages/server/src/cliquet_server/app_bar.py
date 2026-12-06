@@ -35,7 +35,8 @@ def app_bar(
 ) -> dict[str, Any]:
     """The bar of the app `server` serves, for `person` as `role`, the role in its page's
     address (`-` for an app without roles), with the `held` roles to switch to, in `host`.
-    Its links are absolute, from the server's `base_url`."""
+    Its links start with `base_url`: the server's address for an assistant, which opens them
+    in the browser, or none for the app's own page, which opens them on its own site."""
     # An app without roles lists none: its one role is `-`.
     held = list(held) or [role]
     manifest = server.runtime.manifest

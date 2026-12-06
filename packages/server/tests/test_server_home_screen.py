@@ -280,15 +280,11 @@ def test_chrome_can_install_a_role_s_page(server: Starlette, address: str) -> No
         assert read["manifest"]["name"] == "Shop - staff"
         assert read["manifest"]["display"] == "kStandalone"
         assert browser._send("Page.getInstallabilityErrors", {})["installabilityErrors"] == []
-        # Installed, the page keeps only its tabs, and the screen under them.
-        assert shown(browser, ".app-bar-row")
-        assert browser.evaluate(STANDALONE) > 0
-        assert not shown(browser, ".app-bar-row")
-        assert shown(browser, ".app-tabs")
+        # Installed, the page is the same: no rule of its own hides anything, and the screen
+        # fills the window, where it draws the app's bar.
+        assert browser.evaluate(STANDALONE) == 0
         assert shown(browser, "#screen")
-        # With a single screen there are no tabs, and no bar at all.
-        browser.evaluate("document.querySelector('.app-tabs').remove()")
-        assert not shown(browser, ".app-bar")
-        assert shown(browser, "#screen")
+        fills = "document.getElementById('screen').offsetHeight === window.innerHeight"
+        assert browser.evaluate(fills)
     finally:
         browser.close()

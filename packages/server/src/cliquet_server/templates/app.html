@@ -1,15 +1,5 @@
-{% extends "base.html" %}
-{% from "parts.html" import mark %}
-{# An app's own page wears the icon its endpoint gives a client, or Cliquet's mark. #}
-{% block icons %}
-{% if icon_href %}
-<link rel="icon" href="{{ icon_href }}" type="image/svg+xml">
-{# The app's icon is an SVG alone, so a browser that wants a raster still has the mark's. #}
-<link rel="icon" href="/favicon.ico" sizes="48x48">
-{% else %}
-{{ super() }}
-{% endif %}
-{% endblock %}
+{% extends "app_base.html" %}
+{% from "parts.html" import app_line %}
 {% block home_icon %}
 {# Each role's page is a web app a phone adds to its home screen, with the app's own icon, #}
 {# or the mark's when it has none. The manifest needs the session, so it is sent with it. #}
@@ -19,123 +9,36 @@
 {% if accent %}<meta name="theme-color" content="{{ accent }}">{% endif %}
 {% endblock %}
 {% block title %}{{ title }}{% if label %} - {{ label }}{% endif %}{% endblock %}
-{% block site_meta %}{% endblock %}
-{% block body_class %}app-page{% endblock %}
+{% block body_class %}app-page{% if views %} app-fill{% endif %}{% endblock %}
 {% block body %}
-<header class="app-bar">
-  <div class="navbar app-bar-row">
-    <a class="app-name" href="/apps/{{ login }}/{{ name }}">{{ mark(tile) }}<span>{{ title }}</span></a>
-    <div class="app-bar-actions">
-      {% if roles|length > 1 %}
-      <details class="dropdown dropdown-end role-menu">
-        <summary class="btn btn-ghost" aria-label="Role: {{ role }}. Switch role">
-          As {{ role }}
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </summary>
-        <ul class="menu dropdown-content">
-          {% for one in roles %}
-          <li><a href="/apps/{{ login }}/{{ name }}/{{ one }}"{% if one == role %} aria-current="page"{% endif %}>As {{ one }}</a></li>
-          {% endfor %}
-        </ul>
-      </details>
-      {% endif %}
-      {% if owner %}
-      <a class="btn btn-ghost" href="/manage/{{ login }}/{{ name }}">Manage</a>
-      {% endif %}
-      {% if views %}
-      <button class="btn connect-button" type="button"
-              aria-haspopup="dialog" aria-label="Use it with your AI assistant"
-              onclick="document.getElementById('connect').showModal()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
-        <span class="connect-label">AI assistant</span>
-      </button>
-      {% endif %}
-    </div>
-  </div>
-  {% if views|length > 1 %}
-  <nav class="tabs tabs-border app-tabs" aria-label="Screens">
-    {% for one in views %}
-    <a class="tab" href="?view={{ one.name }}"{% if one.on %} aria-current="page"{% endif %}>{{ one.label }}</a>
-    {% endfor %}
-  </nav>
-  {% endif %}
-</header>
-
+{% if views %}
+{# The screen fills the window and draws the app's bar: its tabs, and a menu of the roles, #}
+{# Manage, the inbox and the dialog to use the app from an assistant. #}
+<iframe class="screen" id="screen" title="{{ label }}"
+        data-src="/apps/{{ login }}/{{ name }}/{{ role }}/screen?view={{ view }}&width=full&embed&bar"
+        data-title="{{ title }}" data-views='{{ views|tojson }}'></iframe>
+{% include "connect_dialog.html" %}
+{% else %}
+{% call app_line(tile, title) %}
+{% if owner or inbox or roles|length > 1 %}
+<nav class="app-line-links" aria-label="Pages">
+  {% for one in roles if one != role %}
+  <a class="link" href="/apps/{{ login }}/{{ name }}/{{ one }}">As {{ one }}</a>
+  {% endfor %}
+  {% if inbox %}<a class="link" href="/apps/{{ login }}/{{ name }}/{{ role }}/inbox">Inbox</a>{% endif %}
+  {% if owner %}<a class="link" href="/manage/{{ login }}/{{ name }}">Manage</a>{% endif %}
+</nav>
+{% endif %}
+{% endcall %}
 <main class="app-main">
-  {% if views %}
-  <iframe class="screen" id="screen" title="{{ label }}"
-          data-src="/apps/{{ login }}/{{ name }}/{{ role }}/screen?view={{ view }}&width=full&embed"></iframe>
-  <dialog id="connect" class="modal connect-dialog" aria-labelledby="connect-title">
-    <div class="modal-box">
-      <form method="dialog">
-        <button class="btn btn-ghost btn-square modal-close" type="submit" aria-label="Close">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-        </button>
-      </form>
-      <h2 id="connect-title">Use {{ title }} from your AI assistant</h2>
-      <p class="text-base-content/70">{% include "connect_why.html" %}</p>
-      {% include "connect.html" %}
-    </div>
-    <form method="dialog" class="modal-backdrop">
-      <button type="submit" tabindex="-1" aria-hidden="true">Close</button>
-    </form>
-  </dialog>
-  {% else %}
   <section class="app-empty" aria-labelledby="connect-title">
     <h1 id="connect-title">Use {{ title }} from your AI assistant</h1>
     <p class="text-base-content/70">This app has no screen for {% if role == "-" %}you{% else %}{{ role }}{% endif %}: you use it
       from your AI assistant. {% include "connect_why.html" %}</p>
     {% include "connect.html" %}
   </section>
-  {% endif %}
-  {% if inbox %}
-  {# A role that may add items to the app's inbox gets a form for it, which works without JavaScript. #}
-  {% set panel = inbox.panel %}
-  <section class="card card-border inbox-panel" id="{{ inbox.id }}" aria-labelledby="inbox-title">
-    <div class="card-body">
-      <h2 class="card-title" id="inbox-title">Add to the inbox</h2>
-      <p class="text-base-content/70">Send {{ title }} a note or files. They wait in its inbox
-        until an agent takes them in, or the app applies them at once.</p>
-      {% if panel.said %}
-      <div class="alert{% if panel.failed %} alert-error{% else %} alert-success{% endif %}" role="{% if panel.failed %}alert{% else %}status{% endif %}">
-        <span>{{ panel.said }}</span>
-      </div>
-      {% endif %}
-      <form class="inbox-form" method="post" action="{{ inbox.action }}" enctype="multipart/form-data">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if inbox.kinds|length == 1 %}
-        {% set only = inbox.kinds[0] %}
-        <input type="hidden" name="kind" value="{{ only.name }}">
-        <p class="text-sm">Adds {{ only.name }}: {{ only.description.rstrip(".") }}.</p>
-        {% else %}
-        <fieldset class="fieldset">
-          <label class="fieldset-legend" for="inbox-kind">Kind</label>
-          <select class="select" id="inbox-kind" name="kind" required>
-            {% for one in inbox.kinds %}
-            <option value="{{ one.name }}"{% if one.name == panel.kind %} selected{% endif %}>{{ one.name }}: {{ one.description }}</option>
-            {% endfor %}
-          </select>
-        </fieldset>
-        {% endif %}
-        <fieldset class="fieldset">
-          <label class="fieldset-legend" for="inbox-subject">Subject</label>
-          <input class="input" id="inbox-subject" name="subject" type="text" value="{{ panel.subject }}">
-        </fieldset>
-        <fieldset class="fieldset">
-          <label class="fieldset-legend" for="inbox-text">Note</label>
-          <textarea class="textarea" id="inbox-text" name="text" rows="4">{{ panel.text }}</textarea>
-        </fieldset>
-        <fieldset class="fieldset">
-          <label class="fieldset-legend" for="inbox-files">Files</label>
-          <input class="file-input" id="inbox-files" name="files" type="file" multiple aria-describedby="inbox-files-limit">
-          <p class="label" id="inbox-files-limit">At most {{ inbox.files }} files, of {{ inbox.file_size }} each.</p>
-        </fieldset>
-        <div><button class="btn btn-primary" type="submit">Add</button></div>
-      </form>
-    </div>
-  </section>
-  {% endif %}
 </main>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 {% include "screen_script.html" %}

@@ -8,7 +8,7 @@ Set the app's `language` to the language its screens are written in, as `docs("a
 
 Write a view only when the request asks for a screen. A view is a quick look at the data, such as a glance on a phone, and the few actions people do by hand. It is often shown inside the person's assistant. Most use goes through agents, which answer from the queries, so an app needs no view to be useful.
 
-A view is drawn on the app's web page, and in a conversation where the client shows MCP Apps, such as Claude Desktop. In other clients the view's tool answers that the screen can't be shown there.
+A view is drawn on the app's web page, and in a conversation where the client shows MCP Apps, such as Claude Desktop. In other clients the view's tool answers that the screen can't be shown there. In both places Cliquet draws the app's bar above the screen. It holds the app's icon and title, a tab for each of the role's views, and a menu of the person's roles and the app's other pages. The builder's preview, its screenshots and the console's Screens tab draw the screen alone, with no bar.
 
 Every example has views. Read the closest before writing yours:
 
@@ -23,7 +23,7 @@ A good screen is calm and obvious: a person sees what it is for, finds what they
 ### Views and tabs
 
 - **One job per view.** Sell at the till, check the shelves, receive a delivery: each is a view. A screen with forms for two jobs, or a form above a long report, does two jobs: split it into views, or into tabs when they are sections of one job.
-- **Several views:** one per audience or workflow, each with its own `roles`. A screen only one role needs is its own view, such as the meeting rooms' `administration` for the admin. People pick a view from the app's tabs, and the first opens first, so write the most used one first: see `docs("views", "Rules")` for the tabs' order and labels.
+- **Several views:** one per audience or workflow, each with its own `roles`. A screen only one role needs is its own view, such as the meeting rooms' `administration` for the admin. People pick a view from the tabs in the app's bar, and the first opens first, so write the most used one first: see `docs("views", "Rules")` for the tabs' order and labels.
 - **Tabs** hold sections of one destination, read in any order, such as the ledger budget's Months, Split and Trend. Put the headline numbers above them.
 - **Steps** for a short flow where only one step should show, such as a delivery's invoice, then its lines, then "Recorded": keep the step in an argument, and give each step a way back. Every view is a tab, so a screen only another one opens, such as a form to edit one record, is a step of that view, never a view of its own.
 - **The main thing fits a phone's first screen:** the header, at most one row of numbers, then the form or the answer the person came for.
@@ -70,7 +70,7 @@ A long one scrolls both ways in one box, its header in sight too: `<div class="l
 
 ### The accent
 
-Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It fills main buttons and badges, colours links, focus rings and the current step, and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `builder.check()` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. Colours that mean something are tones, below, the same in every app. The app's `icon` shows on its tile: see the app guide.
+Give the app a colour that fits its subject: `App("shop", ..., accent="#0f766e")`. It fills main buttons and badges, colours links, focus rings and the current step, and the app's web page. White text must read on it, at a contrast of at least 4.5:1, or `builder.check()` refuses it. So choose a darker shade, such as `#0f766e`, `#1d4ed8`, `#4338ca`, `#7c3aed`, `#be123c` or `#b45309`. Nothing else changes a screen's look: a screen has no `style` and no stylesheet of its own. Colours that mean something are tones, below, the same in every app. The app's `icon` shows on its tile and in the app's bar: see the app guide.
 
 ## A complete view
 
@@ -117,7 +117,7 @@ Pressing "Add" calls the action `add` with the field `task`. If `add` refuses, i
 ## Rules
 
 - **Signature.** `def name(ctx: QueryContext, ...) -> Screen`, with a docstring: it is the tool's description. A view may take arguments, typed like a query's, and each has a default: a view opens from the app's tabs with none.
-- **The tab's label is the view's `title`,** or its function's name. Each view is a tab on the app's web page. Without a title, the tab reads as the function's name, with spaces for `_` and a capital first letter: `stock_levels` reads "Stock levels". To choose the wording, such as in the person's language, write `@compta.view(roles=["owner"], title="Résultats")` above `def resultats(...)`. A title is one line of at most 40 characters. The function's name stays the tool's name, so it follows the rule for names in `docs("app")`: lower-case ASCII letters, digits and `_`. Never put an accent in a function's name to word its tab.
+- **The tab's label is the view's `title`,** or its function's name. Each view is a tab in the app's bar, on the app's web page and in a conversation. Without a title, the tab reads as the function's name, with spaces for `_` and a capital first letter: `stock_levels` reads "Stock levels". To choose the wording, such as in the person's language, write `@compta.view(roles=["owner"], title="Résultats")` above `def resultats(...)`. A title is one line of at most 40 characters. The function's name stays the tool's name, so it follows the rule for names in `docs("app")`: lower-case ASCII letters, digits and `_`. Never put an accent in a function's name to word its tab.
 - **The tabs follow the order the views are written in `app.py`,** and each role sees the ones it may open. The first of them opens first.
 - **It runs like a query:** for each request, on the last commit, read-only. Call the app's queries as functions, such as `tasks(ctx)`.
 - **`Screen(TEMPLATE, args={...}, **values)`.** Keep the template in a constant, such as `TILL`. The values are what it shows: lists, models, numbers, text, and functions such as `money=_money`. Format money and dates in Python or with a function you pass: `{{ money(row.total) }}`.

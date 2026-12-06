@@ -88,7 +88,7 @@ class Site:
     def counted(self, key: str, what: str, who: str) -> Generator[JSONResponse | None]:
         """Run the block as one call of an app's page, made by `who`, counted for `key`,
         yielding None, or yield the 429 that refuses it when `what` got too many calls: the
-        sandbox time isn't checked, as for the inbox panel's add, whose kind's handler the
+        sandbox time isn't checked, as for the inbox page's add, whose kind's handler the
         app's server holds instead (`OwnerBudget.handlers_held`)."""
         limits = self.limits
         if limits is None:
