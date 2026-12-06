@@ -3316,10 +3316,11 @@ def test_a_role_that_only_handles_items_has_an_inbox_to_read(browser: Browser, h
 
 
 def test_the_app_s_page_asks_for_one_of_the_bar_s_views(browser: Browser, host: str) -> None:
-    def ask(view: str) -> None:
+    def ask(view: str, arguments: Any = None) -> None:
+        params = {"view": view} if arguments is None else {"view": view, "arguments": arguments}
         browser.evaluate(
             'send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", '
-            f"params: {{view: {json.dumps(view)}}}}})"
+            f"params: {json.dumps(params)}}})"
         )
 
     # In an assistant, the bar's tabs alone lay a view out: the host's messages come in order,
@@ -3330,16 +3331,25 @@ def test_the_app_s_page_asks_for_one_of_the_bar_s_views(browser: Browser, host: 
     ask("week")
     set_theme(browser, "dark")
     assert browser.evaluate("window.sent.length") == 1
-    # The browser's page asks for one of its views, as Back changed its address: the screen
-    # lays it out, as its tab does. A view the bar doesn't list lays nothing out.
+    # The browser's page asks for one of its views, as Back moved to its step: the screen lays
+    # it out with the arguments the step keeps, or none. A view the bar doesn't list, or
+    # arguments that aren't an object, lay nothing out.
     show(browser, host, board_and_week(), "board", setup=with_bar(app_bar("browser")))
     wait_for(browser, f"!{BAR}.hidden")
     assert browser.evaluate("window.sent.length") == 1
     ask("stock")
-    ask("week")
+    ask("board", ["2026-11-30"])
+    ask("week", {"week": "2026-11-30"})
     wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
-    assert browser.evaluate("window.sent.map((call) => call.arguments.name)") == ["board", "week"]
-    assert browser.evaluate(f"{DOC}.querySelector('#screen').textContent") == "week 0"
+    ask("board")
+    wait_for(browser, f"{BAR_TABS}[0].getAttribute('aria-current') === 'page'")
+    sent = browser.evaluate("window.sent.map((call) => call.arguments)")
+    assert [(call["name"], call["arguments"]) for call in sent] == [
+        ("board", {}),
+        ("week", {"week": "2026-11-30"}),
+        ("board", {}),
+    ]
+    assert all(call["kind"] == "view" for call in sent[1:])
 
 
 def test_in_the_browser_the_bar_and_the_screen_keep_a_column(browser: Browser, host: str) -> None:

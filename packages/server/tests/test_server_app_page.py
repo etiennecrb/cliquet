@@ -18,6 +18,9 @@ from .server_helpers import needs_browser, wait_for
 # The desk of the bar's tests, whose roles each have a view, and add or handle items.
 from .test_server_app_bar import desk  # noqa: F401
 
+# The meeting rooms' example, published as etienne/rooms.
+from .test_server_programs import office  # noqa: F401
+
 pytestmark = [pytest.mark.browser, needs_browser]
 
 BAR = "document.querySelector('.s-appbar')"
@@ -127,6 +130,36 @@ def test_the_page_is_the_screen_with_the_app_s_bar(
     wait_for(browser, "location.pathname === '/apps/etienne/shop/staff'")
     press(browser, "Manage")
     wait_for(browser, "location.pathname === '/manage/etienne/shop'")
+
+
+@pytest.mark.usefixtures("office")
+def test_back_shows_a_view_laid_out_with_its_arguments_again(
+    address: str, browser: screenshot.Browser
+) -> None:
+    opened(browser, address, "/apps/etienne/rooms/member", 1280)
+    span = "document.querySelector('#screen header p')?.textContent"
+    with in_screen(browser):
+        this_week = wait_for(browser, span)
+        browser.evaluate("document.querySelector('[aria-label=\"Next week\"]').click()")
+        wait_for(browser, f"{span} !== {json.dumps(this_week)}")
+        next_week = browser.evaluate(span)
+    # The week's own link lays it out with arguments: its step in the history keeps them,
+    # while the address names only the view.
+    wait_for(browser, "typeof history.state?.arguments?.week === 'string'")
+    assert browser.evaluate("[location.search, history.state.view]") == ["", "week"]
+    with in_screen(browser):
+        browser.evaluate(f"{TABS}[1].click()")
+    wait_for(browser, "location.search === '?view=day'")
+    assert browser.evaluate("history.state.view") == "day"
+    # Back shows the next week again, not this one.
+    browser.evaluate("history.back()")
+    wait_for(browser, "location.search === ''")
+    with in_screen(browser):
+        wait_for(browser, f"{span} === {json.dumps(next_week)}")
+    browser.evaluate("history.forward()")
+    wait_for(browser, "location.search === '?view=day'")
+    with in_screen(browser):
+        wait_for(browser, f"{TABS}[1].getAttribute('aria-current') === 'page'")
 
 
 @pytest.mark.usefixtures("desk")

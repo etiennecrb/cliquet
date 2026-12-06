@@ -1191,12 +1191,13 @@
     layOut(view, {}, { kind: "view", role }).finally(working());
   }
 
-  // Lay out one of the bar's views, as its tab does, when the app's page asks: its address
-  // names it again, as Back or Forward changed it. Only in the browser, and only the bar's.
-  function onShowView({ view }) {
+  // Lay out one of the bar's views when the app's page asks, with the arguments it was laid out
+  // with, as Back or Forward moved to its step. Only in the browser, and only the bar's.
+  function onShowView({ view, arguments: args = {} } = {}) {
     const given = appBar.given;
-    if (!isObject(given) || given.host !== "browser") return;
-    if (listOf(given.views).some((one) => one.name === view)) barView(view);
+    if (!isObject(given) || given.host !== "browser" || !isObject(args)) return;
+    if (!listOf(given.views).some((one) => one.name === view)) return;
+    layOut(view, args, { kind: "view" }).finally(working());
   }
 
   // One of the menu's items: its words, its icon and what it does, or nothing for the role the
