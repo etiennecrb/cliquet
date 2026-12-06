@@ -346,6 +346,7 @@ class Console:
         )
         now = self.apps.now()
         latest = database.errors(login, name, now, limit=1)
+        error_count = database.error_count(login, name, now) if latest else 0
         counts = [
             (kind["title"], len(kind["tools"]))
             for kind in _kinds(tool_rows(manifest, None), roles, None)
@@ -356,10 +357,11 @@ class Console:
             {
                 "recent": latest_changes(live, person, _RECENT),
                 "errors": {
-                    "count": database.error_count(login, name, now) if latest else 0,
+                    "count": error_count,
                     "latest": _error_row(latest[0]) if latest else None,
                     "days": ERRORS_KEPT_FOR.days,
                 },
+                "error_count": error_count,
                 "counts": counts,
                 "people": _people(len(members), invited),
                 **_files(self.apps, live),
@@ -428,7 +430,8 @@ class Console:
         refusal: str = "",
         status: int = 200,
     ) -> Response:
-        context = {**manage_header(info, ""), "refusal": refusal}
+        # The page shows no tabs: its errors aren't counted.
+        context = {**manage_header(info, ""), "refusal": refusal, "error_count": 0}
         response = await self.site.console(request, person, "delete_app.html", context)
         response.status_code = status
         return response
