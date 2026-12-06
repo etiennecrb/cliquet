@@ -22,7 +22,7 @@ def test_check_app_on_the_template(builder: Builder) -> None:
     assert "app.py.lock" in draft_files(builder.drafts, "etienne", "tasks")
     assert checked["next"] == (
         "Run the tests with builder.test(). Before builder.publish(remark), tell the person what "
-        "changes and data say, and publish only once they agree."
+        "changes, data and warnings say, and publish only once they agree."
     )
 
 
@@ -34,7 +34,7 @@ def test_check_app_reports_the_definition_s_problems(builder: Builder) -> None:
 
     assert checked["ok"] is False
     assert any("docstring" in problem for problem in checked["problems"])
-    assert "definition" not in checked
+    assert "definition" not in checked and checked["warnings"] == []
 
 
 def test_check_app_refuses_a_name_some_mcp_clients_refuse(builder: Builder) -> None:

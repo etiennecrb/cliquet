@@ -13,7 +13,6 @@ changes there at once.
 
 import ast
 import json
-import re
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -42,7 +41,7 @@ from cliquet.programs import printed_block
 from cliquet.tools import APP, CLIQUET, listed
 from cliquet.worker import json_length
 from cliquet_server.apps import AppStarting, SandboxStarting
-from cliquet_server.executor import Picture, SandboxError, no_screenshots, png_height
+from cliquet_server.executor import Picture, SandboxError, png_height
 from cliquet_server.limiter import Limits as PersonLimits
 from cliquet_server.sandbox_time import OverBudget
 
@@ -61,11 +60,6 @@ LIMITS: Final = Limits(seconds=30.0, memory=256 << 20, calls=2_000)
 
 # What a step answers in a program, when not what its tool's run gives.
 _RETURNS = {"screenshot": "list[str]", "click": "dict[str, Any]"}
-# A view's decorator, at the start of a line of app.py: `@shop.view(...)`.
-_VIEW = re.compile(rb"^[ \t]*@\w+\.view\b", re.MULTILINE)
-# The builder's steps after which a program is told that no screenshot can be taken: those
-# that look at the views, or check or publish them.
-_SEES = frozenset({"check", "publish", "screenshot", "click"})
 # The most JSON of a call's result that click answers a program, and the most characters of
 # the answer of a call it made again on the preview: a view's screen is its picture.
 MAX_CLICKED_RESULT: Final = 2_000
@@ -251,6 +245,10 @@ class BuildRun:
                 result = step.run(self.builder, self.login, app, **given)
         except (BuilderError, OverBudget, SandboxStarting, AppStarting) as error:
             return _cant(f"{NAME}.{step.name}", error)
+        if step.name == "check":
+            # Said in the answer too, as a program may answer none of check's own.
+            for warning in result.get("warnings", []):
+                self.built.note(f"{warning} Tell the person.")
         value = self._shown(step.name, given, result)
         if json_length(value) > MAX_QUERY_ANSWER:
             return Raised(
@@ -384,21 +382,7 @@ def build(
         BuildRun(builder, limits, login, app, role, built).run(interpreter, code)
         if not built.calls:
             _note_did_nothing(builder, login, app, built)
-        if any(call.namespace == NAME and call.function in _SEES for call in built.calls):
-            _note_no_screenshots(builder, login, app, built)
     return built
-
-
-def _note_no_screenshots(builder: Builder, login: str, app: str, built: Built) -> None:
-    """Say that no screenshot nor click can be taken, for a draft with views on a server that
-    knows its sandbox has no browser."""
-    try:
-        code = (builder.drafts.folder(login, app) / "app.py").read_bytes()
-    except OSError:
-        return
-    said = no_screenshots(builder.apps.executor) if _VIEW.search(code) else None
-    if said is not None:
-        built.note(f"{said} Until then, you can't see the app's views: tell the person.")
 
 
 def _note_did_nothing(builder: Builder, login: str, app: str, built: Built) -> None:

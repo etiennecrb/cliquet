@@ -61,7 +61,7 @@ The draft's files:
 
 Its checks:
 
-- `builder.check()` prepares the draft and checks its definition, its data and its views. It says what publishing changes.
+- `builder.check()` prepares the draft and checks its definition, its data and its views. It says what publishing changes, and its `warnings`, which are worth telling the person but never block publishing.
 - `builder.test(only=None)` runs the draft's tests, or those that the pytest `-k` expression `only` picks.
 
 Its preview:

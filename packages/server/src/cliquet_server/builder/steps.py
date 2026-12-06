@@ -330,7 +330,7 @@ def discard(builder: Builder, login: str, app: str) -> dict[str, Any]:
 @_step(
     "its checks",
     "Prepare the draft, check its definition, its data and its views, and say what publishing "
-    "changes. It runs no tests.",
+    "changes, with warnings that don't block it. It runs no tests.",
     sandbox=True,
 )
 def check(builder: Builder, login: str, app: str) -> dict[str, Any]:

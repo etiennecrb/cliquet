@@ -414,6 +414,28 @@ def test_check_app_says_what_changes(builder: Builder) -> None:
     assert builder.check_app("etienne", "tasks")["data"] == "The live data is kept as it is."
 
 
+def test_check_app_warns_that_a_draft_s_views_can_t_be_seen(
+    shop, builder: Builder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder.create_app("etienne", "tasks")
+
+    # On a server that can take no screenshot, a draft with views is told from its first
+    # check, and may publish.
+    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    checked = builder.check_app("etienne", "shop")
+    assert checked["ok"] is True
+    assert checked["warnings"] == [
+        f"Screenshots and clicks can't be taken on this server: {NO_BROWSER} Until then, you "
+        "can't see the app's views."
+    ]
+    # A draft without views has nothing to see.
+    viewless = builder.check_app("etienne", "tasks")
+    assert viewless["ok"] is True and viewless["warnings"] == []
+    # A server that finds a browser warns of nothing.
+    monkeypatch.setattr(executor_module, "no_browser", lambda: None)
+    assert builder.check_app("etienne", "shop")["warnings"] == []
+
+
 def test_a_changed_action_result_is_reported(builder: Builder) -> None:
     builder.create_app("etienne", "tasks")
     builder.publish_app("etienne", "tasks", "First version")
