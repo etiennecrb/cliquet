@@ -3,13 +3,14 @@ name = "cliquet-server"
 version = "0.0.1"
 description = "The Cliquet server: holds apps, serves them over MCP and on the web, and runs their code in sandboxes."
 # AGPL-3.0-only for the server. The builder's guides and examples are Apache-2.0, as apps copy
-# them; the vendored daisyUI (MIT) and htmx (0BSD) keep their own licences.
-license = "AGPL-3.0-only AND Apache-2.0 AND MIT AND 0BSD"
+# them; the vendored daisyUI (MIT), htmx (0BSD) and fonts (OFL-1.1) keep their own licences.
+license = "AGPL-3.0-only AND Apache-2.0 AND MIT AND 0BSD AND OFL-1.1"
 license-files = [
     "LICENSE",
     "src/cliquet_server/builder/guides/LICENSE",
     "src/cliquet_server/builder/examples/LICENSE",
     "src/cliquet_server/static/vendor/*-LICENSE",
+    "src/cliquet_server/static/vendor/fonts/*-LICENSE",
 ]
 requires-python = ">=3.14"
 dependencies = [
