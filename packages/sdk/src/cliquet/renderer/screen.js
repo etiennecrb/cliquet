@@ -96,6 +96,30 @@
   bar.className = "s-working";
   bar.hidden = true;
   bar.setAttribute("aria-hidden", "true");
+  // The app's bar, over the screen's body: see `takeBar`. `given` is the bar the server sent
+  // last, `drawn` the one built, and `tabs` each tab's view.
+  const appBar = {
+    element: document.createElement("header"),
+    given: null,
+    drawn: "",
+    tabs: new Map(),
+    button: null,
+    menu: null,
+    tucked: false,
+    lastY: 0,
+  };
+  appBar.element.className = "s-appbar";
+  appBar.element.hidden = true;
+  // Its words are Cliquet's, whatever the app's language.
+  appBar.element.lang = "en";
+  // Where a view's result keeps the bar, in its `_meta`, which a model never reads.
+  const BAR_META = "cliquet/bar";
+  // A frame narrower than this draws the bar on two lines, its tabs on the second.
+  const NARROW = window.matchMedia("(width < 600px)");
+  // How far a scroll goes before the bar tucks its first line away, or brings it back.
+  const TUCK_PX = 4;
+  // The room the page keeps under the bar's open menu, in pixels.
+  const MENU_ROOM = 8;
 
   // ---------------------------------------------------------------- Talking to the host
 
@@ -109,13 +133,16 @@
     root.addEventListener("beforetoggle", aimPopover, true);
     root.addEventListener("toggle", placePopover, true);
     document.body.append(bar);
+    root.before(appBar.element);
+    document.addEventListener("pointerdown", closeMenuOutside, true);
+    window.addEventListener("scroll", tuckBar, { passive: true });
     if (typeof Chart === "function") {
       Chart.defaults.font.family = FONT;
       Chart.defaults.font.size = 12;
     }
     window.CliquetBridge.start(
       { name: "Cliquet", version: String(FORMAT) },
-      { onToolResult, onHostContext: applyHostContext },
+      { onToolResult, onHostContext: applyHostContext, onShowView },
     ).then((capabilities) => {
       // A page of Cliquet's own may show that a click works at the top of its window, which a
       // long screen in a frame as tall as itself scrolls past: then the renderer tells it.
@@ -148,7 +175,7 @@
   // Give the theme the app's accent, or Cliquet's own without one: tokens.css makes it the
   // accent of the page, lighter in the dark theme.
   function applyAccent(accent) {
-    const valid = typeof accent === "string" && /^#[0-9a-f]{6}$/i.test(accent);
+    const valid = isAccent(accent);
     if (valid) html.style.setProperty("--s-accent", accent);
     else html.style.removeProperty("--s-accent");
     html.classList.toggle("s-accent", valid);
@@ -176,19 +203,21 @@
     return has(tools, name) && isObject(tools[name]) ? tools[name] : {};
   }
 
-  // Call one of the screen's actions or views, in its transaction and through its relay.
-  function callTool(name, args) {
+  // Call one of the screen's actions or views, in its transaction and through its relay. The
+  // bar calls a view the screen may not list, of `kind` view, and maybe as another `role`,
+  // outside the screen's transaction, which is its role's.
+  function callTool(name, args, { kind = null, role = null } = {}) {
     const screen = state.screen || {};
-    const tool = toolOf(screen, name);
+    const tool = kind ? { kind } : toolOf(screen, name);
     // Cliquet's own go beside the call's arguments, never among the app's: every call of a
     // screen shown in a transaction stays in it, and an action's has a request id.
     const added = {};
-    if (typeof screen.transaction === "string") added.transaction = screen.transaction;
+    if (typeof screen.transaction === "string" && !role) added.transaction = screen.transaction;
     if (tool.kind === "action") added.request_id = newRequestId();
     // A screen shown by another server than the app's names, in `fixed`, what that server
     // needs to reach the app, such as the app and the role.
     const relay = isObject(screen.relay) ? screen.relay : {};
-    const fixed = isObject(relay.fixed) ? relay.fixed : {};
+    const fixed = { ...(isObject(relay.fixed) ? relay.fixed : {}), ...(role ? { role } : {}) };
     // A route sends a kind of call to a tool of its own, which takes the call's name.
     const routes = isObject(relay.routes) ? relay.routes : {};
     const route = has(routes, tool.kind) ? routes[tool.kind] : null;
@@ -222,12 +251,13 @@
 
   // Lay a view out with these arguments and draw the screen it returns. True if it was drawn.
   // `before` runs just before the new screen replaces the old one. A `quiet` layout shows no
-  // problem when the host can't make the call.
-  async function layOut(view, args, { before = null, quiet = false } = {}) {
+  // problem when the host can't make the call. `kind` and `role` are the bar's: see
+  // `callTool`.
+  async function layOut(view, args, { before = null, quiet = false, ...how } = {}) {
     const ticket = ++state.ticket;
     let result;
     try {
-      result = await callTool(view, args);
+      result = await callTool(view, args, how);
     } catch (error) {
       if (ticket === state.ticket && !quiet) {
         showScreenProblem(`The call couldn't be made: ${error.message}`);
@@ -244,6 +274,7 @@
       return false;
     }
     if (before) before();
+    takeBar(result);
     draw(result.structuredContent);
     return true;
   }
@@ -267,6 +298,7 @@
       showScreenProblem("This result has no screen this page can draw. Open the view again.");
       return;
     }
+    takeBar(result);
     draw(screen);
     if (first) layOut(screen.view, screen.arguments, { quiet: true });
   }
@@ -683,6 +715,7 @@
     state.charts = context.charts;
     state.grids = context.grids;
     for (const item of state.charts) item.chart = makeChart(item);
+    drawBar(screen.view);
     tellModel(screen);
   }
 
@@ -996,6 +1029,292 @@
     const top = below ? around.bottom + gap : Math.max(gap, around.top - gap - height);
     const left = Math.max(gap, Math.min(around.left, window.innerWidth - width - gap));
     Object.assign(popover.style, { top: `${top}px`, left: `${left}px`, margin: "0" });
+  }
+
+  // ---------------------------------------------------------------- The app's bar
+
+  // The app's bar over the screen: its logo and name, a tab for each of the role's views, and
+  // a menu of the person's roles and of Cliquet's pages. The server sends it in the `_meta` of
+  // a view's result, beside the screen, and the script builds it outside the screen's body,
+  // in Cliquet's words, checking each value as a screen's. In the browser it stays at the top
+  // of the window, and on a phone scrolling down tucks its first line away; in an assistant it
+  // scrolls with the screen. A result without one keeps the last; with none yet, none is drawn.
+  function takeBar(result) {
+    const meta = isObject(result) && isObject(result._meta) ? result._meta : {};
+    if (isObject(meta[BAR_META])) appBar.given = meta[BAR_META];
+  }
+
+  // Draw the bar the last result brought, with `view`'s tab the current one. A bar the same as
+  // the one drawn is kept, so the tab pressed keeps its focus; a new one, as another role's,
+  // gives it to the menu's button when the bar had it.
+  function drawBar(view) {
+    const given = appBar.given;
+    if (!given) return;
+    const drawn = JSON.stringify(given);
+    if (drawn !== appBar.drawn) {
+      const focused = appBar.element.contains(document.activeElement);
+      buildBar(given);
+      appBar.drawn = drawn;
+      if (focused) appBar.button.focus();
+    }
+    for (const [tab, name] of appBar.tabs) {
+      if (name === view) {
+        tab.setAttribute("aria-current", "page");
+        showTab(tab);
+      } else {
+        tab.removeAttribute("aria-current");
+      }
+    }
+  }
+
+  // Build the bar: its logo and name, its tabs when the role has several views, and its menu.
+  function buildBar(given) {
+    closeMenu(false);
+    const browser = given.host === "browser";
+    const header = appBar.element;
+    header.className = "s-appbar";
+    header.classList.toggle("s-appbar-browser", browser);
+    appBar.tucked = false;
+    appBar.tabs = new Map();
+    const pictures = isObject(given.drawings) ? given.drawings : {};
+    const picture = (name) => (has(pictures, name) ? drawIcon(pictures[name]) : null);
+
+    // The logo: the app's icon on its accent, as the console's, or its letter.
+    const mark = make("span", "s-appbar-mark");
+    mark.setAttribute("aria-hidden", "true");
+    if (isAccent(given.accent)) {
+      mark.classList.add("s-appbar-tinted");
+      mark.style.setProperty("--s-appbar-mark", given.accent);
+    }
+    const logo = isText(given.icon) ? picture(given.icon) : null;
+    mark.append(logo || (isText(given.letter) ? given.letter.slice(0, 1) : ""));
+    const brand = make("div", "s-appbar-brand");
+    brand.append(mark, make("span", "s-appbar-name", isText(given.title) ? given.title : ""));
+    const parts = [brand];
+
+    // A tab for each of the role's views, when it has several.
+    const views = listOf(given.views);
+    header.classList.toggle("s-appbar-tabbed", views.length > 1);
+    if (views.length > 1) {
+      const nav = make("nav", "s-appbar-tabs");
+      nav.setAttribute("aria-label", "Screens");
+      for (const { name, label } of views) {
+        const tab = pageButton(null, isText(label) ? label : name, () => barView(name));
+        appBar.tabs.set(tab, name);
+        nav.append(tab);
+      }
+      parts.push(nav);
+    }
+
+    const button = pageButton("s-appbar-button", picture("ellipsis") || "…", () => {
+      if (appBar.menu.hidden) openMenu(0);
+      else closeMenu(true);
+    });
+    button.setAttribute("aria-label", "More");
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "s-appbar-menu");
+    button.addEventListener("keydown", onMenuButtonKey);
+    const menu = make("div", "s-appbar-menu");
+    menu.id = "s-appbar-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "More");
+    menu.hidden = true;
+    menu.addEventListener("keydown", onMenuKey);
+    const roles = roleItems(given, browser, picture);
+    const pages = pageItems(given, browser, picture);
+    menu.append(...roles);
+    if (roles.length && pages.length) {
+      const line = make("div", "s-appbar-separator");
+      line.setAttribute("role", "separator");
+      menu.append(line);
+    }
+    menu.append(...pages);
+    const more = make("div", "s-appbar-more");
+    more.append(button, menu);
+    parts.push(more);
+    appBar.button = button;
+    appBar.menu = menu;
+    header.replaceChildren(...parts);
+    header.hidden = false;
+  }
+
+  // The menu's role switch, for a person with several roles, the current one checked: in the
+  // browser, it opens the role's page; in an assistant, it lays the role's first view out as
+  // that role, in place. There a role with no view has nothing to show, and isn't offered.
+  function roleItems(given, browser, picture) {
+    const roles = listOf(given.roles);
+    if (roles.length < 2) return [];
+    const links = isObject(given.links) && isObject(given.links.roles) ? given.links.roles : {};
+    const items = [];
+    for (const { name, first_view: first } of roles) {
+      const current = name === given.role;
+      let go = null;
+      if (browser && isText(links[name])) go = () => openPage({ url: links[name] });
+      else if (!browser && isText(first)) go = () => barView(first, name);
+      if (!current && !go) continue;
+      const item = menuItem(`As ${name}`, current ? picture("check") : null, current ? null : go);
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(current));
+      items.push(item);
+    }
+    return items;
+  }
+
+  // The menu's pages of Cliquet's: Manage for the app's owner, then in the browser the inbox
+  // for a role that adds or handles items, named for adding unless the role only handles
+  // them, and how to use the app from an AI assistant; in an assistant, the app's page in the
+  // browser, on the view shown.
+  function pageItems(given, browser, picture) {
+    const links = isObject(given.links) ? given.links : {};
+    const items = [];
+    const offer = (label, icon, go) => items.push(menuItem(label, picture(icon), go));
+    if (isText(links.manage)) offer("Manage", "settings", () => openPage({ url: links.manage }));
+    if (browser) {
+      if (isText(links.inbox)) {
+        const label = given.inbox_adds === false ? "Inbox" : "Add to the inbox";
+        offer(label, "inbox", () => openPage({ url: links.inbox }));
+      }
+      offer("Use from your AI assistant", "plug", () => openPage({ dialog: "connect" }));
+    } else if (isText(links.page)) {
+      offer("Open in browser", "external-link", () => {
+        const view = state.screen ? `?view=${encodeURIComponent(state.screen.view)}` : "";
+        openPage({ url: links.page + view });
+      });
+    }
+    return items;
+  }
+
+  // Lay a view out from the bar, with no arguments, as its role's page opens it: as `role`,
+  // when given.
+  function barView(view, role = null) {
+    layOut(view, {}, { kind: "view", role }).finally(working());
+  }
+
+  // Lay out one of the bar's views, as its tab does, when the app's page asks: its address
+  // names it again, as Back or Forward changed it. Only in the browser, and only the bar's.
+  function onShowView({ view }) {
+    const given = appBar.given;
+    if (!isObject(given) || given.host !== "browser") return;
+    if (listOf(given.views).some((one) => one.name === view)) barView(view);
+  }
+
+  // One of the menu's items: its words, its icon and what it does, or nothing for the role the
+  // screen is shown as. Either closes the menu, back on its button.
+  function menuItem(label, icon, go) {
+    const mark = make("span", "s-appbar-item-icon");
+    if (icon) mark.append(icon);
+    const item = pageButton(null, mark, () => {
+      closeMenu(true);
+      if (go) go();
+    });
+    item.append(make("span", null, label));
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+    return item;
+  }
+
+  // Open a page of Cliquet's from the bar: in the browser, the page around the screen opens it
+  // in place, or opens its dialog to connect an assistant; in an assistant, the host opens it
+  // in the browser.
+  function openPage({ url = null, dialog = null }) {
+    if (appBar.given.host === "browser") {
+      notify("cliquet/notifications/open", url ? { url } : { dialog });
+      return;
+    }
+    const address = url ? linkAddress(url) : null;
+    if (address) request("ui/open-link", { url: address }).catch(() => {});
+  }
+
+  // Bring a tab into sight in its strip, which scrolls sideways on a phone, without scrolling
+  // the window or the page around the frame, as scrolling it into view would.
+  function showTab(tab) {
+    const strip = tab.parentElement;
+    if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
+    const end = tab.offsetLeft + tab.offsetWidth;
+    if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+  }
+
+  // The bar's views or roles that name one, from what the server sent.
+  function listOf(value) {
+    return (Array.isArray(value) ? value : []).filter((one) => isObject(one) && isText(one.name));
+  }
+
+  // The menu's items a key moves between.
+  function menuItems() {
+    return [...appBar.menu.querySelectorAll('[role^="menuitem"]')];
+  }
+
+  // Open the menu on its item at `at`, the last for -1. While it is open, the page reaches as
+  // far down as the menu, so a host whose frame is as tall as the page shows it whole.
+  function openMenu(at) {
+    const { button, menu } = appBar;
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const reach = menu.getBoundingClientRect().bottom + window.scrollY + MENU_ROOM;
+    document.body.style.minHeight = `${Math.ceil(reach)}px`;
+    const items = menuItems();
+    if (items.length) items.at(at).focus();
+  }
+
+  // Close the menu, and give its button the focus back when the person closed it.
+  function closeMenu(focus) {
+    const { button, menu } = appBar;
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    document.body.style.minHeight = "";
+    if (focus) button.focus();
+  }
+
+  // A press anywhere but the menu and its button closes the menu.
+  function closeMenuOutside(event) {
+    const more = appBar.button ? appBar.button.parentElement : null;
+    if (more && !(event.target instanceof Node && more.contains(event.target))) closeMenu(false);
+  }
+
+  // The arrows open the menu from its button, on its first item or its last.
+  function onMenuButtonKey(event) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    openMenu(event.key === "ArrowDown" ? 0 : -1);
+  }
+
+  // In the menu, the arrows, Home and End move between its items, Escape closes it, and Tab
+  // leaves it closed.
+  function onMenuKey(event) {
+    const items = menuItems();
+    const at = items.indexOf(document.activeElement);
+    const moves = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
+    if (has(moves, event.key) && items.length) {
+      event.preventDefault();
+      items[(moves[event.key] + items.length) % items.length].focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu(true);
+    } else if (event.key === "Tab") {
+      closeMenu(false);
+    }
+  }
+
+  // In the browser on a narrow frame, scrolling down tucks the bar's first line away, the logo
+  // and the name, keeping its tabs and its menu's button in sight; scrolling up brings the line
+  // back. The bar moves, never its room in the page, so the screen never jumps.
+  function tuckBar() {
+    const y = window.scrollY;
+    const moved = y - appBar.lastY;
+    appBar.lastY = y;
+    const header = appBar.element;
+    const tucks = header.classList.contains("s-appbar-browser") &&
+      header.classList.contains("s-appbar-tabbed") && NARROW.matches;
+    let tucked = appBar.tucked;
+    if (!tucks || y <= header.offsetHeight) tucked = false;
+    else if (moved > TUCK_PX) tucked = true;
+    else if (moved < -TUCK_PX) tucked = false;
+    if (tucked === appBar.tucked) return;
+    appBar.tucked = tucked;
+    header.classList.toggle("s-appbar-tucked", tucked);
+    if (tucked) closeMenu(false);
   }
 
   // ---------------------------------------------------------------- Keeping state
@@ -2810,6 +3129,11 @@
   // Whether a value is a plain object, not null nor a list.
   function isObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  // Whether a value is an accent colour, as `#rrggbb`.
+  function isAccent(value) {
+    return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
   }
 
   // Whether a value is text that says something.

@@ -242,7 +242,8 @@ class Browser:
         """Press a key, such as Enter, in the element that has the focus, as a keyboard would."""
         codes = {
             "Enter": (13, "\r"), "Tab": (9, ""), "Escape": (27, ""),
-            "ArrowLeft": (37, ""), "ArrowRight": (39, ""), "Home": (36, ""), "End": (35, ""),
+            "ArrowLeft": (37, ""), "ArrowRight": (39, ""), "ArrowUp": (38, ""),
+            "ArrowDown": (40, ""), "Home": (36, ""), "End": (35, ""),
         }  # fmt: skip
         code, text = codes[key]
         down = {"type": "keyDown", "key": key, "code": key, "windowsVirtualKeyCode": code}
