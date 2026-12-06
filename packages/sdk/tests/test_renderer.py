@@ -1317,6 +1317,41 @@ CHART_LAYOUT = f"""(() => {{{FIND_CHART}
 }})()"""
 
 
+# Click the legend's items in turn, `ctrl` with each the list marks, and give which series are
+# shown after each click.
+LEGEND_CLICKS = f"""((clicks) => {{{FIND_CHART}
+  if (!chart) return null;
+  const legend = chart.options.plugins.legend;
+  const shown = () => chart.data.datasets.map((_, i) => chart.isDatasetVisible(i));
+  return clicks.map(([at, ctrl]) => {{
+    const item = chart.legend.legendItems.find((one) => one.datasetIndex === at);
+    legend.onClick({{native: {{ctrlKey: ctrl, metaKey: false}}}}, item, chart.legend);
+    return shown();
+  }});
+}})"""
+
+
+def test_a_click_on_the_legend_shows_its_series_alone(browser: Browser, host: str) -> None:
+    chart = {
+        "kind": "line",
+        "labels": ["Jun", "Jul"],
+        "series": [{"name": name, "values": [1, 2]} for name in ["Food", "Rent", "Tea"]],
+    }
+    body = [["div", {"data-chart": json.dumps(chart)}]]
+    show(browser, host, {"board": screen("board", body)}, "board")
+    wait_for(browser, CHART_LAYOUT)
+    clicks = [[1, False], [2, True], [1, True], [2, False], [0, False], [0, True]]
+    shown = browser.evaluate(f"{LEGEND_CLICKS}({json.dumps(clicks)})")
+    assert shown == [
+        [False, True, False],  # Rent alone
+        [False, True, True],  # Ctrl adds Tea
+        [False, False, True],  # and takes Rent away
+        [True, True, True],  # Tea was alone: all again
+        [True, False, False],  # Food alone
+        [True, True, True],  # taking the last one away shows them all
+    ]
+
+
 def test_a_line_over_bars_has_its_own_axis_and_format(browser: Browser, host: str) -> None:
     chart = {
         "kind": "stacked-bar",

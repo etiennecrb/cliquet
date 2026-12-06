@@ -1721,6 +1721,28 @@
       },
       labelPointStyle: () => ({ pointStyle: "circle", rotation: 0 }),
     };
+    // A click on an item of the legend shows its series alone, or every series again when it
+    // was alone already. Cmd on a Mac, Ctrl elsewhere, with the click adds it to those shown, or
+    // takes it away; taking the last one away shows them all. A donut's items are its slices.
+    const showOnly = (event, item, legend) => {
+      const chart = legend.chart;
+      const slices = kind === "donut";
+      const count = slices ? chart.data.labels.length : chart.data.datasets.length;
+      const at = slices ? item.index : item.datasetIndex;
+      const showing = Array.from({ length: count }, (_, i) =>
+        slices ? chart.getDataVisibility(i) : chart.isDatasetVisible(i),
+      );
+      const adding = event.native?.ctrlKey || event.native?.metaKey;
+      const alone = showing.every((on, i) => on === (i === at));
+      let next = showing.map((on, i) => (adding ? on !== (i === at) : alone || i === at));
+      if (!next.some(Boolean)) next = next.map(() => true);
+      next.forEach((on, i) => {
+        if (on === showing[i]) return;
+        if (slices) chart.toggleDataVisibility(i);
+        else chart.setDatasetVisibility(i, on);
+      });
+      chart.update();
+    };
     const plugins = [tooltipShadow];
     if (kind === "donut") plugins.push(donutTotal(centreFormat(spec.format), content));
     else if (!scatter) plugins.push(crosshair(rgb(content, 0.35), rgb(content, 0.05)));
@@ -1742,6 +1764,7 @@
           legend: {
             display: kind === "donut" || series.length > 1,
             position: "bottom",
+            onClick: showOnly,
             labels: {
               // A donut's items are its slices, already in order.
               sort: kind === "donut" ? undefined : bySeries,

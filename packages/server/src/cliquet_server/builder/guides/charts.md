@@ -26,7 +26,7 @@ A number format's digits and its sign work as `docs("views", "Number formats")` 
 ```
 
 - One value per label in each series: give a month without spending a zero.
-- A click on a legend item hides its series, and a second click shows it again. So a view needs no button to switch between two series: draw both.
+- A click on a legend item shows its series alone, and a second click shows them all again; Cmd on a Mac, or Ctrl elsewhere, with a click adds a series to those shown, or takes it away. So a view needs no button to switch between series: draw them all.
 - A series without a tone takes its colour from its name, so it keeps it in every chart of the app, a donut's slices included: name a category the same way in every chart. No such colour is close to a tone, such as a green or a red, or is the app's accent, so a category never reads as a tone, and keeps its colour beside any tone.
 - When a series' colour means something, give it a `tone`: `success`, `error`, `warning`, `info` or `neutral`, the grey of a total or a baseline. Income is `{"name": "Income", "values": [...], "tone": "success"}` and spending `"tone": "error"`. A tone looks right in the light and dark themes. Two series of a chart can't share a tone.
 - In a stacked chart of income and spending, give the income `success` and leave its parts, the categories of spending, without a tone: each keeps its colour by name, and none looks like income. A line of the balance over them takes `neutral`.
