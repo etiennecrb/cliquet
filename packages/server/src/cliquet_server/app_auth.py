@@ -269,7 +269,8 @@ def local_agents(settings: Settings, *, bridged: bool) -> dict[str, tuple[str, s
             "Codex": ("Add these lines to ~/.codex/config.toml:", lines),
         }
     port = urlsplit(settings.base_url).port or 80
-    bridge = f'uvx --from "{SERVER_SOURCE}" cliquet-server mcp'
+    # `--refresh`: uv gets the newest server each time the agent starts.
+    bridge = f'uvx --refresh --from "{SERVER_SOURCE}" cliquet-server mcp'
     if port != LOCAL_PORT:
         bridge += f" --port {port}"
     return {
