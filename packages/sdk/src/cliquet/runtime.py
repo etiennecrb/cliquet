@@ -877,6 +877,15 @@ class Runtime:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""
         return self.owner is EVERYONE or caller.id == self.owner
 
+    def caller(
+        self, id: str, role: str | None, token_id: str | None = None, *, limited: bool = False
+    ) -> Caller:
+        """The caller `id` acting as `role`, with `owner` as the app's code reads it: the
+        owner, unless they call with a token `limited` to the app, which is an agent with one
+        role and never the owner."""
+        owner = not limited and self.is_owner(Caller(id, role))
+        return Caller(id, role, token_id, owner)
+
     def close(self) -> None:
         """Close the engine, which removes what it keeps."""
         close = getattr(self.engine, "close", None)

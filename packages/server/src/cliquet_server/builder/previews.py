@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cliquet import views
-from cliquet.context import Caller
 from cliquet.execution import Answer, Call
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import EVERYONE, Runtime
@@ -140,7 +139,7 @@ class PreviewSession:
                 app_role(self._build.manifest, role)
                 server = self._servers.get(role)
                 if server is None:
-                    server = AppServer(self.runtime, Caller("preview", role))
+                    server = AppServer(self.runtime, self.runtime.caller("preview", role))
                     self._servers[role] = server
             yield server
 
@@ -171,7 +170,7 @@ class PreviewSession:
         with self._holding():
             with self._lock:
                 app_role(self._build.manifest, role)
-            return self.runtime.answer(Caller("preview", role), call)
+            return self.runtime.answer(self.runtime.caller("preview", role), call)
 
     def data(self) -> dict[str, bytes]:
         """The preview's data files now, by name. `PreviewEnded` if it closed."""

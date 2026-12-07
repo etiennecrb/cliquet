@@ -1422,7 +1422,7 @@ class Database:
             limits = _limits_of(session, [row.id]).get(row.id, ()) if row.limited else None
             if _expired(row, now):
                 assert row.expires_at is not None
-                named = api_tokens.ApiToken(row.name, row.public_id)
+                named = api_tokens.ApiToken(row.name, row.public_id, row.limited)
                 raise TokenExpired(_person_info(person), limits, named, row.expires_at)
             if limits == ():
                 # A limited token whose apps are all gone works nowhere, never everywhere.
@@ -1430,7 +1430,11 @@ class Database:
             last = row.last_used_at
             if last is None or (now - last).total_seconds() >= 60:
                 row.last_used_at = now
-            return _person_info(person), limits, api_tokens.ApiToken(row.name, row.public_id)
+            return (
+                _person_info(person),
+                limits,
+                api_tokens.ApiToken(row.name, row.public_id, row.limited),
+            )
 
     def add_webhook(
         self,

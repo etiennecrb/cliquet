@@ -599,11 +599,15 @@ class World:
         id: str = TEST_ID,
         token_id: str | None = None,
         token_name: str | None = None,
+        limited: bool = False,
     ) -> Connection:
         """Connect as a caller acting with `role`, through the API token `token_id` if given.
 
         `role` may be left out with one role or none. `token_name` is the token's name, which
-        a claim it takes shows as `ctx.claims[key].token_name`."""
+        a claim it takes shows as `ctx.claims[key].token_name`. `limited` calls through a
+        token limited to the app: an agent with one role, which `ctx.caller.owner` says is
+        never the owner, even the owner's own. Otherwise the caller is the owner if `given`
+        named them, or named nobody."""
         if token_name is not None and token_id is None:
             raise TypeError("token_name names a token: give its token_id too")
         roles = self.app.roles
@@ -618,7 +622,7 @@ class World:
             raise ValueError(f"{role!r} is not a role of {self.app.name} (roles: {declared})")
         if token_id is not None and token_name is not None:
             self._token_names[token_id] = token_name
-        return Connection(self, Caller(id, role, token_id))
+        return Connection(self, self.runtime.caller(id, role, token_id, limited=limited))
 
     def change(
         self, file: str, *, replace: tuple[str, str] | None = None, append: str | None = None
@@ -639,7 +643,8 @@ class World:
                 text = text.replace(*replace)
             path.write_text(text + (append or ""))
 
-        return self._record(self.runtime.change(Caller(TEST_ID, None), edit), lambda _: None)
+        changed = self.runtime.change(self.runtime.caller(TEST_ID, None), edit)
+        return self._record(changed, lambda _: None)
 
     def _record[R](self, result: Committed | Refusal, rebuild: Callable[[Any], R]) -> Outcome[R]:
         if isinstance(result, Refusal):

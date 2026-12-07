@@ -438,7 +438,7 @@ def test_a_failed_invariant_is_the_app_failing(worker: Worker, folder: Path) -> 
     assert set(refused["refusal"]) == {"message", "invariants", "descriptions"}
 
 
-def test_the_caller_s_token_id_is_optional_on_the_wire(tmp_path: Path) -> None:
+def test_the_caller_s_token_id_and_owner_are_optional_on_the_wire(tmp_path: Path) -> None:
     app = tmp_path / "token"
     app.mkdir()
     (app / "app.py").write_text(
@@ -451,16 +451,21 @@ token = App("token", files=["t.txt"])
 
 
 @token.query
-def mine(ctx: QueryContext) -> str | None:
-    """The id of the token behind the call."""
-    return ctx.caller.token_id
+def mine(ctx: QueryContext) -> tuple[str | None, bool]:
+    """The id of the token behind the call, and whether the app's owner makes it."""
+    return ctx.caller.token_id, ctx.caller.owner
 '''
     )
     worker = Worker(app / "app.py", module_name=f"cliquet_process_{next(_names)}")
     try:
         ask = request("query", name="mine", arguments={}, files=files(**{"t.txt": ""}))
-        assert handle(worker, app, ask) == {"result": None}
+        assert handle(worker, app, ask) == {"result": [None, False]}
         through = {**ask, "caller": {"id": "sam", "role": None, "token_id": "tok_0123"}}
-        assert handle(worker, app, through) == {"result": "tok_0123"}
+        assert handle(worker, app, through) == {"result": ["tok_0123", False]}
+        owner = {**ask, "caller": {"id": "sam", "role": None, "owner": True}}
+        assert handle(worker, app, owner) == {"result": [None, True]}
+        # A newer server may send a field this version doesn't know: it is left out.
+        newer = {**ask, "caller": {"id": "sam", "role": None, "token_name": "Routine"}}
+        assert handle(worker, app, newer) == {"result": [None, False]}
     finally:
         worker.close()

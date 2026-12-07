@@ -46,11 +46,13 @@ def new_id() -> str:
 
 @dataclass(frozen=True)
 class ApiToken:
-    """The API token a caller connected with: its name, which each change it makes keeps, and
-    its id, which the app's code sees."""
+    """The API token a caller connected with: its name, which each change it makes keeps, its
+    id, which the app's code sees, and whether it is limited to some apps, one role in each,
+    which keeps it from acting as an app's owner."""
 
     name: str
     id: str
+    limited: bool = False
 
 
 def lifetimes() -> str:

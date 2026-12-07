@@ -1042,7 +1042,8 @@ def migrate(engine: SandboxEngine, login: str, current: dict[str, bytes]) -> dic
     """The app's data once the version's migration ran on `current`, a copy. Raises
     `PublishRefused` when it failed, its result was refused, or it would leave too much data."""
     try:
-        result = engine.migrate(Caller(login, None), current)
+        # The migration runs for its owner's publish: the owner.
+        result = engine.migrate(Caller(login, None, owner=True), current)
     except AppFailed as error:
         raise PublishRefused([f"The migration failed: {error}"]) from error
     if isinstance(result, Refusal):
