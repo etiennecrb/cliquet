@@ -81,7 +81,7 @@ office = App(
   - Give agents that only look things up a role with no action, such as the environments' `reader`: a coding agent that reads the register can't change it by mistake.
 - **Who is calling.** `ctx.caller.role` is the caller's role, in actions, queries and views. `ctx.caller.id` names the signed-in person, by their Cliquet login, whether they use the app's web page or an assistant. In a preview, it is `"preview"`.
 - **Which agent is calling.** One person may give several agents their own API token. `ctx.caller.token_id` names the token behind a call, by an opaque id such as `"tok_5e0c9a41b27d83f6"`: the same in every app, and new when the person makes the token again. Record it with `ctx.caller.id` when the data should say which agent did something, such as who recorded an entry, and an invariant can compare both. `token_id` is `None` on the web, with a sign-in, in a preview, and for what Cliquet does itself. So an invariant lets Cliquet's own changes through by `ctx.action` (`app_revert`, `app_publish`, `app_check`), never because `token_id` is `None`: anyone on the web has `None`. An agent isn't told its own id: if it needs it, add a query that returns `ctx.caller.token_id`.
-- **Whether the owner is calling.** `ctx.caller.owner` is `True` when the app's owner acts as themselves: signed in on the web, through their own assistant, or with a token for all their apps. It is `False` for anyone the app is shared with, and for a token limited to the app, even the owner's own: an agent that runs on its own is never the owner. In a preview, it is `True`. Roles say what a kind of caller may do; `owner` says that only the person whose app it is may do something, whatever their role, such as accept what an agent prepared. Their assistant is them: say so when the person wants to decide alone.
+- **Whether the owner is calling.** `ctx.caller.owner` is `True` when the app's owner acts as themselves: signed in on the web, through their own assistant, or with a token for all their apps. It is `False` for anyone the app is shared with, and for a token limited to the app, even the owner's own: an agent that runs on its own is never the owner. In a preview, it is `True`. Roles say what a kind of caller may do; `owner` says that only the person whose app it is may do something, whatever their role, such as accept what an agent prepared. Their assistant is them: say so when the person wants to decide alone, as in `docs("app", "Recipes")`.
 - **Who is working on what: a claim, not a column.** To keep two agents from working on the same record at once, don't write who works on it into the data: two runs of one routine share a token, and a run that crashed leaves its mark behind. Declare a kind of claim instead: see `docs("routines", "Claims")`.
 
 ### Reading and writing CSV files
@@ -228,6 +228,7 @@ Claims, completions, effects and the inbox are for apps whose agents run on thei
 | Something sent outside, once | An effect, whose body records what the send means | `tell_customer` asks for `tell_customer:d-7` and writes `last_told` |
 | Something that arrived, before it enters the data | A kind of item of the inbox, and the action that completes it | a collector adds `ticket:i-41`; `open_request` turns it into a request |
 | What may be sent, and when | An invariant over that record | at most one message per account per week |
+| What only the app's owner decides | The action, refused unless `ctx.caller.owner` | only the owner accepts a draft an agent wrote |
 
 A rule can be in both places. The action refuses early, with a message about the call ("There is no room cedar"), and the invariant guards every other way the data changes, such as another action, an import or a migration. Then the invariant only refuses in tests through `world.change`: see `docs("tests")`.
 
@@ -297,6 +298,13 @@ SQLite works, at a cost:
 - queries and invariants open it read-only: `sqlite3.connect("file:x.sqlite?mode=ro", uri=True)`.
 
 ## Recipes
+
+**A decision the person makes.** When agents prepare something and the person decides on it, such as a reply to send, a payment or an order, the decision is its own step, which no agent takes for them:
+
+- **One action per decision,** such as `accept` and `reject`, refused unless `ctx.caller.owner`. When a member decides, not the owner, give the decision a role of its own, and share the app with them in that role: no agent's token gets it.
+- **A state that waits for the decision,** such as `proposed`, then `accepted`. What follows, such as sending, refuses anything not decided, and an invariant guards it. An agent's verdict, such as a reviewer's, only recommends.
+- **On the overview screen, what the person needs to decide and its buttons:** the whole text, what the agents said about it, and the decision, shown only when `ctx.caller.owner`. Hiding a button is no rule: the action refuses on its own.
+- **Tell the person the limit.** Their own assistant acts as them, so it may call the decision too: only agents with a token limited to the app can't. `instructions.md` tells agents to leave the decision to the person.
 
 **Importing from another system.** When what arrives needs someone to read it and decide, such as tickets or emails, let it wait in the inbox: see `docs("routines", "The inbox")`. When the records go in as they are, the agent fetches them with its own connector and passes them to one action. The action skips the records already stored, by their key in that system, so running an import twice is harmless. A query gives the point to resume from. An invariant still guards against duplicates.
 

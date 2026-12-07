@@ -14,6 +14,7 @@ Follow the person's own words first, then the guides' rules, then the examples, 
 
 - Offer an overview screen, and write it unless the person declines, when the app tracks work through stages, or when several people or agents act on it. Otherwise write no view unless the person asks for a screen.
 - Declare no claim unless two agents can work on the same record.
+- When agents prepare something the person decides on, such as a reply to send or a payment, ask who decides, and make the decision an action only they may take, shown with its buttons on the overview: see `docs("app", "Recipes")`. Don't add other steps they didn't ask for.
 - When you don't know where a rule goes, write first the query that says what would pass, then let the action and the invariant call its rule: see `docs("app", "Where each rule goes")`.
 
 ## Build with build_app
@@ -75,7 +76,7 @@ What a view may use:
 
 ## The steps
 
-- [ ] 1. Agree with the person on what the app keeps, who uses it, and the rules that must always hold, and ask their time zone, for the app's dates. If the app tracks work through stages, or several people or agents act on it, offer an overview screen of where things stand: what waits, who is on what, what failed. If they want screens, ask what each one is for. Ask when it isn't clear, and ask all your questions in one message.
+- [ ] 1. Agree with the person on what the app keeps, who uses it, and the rules that must always hold, and ask their time zone, for the app's dates. If the app tracks work through stages, or several people or agents act on it, offer an overview screen of where things stand: what waits, who is on what, what failed. If agents prepare something a person decides on, ask who decides. If they want screens, ask what each one is for. Ask when it isn't clear, and ask all your questions in one message.
 - [ ] 2. `build_app(app, code="builder.create()")` starts a draft from a small template. `docs(example)` shows an example file by file: read the one closest to the app, from `docs("start", "The examples")`, for patterns, and write only what the person asked for. When the person has data of their own, get it now: see `docs("start", "First data")`.
 - [ ] 3. Read `docs("app")`. Read `docs("routines")` too before an action asks for something outside the app, such as an email or a message, when several agents may work on the same records, or when items arrive from outside to be handled. Write `app.py` with `files` or `edits`. Give the app an accent and an icon, as the app guide says, even without a screen: they mark its tile wherever people pick it. Choose the icon with `builder.find_icons(text)`, by a word for the app's subject.
 - [ ] 4. Check it in the same call, with `builder.check()`. Fix what it reports, and check again until it passes, and when the same problem comes back after a fix, tell the person: see `docs("start", "What agents get wrong")`.
