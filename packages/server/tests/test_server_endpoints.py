@@ -792,7 +792,7 @@ def test_who_may_open_an_app_is_decided_in_one_place(
         # The owner, with a role or the first one, and the member with theirs.
         mine = await opened(owner, "staff")
         assert (mine.address, mine.role, mine.held) == ("staff", "staff", ["owner", "staff"])
-        assert mine.server.caller == Caller("etienne", "staff")
+        assert mine.server.caller == Caller("etienne", "staff", owner=True)
         assert (await opened(owner, None)).address == "owner"
         assert (await opened(staff, None, only=True)).address == "staff"
         # Not yours answers as missing, and a share that waits says only its roles.

@@ -589,3 +589,35 @@ def test_app_code_reads_the_token_behind_a_call(write_app: WriteApp) -> None:
     second.call(m.close, "wash").expect_refused(by=m.own_tasks)
     world.connect(id="ann").call(m.close, "wash").expect_refused(by=m.own_tasks)
     first.call(m.close, "wash").expect_ok()
+
+
+OWNED = """
+\"\"\"Notes only the app's owner may clear.\"\"\"
+
+from cliquet import ActionContext, App, Refused
+
+owned = App("owned", files=["notes.txt"])
+
+
+@owned.action
+def clear(ctx: ActionContext) -> None:
+    \"\"\"Clear the notes: for the app's owner only.\"\"\"
+    if not ctx.caller.owner:
+        raise Refused("Only the app's owner clears the notes.")
+    open("notes.txt", "w").close()
+"""
+
+
+def test_app_code_reads_whether_the_owner_calls(write_app: WriteApp) -> None:
+    m = load(write_app, OWNED)
+    # With no owner named, every caller is the owner, but one connected as an agent limited
+    # to the app.
+    world = given(m.owned, {"notes.txt": "a\n"}, now=NOW)
+    assert world.connect().caller.owner
+    world.connect().call(m.clear).expect_ok()
+    agent = world.connect(token_id="tok_a", limited=True)
+    agent.call(m.clear).expect_refused(message="Only the app's owner clears the notes.")
+    # With an owner named, only they are.
+    named = given(m.owned, {"notes.txt": "a\n"}, now=NOW, owner="sam")
+    named.connect(id="robin").call(m.clear).expect_refused()
+    named.connect(id="sam").call(m.clear).expect_ok()

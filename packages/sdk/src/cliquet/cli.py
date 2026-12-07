@@ -19,7 +19,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from cliquet.context import Caller
 from cliquet.errors import AppError, AppFailed
 from cliquet.files import LOCK, declares
 from cliquet.logs import answers_apart, log_to_stderr
@@ -336,7 +335,7 @@ def _serve(
     sys.path.insert(0, str(app_dir.resolve()))
     # One person serves their own copy of the app: they are its owner.
     runtime = Runtime(_app_py(app_dir), owner=EVERYONE)
-    caller = Caller(caller_id or _default_id(app_dir), _serve_role(runtime.manifest, role))
+    caller = runtime.caller(caller_id or _default_id(app_dir), _serve_role(runtime.manifest, role))
     dirty = runtime.store.repair()
     if dirty:
         raise StoreError(
@@ -465,7 +464,6 @@ def _preview(
             files = source.store.read_declared(source.store.head(), manifest["files"])
         finally:
             source.close()
-    caller = Caller(caller_id, _serve_role(manifest, role))
     with tempfile.TemporaryDirectory(prefix="cliquet-preview-") as scratch:
         # A preview shows the app to the person developing it: they are its owner.
         runtime = Runtime(
@@ -475,6 +473,7 @@ def _preview(
             owner=EVERYONE,
             clock=running_from(now) if now is not None else None,
         )
+        caller = runtime.caller(caller_id, _serve_role(manifest, role))
         try:
             server = AppServer(runtime, caller)
             available = [tool.name for tool in server.views]

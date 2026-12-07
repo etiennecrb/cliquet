@@ -444,7 +444,9 @@ class Registry:
                 self._used[key] = self.monotonic()
                 return found
             token_id = None if agent is None else agent.id
-            caller = Caller(who, caller_role(live.runtime.manifest, role), token_id)
+            limited = agent is not None and agent.limited
+            role_used = caller_role(live.runtime.manifest, role)
+            caller = live.runtime.caller(who, role_used, token_id, limited=limited)
             # The errors of the app's code are kept for its owner, whoever the caller is.
             keep = keeper(self._apps, login, name)
             admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)

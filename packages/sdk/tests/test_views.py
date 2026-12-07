@@ -308,6 +308,17 @@ def test_check_views_lays_out_every_view_for_every_role(tmp_path: Path) -> None:
     runtime.close()
 
 
+def test_check_views_lays_out_every_view_as_the_owner_and_not(tmp_path: Path) -> None:
+    # The form shows for the app's owner, whatever their role: as a reader, only the owner
+    # sees a form they may not use.
+    owned = broken('owner=ctx.caller.role == "owner"', "owner=ctx.caller.owner")
+    runtime = board(tmp_path, owned)
+    found = [str(p) for p in runtime.check_views()]
+    assert any(p.startswith("view overview, as reader (the owner):") for p in found), found
+    assert not any(p.startswith("view overview, as reader:") for p in found)
+    runtime.close()
+
+
 # Data never becomes markup
 
 

@@ -4,7 +4,7 @@ import base64
 import contextlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any
 
@@ -353,4 +353,4 @@ def _refusal(data: dict[str, Any]) -> Refusal:
 
 
 def _caller(caller: Caller) -> dict[str, Any]:
-    return {"id": caller.id, "role": caller.role, "token_id": caller.token_id}
+    return asdict(caller)

@@ -90,6 +90,7 @@ Apps depend on these things. Changing one breaks apps, so mark the commit `!` an
 
 - What `cliquet` exports: `App`, `ActionContext`, `QueryContext`, `InvariantContext`, `Caller`, `Refused`, `Denied`, `Screen`, `BaseModel`, `Field`, `File`, `Claimable`, `Claim` and `InboxItem`.
   - What an action's `File` argument gets: a read-only path in its working folder, gone after the call.
+  - `Caller`'s fields: `id`, `role`, `token_id` and `owner`, which is True for the app's owner signed in, through their assistant or with a token for all their apps, and False for a member and for any token limited to the app.
 - Claims, which are opt-in:
   - `App.claimable(name, description, roles, minutes, max_minutes)`, which returns a `Claimable`, a kind whose keys are `<kind>:<value>`.
   - An action's `claims`, which maps its plain-text arguments to kinds.
@@ -132,6 +133,7 @@ Apps depend on these things. Changing one breaks apps, so mark the commit `!` an
   - the chart and grid formats, and the number formats they share with `<data>`;
   - the icons' names.
 - `cliquet.testing`: `given`, `World`, `Connection`, `Transaction`, `Claimed`, `Outcome` and `InvalidArguments`, `text(screen)`, the text a person reads on what a connection's `view` returns, and the bytes or the `Path` that `call` takes for a file argument.
+  - For the owner: `connect`'s `limited`, a token limited to the app, whose caller is never the owner.
   - For claims: `given`'s `owner`, `connect`'s `token_name`, `World.now` and `World.advance`; a connection's `take_claim`, `with_claim(*ids)`, which passes those claims to the whole program, and `release_claim`; and a `Claimed`'s `id`, `keys`, `until`, `renew` and `release`.
   - For completions: a connection's `needs_you(limit)`, which reads its own list as `cliquet.needs_you` answers it, and `dismiss(key)`, for the owner.
   - For effects: an `Outcome`'s `effects`, what the call asked for as a program's `"effects"` answers it; and a connection's `effect_done(claim, key=, result=)`, `effect_failed(claim, key=, reason=)` and `effects(status, limit)`, as the built-ins do.

@@ -16,11 +16,18 @@ class Caller:
     `role` is None when the app declares no roles. `token_id` names the API token behind the
     call, the same in every app it reaches, and new when a token is made again. It is not the
     token's secret. It is None on the web, with a sign-in, and for what Cliquet does itself.
+
+    `owner` is whether the caller is the app's owner acting as themselves: signed in on the
+    web, through their own assistant, or with a token for all their apps. It is False for
+    anyone the app is shared with, and for a token limited to this app, even the owner's: an
+    agent that runs on its own with one role is never the owner. An action that only the
+    owner may take refuses the others with it.
     """
 
     id: str
     role: str | None
     token_id: str | None = None
+    owner: bool = False
 
 
 def _require_aware(now: datetime) -> None:

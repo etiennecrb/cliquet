@@ -100,7 +100,12 @@ def test_requests_carry_the_call() -> None:
     engine.run_action(agent, NOW, "record_sale", {"sku": "TEA-SEN"}, {"a.csv": b"x"})
     sent = fake.requests[0]
     assert sent["op"] == "call"
-    assert sent["caller"] == {"id": "sam", "role": "owner", "token_id": "tok_0123456789abcdef"}
+    assert sent["caller"] == {
+        "id": "sam",
+        "role": "owner",
+        "token_id": "tok_0123456789abcdef",
+        "owner": False,
+    }
     assert sent["now"] == NOW.isoformat()
     assert sent["name"] == "record_sale"
     assert sent["arguments"] == {"sku": "TEA-SEN"}
@@ -131,7 +136,7 @@ def test_migrate_is_sent_like_an_action() -> None:
     assert engine.migrate(OWNER, {"items.csv": b"old"}) == Changes({"items.csv": b"x"})
     sent = fake.requests[0]
     assert sent["op"] == "migrate"
-    assert sent["caller"] == {"id": "sam", "role": "owner", "token_id": None}
+    assert sent["caller"] == {"id": "sam", "role": "owner", "token_id": None, "owner": False}
     assert sent["files"] == {"items.csv": b64("old")}
 
 

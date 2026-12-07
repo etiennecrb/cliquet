@@ -19,7 +19,7 @@ import time
 import traceback
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import chdir, contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Protocol, TextIO
@@ -435,7 +435,9 @@ class Worker:
                 raise AppFailed.of(e, " while laying out the screen") from e
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
-        """Run every invariant on `files`, and lay out every view for each of its roles.
+        """Run every invariant on `files`, and lay out every view for each of its roles, as
+        anyone else and as the app's owner, so a screen that shows the owner more is checked
+        both ways. A problem both ways is told once, and one only the owner's is marked so.
 
         Raises `AppFailed` if an invariant fails."""
         with _workspace(files) as data, _read_only(data):
@@ -444,18 +446,34 @@ class Worker:
         for name, spec in self._views.items():
             for role in spec["roles"] or [None]:
                 who = f"view {name}" + (f", as {role}" if role else "")
-                try:
-                    # Built as a request builds it, so a read the scan missed fails here.
-                    unbuilt = set(SHOWN) - set(reads_of(self.manifest, spec))
-                    caller = Caller("cliquet", role)
-                    raw = self.view(caller, now, name, {}, files, None, unbuilt=unbuilt)
-                    finish(raw, self.manifest, role, name)
-                except AppError as e:
-                    views += [Problem(who, p.message) for p in e.problems]
-                except Exception as e:
-                    message = f"it failed while laying out its screen: {described(e)[1]}"
-                    views.append(Problem(who, message))
+                anyone = self._view_problems(name, spec, role, False, now, files)
+                owner = self._view_problems(name, spec, role, True, now, files)
+                views += [Problem(who, message) for message in anyone]
+                views += [Problem(f"{who} (the owner)", m) for m in owner if m not in anyone]
         return Checked(refusal, views)
+
+    def _view_problems(
+        self,
+        name: str,
+        spec: dict[str, Any],
+        role: str | None,
+        owner: bool,
+        now: datetime,
+        files: dict[str, bytes],
+    ) -> list[str]:
+        """What is wrong with the view `name` laid out on `files` for `role`, as the owner or
+        not."""
+        try:
+            # Built as a request builds it, so a read the scan missed fails here.
+            unbuilt = set(SHOWN) - set(reads_of(self.manifest, spec))
+            caller = Caller("cliquet", role, owner=owner)
+            raw = self.view(caller, now, name, {}, files, None, unbuilt=unbuilt)
+            finish(raw, self.manifest, role, name)
+        except AppError as e:
+            return [p.message for p in e.problems]
+        except Exception as e:
+            return [f"it failed while laying out its screen: {described(e)[1]}"]
+        return []
 
     # The write path
 
@@ -904,8 +922,10 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
 
 
 def _caller(request: dict[str, Any]) -> Caller:
+    """The caller a request names, from the fields this version knows: an app's worker runs
+    the SDK its lock pins, which a newer server may send more to."""
     data = request["caller"]
-    return Caller(data["id"], data.get("role"), data.get("token_id"))
+    return Caller(**{one.name: data[one.name] for one in fields(Caller) if one.name in data})
 
 
 def _now(request: dict[str, Any]) -> datetime:
