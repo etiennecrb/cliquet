@@ -3291,6 +3291,34 @@ def test_the_bar_s_menu_opens_whole_and_switches_role_in_an_assistant(
     assert browser.evaluate(items)[:2] == [["As owner", "false"], ["As reader", "true"]]
 
 
+def test_a_bar_with_no_pages_offers_only_the_roles_in_an_assistant(
+    browser: Browser, host: str
+) -> None:
+    # On a server with no web pages, the bar links to none: its menu only switches role.
+    given = app_bar()
+    links = {"page": None, "manage": None, "inbox": None, "roles": {}}
+    show(browser, host, board_and_week(), "board", setup=with_bar({**given, "links": links}))
+    wait_for(browser, f"!{BAR}.hidden")
+    browser.evaluate(f"{MORE}.click()")
+    wait_for(browser, f"!{MENU}.hidden")
+    words = f"{ITEMS}.map((item) => item.textContent)"
+    assert browser.evaluate(words) == ["As owner", "As reader"]
+    browser.evaluate(f"{ITEMS}[1].click()")
+    wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
+    assert browser.evaluate("window.sent.at(-1).arguments")["role"] == "reader"
+    assert browser.evaluate("window.links") == []
+
+    # With one role, the menu would be empty: the bar draws neither it nor its button.
+    alone = {**given, "roles": given["roles"][:1], "links": links}
+    show(browser, host, board_and_week(), "board", setup=with_bar(alone))
+    wait_for(browser, f"!{BAR}.hidden")
+    assert browser.evaluate(f"{MORE} === null && {MENU} === null")
+    assert browser.evaluate(f"{BAR_TABS}.map((tab) => tab.textContent)") == ["Board", "This week"]
+    # Its tabs still lay their views out.
+    browser.evaluate(f"{BAR_TABS}[1].click()")
+    wait_for(browser, f"{BAR_TABS}[1].getAttribute('aria-current') === 'page'")
+
+
 def test_the_bar_stays_at_the_top_of_the_browser_and_tucks_on_a_phone(
     browser: Browser, host: str
 ) -> None:

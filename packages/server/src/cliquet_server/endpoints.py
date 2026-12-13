@@ -36,6 +36,7 @@ from cliquet_server.app_auth import (
     PersonAccess,
     app_address,
     expired_token,
+    has_web_sign_in,
     limited_elsewhere,
     me_address,
     needs_limited_token,
@@ -315,8 +316,10 @@ class Registry:
         self._apps = apps
         self._nudge = nudge
         self._programs = CallerSandbox(apps, PROGRAM_GRACE)
-        # The references to the files people upload for an action, for every app's servers.
         settings = apps.settings
+        # Whether the apps have web pages: only with web sign-in.
+        self._pages = has_web_sign_in(settings)
+        # The references to the files people upload for an action, for every app's servers.
         self.inputs = References(settings.data_dir / "inputs", settings.base_url)
         # Where the apps' icons are served, and the site's address: the server's own unless a
         # deployment sets it apart.
@@ -485,7 +488,10 @@ class Registry:
         person = self._apps.database.person_by_login(who)
         if person is None:
             return {}
-        return {BAR: app_bar("assistant", self._base_url, person, info, server, role, [role])}
+        bar = app_bar(
+            "assistant", self._base_url, person, info, server, role, [role], pages=self._pages
+        )
+        return {BAR: bar}
 
     async def tell_expired(self, login: str, name: str, expired: TokenExpired) -> None:
         """Keep a refusal of an expired token at the app's address as an error of the app,

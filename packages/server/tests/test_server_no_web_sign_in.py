@@ -5,7 +5,9 @@ import os
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
+import anyio
 import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
@@ -15,16 +17,32 @@ from cliquet_server.app import create_app
 from cliquet_server.app_auth import has_web_sign_in, how_used
 from cliquet_server.embed import WRONG_SECRET
 from cliquet_server.executor import LocalExecutor
+from cliquet_server.me import SCREEN, SHOW
 from cliquet_server.settings import Settings
 
-from .server_helpers import APPS, NOW, SECRET_KEY, act_as, free_port, published_with_icon
+from .server_helpers import (
+    APPS,
+    NOW,
+    SECRET_KEY,
+    act_as,
+    app_client,
+    app_token,
+    call,
+    free_port,
+    published_with_icon,
+)
+from .test_server_app_bar import bar_of
 from .test_server_embed import EMBED_TOKEN, embed_settings, person
+from .test_server_protocol_versions import DRAWS
 
 # How a server with `none` is used, as its one page says it.
 NONE_USE = (
     "This server is used from an assistant or an agent, with an API token. It has no web pages."
 )
 EMBED_USE = "This server is used through the app it is embedded in. Open your apps there."
+
+# The bar's links on a server with no web pages: none.
+NO_LINKS = {"page": None, "manage": None, "inbox": None, "roles": {}}
 
 # Every page of the console and of an app, the sign-in's too, with what each takes filled in.
 PAGES = (
@@ -218,3 +236,28 @@ def test_a_server_with_web_sign_in_still_sends_people_to_sign_in(
         assert home.status_code == 303
         assert home.headers["location"] == "/login?next=%2Fapps%2Fetienne%2Fshop%2Fowner"
         assert client.get("/login", follow_redirects=False).status_code == 303
+
+
+def test_an_assistant_s_bar_links_to_no_page(server: Starlette) -> None:
+    shop = {"app": "etienne/shop", "role": "owner"}
+    bar = bar_of(call(server, "etienne", SHOW, shop, draws=True))
+    # No Manage and no Open in browser: the menu only switches role, in place.
+    assert bar["links"] == NO_LINKS
+    assert bar["roles"] == [
+        {"name": "owner", "first_view": "till"},
+        {"name": "staff", "first_view": "till"},
+    ]
+    switched = {**shop, "role": "staff", "kind": "view", "name": "till"}
+    staff = bar_of(call(server, "etienne", SCREEN, switched, draws=True))
+    assert (staff["role"], staff["links"]) == ("staff", NO_LINKS)
+
+
+def test_the_bar_at_an_app_s_own_address_links_to_no_page(server: Starlette, address: str) -> None:
+    token = app_token(server, "owner")
+
+    async def scenario() -> dict[str, Any]:
+        async with app_client(address, "/apps/etienne/shop/mcp", token, extensions=[DRAWS]) as app:
+            return bar_of(await app.call_tool("till"))
+
+    bar = anyio.run(scenario)
+    assert (bar["role"], bar["links"]) == ("owner", NO_LINKS)

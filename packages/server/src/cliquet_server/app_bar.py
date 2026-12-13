@@ -32,11 +32,15 @@ def app_bar(
     server: AppServer,
     role: str,
     held: Sequence[str],
+    *,
+    pages: bool = True,
 ) -> dict[str, Any]:
     """The bar of the app `server` serves, for `person` as `role`, the role in its page's
     address (`-` for an app without roles), with the `held` roles to switch to, in `host`.
     Its links start with `base_url`: the server's address for an assistant, which opens them
-    in the browser, or none for the app's own page, which opens them on its own site."""
+    in the browser, or none for the app's own page, which opens them on its own site. Without
+    `pages`, on a server with no web sign-in, it links to none: an assistant's bar has no
+    Manage and no Open in browser, and still switches role."""
     # An app without roles lists none: its one role is `-`.
     held = list(held) or [role]
     manifest = server.runtime.manifest
@@ -58,10 +62,10 @@ def app_bar(
             {"name": tool.name, "label": view_label(tool.name, tool.title)} for tool in server.views
         ],
         "links": {
-            "page": f"{app}/{role}",
-            "manage": f"{base_url}/manage/{info.login}/{info.name}" if owner else None,
-            "inbox": f"{app}/{role}/inbox" if inbox else None,
-            "roles": {one: f"{app}/{one}" for one in held},
+            "page": f"{app}/{role}" if pages else None,
+            "manage": f"{base_url}/manage/{info.login}/{info.name}" if owner and pages else None,
+            "inbox": f"{app}/{role}/inbox" if inbox and pages else None,
+            "roles": {one: f"{app}/{one}" for one in held} if pages else {},
         },
         # Whether the role may add items on its inbox page, or only reads those it handles.
         "inbox_adds": bool(server.adds),
