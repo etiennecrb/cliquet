@@ -19,7 +19,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from cliquet_server.identity import login_problem
 
-AuthMode = Literal["dev", "oidc", "none"]
+AuthMode = Literal["dev", "oidc", "embed", "none"]
 # Where the server answers when nothing says: on this machine, for a first look at it.
 DEFAULT_BASE_URL = "http://127.0.0.1:8800"
 # What a sandbox is named by default, and the image a Docker sandbox is made from.
@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # HTTP: for a self-hoster whose runners are on their own network. See `webhooks`.
     webhook_private: bool = False
     secret_key: SecretStr | None = None
+    # The secret the app Cliquet is embedded in sends to the embed API, under `embed`: see
+    # `embed`.
+    embed_token: SecretStr | None = None
     sprites_token: SecretStr | None = None
     sprites_prefix: str = DEFAULT_PREFIX
     # How many owners share one Sprite, each as a user of their own there: see `sprites`. With
@@ -322,10 +325,12 @@ class Settings(BaseSettings):
                 providers.append("dev")
             if _has_oidc(values):
                 providers.append("oidc")
+            if values.get("embed_token"):
+                providers.append("embed")
             if len(providers) > 1:
                 raise ValueError(
-                    "CLIQUET_AUTH is ambiguous: use only one of CLIQUET_DEV_LOGIN or the "
-                    "CLIQUET_OIDC_ settings"
+                    "CLIQUET_AUTH is ambiguous: use only one of CLIQUET_DEV_LOGIN, the "
+                    "CLIQUET_OIDC_ settings or CLIQUET_EMBED_TOKEN"
                 )
             values["auth"] = providers[0] if providers else "none"
         return values
@@ -333,6 +338,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check(self) -> Settings:
         mode = self.auth
+        if self.embed_token is not None and mode != "embed":
+            raise ValueError(
+                f"CLIQUET_AUTH={mode} cannot use CLIQUET_EMBED_TOKEN: unset it, or set "
+                "CLIQUET_AUTH=embed to run Cliquet inside another app"
+            )
         if mode == "none":
             if self.dev_login:
                 raise ValueError("CLIQUET_AUTH=none cannot use CLIQUET_DEV_LOGIN")
@@ -352,8 +362,10 @@ class Settings(BaseSettings):
             if self.dev_login is not None:
                 raise ValueError("CLIQUET_DEV_LOGIN and CLIQUET_AUTH=oidc cannot be used together")
             _check_oidc(self)
+        elif mode == "embed":
+            _check_embed(self)
         else:
-            raise ValueError(f"CLIQUET_AUTH must be dev, oidc or none, not {mode!r}")
+            raise ValueError(f"CLIQUET_AUTH must be dev, oidc, embed or none, not {mode!r}")
 
         _check_verification_email(self)
         _check_plus_budget(self)
@@ -393,6 +405,7 @@ class Settings(BaseSettings):
             "grant_build_on_sign_up": env.get("CLIQUET_GRANT_BUILD_ON_SIGN_UP") or "",
             "webhook_private": env.get("CLIQUET_WEBHOOK_PRIVATE") or "",
             "secret_key": _optional(env, "CLIQUET_SECRET_KEY"),
+            "embed_token": _optional(env, "CLIQUET_EMBED_TOKEN"),
             "sprites_token": _optional(env, "CLIQUET_SPRITES_TOKEN"),
             "sprites_prefix": env.get("CLIQUET_SPRITES_PREFIX") or DEFAULT_PREFIX,
             "sprites_owners_per_sprite": env.get("CLIQUET_SPRITES_OWNERS_PER_SPRITE")
@@ -449,6 +462,31 @@ def _check_oidc(settings: Settings) -> None:
     _check_secret(settings.secret_key)
 
 
+def _check_embed(settings: Settings) -> None:
+    """Refuse an embedded server that another sign-in would share, or without its secrets:
+    the one the embedding app sends, and the one each webhook's secret is made from."""
+    if settings.dev_login is not None:
+        raise ValueError(
+            "CLIQUET_AUTH=embed cannot use CLIQUET_DEV_LOGIN: the embedding app makes the "
+            "accounts, so unset it"
+        )
+    if _has_oidc(settings):
+        raise ValueError(
+            "CLIQUET_AUTH=embed cannot have CLIQUET_OIDC_ settings: the embedding app signs "
+            "people in, so unset them"
+        )
+    _check_secret(
+        settings.embed_token,
+        "CLIQUET_EMBED_TOKEN",
+        "with CLIQUET_AUTH=embed: set it to the secret the embedding app sends",
+    )
+    _check_secret(
+        settings.secret_key,
+        "CLIQUET_SECRET_KEY",
+        "with CLIQUET_AUTH=embed, as each webhook's secret is made from it",
+    )
+
+
 def _check_verification_email(settings: Settings) -> None:
     """Refuse a call that sends the verification email again without what it needs: the
     sign-in provider, and the person's subject in its address or its body."""
@@ -497,11 +535,14 @@ def _check_plus_budget(settings: Settings) -> None:
         )
 
 
-def _check_secret(secret: SecretStr | None) -> None:
+def _check_secret(
+    secret: SecretStr | None, name: str = "CLIQUET_SECRET_KEY", needed: str = "for sign-in"
+) -> None:
+    """Refuse a secret, the setting `name`, that is unset, as it is `needed`, or too short."""
     if secret is None:
-        raise ValueError("CLIQUET_SECRET_KEY is required for sign-in")
+        raise ValueError(f"{name} is required {needed}")
     if len(secret.get_secret_value()) < 32:
-        raise ValueError("CLIQUET_SECRET_KEY must be at least 32 characters")
+        raise ValueError(f"{name} must be at least 32 characters")
 
 
 # The names that reach only this machine, whatever the port.

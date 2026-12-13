@@ -537,6 +537,24 @@ def test_start_takes_the_environment_s_settings_over_its_own(
 
 
 @pytest.mark.usefixtures("first_try")
+def test_start_gives_no_development_login_beside_another_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert cli._start_settings(8800).dev_login == "sam-smith"
+    secret = "a-secret-key-that-is-at-least-32-characters"
+    monkeypatch.setenv("CLIQUET_SECRET_KEY", secret)
+    monkeypatch.setenv("CLIQUET_EMBED_TOKEN", "an-embed-token-that-is-at-least-32-characters")
+    embedded = cli._start_settings(8800)
+    assert (embedded.auth, embedded.dev_login) == ("embed", None)
+    monkeypatch.delenv("CLIQUET_EMBED_TOKEN")
+    monkeypatch.setenv("CLIQUET_OIDC_ISSUER", "https://example.eu.auth0.com/")
+    monkeypatch.setenv("CLIQUET_OIDC_CLIENT_ID", "id")
+    monkeypatch.setenv("CLIQUET_OIDC_CLIENT_SECRET", "the-client-secret")
+    signed = cli._start_settings(8800)
+    assert (signed.auth, signed.dev_login) == ("oidc", None)
+
+
+@pytest.mark.usefixtures("first_try")
 @pytest.mark.parametrize("user", ["root", "ab", "李", None])
 def test_start_needs_a_login_when_the_user_name_makes_none(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], user: str | None

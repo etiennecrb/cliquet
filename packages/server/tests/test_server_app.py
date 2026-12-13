@@ -303,6 +303,86 @@ def test_two_auth_providers_are_refused(tmp_path: Path) -> None:
         )
 
 
+EMBED_TOKEN = "an-embed-token-that-is-at-least-32-characters"
+SECRET_KEY = "a-secret-key-that-is-at-least-32-characters"
+
+
+def test_the_embed_token_alone_infers_embed(tmp_path: Path) -> None:
+    base = {"CLIQUET_DATA_DIR": str(tmp_path / "data"), "CLIQUET_SECRET_KEY": SECRET_KEY}
+    inferred = Settings.from_env({**base, "CLIQUET_EMBED_TOKEN": EMBED_TOKEN})
+    assert inferred.auth == "embed"
+    assert inferred.embed_token is not None
+    assert inferred.embed_token.get_secret_value() == EMBED_TOKEN
+    assert EMBED_TOKEN not in repr(inferred)
+    explicit = {**base, "CLIQUET_AUTH": "embed", "CLIQUET_EMBED_TOKEN": EMBED_TOKEN}
+    assert Settings.from_env(explicit).auth == "embed"
+    # With another sign-in, it is as ambiguous as two of them.
+    for other in (
+        {"CLIQUET_DEV_LOGIN": "etienne"},
+        {"CLIQUET_OIDC_ISSUER": "https://example.eu.auth0.com/"},
+    ):
+        with pytest.raises(SettingsError, match="CLIQUET_AUTH is ambiguous"):
+            Settings.from_env({**base, "CLIQUET_EMBED_TOKEN": EMBED_TOKEN, **other})
+
+
+def test_embed_needs_its_secrets_and_nothing_else(tmp_path: Path) -> None:
+    base = {"CLIQUET_DATA_DIR": str(tmp_path / "data"), "CLIQUET_AUTH": "embed"}
+    secrets = {"CLIQUET_EMBED_TOKEN": EMBED_TOKEN, "CLIQUET_SECRET_KEY": SECRET_KEY}
+    refused = {
+        "CLIQUET_EMBED_TOKEN is required with CLIQUET_AUTH=embed": {
+            "CLIQUET_SECRET_KEY": SECRET_KEY
+        },
+        "CLIQUET_EMBED_TOKEN must be at least 32 characters": {
+            **secrets,
+            "CLIQUET_EMBED_TOKEN": "x" * 31,
+        },
+        "CLIQUET_SECRET_KEY is required with CLIQUET_AUTH=embed": {
+            "CLIQUET_EMBED_TOKEN": EMBED_TOKEN
+        },
+        "CLIQUET_SECRET_KEY must be at least 32 characters": {
+            **secrets,
+            "CLIQUET_SECRET_KEY": "x" * 31,
+        },
+        "CLIQUET_AUTH=embed cannot use CLIQUET_DEV_LOGIN": {
+            **secrets,
+            "CLIQUET_DEV_LOGIN": "etienne",
+        },
+    }
+    for oidc in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET", "AUDIENCE"):
+        value = "https://example.eu.auth0.com/" if oidc == "ISSUER" else "set"
+        refused[f"CLIQUET_AUTH=embed cannot have CLIQUET_OIDC_ settings|{oidc}"] = {
+            **secrets,
+            f"CLIQUET_OIDC_{oidc}": value,
+        }
+    for message, given in refused.items():
+        with pytest.raises(SettingsError) as error:
+            Settings.from_env({**base, **given})
+        assert message.split("|")[0] in str(error.value)
+    assert Settings.from_env({**base, **secrets}).auth == "embed"
+
+
+def test_only_embed_takes_the_embed_token(tmp_path: Path) -> None:
+    base = {
+        "CLIQUET_DATA_DIR": str(tmp_path / "data"),
+        "CLIQUET_EMBED_TOKEN": EMBED_TOKEN,
+        "CLIQUET_SECRET_KEY": SECRET_KEY,
+    }
+    others = {
+        "none": {},
+        "dev": {"CLIQUET_DEV_LOGIN": "etienne"},
+        "oidc": {
+            "CLIQUET_OIDC_ISSUER": "https://example.eu.auth0.com/",
+            "CLIQUET_OIDC_CLIENT_ID": "id",
+            "CLIQUET_OIDC_CLIENT_SECRET": "secret",
+        },
+    }
+    for mode, given in others.items():
+        with pytest.raises(SettingsError) as error:
+            Settings.from_env({**base, "CLIQUET_AUTH": mode, **given})
+        assert f"CLIQUET_AUTH={mode} cannot use CLIQUET_EMBED_TOKEN" in str(error.value)
+        assert "CLIQUET_AUTH=embed" in str(error.value)
+
+
 def test_the_provider_s_settings_are_all_or_nothing(tmp_path: Path) -> None:
     base = {"CLIQUET_DATA_DIR": str(tmp_path / "data")}
     for given in (

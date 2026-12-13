@@ -425,7 +425,10 @@ def _start_settings(port: int, *, login: bool = True) -> Settings:
         "CLIQUET_DATA_DIR": platformdirs.user_data_dir("cliquet"),
         "CLIQUET_BASE_URL": f"http://127.0.0.1:{port}",
     }
-    if login and "CLIQUET_DEV_LOGIN" not in env and env.get("CLIQUET_AUTH", "dev") == "dev":
+    # Not beside another sign-in the environment gives, which the mode is inferred from.
+    other = "CLIQUET_EMBED_TOKEN" in env or any(name.startswith("CLIQUET_OIDC_") for name in env)
+    wanted = login and "CLIQUET_DEV_LOGIN" not in env and not other
+    if wanted and env.get("CLIQUET_AUTH", "dev") == "dev":
         defaults["CLIQUET_DEV_LOGIN"] = _user_login()
     return Settings.from_env({**defaults, **env})
 
