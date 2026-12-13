@@ -27,6 +27,7 @@ Some providers, as their documentation describes them:
 | Provider | How it registers assistants |
 | --- | --- |
 | Auth0 | Both ways, once you turn them on, as [MCP clients](#mcp-clients) describes |
+| Clerk | Both ways, once you turn them on, as [Set up Clerk](#set-up-clerk) describes |
 | Keycloak | Dynamic client registration, which the realm's client registration policies allow or refuse. CIMD is experimental: it needs the `cimd` feature and a client policy. [Set up Keycloak](#set-up-keycloak) allows claude.ai's |
 | Google | Neither: assistants use API tokens |
 
@@ -96,6 +97,61 @@ These steps use Auth0 as the example. Another provider needs the same three thin
     People sign in on Auth0's pages before they reach your server. Link the same notice as `CLIQUET_PRIVACY_URL` wherever Auth0's dashboard lets you, such as the pages' branding or text.
 
 </div>
+
+## Set up Clerk
+
+Clerk signs people in to the hosted service, app.cliquet.dev. Its OAuth server needs settings that its dashboard may not show, so these steps use its Backend API, with your instance's secret key in `CLERK_SECRET_KEY`.
+
+<div class="steps" markdown>
+
+1. **Create the application and its production instance.**
+
+    Give the instance your domain, and add the DNS records Clerk lists. Choose the sign-in methods, such as email with a code. The issuer is the instance's Frontend API address, with no final slash, such as `https://clerk.example.com`.
+
+2. **Register your MCP server URL.**
+
+    Register `https://cliquet.example.com/me/mcp` as an MCP server, such as with the `configure_mcp_server` tool of Clerk's own MCP server. Clerk then names it as the audience of the access tokens a client asks for it. The first one also turns on client ID metadata documents.
+
+3. **Turn on what MCP clients need.**
+
+    Clerk's access tokens are opaque until you turn on JWTs, and your server takes only signed ones. Clients that register themselves need the `email` scope too: your server reads each person's verified email from Clerk's userinfo endpoint with their client's token. Sign-out publishes the end-session endpoint.
+
+    ```bash
+    curl -X PATCH https://api.clerk.com/v1/instance/oauth_application_settings \
+      -H "Authorization: Bearer $CLERK_SECRET_KEY" -H "Content-Type: application/json" \
+      -d '{"oauth_jwt_access_tokens": true, "dynamic_oauth_client_registration": true,
+           "oidc_sign_out_enabled": true, "default_scopes": ["openid", "email", "profile"],
+           "dynamic_client_allowed_scopes": ["openid", "email", "profile", "offline_access"]}'
+    ```
+
+4. **Create the OAuth application.**
+
+    It is your server's own client, so it is confidential, with no consent screen:
+
+    ```bash
+    curl -X POST https://api.clerk.com/v1/oauth_applications \
+      -H "Authorization: Bearer $CLERK_SECRET_KEY" -H "Content-Type: application/json" \
+      -d '{"name": "Cliquet", "redirect_uris": ["https://cliquet.example.com/auth/callback"],
+           "scopes": "openid email profile", "public": false, "consent_screen_enabled": false}'
+    ```
+
+    The answer holds its `client_id` and its `client_secret`.
+
+5. **Set the server's settings.**
+
+    ```text
+    CLIQUET_AUTH=oidc
+    CLIQUET_OIDC_ISSUER=https://clerk.example.com
+    CLIQUET_OIDC_CLIENT_ID=...
+    CLIQUET_OIDC_CLIENT_SECRET=...
+    CLIQUET_SECRET_KEY=...
+    ```
+
+    Clerk verifies each email with a code before it makes the account, so leave out the `CLIQUET_VERIFICATION_EMAIL_` settings. No parameter opens its sign-up form, so leave out `CLIQUET_SIGN_UP_PARAMS`: its sign-in form links to it.
+
+</div>
+
+For local development, a Clerk development instance takes `http://127.0.0.1:8800/me/mcp` as an MCP server URL, and an OAuth application whose callback is `http://127.0.0.1:8800/auth/callback`.
 
 ## Set up Keycloak
 
