@@ -30,6 +30,7 @@ RESERVED = frozenset(
         "builder",
         "callback",
         "console",
+        "embed",
         "help",
         "healthz",
         "home",

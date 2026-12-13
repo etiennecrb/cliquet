@@ -72,6 +72,10 @@ STARTS_KEPT = 20
 SAME_START_FOR = timedelta(days=1)
 # How many times an owner is assigned again when another process took their seat meanwhile.
 SEAT_TRIES = 5
+# The identity of an account the app Cliquet is embedded in makes: this issuer, and this
+# prefix and the login as its subject, as the development login's is `cliquet://dev`.
+EMBED_ISSUER = "cliquet://embed"
+EMBED_SUBJECT = "embed:"
 # The webhooks one app may have, and the longest address one may call.
 MAX_WEBHOOKS = 10
 MAX_WEBHOOK_URL = 2000
@@ -859,6 +863,57 @@ class Database:
                 raise taken from None
             return known
 
+    def embedded_person(
+        self, login: str, email: str, now: datetime, *, builds: bool
+    ) -> tuple[PersonInfo, bool]:
+        """The account the embedding app makes for `login`, with `email`, which it vouches
+        for, and whether it was made now: it may build exactly when `builds`, whether or not
+        it is the server's first person. The same login and email again find the same account.
+        An account with no identity that waits for that email under that login, as
+        `cliquet-server import --owner --email` makes, takes the embedding app's identity, and
+        so does one with no email, as `import --owner` alone makes, with this email.
+
+        Raises `ValueError` for an email that isn't one, `LoginRefused` for a login that
+        breaks the rules a chosen one follows, `AccountDeleted` for a deleted account's,
+        `LoginTaken` when an account the embedding app didn't make has it, or one with
+        another email, and `EmailTaken` when another account has the email.
+        """
+        _aware(now)
+        email = _email(email)
+        subject = f"{EMBED_SUBJECT}{login}"
+        for tried in range(2):
+            try:
+                with self._sessions.begin() as session:
+                    holder = session.scalar(select(_Person).where(_Person.login == login))
+                    if holder is not None:
+                        _embeddable(holder, email, subject)
+                    try:
+                        person = _known_person(session, EMBED_ISSUER, subject, email, now)
+                    except EmailTaken:
+                        raise EmailTaken(
+                            f"Another account already has the email {email!r}: give each "
+                            "person their own."
+                        ) from None
+                    if person is None:
+                        person = _person_for_login(session, login, now, email)
+                        person.issuer, person.subject = EMBED_ISSUER, subject
+                        person.email_verified = True
+                    elif person.login != login:
+                        # An account waiting for the email under another login: left as it was.
+                        raise EmailTaken(
+                            f"The account {person.login} already has the email {email!r}, and "
+                            f"waits for it: make the account with the login {person.login} "
+                            "to take it over."
+                        )
+                break
+            except IntegrityError:
+                # Another request made this account, or took its email, meanwhile: once more
+                # finds it, or says why not.
+                if tried:
+                    raise
+        right = self.grant if builds else self.withdraw
+        return right(login, Right.BUILD), holder is None
+
     def known_person(
         self, issuer: str, subject: str, email: str | None, now: datetime
     ) -> PersonInfo | None:
@@ -1305,6 +1360,38 @@ class Database:
         by a token that is gone, is limited, expires too soon, would make one for everywhere
         or one that outlives it: `MakerExpiring` when it expires within the shortest
         lifetime."""
+        info, token, _ = self._create_token(person_id, name, now, limits, made_by, days)
+        return info, token
+
+    def replace_embedded_token(
+        self,
+        person_id: int,
+        name: str,
+        now: datetime,
+        limits: Sequence[TokenLimit] | None,
+        days: int | None,
+    ) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
+        """Make the embedding app's token for a person, `name` being its whole name, `embed:
+        …`, as `create_token` makes one, and return it with the token itself and the tokens
+        it replaced, each by its public id and name. In the same transaction, the person's
+        token of the same name, if any, is revoked first, with the tokens it made, as
+        `revoke_token` does: a token never outlives its maker. They are given in that order,
+        or none. Raises `ValueError` as `create_token` does, and then revokes nothing."""
+        return self._create_token(person_id, name, now, limits, None, days, embedded=True)
+
+    def _create_token(
+        self,
+        person_id: int,
+        name: str,
+        now: datetime,
+        limits: Sequence[TokenLimit] | None,
+        made_by: str | None,
+        days: int | None,
+        *,
+        embedded: bool = False,
+    ) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
+        """Make a token, as `create_token` says, or with `embedded`, the embedding app's, as
+        `replace_embedded_token` says."""
         _aware(now)
         if limits is None and made_by is not None:
             raise ValueError(
@@ -1320,7 +1407,14 @@ class Database:
             # never outlives it.
             parent = _maker(session, person_id, made_by, now) if made_by is not None else None
             expires_at = _expires_at(now, days, parent)
-            name, limits, apps = _new_token(session, person_id, name, limits, now)
+            replaced: list[tuple[str, str]] = []
+            if embedded:
+                named = api_tokens.token_name(name, embedded=True)
+                same = session.scalar(
+                    select(_Token).where(_Token.person_id == person_id, _Token.name == named)
+                )
+                replaced = _revoke(session, same) if same is not None else []
+            name, limits, apps = _new_token(session, person_id, name, limits, now, embedded)
             row = _Token(
                 person_id=person_id,
                 name=name,
@@ -1342,7 +1436,7 @@ class Database:
             for app, limit in apps:
                 session.add(_TokenLimit(token_id=row.id, app_id=app.id, role=limit.role))
             maker = parent.name if parent is not None else None
-            return _token_info(row, limits, maker), token
+            return _token_info(row, limits, maker), token, replaced
 
     def check_token(
         self, person_id: int, name: str, limits: Sequence[TokenLimit], now: datetime
@@ -1388,17 +1482,7 @@ class Database:
             row = session.get(_Token, token_id)
             if row is None or row.person_id != person_id:
                 return None
-            # One level deep: a token made by a token is limited, and a limited token makes
-            # none, as `create_token` refuses, so the tokens it made made none in turn.
-            made = session.execute(
-                select(_Token.id, _Token.name).where(
-                    _Token.person_id == person_id, _Token.made_by == row.id
-                )
-            ).all()
-            gone = [*(one.id for one in made), row.id]
-            session.execute(delete(_TokenLimit).where(_TokenLimit.token_id.in_(gone)))
-            session.execute(delete(_Token).where(_Token.id.in_(gone)))
-            return [one.name for one in made]
+            return [name for _, name in _revoke(session, row)[1:]]
 
     def token_access(
         self, token: str, now: datetime
@@ -2086,6 +2170,26 @@ def _known_person(
     return other
 
 
+def _embeddable(holder: _Person, email: str, subject: str) -> None:
+    """Refuse to make the embedding app's account where `holder` has its login, unless it is
+    that account already, or one waiting for its identity, both with `email`, or one waiting
+    with no email, as `cliquet-server import --owner` makes, which takes it. Raises
+    `AccountDeleted` and `LoginTaken`, with what to do."""
+    login = holder.login
+    if holder.deleted_at is not None:
+        raise AccountDeleted(_deleted(login))
+    if (holder.issuer, holder.subject) not in ((EMBED_ISSUER, subject), (None, None)):
+        raise LoginTaken(
+            f"The account {login} wasn't made by the embedding app, and is not its to take: "
+            "use another login."
+        )
+    if holder.email != email and not (_waiting(holder) and holder.email is None):
+        raise LoginTaken(
+            f"The account {login} has another email, which can't change here: send its own "
+            "email, or use another login."
+        )
+
+
 def _waiting(person: _Person) -> bool:
     """Whether the person has no identity, and so waits for a sign-in with their email."""
     return person.issuer is None and person.subject is None
@@ -2273,6 +2377,23 @@ def _maker(session: Session, person_id: int, public_id: str, now: datetime) -> _
     return row
 
 
+def _revoke(session: Session, row: _Token) -> list[tuple[str, str]]:
+    """Revoke a token and the tokens it made, and give the public id and name of each, that
+    one first, then those it made, oldest first."""
+    # One level deep: a token made by a token is limited, and a limited token makes none, as
+    # `create_token` refuses, so the tokens it made made none in turn.
+    made = session.execute(
+        select(_Token.id, _Token.public_id, _Token.name)
+        .where(_Token.person_id == row.person_id, _Token.made_by == row.id)
+        .order_by(_Token.id)
+    ).all()
+    gone = [(row.public_id, row.name), *((one.public_id, one.name) for one in made)]
+    ids = [*(one.id for one in made), row.id]
+    session.execute(delete(_TokenLimit).where(_TokenLimit.token_id.in_(ids)))
+    session.execute(delete(_Token).where(_Token.id.in_(ids)))
+    return gone
+
+
 def _expired(row: _Token, now: datetime) -> bool:
     """Whether a token no longer works, at `now`."""
     return row.expires_at is not None and row.expires_at <= now
@@ -2326,12 +2447,14 @@ def _new_token(
     name: str,
     limits: Sequence[TokenLimit] | None,
     now: datetime,
+    embedded: bool = False,
 ) -> tuple[str, tuple[TokenLimit, ...] | None, list[tuple[_App, TokenLimit]]]:
     """A new token of the person's: its name, trimmed, its limits, in the order of their
-    apps' names, and the app of each. Raises `ValueError` for a name that isn't one or that
-    the person already gave a token, expired or not, when they have the most tokens there
-    may be, expired ones included, or for limits they may not have."""
-    name = api_tokens.token_name(name)
+    apps' names, and the app of each. Raises `ValueError` for a name that isn't one, as
+    `token_name` says with `embedded`, or that the person already gave a token, expired or
+    not, when they have the most tokens there may be, expired ones included, or for limits
+    they may not have."""
+    name = api_tokens.token_name(name, embedded=embedded)
     ordered = _checked_limits(limits) if limits is not None else None
     person = session.get(_Person, person_id)
     if person is None:
