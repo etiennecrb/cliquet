@@ -30,6 +30,7 @@ nav = [
       { "Deploy on Fly" = "guides/self-hosting/fly.md" },
       { "Run with Docker Compose" = "guides/self-hosting/compose.md" },
       { "Sign-in" = "guides/self-hosting/sign-in.md" },
+      { "Embed Cliquet in an app" = "guides/self-hosting/embed.md" },
       { "Sandboxes" = "guides/self-hosting/sandboxes.md" },
       { "Operations" = "guides/self-hosting/operations.md" },
     ] },

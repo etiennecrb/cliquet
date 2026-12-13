@@ -22,6 +22,8 @@ It holds from the person's next request. Withdrawing it keeps their drafts and t
 
 Nothing on the server is public. People sign in to the web pages, and only an app's owner and its members can open it. An assistant connects to `/me/mcp`, which reaches every app its person may use, and signs in through the sign-in provider. A routine connects to one app's URL, `/apps/<login>/<app>/mcp`, with an API token limited to that app: an app's URL takes no token of the provider.
 
+On an `embed` server, nobody signs in. The app Cliquet is embedded in calls as each person, with a token it mints for them: see [Embed Cliquet in an app](embed.md).
+
 Each MCP server tells its clients what it is: the person's names Cliquet, each app's names the app, and both carry Cliquet's mark and a website's URL, from `CLIQUET_WEBSITE_URL`. Left empty, that is the server's own URL.
 
 ## Privacy notice

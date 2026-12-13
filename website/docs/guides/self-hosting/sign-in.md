@@ -420,7 +420,7 @@ To move, clear every person's identity, and keep their email. Only an email clai
 
 3. **Delete the empty accounts.** List the people with no email again. Delete the accounts among them that hold nothing, as [Delete an account](operations.md#delete-an-account) shows.
 
-4. **Switch the server to the new provider.** Set its `CLIQUET_OIDC_` settings, and deploy.
+4. **Switch the server to the new provider.** Set its `CLIQUET_OIDC_` settings, and deploy. An embedded server also drops `CLIQUET_EMBED_TOKEN`, and `CLIQUET_AUTH=embed` if it is set.
 
 5. **Clear the old identities.** Run this statement on the server's database, with the new issuer:
 
@@ -434,6 +434,8 @@ To move, clear every person's identity, and keep their email. Only an email clai
     ```bash
     python -c "import sqlite3; db = sqlite3.connect('/data/server.db'); db.execute('UPDATE people SET issuer = NULL, subject = NULL WHERE deleted_at IS NULL AND issuer IS NOT NULL AND issuer != ?', ('<new issuer>',)); db.commit()"
     ```
+
+    It also clears the identities of the accounts an [embedding app](embed.md) made, whose issuer is `cliquet://embed`: those people claim their accounts the same way. The tokens the embedding app minted, named `embed: …`, keep working after the move. Once each person signs in, they revoke them on the console's **Tokens** page.
 
 6. **Tell people to sign in once in a browser, or connect their assistant again.** Each person's first sign-in with their verified email claims their account, with its login, apps and shares. Their assistants then connect again, and their API tokens keep working. A person whose email the new provider hasn't verified yet gets in with a new account, which becomes their old one once they verify it, as [Unverified emails](#unverified-emails) says.
 
