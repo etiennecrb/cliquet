@@ -46,7 +46,7 @@ When your assistant asks for your file, Cliquet gives you a way to upload it. Th
 
 === "On the upload page"
 
-    Other assistants give you a link to the upload page, titled **Upload a data file to** and the app's name. You can also open it from the **Upload data** button of the draft in the console.
+    Other assistants give you a link to the upload page, titled **Upload a data file to** and the app's name. You can also open it from the **Upload data** button of the draft in the console. A server with no web sign-in has no upload page.
 
     1. Check the **Path**, which says where the file goes, such as `data/rooms.csv`.
     2. Choose the **File**, and click **Upload**.
@@ -73,7 +73,7 @@ This takes a few minutes, and there is nothing for you to do. Your assistant nee
 
 ## Try the preview
 
-Before anything goes live, your assistant starts a *preview*: the draft, running on a copy of your data. Assistants that can show screens show them in the conversation. Your assistant also gives you a link to the preview's pages, marked **Preview of your draft, on a copy of the data. Nothing here is live.**
+Before anything goes live, your assistant starts a *preview*: the draft, running on a copy of your data. Assistants that can show screens show them in the conversation. Your assistant also gives you a link to the preview's pages, unless the server has no web sign-in. They're marked **Preview of your draft, on a copy of the data. Nothing here is live.**
 
 Book a room, try to break a rule, and use the **As** menu to see what members will see. Nothing you do in the preview touches the real data. Tell your assistant what to change, and the preview follows.
 

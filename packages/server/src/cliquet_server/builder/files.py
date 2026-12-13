@@ -106,14 +106,15 @@ class DraftFiles:
             return {"path": path, "size": size, **_lines(stream, path, offset, limit)}
 
     def ask_for_file(self, login: str, app: str, path: str) -> dict[str, Any]:
-        """The link where the person uploads a data file into the draft, and what the upload
-        panel shows."""
+        """What the upload panel shows, where the person uploads a data file into the draft,
+        and the link to the upload page, which a server with no web sign-in has none of."""
         info = self.workshop.find(login, app)
         self.check_upload(info, path)
+        page = {"link": self.workshop.build_url(app, f"upload?path={quote(path)}")}
         return {
             "app": app,
             "path": path,
-            "link": self.workshop.build_url(app, f"upload?path={quote(path)}"),
+            **(page if self.workshop.pages else {}),
             "limit": MAX_DATA_FILE,
             "files": self.uploaded(info),
             "next": "Once the person says the file is uploaded, call builder.list_files(). Look "

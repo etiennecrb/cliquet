@@ -37,6 +37,10 @@ SHOW_ADDRESSES = (
     "Present web pages as Markdown links, and the MCP addresses, assistant_url and agent_url, "
     "as code to copy, never as links."
 )
+# The same, on a server with no web sign-in, which has no web page to open.
+SHOW_MCP_ADDRESSES = (
+    "Present the MCP addresses, assistant_url and agent_url, as code to copy, never as links."
+)
 
 # A view's decorator, at the start of a line of app.py: `@shop.view(...)`.
 _VIEW = re.compile(rb"^[ \t]*@\w+\.view\b", re.MULTILINE)
@@ -146,11 +150,14 @@ class Publishing:
         manifest = self.apps.kept_manifest(login, app)
         if manifest is None:
             # Published before its manifest was kept, and not running.
+            pages = {
+                "web_url": self.workshop.web_url(login, app),
+                "download_url": self._download_url(login, app),
+            }
             return {
                 "app": app,
                 "published": True,
-                "web_url": self.workshop.web_url(login, app),
-                "download_url": self._download_url(login, app),
+                **(pages if self.workshop.pages else {}),
                 "problem": problem,
                 "errors": app_errors.described(self.apps, login, app),
                 "next": next_step,
@@ -363,12 +370,18 @@ class Publishing:
         restored = {} if checked.restores is None else {"restores": checked.restores}
         cant = no_screenshots(self.apps.executor)
         see = ": see the app's screens with builder.screenshot()." if cant is None else f". {cant}"
-        shown = (
-            "Show them the app before the rest. The page asks the person to sign in, so you "
-            f"can't fetch it{see} "
-            if manifest["views"]
-            else ""
-        )
+        if not manifest["views"]:
+            shown = ""
+        elif self.workshop.pages:
+            shown = (
+                "Show them the app before the rest. The page asks the person to sign in, so you "
+                f"can't fetch it{see} "
+            )
+        else:
+            shown = f"Show them the app before the rest{see} "
+        # Where an agent gets its token: the API tokens page, or, with no web sign-in, the
+        # token the caller holds, which makes one with create_token.
+        made = "made at tokens_url" if self.workshop.pages else "which create_token makes"
         return {
             "app": app,
             "published": True,
@@ -381,7 +394,7 @@ class Publishing:
             "Only when the person asks to use the app from another assistant: they connect it "
             f"once to assistant_url, then ask it to open {app}. Only when they ask for an agent "
             "that runs on its own, such as a routine: it connects to agent_url with a token "
-            "limited to this app, made at tokens_url. Both are MCP endpoints, not browser "
+            f"limited to this app, {made}. Both are MCP endpoints, not browser "
             "links. "
             "An agent with a session at agent_url must connect again to see the new tools, "
             "and an assistant opens the app again." + (f" {PREVIEW_ENDED}" if ended else ""),
@@ -531,14 +544,17 @@ class Publishing:
     def _addresses(self, login: str, app: str, roles: list[str]) -> dict[str, Any]:
         """Where the live app is reached: its web pages, the person's own endpoint, where their
         assistant opens it by name, its own endpoint, for an agent that runs on its own with a
-        limited token, made at tokens_url, and its download."""
+        limited token, made at tokens_url, and its download. A server with no web sign-in has
+        only the two endpoints."""
         base = self.workshop.settings.base_url
+        endpoints = {"assistant_url": me_address(base), "agent_url": app_address(base, login, app)}
+        if not self.workshop.pages:
+            return endpoints
         page = self.workshop.web_url(login, app)
         return {
             "web_url": page,
             "web_urls": {role: f"{page}/{role}" for role in roles} if roles else {"-": f"{page}/-"},
-            "assistant_url": me_address(base),
-            "agent_url": app_address(base, login, app),
+            **endpoints,
             "tokens_url": f"{base}{tokens_link(login, app)}",
             "download_url": self._download_url(login, app),
         }
@@ -592,7 +608,16 @@ class Publishing:
 def _pages(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:
     """The app's web pages, and how to show the person the app on any host: some never give
     the model the server's instructions, so an answer that gives the pages says it. An app with
-    no view has nothing to see: its page only says how to connect another assistant."""
+    no view has nothing to see: its page only says how to connect another assistant. A server
+    with no web sign-in has no page: a view is all there is to show."""
+    if "web_url" not in addresses:
+        shows = (
+            "If this chat draws views, show the person the app with show_app. Otherwise, "
+            "show_app says what a view shows, and you answer them with execute."
+            if manifest["views"]
+            else "The app has no screen: the person uses it by asking you, in this chat."
+        )
+        return f"{shows} {SHOW_MCP_ADDRESSES}"
     links = _page_links(app, manifest, addresses)
     if not manifest["views"]:
         return (

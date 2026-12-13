@@ -180,7 +180,7 @@ def create(builder: Builder, login: str, app: str) -> dict[str, Any]:
 
 @_step(
     "the app",
-    "Describe the app: its web pages, MCP addresses, functions and views, rules, members, "
+    "Describe the app: where it is reached, its functions and views, rules, members, "
     "versions, latest changes and latest errors.",
 )
 def overview(builder: Builder, login: str, app: str) -> dict[str, Any]:

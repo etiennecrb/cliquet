@@ -7,6 +7,7 @@ from typing import Any
 from cliquet.files import LOCK, MIGRATION
 from cliquet.sandbox import version_id
 from cliquet.tools import view_problems
+from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.apps import Apps, Migrated, PublishRefused, migrate
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
@@ -45,6 +46,9 @@ class Workshop:
         self.settings = settings
         self.drafts = drafts
         self.previews = previews
+        # Whether the drafts and the apps have web pages: their preview, upload and download
+        # pages, and the app's own, which a server has only with web sign-in.
+        self.pages = has_web_sign_in(settings)
 
     def find(self, login: str, app: str) -> AppInfo:
         """The owner's app, or a BuilderError saying how to find or start one."""

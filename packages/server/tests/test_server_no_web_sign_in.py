@@ -29,7 +29,9 @@ from cliquet.tools import ASK_FOR_FILE
 from cliquet_server import cli
 from cliquet_server.app import create_app
 from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
-from cliquet_server.builder.panel import file_panel_html
+from cliquet_server.builder.core import Builder
+from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD, file_panel_html
+from cliquet_server.builder.publishing import SHOW_MCP_ADDRESSES
 from cliquet_server.db import Database, TokenLimit
 from cliquet_server.embed import WRONG_SECRET
 from cliquet_server.executor import LocalExecutor
@@ -69,6 +71,7 @@ from .test_server_file_arguments import CSV, FILES_APP, me
 from .test_server_protocol_versions import DRAWS
 from .test_server_sandbox_time import Clock, spend
 from .test_server_token_tools import STAFF, calls, everywhere
+from .test_server_upload_panel import PATH
 
 # How a server with `none` is used, as its one page says it.
 NONE_USE = (
@@ -647,3 +650,84 @@ def test_the_file_panel_takes_the_file_with_no_upload_page(
     assert said == f"ledger.beancount is uploaded: {len(content)} bytes."
     assert lead == "This assistant can't send a file from here, and this server has no upload page."
     assert hidden == [True, True]
+
+
+def test_the_builder_gives_only_the_app_s_mcp_addresses(builder: Builder, shop: object) -> None:
+    builder.create_app("etienne", "tasks")
+    asked = builder.ask_for_file("etienne", "tasks", PATH)
+    published = builder.publish_app("etienne", "tasks", "First version")
+    overview = builder.read_app_overview("etienne", "tasks")
+    shown = builder.read_app_overview("etienne", "shop")
+    preview = builder.start_preview("etienne", "shop")
+
+    assert "link" not in asked and "link" not in preview
+    assert preview["next"] == (
+        "Call the draft's functions on it with app.<name>(...), click through a view with "
+        "builder.click, take pictures with builder.screenshot, or show a view to the person "
+        "with preview_app."
+    )
+    pages = {"web_url", "web_urls", "tokens_url", "download_url"}
+    for answer in (published, overview, shown):
+        assert pages.isdisjoint(answer)
+    assert published["assistant_url"] == f"{BASE}/me/mcp"
+    assert published["agent_url"] == f"{BASE}/apps/etienne/tasks/mcp"
+    # An app with no view is used by asking; one with views is shown, or said in words.
+    assert overview["next"] == (
+        "The app has no screen: the person uses it by asking you, in this chat. "
+        f"{SHOW_MCP_ADDRESSES}"
+    )
+    assert shown["next"] == (
+        "If this chat draws views, show the person the app with show_app. Otherwise, show_app "
+        f"says what a view shows, and you answer them with execute. {SHOW_MCP_ADDRESSES}"
+    )
+    assert published["next"].startswith(f"{overview['next']} Only when the person asks")
+    assert "with a token limited to this app, which create_token makes." in published["next"]
+    assert "tokens_url" not in published["next"] and "web page" not in published["next"]
+
+
+def test_the_builder_s_tools_give_no_page(builds: tuple[Starlette, str]) -> None:
+    server, address = builds
+    server.state.builder.create_app("etienne", "books")
+    _, wide = everywhere(server, "Laptop")
+    asks = ("ask_for_data_file", {"app": "books", "path": PATH})
+    sent = {"app": "books", "path": PATH, "size": 4, "offset": 0, "data": "YSxiCg=="}
+    plain, blind, preview = calls(
+        address,
+        wide,
+        asks,
+        ("upload_file", sent),
+        ("preview_app", {"app": "shop", "role": "owner"}),
+    )
+    (drawn,) = calls(address, wide, asks, draws=True)
+
+    async def described() -> dict[str, str]:
+        async with app_client(address, "/me/mcp", wide) as client:
+            listed = (await client.list_tools()).tools
+            return {tool.name: tool.description or "" for tool in listed}
+
+    descriptions = anyio.run(described)
+
+    for answer in (plain, drawn):
+        assert "link" not in answer.structured_content
+    assert plain.structured_content["next"] == NOWHERE_TO_UPLOAD
+    assert drawn.structured_content["next"].startswith(
+        "The person now sees a panel in the conversation where they choose the file and upload "
+        "it. Once it is in, the panel sends you its path and size, or asks the person to tell "
+        "you. Once the person says the file is uploaded"
+    )
+    assert blind.is_error and text(blind) == "upload_file is for the panel ask_for_data_file shows."
+    assert not preview.is_error and text(preview).startswith(
+        "This assistant can't draw views. Look at the view yourself with builder.screenshot, "
+        "and click through it with builder.click.\n\nA preview of shop started"
+    )
+    assert descriptions["ask_for_data_file"] == (
+        "Let the person upload a data file to the draft, without you copying it: in the "
+        "conversation."
+    )
+    assert descriptions["delete_app"] == (
+        "Delete an app for good, with its data, history, draft and shares. Only when the "
+        "person asks."
+    )
+    assert descriptions["preview_app"] == (
+        "Show a draft's view to the person in the conversation, on the preview."
+    )

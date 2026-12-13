@@ -23,6 +23,13 @@ from cliquet_server.parts import PART
 
 from .files import TOO_BIG
 
+# What asking for a file says to a host that draws no panel, on a server with no web sign-in,
+# which has no upload page either.
+NOWHERE_TO_UPLOAD = (
+    "This assistant shows no upload panel, and this server has no upload page, so the person "
+    "can't upload the file here."
+)
+
 # What the panel changes of a screen's look, drawn as a screen is, with Cliquet's fork of Oat:
 # closer parts, smaller titles, and a part a screen never has, a secret.
 STYLE = """\
