@@ -9,8 +9,9 @@
     <div class="card-body">
       <h1 class="card-title" id="problem-title">{% block heading %}{{ title }}{% endblock %}</h1>
       <p class="text-base-content/70">{{ sentence }}</p>
+      {% if action_href or signed_in %}
       <div class="card-actions">
-        <a class="btn" href="{{ action_href }}">{{ action_label }}</a>
+        {% if action_href %}<a class="btn" href="{{ action_href }}">{{ action_label }}</a>{% endif %}
         {% if signed_in %}
         <a class="btn btn-ghost" href="/account">Your account</a>
         <form class="sign-out" method="post" action="/logout">
@@ -19,6 +20,7 @@
         </form>
         {% endif %}
       </div>
+      {% endif %}
     </div>
   </section>
   {% from "parts.html" import privacy_link %}{{ privacy_link(privacy_url) }}

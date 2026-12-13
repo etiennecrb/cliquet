@@ -33,7 +33,7 @@ import httpx
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from cliquet_server.app_auth import AuthRefused, Newcomer, person_from_claims
+from cliquet_server.app_auth import AuthRefused, Newcomer, has_web_sign_in, person_from_claims
 from cliquet_server.db import Database, EmailTaken, LoginRefused, PersonInfo
 from cliquet_server.identity import MAX_LOGIN, login_problem
 from cliquet_server.oidc import Discovery, Provider, ProviderError
@@ -90,7 +90,10 @@ class WebAuth:
         """The signed-in person, or None when there is no valid session. Raises `LockedOut`
         when their time to verify their email is over, unless `even_locked_out`: only the
         account page, its deletion and an owner's download let them through, so they keep
-        their apps or delete them."""
+        their apps or delete them. A server with no web sign-in has no session, whatever
+        cookie an earlier sign-in left."""
+        if not has_web_sign_in(self.settings):
+            return None
         value = request.cookies.get(SESSION_COOKIE)
         data = self._read(value)
         if data is None:

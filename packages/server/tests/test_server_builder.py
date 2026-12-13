@@ -523,7 +523,8 @@ def test_the_builder_can_be_off(tmp_path, executor: LocalExecutor) -> None:
     with TestClient(app) as client:
         home = client.get("/", follow_redirects=False)
 
-    assert home.headers["location"] == "/login?next=%2F"
+    # Nobody signs in on the web here: the console only says how the server is used.
+    assert home.status_code == 404 and "No web pages here" in home.text
     assert app.state.builder is None
     # Even a person who may build gets the person's tools alone.
     assert listed == ME_TOOLS
