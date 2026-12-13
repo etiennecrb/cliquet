@@ -11,8 +11,10 @@ from typing import Any
 from cliquet.context import Caller
 from cliquet.errors import shortened
 from cliquet.mcp_server import KeepError
+from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.apps import Apps
 from cliquet_server.db import ERRORS_KEPT, ERRORS_KEPT_FOR, ErrorInfo
+from cliquet_server.settings import Settings
 
 _log = logging.getLogger(__name__)
 
@@ -34,15 +36,26 @@ def keeper(apps: Apps, login: str, name: str) -> KeepError:
             # The call still answers: the log has the error under the same id.
             _log.exception("unexpected: %s/%s: the error %s wasn't kept", login, name, error_id)
             return None
-        return where_kept(error_id) if kept else None
+        return where_kept(error_id, apps.settings) if kept else None
 
     return keep
 
 
-def where_kept(error_id: str) -> str:
+def where_kept(error_id: str, settings: Settings) -> str:
     """What tells a caller who isn't the app's owner where the owner reads the error kept
-    under `error_id`."""
-    return f"Error {error_id} has the details: the app's owner can read it in the app's console."
+    under `error_id`: in the app's console, on a server with web sign-in. With no console,
+    an embedded server's owner reads it with the builder, which the embedding app lets them
+    use, and a server with no sign-in at all has no builder either: its log has the error."""
+    if has_web_sign_in(settings):
+        return (
+            f"Error {error_id} has the details: the app's owner can read it in the app's console."
+        )
+    if settings.auth == "embed":
+        return (
+            f"Error {error_id} has the details: the app's owner can read it with "
+            f"builder.read_error(error={error_id!r})."
+        )
+    return f"Error {error_id} has the details: the server's operator finds it in the server's log."
 
 
 def _call(error: ErrorInfo) -> dict[str, Any]:

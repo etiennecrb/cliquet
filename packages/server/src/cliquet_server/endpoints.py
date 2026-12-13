@@ -60,6 +60,7 @@ from cliquet_server.sandbox_time import (
     call_runs_app_code,
     runs_app_code,
 )
+from cliquet_server.settings import Settings
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
 # token an agent connected with.
@@ -160,7 +161,12 @@ class Opened:
 
 @contextlib.contextmanager
 def _refused(
-    who: str, login: str, name: str, address: str = "-", held: list[str] | None = None
+    settings: Settings,
+    who: str,
+    login: str,
+    name: str,
+    address: str = "-",
+    held: list[str] | None = None,
 ) -> Generator[None]:
     """Turn a failed start or a missing app into why the person can't open it, and a role
     the app no longer has, when it was published again while it was opened as `address`."""
@@ -172,10 +178,12 @@ def _refused(
         raise UnknownRole(address, None, held or [], str(error)) from None
     except SandboxError as error:
         wait = error.retry_after if isinstance(error, OverBudget) else None
-        raise NotStarted(why_not_started(error, who, login, name), wait) from None
+        raise NotStarted(why_not_started(error, who, login, name, settings), wait) from None
 
 
-def why_not_started(error: SandboxError, who: str, login: str, name: str) -> str:
+def why_not_started(
+    error: SandboxError, who: str, login: str, name: str, settings: Settings
+) -> str:
     """Why `login`'s app `name` can't be started, as the person `who` may read it: in full
     for the app's owner. For anyone else, an id in place of any text from the app's code,
     such as its build problems: the one the failed start is kept under for the owner, or else
@@ -188,7 +196,12 @@ def why_not_started(error: SandboxError, who: str, login: str, name: str) -> str
         return shown(error, str(error), who == login, "", error_id=_logged(error, login, name))
     # Kept as the start failed: only the sentence that says where the owner reads it is new.
     return shown(
-        error, str(error), who == login, "", error_id=kept, keep=lambda *_: where_kept(kept)
+        error,
+        str(error),
+        who == login,
+        "",
+        error_id=kept,
+        keep=lambda *_: where_kept(kept, settings),
     )
 
 
@@ -320,8 +333,10 @@ class Registry:
         settings = apps.settings
         # Whether the apps have web pages: only with web sign-in.
         self._pages = has_web_sign_in(settings)
-        # The references to the files people upload for an action, for every app's servers.
-        self.inputs = References(settings.data_dir / "inputs", settings.base_url)
+        # The references to the files people upload for an action, for every app's servers,
+        # with their upload pages, when the server has them.
+        uploads = settings.base_url if self._pages else None
+        self.inputs = References(settings.data_dir / "inputs", uploads)
         # Where the apps' icons are served, and the site's address: the server's own unless a
         # deployment sets it apart.
         self._base_url = apps.settings.base_url
@@ -469,6 +484,7 @@ class Registry:
                 icons=app_icons(live.info, self._base_url),
                 website_url=self._website_url,
                 files=self.inputs.for_app(login, name),
+                upload_pages=self._pages,
                 interpreter=programs,
                 person=who,
                 handlers_held=programs.handlers_held,
@@ -580,7 +596,7 @@ class Registry:
             if waiting:
                 raise ShareWaiting(login, name, waiting)
             raise NotYours(f"there is no app {login}/{name}")
-        with _refused(person.login, login, name):
+        with _refused(self._apps.settings, person.login, login, name):
             live = await self._apps.started(login, name)
         held = await anyio.to_thread.run_sync(self._apps.held_roles, person, live)
         roles = list(live.runtime.manifest["roles"])
@@ -603,7 +619,7 @@ class Registry:
                     raise UnknownRole(role, roles, held, listed) from None
             if not may_use:
                 raise NoRole(role if named else None, held)
-        with _refused(person.login, login, name, role, held):
+        with _refused(self._apps.settings, person.login, login, name, role, held):
             server = await self.app_server(login, name, role, person.login, agent)
         return Opened(live, role, held, server, agent)
 
@@ -611,7 +627,8 @@ class Registry:
         """The MCP session manager of an app `open_for` opened, held as `manager` holds it.
         Raises `Unopened` only if the app was published again meanwhile and changed."""
         info = opened.live.info
-        with _refused(who, info.login, info.name, opened.address, opened.held):
+        settings = self._apps.settings
+        with _refused(settings, who, info.login, info.name, opened.address, opened.held):
             return await self.manager(info.login, info.name, opened.address, who, opened.agent)
 
 

@@ -175,7 +175,7 @@ Some apps take a file you have, such as your bank's export. Your assistant never
 
 2. **Choose the file.**
 
-    A panel opens in the conversation. Choose the file and press **Upload**. If your assistant shows no panel, it gives you a link instead: open it, sign in, and upload the file there.
+    A panel opens in the conversation. Choose the file and press **Upload**. If your assistant shows no panel, it gives you a link instead: open it, sign in, and upload the file there. A server with no web sign-in has no such page: upload the file from an assistant that shows the panel.
 
 3. **Tell your assistant the file is in.**
 

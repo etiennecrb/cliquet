@@ -221,13 +221,22 @@ class Me:
                 for share in waiting
             ],
         }
-        data["console"] = f"{self.base_url}/"
-        if draws_screens:
+        if not self.pages:
+            # No console, and no app's page: a view is all there is to show.
+            shows = (
+                f"Show the person the app they mean with {SHOW}."
+                if draws_screens
+                else f"This server has no web pages: {SHOW} says what an app's view shows, and "
+                f"you answer the person with {RUN}."
+            )
+        elif draws_screens:
+            data["console"] = f"{self.base_url}/"
             shows = (
                 f"Show the person the app they mean with {SHOW}. The console, which shows all "
                 f"their apps, is a web page: open it when they ask what they have. {OPEN_PAGE}"
             )
         else:
+            data["console"] = f"{self.base_url}/"
             shows = (
                 "Each app's page, and the console, which shows them all, are web pages the "
                 "person uses: open the page of the app they mean, or the console when they "
@@ -356,7 +365,8 @@ class Me:
         agent: ApiToken | None = None,
     ) -> types.CallToolResult:
         """A reference to the file the person will upload for an action, by the app's own
-        `ask_for_file`, with the panel where they upload it, or the link to its page."""
+        `ask_for_file`, with the panel where they upload it, or the link to its page, which a
+        server with no web sign-in has none of."""
         given = {"action": action}
         result = await self._relay(
             person, ASK_FILE, app, tools.ASK_FOR_FILE, role, given, agent=agent
@@ -364,15 +374,26 @@ class Me:
         asked = result.structured_content
         if result.is_error or not isinstance(asked, dict):
             return result
+        link = asked.get("link")
         if draws_screens:
             how = (
                 "The person now sees a panel in the conversation where they choose the file and "
                 "upload it. Once it is in, the panel sends you the reference, the file's name "
-                "and its size, or asks the person to tell you. If it doesn't open their file "
-                f"chooser, give them this link instead: {asked['link']}"
+                "and its size, or asks the person to tell you."
             )
+            if link is not None:
+                how += (
+                    f" If it doesn't open their file chooser, give them this link instead: {link}"
+                )
+        elif link is not None:
+            how = f"Give the person this link, where they upload the file: {link}"
         else:
-            how = f"Give the person this link, where they upload the file: {asked['link']}"
+            # Nowhere to upload it: the server has no upload page, and the host no panel.
+            text = (
+                "This assistant shows no upload panel, and this server has no upload page, so "
+                "the person can't upload the file here."
+            )
+            return answer(text, {"app": app, **asked})
         text = (
             f"{how}\n\nOnce the file is in, call app.{asked['action']}(...) in a program with "
             f'{RUN}, giving {asked["argument"]}="{asked["reference"]}". {REFERENCE_WORKS}'
@@ -443,21 +464,22 @@ class Me:
             "owner": info.login,
             "description": info.description,
             "roles": None,
-            "page": f"{self.base_url}/apps/{info.login}/{info.name}",
         }
+        # A draft never published has no page yet, and a server with no web sign-in none.
+        if self.pages and info.published_at is not None:
+            row["page"] = f"{self.base_url}/apps/{info.login}/{info.name}"
         if info.login == person.login:
             row["published"] = info.published_at is not None
             if self.builder is not None:
                 changed = self.builder.workshop.changed
                 row["changed"] = await anyio.to_thread.run_sync(changed, info.login, info)
             if info.published_at is None:
-                # A draft never published: it has no page yet, nor roles to hold.
-                del row["page"]
+                # A draft never published: it has no roles to hold.
                 return row
         # A start that failed a moment ago is said at once: the list starts nothing to know it.
         failed = self.apps.failed(info.login, info.name)
         if failed is not None:
-            why = why_not_started(failed, person.login, info.login, info.name)
+            why = why_not_started(failed, person.login, info.login, info.name, self.apps.settings)
             row["problem"] = f"It can't be started: {why}"
         if info.login != person.login:
             row["roles"] = member
@@ -471,7 +493,7 @@ class Me:
         except AppStarting:
             row["problem"] = "It isn't ready yet: list your apps again in a minute, or open it."
         except SandboxError as error:
-            why = why_not_started(error, person.login, info.login, info.name)
+            why = why_not_started(error, person.login, info.login, info.name, self.apps.settings)
             row["problem"] = f"It can't be started: {why}"
         except UnknownApp:
             row["problem"] = "It isn't published."
@@ -560,7 +582,10 @@ class Me:
         self, result: types.CallToolResult, opened: Opened, view: str
     ) -> types.CallToolResult:
         """A view's answer for a host that draws no screen, with the view's page: the web page
-        where the person uses it, as the role it was asked for."""
+        where the person uses it, as the role it was asked for. A server with no web sign-in
+        has none: the answer stays as it is."""
+        if not self.pages:
+            return result
         info = opened.live.info
         role = opened.role if opened.role is not None else "-"
         page = f"{self.base_url}/apps/{info.login}/{info.name}/{role}?{urlencode({'view': view})}"
@@ -684,6 +709,17 @@ def make_me(
         website_url=settings.website_url,
     )
     core = Me(apps, registry, settings.base_url, builder)
+    # What the tools' descriptions promise of the web pages, which a server has only with web
+    # sign-in.
+    listed_page, listed_console = (
+        (" and its web page", ", and the console's address") if core.pages else ("", "")
+    )
+    shown_page = (
+        f"and gives the view's page, the web page where the person uses it, and you answer with "
+        f"{RUN}. {OPEN_PAGE}"
+        if core.pages
+        else f"and you answer with {RUN}."
+    )
     mcp.add_middleware(PlainArguments())
     # First, for a newcomer only, who chooses a login before any other tool works.
     add_newcomers(mcp, apps, settings)
@@ -694,9 +730,9 @@ def make_me(
         annotations=READS,
         description=(
             "List the apps the person may use: their own and those shared with them that they "
-            "accepted, each with its owner, its description, the person's roles and its web "
-            "page, and for their own, whether it is published and its draft changed, and the "
-            "console's address. An app "
+            f"accepted, each with its owner, its description, the person's roles{listed_page}, "
+            "and for their own, whether it is published and its draft changed"
+            f"{listed_console}. An app "
             "whose actions complete claimed work, or that has effects, gives needs_you, how many "
             "items of what needs the person it has: tell them, and read them with "
             "cliquet.needs_you(). Then the "
@@ -770,8 +806,7 @@ def make_me(
         description=(
             f"Show the person one of an app's views, as {DESCRIBE} lists them: its first when "
             "none is named. In a host that draws views, the person sees and uses it; in any "
-            "other, it says what the view shows and gives the view's page, the web page where "
-            f"the person uses it, and you answer with {RUN}. {OPEN_PAGE}"
+            f"other, it says what the view shows {shown_page}"
         ),
     )
     async def show_app(
@@ -871,10 +906,9 @@ def make_me(
         # id the first part's answer gave. The file passes through the host, never through
         # the model: a client that draws no panel may still list the tool to its model.
         if not draws_screens():
-            return _error(
-                f"{UPLOAD_FILE} is for the panel {ASK_FILE} shows. Give the person the link "
-                f"from {ASK_FILE} instead."
-            )
+            # A server with no web sign-in gives no link: the panel is the only way in.
+            instead = f" Give the person the link from {ASK_FILE} instead." if core.pages else ""
+            return _error(f"{UPLOAD_FILE} is for the panel {ASK_FILE} shows.{instead}")
 
         async def take() -> types.CallToolResult:
             call = partial(

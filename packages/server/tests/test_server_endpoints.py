@@ -31,6 +31,7 @@ from cliquet_server.endpoints import (
 )
 from cliquet_server.executor import BuildProblems
 from cliquet_server.me import DESCRIBE
+from cliquet_server.settings import Settings
 
 from .server_helpers import (
     APPS,
@@ -651,7 +652,7 @@ def test_a_member_gets_no_error_text(
 
 
 def test_a_failure_to_start_is_logged_once_for_a_while(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     clock = [1000.0]
     monkeypatch.setattr(endpoints, "_now", lambda: clock[0])
@@ -662,22 +663,22 @@ def test_a_failure_to_start_is_logged_once_for_a_while(
     except BuildProblems as caught:
         error = caught
 
-    first = why_not_started(error, "sam", "etienne", "shop")
+    first = why_not_started(error, "sam", "etienne", "shop", settings)
     assert "Sencha" not in first
     # The app's own failure: a warning with its traceback, never unexpected.
     assert "Sencha costs 4.20" in caplog.text and "Traceback" in caplog.text
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
     caplog.clear()
-    assert why_not_started(error, "sam", "etienne", "shop") == first
+    assert why_not_started(error, "sam", "etienne", "shop", settings) == first
     assert caplog.text == ""
-    assert "Sencha costs 4.20" in why_not_started(error, "etienne", "etienne", "shop")
+    assert "Sencha costs 4.20" in why_not_started(error, "etienne", "etienne", "shop", settings)
     # After ten minutes, a new id and a new line in the log.
     clock[0] += 601
-    later = why_not_started(error, "sam", "etienne", "shop")
+    later = why_not_started(error, "sam", "etienne", "shop", settings)
     assert later != first and "Sencha" in caplog.text
     # A few failures are kept, and their texts only as hashes.
     for name in ("a", "b", "c"):
-        why_not_started(error, "sam", "etienne", name)
+        why_not_started(error, "sam", "etienne", name, settings)
     assert len(endpoints._logged_ids) == 2
     assert all("Sencha" not in "".join(key) for key in endpoints._logged_ids)
 

@@ -77,11 +77,15 @@ class Pending:
 
 
 class References:
-    """Every app's references, and their files under `root`."""
+    """Every app's references, and their files under `root`, each with its upload page under
+    `base_url`: None on a server with no web sign-in, which has no page, so that only the
+    upload panel takes a file."""
 
-    def __init__(self, root: Path, base_url: str, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, root: Path, base_url: str | None, clock: Callable[[], float] = time.time
+    ) -> None:
         self.root = Path(root)
-        self.base_url = base_url.rstrip("/")
+        self.base_url = None if base_url is None else base_url.rstrip("/")
         self._files = self.root / "files"
         self.clock = clock
         # Its parts read the store's clock, whichever it is now.
@@ -114,7 +118,8 @@ class References:
             reference = secrets.token_urlsafe(16)
             self._open[reference] = _Reference(login, name, person, action, argument, now)
         expires = datetime.fromtimestamp(now + LIFETIME, UTC)
-        return Asked(reference, self.base_url + upload_path(reference), expires)
+        link = None if self.base_url is None else self.base_url + upload_path(reference)
+        return Asked(reference, link, expires)
 
     def find(self, person: str, reference: str) -> Pending | None:
         """The person's open reference, or None: anyone else's is missing."""

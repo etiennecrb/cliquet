@@ -100,9 +100,8 @@ def files_on_disk(store: References) -> list[str]:
 
 def test_a_reference_is_used_once(store: References) -> None:
     reference = asked(store)
-    assert store.ask("etienne", "rows", "etienne", "import_rows", "statement").link.startswith(
-        f"{BASE}/uploads/"
-    )
+    link = store.ask("etienne", "rows", "etienne", "import_rows", "statement").link
+    assert link is not None and link.startswith(f"{BASE}/uploads/")
     with pytest.raises(Refused, match="hasn't uploaded the file"):
         taken(store, reference)
 

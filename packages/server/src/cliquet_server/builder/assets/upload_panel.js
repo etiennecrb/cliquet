@@ -15,7 +15,7 @@
   const forAction = settings.forAction === true;
 
   const state = {
-    asked: null, // what was answered: the app and the path, or the reference, and the link
+    asked: null, // what was answered: the app and the path, or the reference, and any link
     host: null, // what the host can do, from the handshake, if it answered
     sending: false,
   };
@@ -41,7 +41,7 @@
 
   // Whether the answer names what to upload: a draft's path, or an action's reference.
   function offers(asked) {
-    if (!isObject(asked) || typeof asked.link !== "string") return false;
+    if (!isObject(asked) || (asked.link != null && typeof asked.link !== "string")) return false;
     if (forAction) {
       return typeof asked.reference === "string" && typeof asked.action === "string" &&
         typeof asked.argument === "string";
@@ -73,11 +73,16 @@
       $("path").textContent = asked.path;
     }
     $("limit").textContent = `At most ${bytes(asked.limit)}.`;
-    $("link").href = asked.link;
-    $("elsewhere").hidden = false;
+    // The upload page, when the server has one: the way left if the file chooser won't open.
+    const linked = typeof asked.link === "string";
+    if (linked) $("link").href = asked.link;
+    $("elsewhere").hidden = !linked;
     if (!callsTools(state.host)) {
-      // The host lets the frame call no tool, so the file can only go through the link.
-      $("lead").textContent = "This assistant can't send a file from here. Open the upload page.";
+      // The host lets the frame call no tool, so the file can only go through the link, if
+      // the server has an upload page.
+      $("lead").textContent = linked
+        ? "This assistant can't send a file from here. Open the upload page."
+        : "This assistant can't send a file from here, and this server has no upload page.";
       return;
     }
     $("choose").hidden = false;
