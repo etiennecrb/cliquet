@@ -68,8 +68,9 @@ NOT_A_BUILDER = "Building apps isn't open to you on this server: ask its operato
 
 
 def builder_enabled(settings: Settings) -> bool:
-    """True when this server has a way to know who is building."""
-    return settings.dev_login is not None or settings.auth == "oidc"
+    """True when this server has a way to know who is building: a sign-in, or the app it is
+    embedded in, which makes each person's account."""
+    return settings.dev_login is not None or settings.auth in ("oidc", "embed")
 
 
 class BuildersOnly(Middleware):

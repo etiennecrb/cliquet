@@ -131,6 +131,9 @@ def test_the_issuer_is_https_or_local(tmp_path: Path) -> None:
 def test_the_builder_is_on_with_a_provider(tmp_path: Path) -> None:
     assert builder_enabled(oidc_settings(tmp_path)) is True
     assert builder_enabled(Settings.from_env({"CLIQUET_DEV_LOGIN": "etienne"})) is True
+    # The app Cliquet is embedded in says who each person is, and which may build.
+    embedded = {"CLIQUET_EMBED_TOKEN": "e" * 32, "CLIQUET_SECRET_KEY": "s" * 32}
+    assert builder_enabled(Settings.from_env(embedded)) is True
     assert builder_enabled(Settings.from_env({"CLIQUET_DATA_DIR": str(tmp_path / "off")})) is False
 
 

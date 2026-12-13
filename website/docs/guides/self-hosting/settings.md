@@ -24,12 +24,13 @@ The server reads each setting from an environment variable, once, when it starts
 
 | Setting | Default | Secret | What it does | See |
 | --- | --- | --- | --- | --- |
-| `CLIQUET_AUTH` | Inferred | | How people sign in: `oidc`, `dev` or `none`. Unset, it is `dev` with `CLIQUET_DEV_LOGIN`, `oidc` with a `CLIQUET_OIDC_` setting, and `none` otherwise | [Sign-in](sign-in.md) |
+| `CLIQUET_AUTH` | Inferred | | How people sign in: `oidc`, `dev`, `embed` or `none`. Unset, it is `dev` with `CLIQUET_DEV_LOGIN`, `oidc` with a `CLIQUET_OIDC_` setting, `embed` with `CLIQUET_EMBED_TOKEN`, and `none` otherwise | [Sign-in](sign-in.md) |
 | `CLIQUET_OIDC_ISSUER` | Unset | | The provider's issuer, exactly as its tokens name it. It uses `https://`, except on `localhost` or `127.0.0.1` | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_OIDC_CLIENT_ID` | Unset | | The application's client ID at the provider | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_OIDC_CLIENT_SECRET` | Unset | Yes | The application's client secret at the provider | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_OIDC_AUDIENCE` | `<CLIQUET_BASE_URL>/me/mcp` | | The audience of the access tokens `/me/mcp` takes. Set it only when your provider can't use that URL as an API's identifier | [MCP clients](sign-in.md#mcp-clients) |
-| `CLIQUET_SECRET_KEY` | Unset | Yes | At least 32 characters, which sign the session cookies and make each webhook's secret. `oidc` and webhooks need it. Unset, each start makes a new one for the cookies, which signs everyone out, and no webhook can be made. Changed, every webhook's secret changes too | [Set up Auth0](sign-in.md#set-up-auth0) |
+| `CLIQUET_SECRET_KEY` | Unset | Yes | At least 32 characters, which sign the session cookies and make each webhook's secret. `oidc`, `embed` and webhooks need it. Unset, each start makes a new one for the cookies, which signs everyone out, and no webhook can be made. Changed, every webhook's secret changes too | [Set up Auth0](sign-in.md#set-up-auth0) |
+| `CLIQUET_EMBED_TOKEN` | Unset | Yes | At least 32 characters, which the app Cliquet is embedded in sends to make people's accounts and their tokens. `embed` needs it, and no other mode takes it | |
 | `CLIQUET_GRANT_BUILD_ON_SIGN_UP` | `0` | | `1` gives every new person the right to build as they choose their login, not only the server's first | [The right to build](operations.md#the-right-to-build) |
 | `CLIQUET_SIGN_UP_PARAMS` | Unset | | What your server's `/signup` adds to the provider's sign-in request, so that it opens on its sign-up form, such as `screen_hint=signup` for Auth0. Unset, `/signup` is the same as `/login` | [Set up Auth0](sign-in.md#set-up-auth0) |
 | `CLIQUET_VERIFY_EMAIL_DAYS` | 7 | | The days a person whose email isn't verified has to verify it, from when they choose their login. Then they use nothing until they do | [Unverified emails](sign-in.md#unverified-emails) |
