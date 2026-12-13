@@ -67,7 +67,7 @@
     <p>This notice is for the Cliquet service at <a href="https://app.cliquet.dev">app.cliquet.dev</a>,
       a free service that anyone may sign up for. The website, cliquet.dev, only counts its page views, with no cookies: see its
       <a href="/legal">legal notice</a>.</p>
-    <p>Last updated: 5 December 2026</p>
+    <p>Last updated: 13 December 2026</p>
 
     <h2>Who keeps your data</h2>
     <p>Étienne Corbillé keeps it, as the controller. He is a private person, acting in a personal
@@ -119,7 +119,7 @@
       <li>An app's errors, for its owner, with the login of the person whose call failed. They
         are removed after 30 days. An error's text may also reach the server's logs.</li>
     </ul>
-    <p>Cliquet keeps no record of when you sign in: Auth0 does.</p>
+    <p>Cliquet keeps no record of when you sign in: Clerk does.</p>
     <p>The legal basis is providing the service you asked for (GDPR article 6(1)(b)). Technical
       logs, kept for security, rest on legitimate interest (article 6(1)(f)).</p>
 
@@ -131,13 +131,16 @@
     <ul>
       <li>Fly.io runs the server, in its Paris region. It also runs the sandboxes, called
         Sprites, where apps' code runs, in a region Fly.io chooses.</li>
-      <li>Okta's Auth0 signs people in, on a tenant in the EU.</li>
-      <li>Resend sends the sign-in emails, such as the one that verifies your email, from
-        Cliquet's own address. It receives your email address and the email.</li>
+      <li>Clerk signs people in, from the US. It also sends the emails that signing in needs,
+        such as the code that verifies your email, from Cliquet's own address. It receives your
+        email address and, if you choose them, your name and a password, which it keeps
+        hashed.</li>
+      <li>Google or GitHub, if you sign in with one of them, tells Clerk your email address and
+        your name.</li>
       <li>The address an app's owner sets as a webhook receives its calls: the app's name,
         with its owner's login, a role, and how much work waits.</li>
     </ul>
-    <p>Fly.io, Okta and Resend are US companies. Transfers to them rely on the EU–US Data Privacy
+    <p>Fly.io and Clerk are US companies. Transfers to them rely on the EU–US Data Privacy
       Framework or the EU's standard contractual clauses.</p>
     <p>Nothing is sold. The app has no trackers and no analytics.</p>
 
@@ -161,7 +164,7 @@
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
         snapshot for up to 5 days.</li>
-      <li>Fly.io's, Auth0's and Resend's logs, as long as their plans keep them.</li>
+      <li>Fly.io's and Clerk's logs, as long as their plans keep them.</li>
     </ul>
 
     <h2>Who sees what</h2>
@@ -190,7 +193,7 @@
       <li>To delete your account, open the page your login opens at the bottom of the console's
         menu. It deletes your apps, with their data and history, your drafts, your tokens, your
         shares and every access you hold. Only your login stays, reserved, and your name in the
-        history of the apps of others you changed. Your identity at Auth0, which signs you in,
+        history of the apps of others you changed. Your identity at Clerk, which signs you in,
         stays until you ask: write to
         <a href="mailto:hello@cliquet.dev">hello@cliquet.dev</a> to have it deleted too.</li>
       <li>You may complain to the CNIL, France's data protection authority, at

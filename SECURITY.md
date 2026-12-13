@@ -22,6 +22,6 @@ Say what you found, how to reproduce it, and what it lets someone do. You get an
 ## Out of scope
 
 - Denial of service, load and rate limits.
-- Bugs in Fly.io, Auth0 or a vendored library (daisyUI, Chart.js, htmx, Lucide) themselves: report them to their makers.
+- Bugs in Fly.io, Clerk or a vendored library (daisyUI, Chart.js, htmx, Lucide) themselves: report them to their makers.
 - A self-hosted server's own setup, such as its network, its secrets or its sign-in provider.
 - Reports from automated scanners with no proof of an effect, and social engineering.

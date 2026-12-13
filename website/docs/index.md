@@ -26,7 +26,7 @@ To run Cliquet on your own machine instead, with no account, see [Run it on your
 
 1. **Open [app.cliquet.dev](https://app.cliquet.dev).**
 
-    It opens the sign-in page. Sign in with your email address, or click **Sign up** the first time. The sign-in page belongs to Auth0, the service that signs people in to Cliquet. If Auth0 hasn't verified your email yet, you can still go on: see [Verify your email](#verify-your-email).
+    It opens the sign-in page. Sign in with your email address, or click **Sign up** the first time. The sign-in page belongs to Clerk, the service that signs people in to Cliquet. When you sign up, Clerk sends a code to your email, to verify it before it makes your account.
 
 2. **Choose your login.**
 
@@ -43,25 +43,17 @@ You can also connect your assistant first. It then asks you to choose your login
 
 ## Verify your email
 
-Cliquet finds what is shared with you by your email, so it trusts only an email that Auth0 verified. Until Auth0 verifies yours, you use Cliquet with no email:
+Cliquet finds what is shared with you by your email, so it trusts only an email that Clerk verified. Clerk verifies yours with a code when you sign up, so there is usually nothing more to do.
 
-- nothing anyone shares with your email reaches you: it waits until you verify it;
+If Cliquet couldn't read your verified email, such as from an assistant's sign-in that didn't share it, you use Cliquet with no email until it can:
+
+- nothing anyone shares with your email reaches you: it waits until Cliquet has your email;
 - you can't share your apps;
 - you can't make API tokens.
 
-You have 7 days, from when you choose your login, to verify your email. Your assistant and the console say how many days are left. After that, Cliquet refuses everything until you verify it, and keeps your apps meanwhile. You can still [download your apps](guides/account.md#download-an-app) from the **Account** tab of **Settings**, [delete your account](guides/account.md#delete-your-account), and sign out.
+You have 7 days, from when you choose your login. Your assistant and the console say how many days are left. After that, Cliquet refuses everything until it has your email, and keeps your apps meanwhile. You can still [download your apps](guides/account.md#download-an-app) from the **Account** tab of **Settings**, [delete your account](guides/account.md#delete-your-account), and sign out.
 
-<div class="steps" markdown>
-
-1. **Open the link Auth0 sent you.**
-
-    It verifies your email at Auth0. If you lost the email, click **Send the email again** next to the console's reminder, and Auth0 sends a new one. Once your 7 days are over, the button is on the **Account** tab of **Settings**.
-
-2. **Sign in again at [app.cliquet.dev](https://app.cliquet.dev).**
-
-    Cliquet reads your verified email, and what was shared with it then waits for you to accept.
-
-</div>
+To fix it, sign in again at [app.cliquet.dev](https://app.cliquet.dev), in a browser. Cliquet reads your verified email from Clerk, and what was shared with it then waits for you to accept.
 
 If another account already has your email by then, your account keeps working with no email, and Cliquet tells you so once. What is shared with that email goes to the other account.
 
