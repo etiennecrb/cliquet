@@ -153,7 +153,7 @@ VS Code reads them from the `mcp.json` of your user profile, or from `.vscode/mc
 A client that can't sign in in a browser uses an [API token](#api-tokens) that works everywhere, in a `headers` entry: `"Authorization": "Bearer cliquet_..."`. See [Cursor's MCP documentation](https://cursor.com/docs/context/mcp) and [VS Code's](https://code.visualstudio.com/docs/copilot/customization/mcp-servers).
 
 ??? info "Sign-in for MCP clients"
-    The server uses MCP's Streamable HTTP transport. Sign-in is OAuth, through the server's sign-in provider, Auth0 on app.cliquet.dev, which registers each client by itself: the client must support dynamic client registration, or a client ID metadata document.
+    The server uses MCP's Streamable HTTP transport. Sign-in is OAuth, through the server's sign-in provider, Clerk on app.cliquet.dev, which registers each client by itself: the client must support dynamic client registration, or a client ID metadata document.
 
 ## Check the connection
 
@@ -332,7 +332,7 @@ Your assistant asks you to choose a login
 :   You have no login yet. Tell your assistant the one you want, or keep its suggestion. You can't change it later.
 
 Your assistant says your email isn't verified
-:   Open the link Auth0 sent you, then sign in again at [app.cliquet.dev](https://app.cliquet.dev), as [Verify your email](index.md#verify-your-email) says. If you lost the email, the console sends a new one. Signing in on the web also helps when Cliquet can't read your email from your assistant's sign-in.
+:   Sign in again at [app.cliquet.dev](https://app.cliquet.dev), in a browser, as [Verify your email](index.md#verify-your-email) says: Cliquet reads your verified email there, when it can't read it from your assistant's sign-in.
 
 Your assistant can't build apps
 :   If **New app** isn't in the console's menu, your account can't build apps. On the hosted service, every account can.
