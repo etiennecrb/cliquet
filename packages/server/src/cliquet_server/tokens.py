@@ -27,6 +27,9 @@ MAX_TOKENS = 50
 # never expires, on the Tokens page.
 LIFETIMES = (7, 30, 90, 365)
 DEFAULT_DAYS = 90
+# What the name of each token the app Cliquet is embedded in makes starts with, and a person's
+# own can't: so an app's history that says `App-Agent: embed: …` always names that app.
+EMBED_PREFIX = "embed:"
 
 
 def is_token(value: str) -> bool:
@@ -74,10 +77,16 @@ def digest(token: str) -> str:
 
 def token_name(value: str) -> str:
     """A token's name as a person typed it, trimmed. Raises `ValueError` when it is empty,
-    longer than `MAX_NAME` or more than one line."""
+    longer than `MAX_NAME` or more than one line, or when it starts with `EMBED_PREFIX`, in
+    any case."""
     name = " ".join(value.split())
     if not name or len(name) > MAX_NAME or not name.isprintable():
         raise ValueError(
             f'A token\'s name is one line of 1 to {MAX_NAME} characters, such as "Laptop at home".'
+        )
+    if name.lower().startswith(EMBED_PREFIX):
+        raise ValueError(
+            f"A token's name can't start with \"{EMBED_PREFIX}\", which names the tokens of the "
+            "app Cliquet is embedded in. Choose another name."
         )
     return name
