@@ -29,7 +29,7 @@ from cliquet.mcp_server import compact
 from cliquet.tools import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import filled_tokens_link
+from cliquet_server.app_auth import filled_tokens_link, token_giver
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import App, Refusal, Role
 from cliquet_server.builder.errors import no_such_app
@@ -50,16 +50,30 @@ DELETE_WEBHOOK = "delete_webhook"
 ISSUE_TOKEN = "issue_token"
 
 # Why `create_token` makes no token for everywhere: decision 3 of the issue, as the rules say.
+_LIMITED = "A token made here is limited to apps, one role in each: name at least one in apps."
 NOT_EVERYWHERE = (
-    "A token made here is limited to apps, one role in each: name at least one in apps. A "
-    "token for everywhere is made by the person on the console's API tokens page."
+    f"{_LIMITED} A token for everywhere is made by the person on the console's API tokens page."
 )
 # Why it makes none that never expires, which an agent would forget.
-NOT_FOR_GOOD = (
+_LIFETIME = (
     f"A token made here works for {api_tokens.lifetimes()}, {api_tokens.DEFAULT_DAYS} by "
-    "default: choose one in days. A token that never expires is made by the person on the "
-    "console's API tokens page."
+    "default: choose one in days."
 )
+NOT_FOR_GOOD = (
+    f"{_LIFETIME} A token that never expires is made by the person on the console's API tokens "
+    "page."
+)
+
+
+def _not_made_here(giver: str | None) -> tuple[str, str]:
+    """`NOT_EVERYWHERE` and `NOT_FOR_GOOD`, or, on a server with no web sign-in, the same
+    refusals that send the person to `giver`, as `token_giver` names them."""
+    if giver is None:
+        return NOT_EVERYWHERE, NOT_FOR_GOOD
+    return (
+        f"{_LIMITED} A token for everywhere comes from {giver}.",
+        f"{_LIFETIME} A token that never expires comes from {giver}.",
+    )
 
 
 # One app a token works for, as one of the person's roles in it. No docstring: it would be
@@ -86,11 +100,12 @@ _DAYS = Annotated[
 ]
 
 
-def _lifetime(days: int | None) -> None:
+def _lifetime(days: int | None, not_for_good: str = NOT_FOR_GOOD) -> None:
     """Refuse a lifetime a token made here can't have: 0, for one that never expires, with
-    who makes that, and any other with the lifetimes it may have. None is the default."""
+    who makes that, as `not_for_good` says, and any other with the lifetimes it may have.
+    None is the default."""
     if days == 0:
-        raise ToolError(NOT_FOR_GOOD)
+        raise ToolError(not_for_good)
     if days is not None and days not in api_tokens.LIFETIMES:
         raise ToolError(
             f"A token made here works for {api_tokens.lifetimes()}: choose one in days."
@@ -105,6 +120,7 @@ def add_access_tools(
     `ValueError`'s or a `Refusal`'s sentence, are answered as they are. `calls`, the server's
     webhooks' calls, checks a webhook's address and is told of each one made or deleted."""
     base_url = served.settings.base_url
+    not_everywhere, not_for_good = _not_made_here(token_giver(served.settings))
     names: set[str] = set()
     tool = partial(builder_tool, mcp, names, (ValueError, Refusal))
 
@@ -192,7 +208,7 @@ def add_access_tools(
     async def _wanted(person: PersonInfo, wanted: list[TokenApp]) -> list[TokenLimit]:
         """The limits `wanted` names, one at least, each a role the person holds."""
         if not wanted:
-            raise ToolError(NOT_EVERYWHERE)
+            raise ToolError(not_everywhere)
         # Only the apps the token names: an owner's whose roles aren't kept yet starts.
         found = await person_tokens.named_places(served, person, [one.app for one in wanted])
         return [
@@ -211,7 +227,7 @@ def add_access_tools(
     )
     async def create_token(name: _NAME, apps: list[TokenApp], days: _DAYS = None) -> CallToolResult:
         # Made when a token for everywhere asks; with a sign-in, the person makes it.
-        _lifetime(days)
+        _lifetime(days, not_for_good)
         person = caller(served)
         limits = await _wanted(person, apps)
         maker = api_token()

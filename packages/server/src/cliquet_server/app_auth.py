@@ -135,7 +135,9 @@ class AppAuth:
             try:
                 found = await anyio.to_thread.run_sync(self.database.token_access, token, now)
             except TokenExpired as expired:
-                refused = AuthRefused(401, expired_token(self.settings.base_url, expired.at))
+                giver = token_giver(self.settings)
+                said = expired_token(self.settings.base_url, expired.at, giver=giver)
+                refused = AuthRefused(401, said)
                 return PersonAccess(
                     token=token,
                     client_id="cliquet-token",
@@ -240,6 +242,17 @@ def how_used(settings: Settings) -> str:
     )
 
 
+def token_giver(settings: Settings) -> str | None:
+    """Who gives a person a new token on a server with no web sign-in, as a sentence names
+    them: the app it is embedded in, or whoever gave them theirs. None where they make one
+    on the console's API tokens page."""
+    if has_web_sign_in(settings):
+        return None
+    if settings.auth == "embed":
+        return "the app this server is embedded in"
+    return "whoever gives you your tokens"
+
+
 def app_address(base_url: str, login: str, name: str) -> str:
     """The MCP address of an app, for an agent that runs on its own with a limited token."""
     return f"{base_url}/apps/{login}/{name}/mcp"
@@ -307,17 +320,22 @@ def filled_tokens_link(name: str, limits: Sequence[TokenLimit], days: int) -> st
     return f"/tokens?{urlencode([('name', name), *chosen, ('days', days)], safe='/')}"
 
 
-def expired_token(base_url: str, at: datetime) -> str:
-    """Why an expired token is refused, wherever it is sent, and where to make another."""
+def expired_token(base_url: str, at: datetime, *, giver: str | None = None) -> str:
+    """Why an expired token is refused, wherever it is sent, and where to make another: from
+    `giver`, as `token_giver` names them, on a server with no web sign-in."""
+    if giver is not None:
+        return f"This token expired on {tokens.expiry(at)}: ask {giver} for another."
     return f"This token expired on {tokens.expiry(at)}: make another at {base_url}/tokens."
 
 
-def maker_expiring(base_url: str, at: datetime) -> str:
-    """Why a token that expires within the shortest lifetime makes no token."""
+def maker_expiring(base_url: str, at: datetime, *, giver: str | None = None) -> str:
+    """Why a token that expires within the shortest lifetime makes no token, and where to
+    get a new one: from `giver`, as `token_giver` names them, on a server with no web
+    sign-in."""
+    get = f"ask {giver} for a new one" if giver else f"make a new token at {base_url}/tokens"
     return (
         f"The token you call with expires on {tokens.expiry(at)}, sooner than the shortest "
-        f"lifetime of {tokens.LIFETIMES[0]} days: make a new token at {base_url}/tokens, and "
-        "call with it."
+        f"lifetime of {tokens.LIFETIMES[0]} days: {get}, and call with it."
     )
 
 
@@ -338,20 +356,35 @@ def limits_label(limits: tuple[TokenLimit, ...]) -> str:
     return listed([limit_label(limit) for limit in limits])
 
 
-def limited_elsewhere(base_url: str, limits: tuple[TokenLimit, ...]) -> str:
+def limited_elsewhere(
+    base_url: str, limits: tuple[TokenLimit, ...], *, giver: str | None = None
+) -> str:
     """Why a limited token is refused anywhere but its apps' endpoints, and what reaches the
-    rest."""
+    rest: a token for everywhere from `giver`, as `token_giver` names them, on a server with
+    no web sign-in."""
     addresses = ", ".join(app_address(base_url, one.login, one.name) for one in limits)
     at = "at" if len(limits) == 1 else "each at its own address,"
+    said = f"This token is limited to {limits_label(limits)}, {at} {addresses}"
+    if giver is not None:
+        return (
+            f"{said}: ask {giver} for a token for everywhere, which works at "
+            f"{me_address(base_url)}, to reach the rest."
+        )
     return (
-        f"This token is limited to {limits_label(limits)}, {at} {addresses}: connect an "
-        f"assistant at {me_address(base_url)}, or make another token at {base_url}/tokens, "
-        "to reach the rest."
+        f"{said}: connect an assistant at {me_address(base_url)}, or make another token at "
+        f"{base_url}/tokens, to reach the rest."
     )
 
 
-def needs_limited_token(base_url: str, login: str, name: str) -> str:
-    """Why an app endpoint refuses a request without a token limited to its app."""
+def needs_limited_token(base_url: str, login: str, name: str, *, giver: str | None = None) -> str:
+    """Why an app endpoint refuses a request without a token limited to its app, and where
+    to get one: from `giver`, as `token_giver` names them, on a server with no web
+    sign-in."""
+    if giver is not None:
+        return (
+            f"This address takes only a token limited to {login}/{name}: ask {giver} for one, "
+            f"or connect an assistant at {me_address(base_url)} with a token for everywhere."
+        )
     return (
         f"This address takes only a token limited to {login}/{name}: make one at "
         f"{base_url}{tokens_link(login, name)}, or connect an assistant at "

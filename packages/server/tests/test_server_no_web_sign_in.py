@@ -4,17 +4,21 @@ of their addresses answers how the server is used, and nothing sends anyone to s
 import os
 import sys
 import threading
+from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import anyio
+import httpx
 import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet_server import cli
 from cliquet_server.app import create_app
-from cliquet_server.app_auth import has_web_sign_in, how_used
+from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
+from cliquet_server.db import TokenLimit
 from cliquet_server.embed import WRONG_SECRET
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import SCREEN, SHOW
@@ -30,16 +34,25 @@ from .server_helpers import (
     call,
     free_port,
     published_with_icon,
+    rpc_refusal,
+    running,
+    text,
 )
 from .test_server_app_bar import bar_of
 from .test_server_embed import EMBED_TOKEN, embed_settings, person
 from .test_server_protocol_versions import DRAWS
+from .test_server_token_tools import STAFF, calls, everywhere
 
 # How a server with `none` is used, as its one page says it.
 NONE_USE = (
     "This server is used from an assistant or an agent, with an API token. It has no web pages."
 )
 EMBED_USE = "This server is used through the app it is embedded in. Open your apps there."
+
+# Who gives a new token on each kind of server with no web sign-in.
+NONE_GIVER = "whoever gives you your tokens"
+EMBED_GIVER = "the app this server is embedded in"
+BASE = "http://127.0.0.1:8800"
 
 # The bar's links on a server with no web pages: none.
 NO_LINKS = {"page": None, "manage": None, "inbox": None, "roles": {}}
@@ -117,6 +130,17 @@ def settings(tmp_path: Path) -> Settings:
     )
 
 
+@pytest.fixture
+def builds(tmp_path: Path, executor: LocalExecutor) -> Iterator[tuple[Starlette, str]]:
+    """An embedded server with etienne/shop, whose owner the embedding app made and lets build,
+    and its address."""
+    server = create_app(embed_settings(tmp_path / "embed"), executor=executor, clock=lambda: NOW)
+    server.state.apps.import_folder(APPS / "stock", "etienne", "shop", email="etienne@example.com")
+    server.state.database.embedded_person("etienne", "etienne@example.com", NOW, builds=True)
+    with running(server) as address:
+        yield server, address
+
+
 def is_how_used(answer, sentence: str = NONE_USE) -> bool:
     """Whether an answer is the one page of a server with no web sign-in, saying `sentence`:
     no redirect, and nothing to sign in with."""
@@ -142,6 +166,9 @@ def test_only_the_development_login_and_a_provider_sign_in_on_the_web(
     assert not has_web_sign_in(embedded)
     assert how_used(settings) == NONE_USE
     assert how_used(embedded) == EMBED_USE
+    assert token_giver(dev) is None
+    assert token_giver(settings) == NONE_GIVER
+    assert token_giver(embedded) == EMBED_GIVER
 
 
 def test_every_page_and_form_says_how_the_server_is_used(server: Starlette) -> None:
@@ -261,3 +288,81 @@ def test_the_bar_at_an_app_s_own_address_links_to_no_page(server: Starlette, add
 
     bar = anyio.run(scenario)
     assert (bar["role"], bar["links"]) == ("owner", NO_LINKS)
+
+
+def test_a_refused_token_is_told_who_gives_tokens_and_no_page(
+    server: Starlette, address: str
+) -> None:
+    database = server.state.apps.database
+    etienne = database.person_by_login("etienne")
+    staff = [TokenLimit("etienne", "shop", "staff")]
+    # Made 8 days before the server's clock, for 7 days.
+    made = NOW - timedelta(days=8)
+    _, expired = database.create_token(etienne.id, "Till", made, staff, days=7)
+    _, limited = database.create_token(etienne.id, "Stock bot", NOW, staff)
+    _, wide = database.create_token(etienne.id, "Laptop", NOW)
+
+    def sent(path: str, token: str | None) -> httpx.Response:
+        headers = {"Accept": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        return httpx.post(f"{address}{path}", json={}, headers=headers)
+
+    shop, me = "/apps/etienne/shop/mcp", "/me/mcp"
+    old = f"This token expired on 10 Nov 2026, 12:00 UTC: ask {NONE_GIVER} for another."
+    assert sent(me, expired).json() == {"error": old}
+    assert rpc_refusal(sent(shop, expired), 401) == old
+    elsewhere = sent(me, limited)
+    assert elsewhere.status_code == 403
+    assert elsewhere.json() == {
+        "error": f"This token is limited to etienne/shop as staff, at {BASE}{shop}: ask "
+        f"{NONE_GIVER} for a token for everywhere, which works at {BASE}{me}, to reach the rest."
+    }
+    needs = (
+        f"This address takes only a token limited to etienne/shop: ask {NONE_GIVER} for one, "
+        f"or connect an assistant at {BASE}{me} with a token for everywhere."
+    )
+    assert rpc_refusal(sent(shop, wide), 403) == needs
+    assert rpc_refusal(sent(shop, None), 401) == needs
+    moved = rpc_refusal(sent("/apps/etienne/shop/staff/mcp", None), 410)
+    assert moved == (
+        f"This address is gone: connect an assistant at {BASE}{me}, or give an agent that runs "
+        f"on its own {BASE}{shop} with a token limited to the app, from {NONE_GIVER}."
+    )
+    # The app's owner sees the expired token among the app's errors, with whom to ask.
+    (error,) = database.errors("etienne", "shop", NOW)
+    assert error.text.endswith(
+        "If an agent still uses it, give it a new token, from whoever gives you your tokens."
+    )
+
+
+def test_the_token_tools_send_no_one_to_the_tokens_page(builds: tuple[Starlette, str]) -> None:
+    server, address = builds
+    _, wide = everywhere(server, "Laptop", days=30)
+    # Made 25 days before the server's clock: 5 days left.
+    _, ending = everywhere(server, "Ending", days=30, made=NOW - timedelta(days=25))
+
+    for_everywhere, never, made = calls(
+        address,
+        wide,
+        ("create_token", {"name": "Wide", "apps": []}),
+        ("create_token", {"name": "Never", "apps": STAFF, "days": 0}),
+        ("create_token", {"name": "Worker", "apps": STAFF}),
+    )
+    (late,) = calls(address, ending, ("create_token", {"name": "Late", "apps": STAFF}))
+
+    assert for_everywhere.is_error and text(for_everywhere) == (
+        "A token made here is limited to apps, one role in each: name at least one in apps. A "
+        f"token for everywhere comes from {EMBED_GIVER}."
+    )
+    assert never.is_error and text(never) == (
+        "A token made here works for 7, 30, 90 or 365 days, 90 by default: choose one in days. "
+        f"A token that never expires comes from {EMBED_GIVER}."
+    )
+    assert late.is_error and text(late) == (
+        "The token you call with expires on 16 Nov 2026, 12:00 UTC, sooner than the shortest "
+        f"lifetime of 7 days: ask {EMBED_GIVER} for a new one, and call with it."
+    )
+    # A token for everywhere makes the token itself: no page to make it on.
+    assert not made.is_error, text(made)
+    assert "/tokens" not in text(made) and "link" not in made.structured_content
