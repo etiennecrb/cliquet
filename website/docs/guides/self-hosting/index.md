@@ -21,7 +21,7 @@ A Cliquet server is one process on one machine:
 
 - **A host** that runs the server's image on one machine, with a volume for `/data` and an HTTPS address. [Deploy on Fly](fly.md) does it on Fly, and [Run with Docker Compose](compose.md) on a machine of your own.
 - **A sandbox for the owners' apps:** a Sprites organization token, from the Sprites account page, or Docker on the server's own machine.
-- **A sign-in provider:** an OpenID Connect provider, such as an Auth0 tenant. For assistants to sign in, it must register MCP clients: see [Choose a provider](sign-in.md#choose-a-provider).
+- **A sign-in provider:** an OpenID Connect provider, such as an Auth0 tenant. For assistants to sign in, it must register MCP clients: see [Choose a provider](sign-in.md#choose-a-provider). Or an app of your own that signs its people in, and runs Cliquet inside it: see [Embed Cliquet in an app](embed.md).
 
 ## Settings
 
@@ -48,6 +48,10 @@ The guides also run commands, such as `cliquet-server grant`, on the server's ma
 -   :lucide-key-round: **[Sign-in](sign-in.md)**
 
     Set up a provider, with Auth0 as the example, and what MCP clients need.
+
+-   :lucide-puzzle: **[Embed Cliquet in an app](embed.md)**
+
+    Ship Cliquet inside your own app, which makes its people's accounts and tokens.
 
 -   :lucide-box: **[Sandboxes](sandboxes.md)**
 
