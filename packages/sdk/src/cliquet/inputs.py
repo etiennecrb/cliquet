@@ -42,10 +42,11 @@ class Upload(Protocol):
 @dataclass(frozen=True)
 class Asked:
     """A reference made for an action's file: its id, the page where the person uploads the
-    file, and when it ends if no file came."""
+    file, None on a server with no web pages, where only an upload panel takes it, and when it
+    ends if no file came."""
 
     reference: str
-    link: str
+    link: str | None
     expires: datetime
 
 

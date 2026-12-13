@@ -817,7 +817,7 @@ class Console:
         failed = self.apps.failed(login, name)
         if failed is not None:
             # Its add would start it, and fail again.
-            why = why_not_started(failed, login, login, name)
+            why = why_not_started(failed, login, login, name, self.settings)
             cannot = cannot or f"{login}/{name} can't be started: {why}"
         elif roles is None:
             # Published before its roles were kept, and not started since.

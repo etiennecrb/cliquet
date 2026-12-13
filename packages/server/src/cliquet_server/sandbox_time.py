@@ -49,6 +49,7 @@ from cliquet.tools import (
     TAKE_CLAIM,
     TRANSACTION_CALLS,
 )
+from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import SandboxFault
 from cliquet_server.limiter import Once
@@ -177,7 +178,9 @@ class SandboxTime:
     """Counts each owner's sandbox time this month against their budget: `per_plus_owner`
     minutes for an owner with the right plus, `per_owner` for any other, or for everyone
     while `per_plus_owner` is None. The whole server's, the sum of the owners', counts
-    against `per_server`. A budget of None is no budget. `clock` is the server's.
+    against `per_server`. A budget of None is no budget. `clock` is the server's. An owner
+    over budget is sent to their account page under `base_url`, unless it is None, on a server
+    with no web sign-in.
 
     Its lock is held for a moment, never across a call, so it serves threads and the event
     loop alike. The counts are read once, here, and written only by `write`.
@@ -189,14 +192,14 @@ class SandboxTime:
         *,
         per_owner: int | None,
         per_server: int | None,
-        base_url: str,
+        base_url: str | None,
         clock: Callable[[], datetime],
         per_plus_owner: int | None = None,
     ) -> None:
         self.per_owner, self.per_server = per_owner, per_server
         self.per_plus_owner = per_plus_owner
         self._database = database
-        self._account = f"{base_url}/account"
+        self._account = None if base_url is None else f"{base_url}/account"
         self._clock = clock
         self._lock = threading.Lock()
         # One write at a time: the writer's, or the last one at shutdown.
@@ -230,7 +233,7 @@ class SandboxTime:
             database,
             per_owner=per_owner,
             per_server=per_server,
-            base_url=settings.base_url,
+            base_url=settings.base_url if has_web_sign_in(settings) else None,
             clock=clock,
             per_plus_owner=settings.sandbox_minutes_per_plus_owner_month,
         )
@@ -311,9 +314,10 @@ class SandboxTime:
                 )
             owner = (
                 f"Your apps and programs have used this month's sandbox time, {budget} "
-                f"minutes, so none of them runs until it resets on {when}. The Account tab of "
-                f"your settings shows it: {self._account}"
+                f"minutes, so none of them runs until it resets on {when}."
             )
+            if self._account is not None:
+                owner += f" The Account tab of your settings shows it: {self._account}"
             others = (
                 f"The apps of {login} have used this month's sandbox time, so no call runs in "
                 f"them until it resets on {when}."

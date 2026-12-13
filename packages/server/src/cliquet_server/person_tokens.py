@@ -70,7 +70,7 @@ async def named_places(apps: Apps, person: PersonInfo, wanted: list[str]) -> lis
         except UnknownApp:
             raise Refusal(no_app(f"{login}/{name}")) from None
         except SandboxError as error:
-            why = why_not_started(error, person.login, login, name)
+            why = why_not_started(error, person.login, login, name, apps.settings)
             raise Refusal(f"{login}/{name} can't be started: {why}") from None
     return found
 

@@ -128,6 +128,7 @@ class AppServer:
         icons: list[types.Icon] | None = None,
         website_url: str | None = None,
         files: Inputs | None = None,
+        upload_pages: bool = True,
         interpreter: Interpreter | None = None,
         person: str | None = None,
         handlers_held: Callable[[str | None, str], str | None] | None = None,
@@ -142,13 +143,17 @@ class AppServer:
         A call over MCP runs in a worker thread that `limiter` lends, else in anyio's default
         ones. `icons` and `website_url` are what a client shows for the server, in its
         `serverInfo`. `files` keeps the references to the files the person uploads for an
-        action: a server without it takes no file. `handlers_held` says why a kind's handler
+        action: a server without it takes no file. Without `upload_pages`, as on a server
+        with no web pages, its MCP clients are refused `ask_for_file`: only the upload panel of
+        the person's own assistant, which relays the call with `call`, takes the file there.
+        `handlers_held` says why a kind's handler
         may not run now on an item added, by a program `person` sent, or with None, by the
         server's own page, and the item's key: the item keeps it as its refusal
         (`Runtime.inbox_add`). `screen_meta` gives what the screens this server answers its MCP
         clients carry in their `_meta`, such as the app's bar: not those `call` answers."""
         self.runtime = runtime
         self.files = files
+        self._upload_pages = upload_pages
         self.interpreter = interpreter
         self.person = person or caller.id
         self._handlers_held = handlers_held
@@ -371,7 +376,10 @@ class AppServer:
         self, name: str, arguments: dict[str, Any], draws_screens: bool
     ) -> types.CallToolResult:
         """`call`, for an MCP client: a view's screen, by its tool or by `screen_call`, carries
-        `screen_meta` in its `_meta`."""
+        `screen_meta` in its `_meta`. Without upload pages, `ask_for_file` is refused."""
+        if name == tools.ASK_FOR_FILE and not self._upload_pages:
+            # A reference made here could never get its file: no page takes it.
+            return _error(f"Refused: {NO_UPLOAD_PAGE}")
         shows = name in self._views or (name == SCREEN_CALL and arguments.get("kind") == "view")
         result = self.call(name, arguments, draws_screens)
         if self._screen_meta is None or not shows or _screen_of(result) is None:
@@ -900,9 +908,14 @@ class AppServer:
         if self.files is None:
             raise Refused(NO_FILES)
         asked = self.files.ask(self.caller.id, action, argument)
+        # With no link, the person's own assistant asked, to show its upload panel.
+        link = (
+            ""
+            if asked.link is None
+            else f"Give the person this link, where they upload the file: {asked.link}\n\n"
+        )
         text = (
-            f"Give the person this link, where they upload the file: {asked.link}\n\n"
-            f"Once they say it is uploaded, call `{NAME}.{action}(...)` in a program with "
+            f"{link}Once they say it is uploaded, call `{NAME}.{action}(...)` in a program with "
             f'{EXECUTE}, giving {argument}="{asked.reference}". {REFERENCE_WORKS}'
         )
         structured = {
@@ -1078,6 +1091,13 @@ REFERENCE_WORKS = (
     "alone, and is used up once a program's change is kept: a program that keeps nothing leaves "
     "it for the next one. It ends an hour after the file came, or an hour after now if no file "
     "came."
+)
+# Why an MCP client is refused `ask_for_file` on a server with no web pages, which has no
+# upload page: only the upload panel of the person's own assistant takes a file there.
+NO_UPLOAD_PAGE = (
+    "This server has no upload page, so no file can be asked for at this address. The person "
+    "sends it from their own assistant, connected to all their apps, which shows them an "
+    "upload panel and calls the action itself."
 )
 
 

@@ -1,46 +1,73 @@
 """A server with no web sign-in, `none` or `embed`: it has no console and no app pages, so each
 of their addresses answers how the server is used, and nothing sends anyone to sign in."""
 
+import base64
+import contextlib
+import json
 import os
+import re
+import shutil
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import anyio
 import httpx
+import mcp_types as types
 import pytest
+from mcp import Client
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from cliquet import screenshot
+from cliquet.mcp_server import NO_UPLOAD_PAGE
+from cliquet.tools import ASK_FOR_FILE
 from cliquet_server import cli
 from cliquet_server.app import create_app
 from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
-from cliquet_server.db import TokenLimit
+from cliquet_server.builder.panel import file_panel_html
+from cliquet_server.db import Database, TokenLimit
 from cliquet_server.embed import WRONG_SECRET
 from cliquet_server.executor import LocalExecutor
-from cliquet_server.me import SCREEN, SHOW
+from cliquet_server.me import ASK_FILE, DESCRIBE, LIST, RUN, SCREEN, SHOW, UPLOAD_FILE
+from cliquet_server.repos import AppRepo
+from cliquet_server.sandbox_time import SandboxTime
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
     APPS,
+    ERROR_ID,
     NOW,
+    PANEL,
+    SAID,
     SECRET_KEY,
     act_as,
     app_client,
     app_token,
+    at_app,
+    built,
     call,
     free_port,
+    member,
+    needs_browser,
+    panel_host,
+    program,
+    publish_failing,
     published_with_icon,
     rpc_refusal,
     running,
     text,
+    wait_for,
 )
 from .test_server_app_bar import bar_of
 from .test_server_embed import EMBED_TOKEN, embed_settings, person
+from .test_server_file_arguments import CSV, FILES_APP, me
 from .test_server_protocol_versions import DRAWS
+from .test_server_sandbox_time import Clock, spend
 from .test_server_token_tools import STAFF, calls, everywhere
 
 # How a server with `none` is used, as its one page says it.
@@ -350,6 +377,7 @@ def test_the_token_tools_send_no_one_to_the_tokens_page(builds: tuple[Starlette,
         ("create_token", {"name": "Worker", "apps": STAFF}),
     )
     (late,) = calls(address, ending, ("create_token", {"name": "Late", "apps": STAFF}))
+    (blind,) = calls(address, wide, ("issue_token", {"name": "Panel", "apps": STAFF}))
 
     assert for_everywhere.is_error and text(for_everywhere) == (
         "A token made here is limited to apps, one role in each: name at least one in apps. A "
@@ -366,3 +394,256 @@ def test_the_token_tools_send_no_one_to_the_tokens_page(builds: tuple[Starlette,
     # A token for everywhere makes the token itself: no page to make it on.
     assert not made.is_error, text(made)
     assert "/tokens" not in text(made) and "link" not in made.structured_content
+    assert blind.is_error and text(blind) == (
+        "issue_token is for the panel create_token shows. With a token, create_token makes the "
+        "token itself."
+    )
+
+
+def test_the_person_s_tools_give_no_page_and_no_console(server: Starlette, address: str) -> None:
+    listed = [call(server, "etienne", LIST, {}, draws=draws) for draws in (False, True)]
+    shop = {"app": "etienne/shop", "role": "owner"}
+    shown = call(server, "etienne", SHOW, shop)
+    described_app = call(server, "etienne", DESCRIBE, shop)
+    _, wide = everywhere(server, "Laptop")
+
+    async def described() -> dict[str, str]:
+        async with app_client(address, "/me/mcp", wide) as client:
+            listed = (await client.list_tools()).tools
+            return {tool.name: tool.description or "" for tool in listed}
+
+    for answer in listed:
+        assert "console" not in answer.structured_content
+        (shop,) = answer.structured_content["apps"]
+        assert shop["app"] == "etienne/shop" and "page" not in shop
+    plain, drawn = (text(answer) for answer in listed)
+    assert plain.startswith(
+        f"Call {DESCRIBE} on an app before you use it. This server has no web pages: {SHOW} "
+        f"says what an app's view shows, and you answer the person with {RUN}.\n\n"
+    )
+    assert drawn.startswith(
+        f"Call {DESCRIBE} on an app before you use it. Show the person the app they mean with "
+        f"{SHOW}.\n\n"
+    )
+    assert not described_app.is_error and described_app.structured_content["app"] == "etienne/shop"
+    assert "/apps/etienne/shop" not in text(described_app)
+    assert "page" not in described_app.structured_content
+    # A view's words, for a host that draws none, without the view's page.
+    assert not shown.is_error
+    assert "/apps/etienne/shop" not in text(shown) and "its page" not in text(shown)
+    descriptions = anyio.run(described)
+    for name in (LIST, SHOW):
+        assert "web page" not in descriptions[name], name
+        assert "console" not in descriptions[name], name
+
+
+def with_rows(server: Starlette, folder: Path) -> None:
+    """Import etienne's rows app, whose action takes a file, from a copy in `folder`."""
+    (folder / "data").mkdir(parents=True)
+    shutil.copy(FILES_APP, folder / "app.py")
+    (folder / "data" / "rows.csv").write_text("start,1\n")
+    server.state.apps.import_folder(folder, "etienne", "rows")
+
+
+def test_a_file_is_asked_for_with_no_upload_page(
+    server: Starlette, address: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_rows(server, tmp_path / "rows")
+    asks = {"app": "etienne/rows", "action": "import_rows"}
+    drawn = me(server, "etienne", ASK_FILE, **asks, draws_screens=True)
+    plain = me(server, "etienne", ASK_FILE, **asks)
+    # At the app's own address, a reference could never get its file: none is made.
+    references = server.state.registry.inputs
+    made, asked = references.ask, []
+
+    def counted(*given: Any) -> Any:
+        asked.append(given)
+        return made(*given)
+
+    monkeypatch.setattr(references, "ask", counted)
+    token = app_token(server, "owner", "rows")
+
+    async def at_its_address(draws: bool) -> types.CallToolResult:
+        extensions = [DRAWS] if draws else []
+        async with app_client(
+            address, "/apps/etienne/rows/mcp", token, extensions=extensions
+        ) as app:
+            return await app.call_tool(ASK_FOR_FILE, {"action": "import_rows"})
+
+    for draws in (True, False):
+        own = anyio.run(at_its_address, draws)
+        assert own.is_error and text(own) == f"Refused: {NO_UPLOAD_PAGE}"
+    assert asked == []
+    assert NO_UPLOAD_PAGE == (
+        "This server has no upload page, so no file can be asked for at this address. The "
+        "person sends it from their own assistant, connected to all their apps, which shows "
+        "them an upload panel and calls the action itself."
+    )
+
+    for answer in (drawn, plain):
+        assert not answer.is_error, text(answer)
+        assert answer.structured_content["link"] is None
+        assert "/uploads/" not in text(answer) and "link" not in text(answer)
+    # The panel still takes the file.
+    reference = drawn.structured_content["reference"]
+    assert text(drawn).startswith(
+        "The person now sees a panel in the conversation where they choose the file and upload "
+        "it. Once it is in, the panel sends you the reference, the file's name and its size, or "
+        "asks the person to tell you.\n\nOnce the file is in, call app.import_rows(...)"
+    )
+    assert text(plain) == (
+        "This assistant shows no upload panel, and this server has no upload page, so the "
+        "person can't upload the file here."
+    )
+    data = base64.b64encode(CSV).decode()
+    sent = me(server, "etienne", UPLOAD_FILE, reference=reference, name="mars.csv",
+              size=len(CSV), offset=0, data=data)  # fmt: skip
+    imports = f'app.import_rows(statement="{reference}")'
+    done = me(server, "etienne", RUN, app="etienne/rows", code=imports, remark="March")
+    assert not sent.is_error and not done.is_error, text(done)
+
+
+def test_a_host_that_draws_no_panel_is_given_no_link_to_upload(
+    server: Starlette, address: str, tmp_path: Path
+) -> None:
+    with_rows(server, tmp_path / "rows")
+    _, wide = everywhere(server, "Laptop")
+    data = base64.b64encode(CSV).decode()
+    sent = {"reference": "a-reference", "name": "x.csv", "size": len(CSV), "offset": 0}
+    (refused,) = calls(address, wide, (UPLOAD_FILE, {**sent, "data": data}))
+    assert refused.is_error
+    assert text(refused) == f"{UPLOAD_FILE} is for the panel {ASK_FILE} shows."
+
+
+def failed_secret(address: str, token: str) -> types.CallToolResult:
+    """A call of the shop's failing query at its own address, with `token`."""
+
+    async def main() -> types.CallToolResult:
+        async with app_client(address, "/apps/etienne/shop/mcp", token) as client:
+            return await at_app(client, "app.secret()")
+
+    return anyio.run(main)
+
+
+def test_an_embedded_app_s_member_is_told_its_owner_reads_an_error_with_the_builder(
+    builds: tuple[Starlette, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, address = builds
+    database = server.state.database
+    sam, _ = database.embedded_person("sam", "sam@example.com", NOW, builds=False)
+    member(database, sam, "etienne", "shop", "staff")
+    publish_failing(server)
+    _, wide = everywhere(server, "Laptop")
+
+    answer = failed_secret(address, app_token(server, "staff", person=sam))
+    told = re.fullmatch(
+        rf"The app failed with a KeyError\. Nothing was changed\. Error ({ERROR_ID}) has the "
+        r"details: the app's owner can read it with builder\.read_error\(error='\1'\)\.",
+        text(answer),
+    )
+    assert answer.is_error and told is not None, text(answer)
+    # The owner reads it so, from their own assistant.
+    code = f"builder.read_error(error={told.group(1)!r})"
+    (read,) = calls(address, wide, ("build_app", {"app": "shop", "code": code}))
+    assert "Sencha costs 4.20" in json.dumps(built(read))
+
+    # A failed start is said so too.
+    apps = server.state.apps
+    apps.forget("etienne", "shop")
+    loaded = AppRepo.code
+
+    def unloadable(self: AppRepo) -> dict[str, bytes]:
+        files = loaded(self)
+        return {**files, "app.py": files["app.py"] + b'\nraise KeyError("Sencha costs 4.20")\n'}
+
+    monkeypatch.setattr(AppRepo, "code", unloadable)
+    asked = program(server, "sam", "app.stock()")
+    start = re.fullmatch(
+        rf"etienne/shop can't be started: Error ({ERROR_ID}) has the details: the app's owner "
+        r"can read it with builder\.read_error\(error='\1'\)\.",
+        text(asked),
+    )
+    assert asked.is_error and start is not None, text(asked)
+    record = server.state.builder.read_error("etienne", "shop", start.group(1))
+    assert "Sencha costs 4.20" in json.dumps(record)
+
+
+def test_a_member_is_told_the_server_s_log_has_an_error(
+    server: Starlette, address: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    database = server.state.apps.database
+    sam = database.person_for("cliquet://test", "sam", "sam@example.com", "sam", NOW)
+    member(database, sam, "etienne", "shop", "staff")
+    publish_failing(server)
+
+    answer = failed_secret(address, app_token(server, "staff", person=sam))
+    told = re.fullmatch(
+        rf"The app failed with a KeyError\. Nothing was changed\. Error ({ERROR_ID}) has the "
+        r"details: the server's operator finds it in the server's log\.",
+        text(answer),
+    )
+    assert answer.is_error and told is not None, text(answer)
+    assert f"Error {told.group(1)}: " in caplog.text and "Sencha costs 4.20" in caplog.text
+
+
+def test_an_owner_over_budget_is_sent_to_no_account_page(
+    settings: Settings, database: Database
+) -> None:
+    database.create_app("etienne", "shop", NOW)
+    clock = Clock()
+    budgeted = settings.model_copy(update={"sandbox_minutes_per_owner_month": 10})
+    meter = SandboxTime.of(budgeted, database, clock)
+    assert meter is not None
+    spend(meter, clock, "etienne", 600)
+    refused = meter.refused("etienne")
+    assert refused is not None
+    assert str(refused) == (
+        "Your apps and programs have used this month's sandbox time, 10 minutes, so none of "
+        "them runs until it resets on 1 December 2026 at 00:00 UTC."
+    )
+
+
+@pytest.mark.browser
+@pytest.mark.slow
+@needs_browser
+def test_the_file_panel_takes_the_file_with_no_upload_page(
+    server: Starlette, address: str, tmp_path: Path
+) -> None:
+    with_rows(server, tmp_path / "rows")
+    _, wide = everywhere(server, "Laptop")
+
+    @contextlib.asynccontextmanager
+    async def person_s() -> AsyncGenerator[Client]:
+        async with app_client(address, "/me/mcp", wide, extensions=[DRAWS]) as opened:
+            yield opened
+
+    asked = json.dumps({"app": "etienne/rows", "action": "import_rows"})
+    start = f"window.start({asked}, true, {json.dumps(ASK_FILE)}, 'file.html')"
+    elsewhere = f"{PANEL}.getElementById('elsewhere').hidden"
+    content = "bread,3\n"
+    path = screenshot.find_browser()
+    assert path is not None
+    pages = {"/file.html": file_panel_html().encode()}
+    with panel_host(person_s, pages) as url, closing(screenshot.Browser(path)) as browser:
+        browser.visit(url, 768)
+        browser.evaluate(start)
+        wait_for(browser, f"{PANEL}.getElementById('title')?.textContent.includes('import_rows')")
+        # No link to an upload page, but the panel takes the file.
+        assert browser.evaluate(elsewhere) is True
+        browser.evaluate(f"window.choose({len(content)}, {json.dumps(content)})")
+        said = wait_for(browser, f"!{SAID}.hidden && {SAID}.textContent")
+
+        # A host that lets the panel call no tool: nowhere to upload the file.
+        browser.visit(url, 768)
+        browser.evaluate("window.noTools = true")
+        browser.evaluate(start)
+        lead = wait_for(
+            browser,
+            f"{PANEL}.getElementById('lead')?.textContent.includes('upload page')"
+            f" && {PANEL}.getElementById('lead').textContent",
+        )
+        hidden = browser.evaluate(f"[{elsewhere}, {PANEL}.getElementById('choose').hidden]")
+
+    assert said == f"ledger.beancount is uploaded: {len(content)} bytes."
+    assert lead == "This assistant can't send a file from here, and this server has no upload page."
+    assert hidden == [True, True]

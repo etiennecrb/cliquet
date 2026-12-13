@@ -29,7 +29,7 @@ from cliquet.mcp_server import compact
 from cliquet.tools import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import filled_tokens_link, token_giver
+from cliquet_server.app_auth import filled_tokens_link, has_web_sign_in, token_giver
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import App, Refusal, Role
 from cliquet_server.builder.errors import no_such_app
@@ -121,6 +121,13 @@ def add_access_tools(
     webhooks' calls, checks a webhook's address and is told of each one made or deleted."""
     base_url = served.settings.base_url
     not_everywhere, not_for_good = _not_made_here(token_giver(served.settings))
+    # What a host that draws no panel does instead: a server with no web sign-in has no page to
+    # link to, and every caller there holds a token, which makes the token itself.
+    no_panel = (
+        f"Give the person the link from {CREATE_TOKEN} instead."
+        if has_web_sign_in(served.settings)
+        else f"With a token, {CREATE_TOKEN} makes the token itself."
+    )
     names: set[str] = set()
     tool = partial(builder_tool, mcp, names, (ValueError, Refusal))
 
@@ -154,7 +161,7 @@ def add_access_tools(
             done, text = await sharing.share(served, info, email, role)
         except SandboxError as error:
             # Its roles aren't kept yet, and it can't start to read them.
-            why = why_not_started(error, info.login, info.login, info.name)
+            why = why_not_started(error, info.login, info.login, info.name, served.settings)
             raise ToolError(f"{named} can't be started: {why}") from None
         return answer(text, {"app": named, "email": email, "done": done})
 
@@ -274,10 +281,7 @@ def add_access_tools(
         # The secret passes through the host to the panel, never through the model: a client
         # that draws no panel may still list the tool to its model.
         if not draws_screens():
-            raise ToolError(
-                f"{ISSUE_TOKEN} is for the panel {CREATE_TOKEN} shows. Give the person the link "
-                f"from {CREATE_TOKEN} instead."
-            )
+            raise ToolError(f"{ISSUE_TOKEN} is for the panel {CREATE_TOKEN} shows. {no_panel}")
         if api_token() is not None:
             raise ToolError(
                 f"{ISSUE_TOKEN} is for a person who signed in: with a token, {CREATE_TOKEN} "

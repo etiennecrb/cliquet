@@ -529,7 +529,7 @@ async def make_webhook(
         declared = await apps.declared_roles(login, name)
     except SandboxError as error:
         # Its roles aren't kept yet, and it can't start to read them.
-        why = why_not_started(error, login, login, name)
+        why = why_not_started(error, login, login, name, apps.settings)
         raise Refused(f"{named} can't be started: {why}") from None
     chosen = chosen_role(named, role, declared)
     given = url.strip()
