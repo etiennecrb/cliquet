@@ -283,8 +283,20 @@ def test_create_token_says_what_is_wrong_with_its_apps(server: Starlette, addres
     )
     assert refused("Taken", STAFF) == "You already have a token named 'Taken': choose another name."
     assert refused("", STAFF).startswith("A token's name is one line")
+    assert refused("embed: Worker", STAFF).startswith("A token's name can't start with \"embed:\"")
     assert "one role in each app" in refused("W", [*STAFF, {"app": "shop", "role": "owner"}])
     assert [one.name for one in database.tokens(etienne.id)] == ["Taken"]
+
+
+def test_a_token_makes_no_token_named_as_the_embedding_app_s(
+    server: Starlette, address: str
+) -> None:
+    _, token = everywhere(server)
+    (refused,) = calls(address, token, ("create_token", {"name": "Embed: Worker", "apps": STAFF}))
+    assert refused.is_error is True
+    assert text(refused).startswith("A token's name can't start with \"embed:\"")
+    etienne = server.state.apps.database.person_by_login("etienne")
+    assert [one.name for one in server.state.apps.database.tokens(etienne.id)] == ["Builder"]
 
 
 def test_create_token_takes_its_apps_as_json_text(server: Starlette, address: str) -> None:

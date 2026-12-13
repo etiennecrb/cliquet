@@ -92,6 +92,33 @@ def test_a_token_is_named_and_revoked_alone(database: Database) -> None:
     assert named(database.token_access(second, NOW)) == (sam, None, "phone")
 
 
+RESERVED_NAME = (
+    "A token's name can't start with \"embed:\", which names the tokens of the app Cliquet is "
+    "embedded in. Choose another name."
+)
+
+
+def test_a_person_s_token_is_never_named_as_the_embedding_app_s(server: Starlette) -> None:
+    database = server.state.apps.database
+    etienne = database.person_by_login("etienne")
+    assert etienne is not None
+    for name in ("embed: Sam", "embed:Sam", "  Embed: Sam", "EMBED:"):
+        with pytest.raises(ValueError) as refused:
+            database.create_token(etienne.id, name, NOW)
+        assert str(refused.value) == RESERVED_NAME
+    # Only the start is kept for it.
+    database.create_token(etienne.id, "My embed: notes", NOW)
+    database.create_token(etienne.id, "embedded", NOW)
+    with signed_in(server) as client:
+        page = client.post(
+            "/tokens",
+            data={"name": "embed: Mine", "limit": "everywhere", "csrf": csrf_for(server, client)},
+        )
+    assert page.status_code == 400
+    assert "names the tokens of the app Cliquet is embedded in" in page.text
+    assert [one.name for one in database.tokens(etienne.id)] == ["embedded", "My embed: notes"]
+
+
 def test_a_person_has_at_most_fifty_tokens(database: Database) -> None:
     sam = database.person_for(ISSUER, "auth0|sam", "sam@example.com", "sam", NOW)
     for number in range(tokens.MAX_TOKENS):
