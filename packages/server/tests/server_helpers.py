@@ -602,6 +602,9 @@ class FakeProvider:
             else:
                 self.document[name] = value
         self.transport = httpx.MockTransport(self._answer)
+        # Its OAuth authorization server metadata (RFC 8414), where a provider such as Clerk
+        # says how it registers MCP clients: none by default.
+        self.metadata: dict[str, object] | None = None
         # Whether the provider is unreachable, every request the server sent, and the PKCE
         # challenge of each code given out.
         self.down = False
@@ -646,6 +649,14 @@ class FakeProvider:
         back = {"code": code, "state": query["state"], "iss": self.issuer}
         return f"{httpx.URL(query['redirect_uri']).path}?{urlencode(back)}"
 
+    @property
+    def metadata_address(self) -> str:
+        """Where its OAuth authorization server metadata is: the well-known path between the
+        issuer's host and its path."""
+        issuer = httpx.URL(self.issuer)
+        path = issuer.path.rstrip("/")
+        return f"{issuer.scheme}://{issuer.host}/.well-known/oauth-authorization-server{path}"
+
     def _answer(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.down:
@@ -653,6 +664,8 @@ class FakeProvider:
         url = str(request.url.copy_with(query=None))
         if url == self.issuer.rstrip("/") + "/.well-known/openid-configuration":
             return httpx.Response(200, json=self.document)
+        if url == self.metadata_address and self.metadata is not None:
+            return httpx.Response(200, json=self.metadata)
         if url == self.document.get("jwks_uri"):
             return httpx.Response(200, json={"keys": [self.key.as_dict(private=False)]})
         if url == self.document.get("token_endpoint") and request.method == "POST":

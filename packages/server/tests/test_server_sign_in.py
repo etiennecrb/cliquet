@@ -503,6 +503,33 @@ def test_client_id_metadata_documents_alone_are_enough(
     assert started(oidc_server(tmp_path, executor, provider), caplog) == []
 
 
+def test_registration_in_the_authorization_server_metadata_is_enough(
+    tmp_path: Path, executor: LocalExecutor, caplog: pytest.LogCaptureFixture
+) -> None:
+    # As Clerk: the discovery document says nothing of registration, the metadata does.
+    provider = realm_provider()
+    provider.metadata = {
+        "issuer": provider.issuer,
+        "registration_endpoint": "https://login.example.org/oauth/register",
+        "client_id_metadata_document_supported": True,
+    }
+    assert started(oidc_server(tmp_path, executor, provider), caplog) == []
+    read = [str(request.url) for request in provider.requests]
+    assert "https://login.example.org/.well-known/oauth-authorization-server/realms/cliquet" in read
+
+
+def test_metadata_of_another_issuer_says_nothing(
+    tmp_path: Path, executor: LocalExecutor, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = realm_provider()
+    provider.metadata = {
+        "issuer": "https://elsewhere.example.org",
+        "client_id_metadata_document_supported": True,
+    }
+    logged = started(oidc_server(tmp_path, executor, provider), caplog)
+    assert logged == [NO_REGISTRATION.format(provider.issuer)]
+
+
 def test_an_unreachable_provider_is_read_once_it_answers(
     tmp_path: Path, executor: LocalExecutor, caplog: pytest.LogCaptureFixture
 ) -> None:

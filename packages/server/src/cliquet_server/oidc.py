@@ -4,7 +4,9 @@ Cliquet reads the provider's discovery document, at the issuer's
 `/.well-known/openid-configuration`, for the addresses it signs people in at, the keys its
 access tokens are signed with, and whether it registers MCP clients. The document is read
 when it is first needed and kept for an hour. Its `issuer` must be the configured one
-exactly, or nothing it says is used.
+exactly, or nothing it says is used. A provider such as Clerk says how it registers MCP
+clients only in its OAuth authorization server metadata (RFC 8414), which the check at start
+then reads too.
 """
 
 import base64
@@ -14,7 +16,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 from fastmcp.server.auth import AccessToken
@@ -26,6 +28,8 @@ from cliquet_server.settings import Settings
 logger = logging.getLogger(__name__)
 
 DISCOVERY = "/.well-known/openid-configuration"
+# Where an OAuth authorization server publishes its metadata, before the issuer's own path.
+METADATA = "/.well-known/oauth-authorization-server"
 # How long the discovery document is kept before it is read again.
 DISCOVERY_AGE = 60 * 60
 # The algorithms an access token may be signed with: only those with a published public key,
@@ -151,8 +155,20 @@ class Provider:
             # says.
             secret_in_form=isinstance(methods, list) and "client_secret_post" in methods,
             names_issuer=document.get("authorization_response_iss_parameter_supported") is True,
-            registers_clients=bool(_text(document.get("registration_endpoint")))
-            or document.get("client_id_metadata_document_supported") is True,
+            registers_clients=_registers(document),
+        )
+
+    async def _metadata_registers(self) -> bool:
+        """Whether the provider's OAuth authorization server metadata, for its issuer exactly,
+        says it registers MCP clients: False when it has none, or doesn't answer."""
+        try:
+            document = await self.read(_metadata_address(self.issuer))
+        except ProviderError:
+            return False
+        return (
+            isinstance(document, dict)
+            and document.get("issuer") == self.issuer
+            and _registers(document)
         )
 
     async def verify(self, token: str) -> AccessToken | None:
@@ -245,7 +261,7 @@ class Provider:
         except Exception:
             logger.exception("unexpected: the sign-in provider's discovery document failed")
         else:
-            if not found.registers_clients:
+            if not found.registers_clients and not await self._metadata_registers():
                 logger.warning(
                     "The sign-in provider %s registers no MCP client: it offers neither "
                     "dynamic client registration nor client ID metadata documents. "
@@ -285,6 +301,22 @@ def _algorithm(token: str) -> str | None:
         return None
     algorithm = header.get("alg") if isinstance(header, dict) else None
     return algorithm if isinstance(algorithm, str) else None
+
+
+def _registers(document: dict[str, Any]) -> bool:
+    """Whether a provider's metadata says it registers an MCP client it has never seen: by
+    dynamic client registration, or from the client's ID metadata document."""
+    return (
+        bool(_text(document.get("registration_endpoint")))
+        or document.get("client_id_metadata_document_supported") is True
+    )
+
+
+def _metadata_address(issuer: str) -> str:
+    """The address of an issuer's OAuth authorization server metadata: the well-known path
+    goes between its host and its own path, as RFC 8414 says."""
+    address = urlsplit(issuer)
+    return urlunsplit((address.scheme, address.netloc, METADATA + address.path.rstrip("/"), "", ""))
 
 
 def _basic(client_id: str, secret: str) -> str:
