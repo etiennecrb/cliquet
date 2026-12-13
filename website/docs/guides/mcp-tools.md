@@ -40,7 +40,7 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `docs` | Reads the builder's guides, `start`, `app`, `tests`, `views`, `instructions`, `publishing`, `routines` and `charts`, and its example apps: a whole guide, one section by its heading, an example's files or one of them, or the parts that hold every word of a search |
 | `build_app` | Writes the draft's files, then runs a short Python program over the [builder's functions](#the-builders-functions), such as `builder.check()` and `builder.test()`, and over the draft's own actions and queries, on the preview. One call can change a file, check the draft and run its tests |
 | `preview_app` | Shows you a screen of the draft, on the preview: its first, unless your agent names one |
-| `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page |
+| `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page, which a server with no web sign-in doesn't have |
 | `delete_app` | Deletes an app and its data |
 | `share_app` | Shares a published app with an email, as one of its roles. Agents call it only when you ask |
 | `revoke_share` | Takes an app back from a member, by login, or cancels a share not yet accepted, by email: every role, or one. Agents call it only when you ask |
@@ -58,7 +58,7 @@ A program sent with `build_app` calls these as `builder.check()`, the draft's ow
 | Function | What it does |
 | --- | --- |
 | `create()` | Starts a new app from a small template |
-| `overview()` | Describes an app: its web pages, MCP server URLs, functions and views, rules, members, versions, latest changes and latest errors |
+| `overview()` | Describes an app: where it is reached, its functions and views, rules, members, versions, latest changes and latest errors |
 | `read_change(commit)` | Reads what one change did to the published app's data: each data file's diff, for the owner only |
 | `read_error(error)` | Reads one error of the published app, with its traceback |
 | `publish(remark)` | Makes the draft live, if every check passes. Your assistant calls it only once you agree to what `check()` says it changes |

@@ -98,12 +98,16 @@ class Trying:
                 {"path": f"data/{name}", "size": len(content)}
                 for name, content in sorted(data.items())
             ],
-            "link": self.workshop.build_url(app, "preview"),
-            "next": "Call the draft's functions on it with app.<name>(...), click through a view "
-            "with builder.click, take pictures with builder.screenshot, or show a view to the "
-            "person with preview_app. Give them the link to click through the draft in their "
-            "browser.",
         }
+        next_step = (
+            "Call the draft's functions on it with app.<name>(...), click through a view with "
+            "builder.click, take pictures with builder.screenshot, or show a view to the person "
+            "with preview_app."
+        )
+        if self.workshop.pages:
+            started["link"] = self.workshop.build_url(app, "preview")
+            next_step += " Give them the link to click through the draft in their browser."
+        started["next"] = next_step
         restores = self.drafts.restoring(login, app)
         if restores is not None and build.migration is None:
             started["restore"] = preview_note(self.apps.repo(login, app), restores)

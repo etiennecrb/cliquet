@@ -35,7 +35,7 @@ from cliquet_server.tooling import DESTROYS, OPEN_PAGE, READS, WRITES, answer, i
 from .core import Builder
 from .docs import Topic
 from .errors import BuilderError
-from .panel import panel_html, panel_uri, panel_uris
+from .panel import NOWHERE_TO_UPLOAD, panel_html, panel_uri, panel_uris
 from .programs import answer_texts, build, functions_text
 from .steps import STEPS, admit, admit_try
 
@@ -254,6 +254,9 @@ def add_builder(
     tool = partial(builder_tool, mcp, names)
 
     owned = partial(owned_app, apps)
+    # Whether the drafts and apps have web pages to link to: only with web sign-in. A tool's
+    # description that promises one is its docstring, else the one given here.
+    pages = core.workshop.pages
 
     async def run(action: Any, *args: Any, **kwargs: Any) -> Any:
         """Run a `Builder` method in one of the builder's own worker threads."""
@@ -273,7 +276,15 @@ def add_builder(
     def upload_panel() -> str:
         return panel_html()
 
-    @tool(title="Ask for a data file", annotations=READS, meta={"ui": {"resourceUri": panel_uri()}})
+    @tool(
+        title="Ask for a data file",
+        annotations=READS,
+        meta={"ui": {"resourceUri": panel_uri()}},
+        description=None
+        if pages
+        else "Let the person upload a data file to the draft, without you copying it: in the "
+        "conversation.",
+    )
     async def ask_for_data_file(
         app: App, path: Annotated[str, Field(description="Such as data/ledger.beancount.")]
     ) -> CallToolResult:
@@ -284,12 +295,16 @@ def add_builder(
             how = (
                 "The person now sees a panel in the conversation where they choose the file and "
                 "upload it. Once it is in, the panel sends you its path and size, or asks the "
-                "person to tell you. If it doesn't open their file chooser, give them the link "
-                "instead."
+                "person to tell you."
             )
+            if "link" in asked:
+                how += " If it doesn't open their file chooser, give them the link instead."
+            asked["next"] = f"{how} {asked['next']}"
+        elif "link" in asked:
+            asked["next"] = f"Give the person this link. {asked['next']}"
         else:
-            how = "Give the person this link."
-        asked["next"] = f"{how} {asked['next']}"
+            # Nowhere to upload it: the server has no upload page, and the host no panel.
+            asked["next"] = NOWHERE_TO_UPLOAD
         return answer(json.dumps(asked, indent=2), asked)
 
     @tool(title="Upload a data file", annotations=WRITES, meta={"ui": {"visibility": ["app"]}})
@@ -309,10 +324,8 @@ def add_builder(
         # The file passes through the host, never through the model: a client that draws no
         # panel may still list the tool to its model, which would retype the person's data.
         if not draws_screens():
-            raise ToolError(
-                "upload_file is for the panel ask_for_data_file shows. Give the person the link "
-                "from ask_for_data_file instead."
-            )
+            instead = " Give the person the link from ask_for_data_file instead." if pages else ""
+            raise ToolError(f"upload_file is for the panel ask_for_data_file shows.{instead}")
         taken = await run(core.upload_file, login, app, path, size, offset, data, upload)
         if taken["done"]:
             text = f"{path} is in the draft: {size:,} bytes."
@@ -320,7 +333,14 @@ def add_builder(
             text = f"{taken['received']:,} of {size:,} bytes received."
         return answer(text, taken)
 
-    @tool(title="Delete an app", annotations=idempotent(DESTROYS))
+    @tool(
+        title="Delete an app",
+        annotations=idempotent(DESTROYS),
+        description=None
+        if pages
+        else "Delete an app for good, with its data, history, draft and shares. Only when the "
+        "person asks.",
+    )
     async def delete_app(
         app: App, confirm: Annotated[str, Field(description="The app's name again.")]
     ) -> dict[str, Any]:
@@ -369,6 +389,9 @@ def add_builder(
         title="Show a view of the preview",
         annotations=idempotent(WRITES),
         meta={"ui": {"resourceUri": views.renderer_uri()}},
+        description=None
+        if pages
+        else "Show a draft's view to the person in the conversation, on the preview.",
     )
     async def preview_app(
         app: App, view: FirstView = None, role: Role = None, arguments: Arguments = None
@@ -380,12 +403,13 @@ def add_builder(
         admit_try(core, limits, login, app)
         shown, notice = await run(core.show_preview, login, app, view, role, arguments)
         if not draws_screens():
-            link = core.workshop.build_url(app, "preview")
             text = (
                 "This assistant can't draw views. Look at the view yourself with "
-                "builder.screenshot, and click through it with builder.click. The person uses "
-                f"the preview on its page, {link}. {OPEN_PAGE}"
+                "builder.screenshot, and click through it with builder.click."
             )
+            if pages:
+                link = core.workshop.build_url(app, "preview")
+                text += f" The person uses the preview on its page, {link}. {OPEN_PAGE}"
             return answer(noticed(text, notice))
         text = (
             f"The person now sees the view {shown['view']} of the draft, on the preview. They "

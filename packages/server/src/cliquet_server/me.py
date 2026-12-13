@@ -67,7 +67,7 @@ from cliquet_server.arguments import (
     pick_app,
 )
 from cliquet_server.builder import Builder
-from cliquet_server.builder.panel import file_panel_html, file_panel_uri
+from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD, file_panel_html, file_panel_uri
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.builder.server import BuildersOnly, add_builder
 from cliquet_server.callers import PersonLimits, api_token, caller, counted_as, draws_screens
@@ -389,11 +389,7 @@ class Me:
             how = f"Give the person this link, where they upload the file: {link}"
         else:
             # Nowhere to upload it: the server has no upload page, and the host no panel.
-            text = (
-                "This assistant shows no upload panel, and this server has no upload page, so "
-                "the person can't upload the file here."
-            )
-            return answer(text, {"app": app, **asked})
+            return answer(NOWHERE_TO_UPLOAD, {"app": app, **asked})
         text = (
             f"{how}\n\nOnce the file is in, call app.{asked['action']}(...) in a program with "
             f'{RUN}, giving {asked["argument"]}="{asked["reference"]}". {REFERENCE_WORKS}'
