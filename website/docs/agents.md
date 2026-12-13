@@ -303,7 +303,7 @@ A session also ends after 30 minutes without a request. The routine is then told
 
 ### Expired tokens
 
-A token stops working when it expires. An agent that sends it then gets a refusal with the date it expired, and a link to the **API tokens** tab. Make a new token there, and give it to the agent.
+A token stops working when it expires. An agent that sends it then gets a refusal with the date it expired, and a link to the **API tokens** tab. Make a new token there, and give it to the agent. A server with no web sign-in has no such tab: its refusal says whom to ask for another token instead.
 
 Under **Your tokens**, each token shows when it expires, or that it never does. **Expires soon** marks one that expires within 7 days, and **Expired** one that already has. An expired token stays in the list, and keeps its name, until you revoke it. When an agent uses an expired token limited to one of your apps, the app's **Errors** tab says so, once an hour.
 
@@ -321,7 +321,7 @@ If your account can build apps, your assistant can make a limited token for you,
 
 An agent connected with a token for everywhere gets the new token in its answer instead. The new token shows **Made by** and that token's name, and goes when you revoke that token. It never outlives that token either: it expires when that token does, at the latest.
 
-Your assistant also lists your tokens, and revokes one when you ask. It never makes a token for everywhere, or one that never expires: make those on the **API tokens** tab.
+Your assistant also lists your tokens, and revokes one when you ask. It never makes a token for everywhere, or one that never expires: make those on the **API tokens** tab, or, on a server with no web sign-in, ask whoever gives you your tokens.
 
 ## Troubleshooting
 

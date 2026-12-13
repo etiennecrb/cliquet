@@ -40,6 +40,7 @@ from cliquet_server.app_auth import (
     limited_elsewhere,
     me_address,
     needs_limited_token,
+    token_giver,
     tokens_link,
 )
 from cliquet_server.app_errors import keeper, where_kept
@@ -512,10 +513,12 @@ class Registry:
         key = f"expired {app_key(login, name)} {expired.token.id}"
         if not self.limits.told.first(key):
             return
+        giver = token_giver(self._apps.settings)
+        made = f"from {giver}" if giver else f"made at {self._base_url}/tokens"
         told = (
             f"{who} with the token {expired.token.name!r} was refused at the app's address: "
             f"the token expired on {tokens.expiry(expired.at)}. If an agent still uses it, "
-            f"give it a new token, made at {self._base_url}/tokens."
+            f"give it a new token, {made}."
         )
         caller = Caller(who, role_of(role), expired.token.id)
         keep = keeper(self._apps, login, name)
@@ -844,7 +847,8 @@ class AppEndpoint:
         valid, one that expired, one for everywhere, or one limited to other apps. No answer
         names an authorization server. A person who must verify their email first is told so."""
         base = self._auth.settings.base_url
-        needs = needs_limited_token(base, login, name)
+        giver = token_giver(self._auth.settings)
+        needs = needs_limited_token(base, login, name, giver=giver)
         token = bearer(scope)
         if token is None or not tokens.is_token(token):
             await _unauthorized(scope, receive, send, needs, token is not None)
@@ -852,7 +856,7 @@ class AppEndpoint:
         access = await self._auth.access(token)
         if access is not None and access.expired is not None:
             await self._registry.tell_expired(login, name, access.expired)
-            message = expired_token(base, access.expired.at)
+            message = expired_token(base, access.expired.at, giver=giver)
             await _unauthorized(scope, receive, send, message, True)
             return None
         if access is None or access.person is None:
@@ -868,7 +872,7 @@ class AppEndpoint:
             return None
         role = next((one.role for one in limits if (one.login, one.name) == (login, name)), None)
         if role is None:
-            await _error(scope, receive, send, 403, limited_elsewhere(base, limits))
+            await _error(scope, receive, send, 403, limited_elsewhere(base, limits, giver=giver))
             return None
         return access, role
 
@@ -916,11 +920,14 @@ async def moved(request: Request) -> JSONResponse:
     """The answer at an old address with a role, `/apps/{login}/{app}/{role}/mcp`: gone, and
     where an agent connects now. No redirect: the new address takes another kind of token."""
     login, name = request.path_params["login"], request.path_params["app"]
-    base = request.app.state.settings.base_url
+    settings = request.app.state.settings
+    base = settings.base_url
+    giver = token_giver(settings)
+    made = f"from {giver}" if giver else f"made at {base}{tokens_link(login, name)}"
     message = (
         f"This address is gone: connect an assistant at {me_address(base)}, or give an agent "
         f"that runs on its own {app_address(base, login, name)} with a token limited to the "
-        f"app, made at {base}{tokens_link(login, name)}."
+        f"app, {made}."
     )
     return rpc_error(410, message)
 

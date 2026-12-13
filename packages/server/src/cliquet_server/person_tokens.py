@@ -15,7 +15,7 @@ from typing import Any
 import anyio
 
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import app_address, limits_label, maker_expiring
+from cliquet_server.app_auth import app_address, limits_label, maker_expiring, token_giver
 from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
@@ -120,7 +120,8 @@ async def create_token(
             apps.database.create_token, person.id, name, apps.now(), limits, made_by, days
         )
     except MakerExpiring as expiring:
-        raise ValueError(maker_expiring(apps.settings.base_url, expiring.at)) from None
+        giver = token_giver(apps.settings)
+        raise ValueError(maker_expiring(apps.settings.base_url, expiring.at, giver=giver)) from None
 
 
 async def check_token(

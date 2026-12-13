@@ -34,6 +34,7 @@ from cliquet_server.app_auth import (
     Newcomer,
     PersonAccess,
     limited_elsewhere,
+    token_giver,
 )
 from cliquet_server.apps import Apps
 from cliquet_server.db import PersonInfo
@@ -106,7 +107,8 @@ def _limited(app_auth: AppAuth, access: PersonAccess | None) -> str | None:
     """Why a token limited to some apps is refused here, or None for any other."""
     if access is None or access.limits is None:
         return None
-    return limited_elsewhere(app_auth.settings.base_url, access.limits)
+    settings = app_auth.settings
+    return limited_elsewhere(settings.base_url, access.limits, giver=token_giver(settings))
 
 
 async def unauthorized(
