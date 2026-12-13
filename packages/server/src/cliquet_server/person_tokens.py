@@ -134,6 +134,23 @@ async def check_token(
     )
 
 
+async def replace_embedded_token(
+    apps: Apps,
+    person: PersonInfo,
+    name: str,
+    limits: Sequence[TokenLimit] | None,
+    days: int | None,
+) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
+    """Make the embedding app's token for the person, `name` being its whole name, `embed:
+    …`, in place of their token of that name, and return it with the token itself, shown
+    once, and the tokens it replaced, as `Database.replace_embedded_token` says. Raises
+    `ValueError` as `create_token` does, and then replaces nothing."""
+    _verified(apps, person)
+    return await anyio.to_thread.run_sync(
+        apps.database.replace_embedded_token, person.id, name, apps.now(), limits, days
+    )
+
+
 def _verified(apps: Apps, person: PersonInfo) -> None:
     """Refuse a token to a person whose email isn't verified: an account nobody can trace
     hands out no long-lived access. Raises `ValueError` with what to do."""

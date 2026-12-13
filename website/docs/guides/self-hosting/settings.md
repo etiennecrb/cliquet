@@ -41,6 +41,8 @@ The server reads each setting from an environment variable, once, when it starts
 
 With `none`, nobody signs in on the web pages: only [API tokens](../../agents.md#api-tokens) work.
 
+With `embed`, nobody signs in on the web pages either. Cliquet runs inside another app, the *embedding app*, which signs its people in itself. With `CLIQUET_EMBED_TOKEN`, it makes each person's account and their API tokens through Cliquet's embed API, under `/embed/`. That secret acts as anyone on your server: keep it in the embedding app's secrets only.
+
 ## Sandboxes
 
 ### Every executor

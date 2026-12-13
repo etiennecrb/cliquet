@@ -28,6 +28,8 @@ from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.callers import EndpointAuth, RefuseTokens
 from cliquet_server.db import open_database
+from cliquet_server.embed import PATH as EMBED_PATH
+from cliquet_server.embed import EmbedApi
 from cliquet_server.endpoints import AppEndpoint, Registry, builder_gone, moved, rpc_error
 from cliquet_server.executor import Executor, make_executor, no_screenshots
 from cliquet_server.health import Health
@@ -377,6 +379,9 @@ def create_app(
         Mount("/builder", app=builder_gone),
         Mount("/.well-known/oauth-protected-resource/builder", app=builder_gone),
     ]
+    if settings.auth == "embed":
+        # How the app Cliquet is embedded in makes its people's accounts and tokens.
+        routes.append(Mount(EMBED_PATH, app=EmbedApi(apps, accounts, limits)))
     routes += web_routes(apps, registry, settings, web_auth, builder, accounts, first_try)
 
     app = Starlette(
