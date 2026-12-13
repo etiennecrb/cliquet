@@ -44,6 +44,7 @@ from cliquet.tools import (
     listed,
 )
 from cliquet_server.access_tools import add_access_tools
+from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.apps import (
     SETTING_UP_TOLD,
@@ -194,6 +195,8 @@ class Me:
         self.base_url = base_url
         # What says whether an app's draft changed: none where nobody builds.
         self.builder = builder
+        # Whether the console and the apps' pages are there to give, with web sign-in.
+        self.pages = has_web_sign_in(apps.settings)
 
     async def list_apps(
         self, person: PersonInfo, draws_screens: bool = False
@@ -541,7 +544,14 @@ class Me:
         if how == SHOW or (how == SCREEN and given["kind"] == "view"):
             address = opened.role or "-"
             bar = app_bar(
-                "assistant", self.base_url, person, info, opened.server, address, opened.roles
+                "assistant",
+                self.base_url,
+                person,
+                info,
+                opened.server,
+                address,
+                opened.roles,
+                pages=self.pages,
             )
             return relayed(result, {}, _fixed(opened), {BAR: bar})
         return result

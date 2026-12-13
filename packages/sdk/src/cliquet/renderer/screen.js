@@ -1055,7 +1055,7 @@
       const focused = appBar.element.contains(document.activeElement);
       buildBar(given);
       appBar.drawn = drawn;
-      if (focused) appBar.button.focus();
+      if (focused) appBar.button?.focus();
     }
     for (const [tab, name] of appBar.tabs) {
       if (name === view) {
@@ -1106,6 +1106,19 @@
       parts.push(nav);
     }
 
+    // The menu, when it has an item: a person with one role, on a server with no web pages,
+    // has none.
+    const roles = roleItems(given, browser, picture);
+    const pages = pageItems(given, browser, picture);
+    appBar.button = null;
+    appBar.menu = null;
+    if (roles.length || pages.length) parts.push(buildMenu(roles, pages, picture));
+    header.replaceChildren(...parts);
+    header.hidden = false;
+  }
+
+  // The bar's menu and its button, with the role switch's `roles`, then Cliquet's `pages`.
+  function buildMenu(roles, pages, picture) {
     const button = pageButton("s-appbar-button", picture("ellipsis") || "…", () => {
       if (appBar.menu.hidden) openMenu(0);
       else closeMenu(true);
@@ -1121,8 +1134,6 @@
     menu.setAttribute("aria-label", "More");
     menu.hidden = true;
     menu.addEventListener("keydown", onMenuKey);
-    const roles = roleItems(given, browser, picture);
-    const pages = pageItems(given, browser, picture);
     menu.append(...roles);
     if (roles.length && pages.length) {
       const line = make("div", "s-appbar-separator");
@@ -1132,11 +1143,9 @@
     menu.append(...pages);
     const more = make("div", "s-appbar-more");
     more.append(button, menu);
-    parts.push(more);
     appBar.button = button;
     appBar.menu = menu;
-    header.replaceChildren(...parts);
-    header.hidden = false;
+    return more;
   }
 
   // The menu's role switch, for a person with several roles, the current one checked: in the
