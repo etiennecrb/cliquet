@@ -224,6 +224,22 @@ class AppAuth:
             raise AuthRefused(403, str(error)) from error
 
 
+def has_web_sign_in(settings: Settings) -> bool:
+    """Whether people sign in on the server's web pages: with the development login or a
+    sign-in provider. A server without, `none` or `embed`, has no console and no app pages:
+    each answers how the server is used, and no answer gives their addresses."""
+    return settings.auth in ("dev", "oidc")
+
+
+def how_used(settings: Settings) -> str:
+    """How a server with no web sign-in is used, as its one page says it."""
+    if settings.auth == "embed":
+        return "This server is used through the app it is embedded in. Open your apps there."
+    return (
+        "This server is used from an assistant or an agent, with an API token. It has no web pages."
+    )
+
+
 def app_address(base_url: str, login: str, name: str) -> str:
     """The MCP address of an app, for an agent that runs on its own with a limited token."""
     return f"{base_url}/apps/{login}/{name}/mcp"

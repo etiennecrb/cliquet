@@ -28,7 +28,13 @@ from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
 from cliquet_server.app import LocalHosts, create_app
-from cliquet_server.app_auth import LOCAL_PORT, app_address, local_agents, me_address
+from cliquet_server.app_auth import (
+    LOCAL_PORT,
+    app_address,
+    has_web_sign_in,
+    local_agents,
+    me_address,
+)
 from cliquet_server.apps import Apps, PublishRefused
 from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
@@ -323,7 +329,8 @@ def _print_forgotten(forgotten: Forgotten) -> None:
 def _print_imported(settings: Settings, live) -> None:
     login, name = live.info.login, live.info.name
     print(f"Imported {login}/{name}, version {live.version}.")
-    print(f"  Page: {settings.base_url}/apps/{login}/{name}")
+    if has_web_sign_in(settings):
+        print(f"  Page: {settings.base_url}/apps/{login}/{name}")
     print(f"  MCP, for an assistant: {me_address(settings.base_url)}")
     print(f"  MCP, with a token limited to the app: {app_address(settings.base_url, login, name)}")
 
@@ -400,7 +407,8 @@ def _start(port: int, *, browser: bool, by_mcp: bool = False) -> int:
         app = create_app(settings, first_try=True)
         _warn_about_root(settings)
         print(_start_text(settings, port), flush=True)
-        if browser and _has_display():
+        # A server with no web sign-in has no console to open.
+        if browser and _has_display() and has_web_sign_in(settings):
             address = f"http://{host}:{port}"
             threading.Thread(
                 target=_open_console,

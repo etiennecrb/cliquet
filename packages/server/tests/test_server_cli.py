@@ -7,7 +7,7 @@ import socket
 import sqlite3
 import sys
 import threading
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import anyio
@@ -33,17 +33,6 @@ from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import Settings
 
 from .server_helpers import APPS, NOW, free_port, running
-
-
-@pytest.fixture(autouse=True)
-def cliquet_log() -> Iterator[None]:
-    """A command sets up Cliquet's log: it is put back as it was after each test."""
-    loggers = [logging.getLogger(name) for name in ("cliquet", "cliquet_server")]
-    saved = [(logger.handlers[:], logger.level) for logger in loggers]
-    yield
-    for logger, (handlers, level) in zip(loggers, saved, strict=True):
-        logger.handlers[:] = handlers
-        logger.setLevel(level)
 
 
 def test_the_server_logs_its_lines_and_the_sdk_s_with_one_prefix(

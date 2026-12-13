@@ -9,8 +9,10 @@ from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 
 from cliquet_server import __version__
+from cliquet_server.app_auth import has_web_sign_in, how_used
 from cliquet_server.endpoints import rpc_error
 from cliquet_server.icons import icon_svg
+from cliquet_server.settings import Settings
 from cliquet_server.sign_in import LockedOut
 
 
@@ -20,6 +22,9 @@ def _privacy(request: Request) -> dict[str, Any]:
     settings = getattr(getattr(app, "state", None), "settings", None)
     return {"privacy_url": getattr(settings, "privacy_url", None)}
 
+
+# The title of the one page a server with no web sign-in has.
+NO_WEB_PAGES = "No web pages here"
 
 TEMPLATES = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_privacy]
@@ -39,15 +44,15 @@ def problem(
     status: int,
     title: str,
     sentence: str,
-    action: tuple[str, str] = ("/", "Back to your apps"),
+    action: tuple[str, str] | None = ("/", "Back to your apps"),
     *,
     signed_in: str | None = None,
     template: str = "problem.html",
 ) -> Response:
     """A small page for what can't be shown, with one button: `action`, its address and
-    label. With `signed_in`, the session's form token, it links to the person's account too,
-    and signs them out. `template` may extend `problem.html`."""
-    href, label = action
+    label, or none. With `signed_in`, the session's form token, it links to the person's
+    account too, and signs them out. `template` may extend `problem.html`."""
+    href, label = action or (None, None)
     context = {"version": __version__, "title": title, "sentence": sentence}
     return TEMPLATES.TemplateResponse(
         request,
@@ -105,8 +110,18 @@ async def verify_email(request: Request, exc: Exception) -> Response:
 
 
 async def not_found(request: Request, exc: Exception) -> Response:
-    """The page for an address that isn't a page."""
+    """The page for an address that isn't a page: on a server with no web sign-in, the one
+    page it has."""
+    settings = request.app.state.settings
+    if not has_web_sign_in(settings):
+        return how_used_page(request, settings)
     return no_page(request)
+
+
+def how_used_page(request: Request, settings: Settings) -> Response:
+    """The one page of a server with no web sign-in, at every address of a page: how the
+    server is used, with nothing to sign in with and nowhere to go back to."""
+    return problem(request, 404, NO_WEB_PAGES, how_used(settings), None)
 
 
 def no_page(request: Request) -> Response:

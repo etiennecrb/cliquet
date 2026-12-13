@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -24,6 +25,18 @@ def settings(tmp_path: Path) -> Settings:
             "CLIQUET_DEV_LOGIN": "etienne",
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def cliquet_log() -> Iterator[None]:
+    """A command run in the test's process, such as `cli.main`, sets up Cliquet's log: it is
+    put back as it was after each test, so no later test logs what it set."""
+    loggers = [logging.getLogger(name) for name in ("cliquet", "cliquet_server")]
+    saved = [(logger.handlers[:], logger.level) for logger in loggers]
+    yield
+    for logger, (handlers, level) in zip(loggers, saved, strict=True):
+        logger.handlers[:] = handlers
+        logger.setLevel(level)
 
 
 @pytest.fixture(autouse=True)

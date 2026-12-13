@@ -17,11 +17,13 @@ from starlette.types import Scope
 
 from cliquet import views
 from cliquet_server.accounts import Accounts
+from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.app_icon import HOME_ICONS, ICON
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.endpoints import Registry
 from cliquet_server.mark import FILES, STATIC, MarkFile
+from cliquet_server.pages import how_used_page
 from cliquet_server.settings import Settings
 from cliquet_server.web_sign_in import CHOOSE_LOGIN_PATH, WebAuth
 
@@ -118,7 +120,9 @@ def web_routes(
     the static files.
 
     With the builder, the owner of a draft also sees its preview under /build. With
-    `first_try`, the server is one that `cliquet-server start` serves.
+    `first_try`, the server is one that `cliquet-server start` serves. A server with no web
+    sign-in has none of these pages: each address answers how it is used, but the icons, the
+    static files and the screens' calls.
     """
     previews = builder_core.previews if builder_core is not None else None
     page = partial(_page, apps)
@@ -131,7 +135,7 @@ def web_routes(
     icon = AppIcon(apps)
     account = AccountPage(site, accounts)
     files = FileUploads(site, registry.inputs)
-    upload = []
+    upload: list[Route] = []
     if builder_core is not None:
         uploads = Upload(site, builder_core)
         upload = [
@@ -140,7 +144,23 @@ def web_routes(
         ]
     manage = "/manage/{login}/{app}"
     draft_page = "/build/{app}/preview"
-    return [
+    # What every server serves: the icons and static files, and what the screens' calls get,
+    # JSON. They come first, so that an app's icon is never taken for a role's page.
+    public: list[BaseRoute] = [
+        Route(f"/apps/{{login}}/{{app}}/{ICON}", icon.answer, methods=["GET"]),
+        *(
+            Route(f"/apps/{{login}}/{{app}}/{file}", icon.home(home), methods=["GET"])
+            for file, home in HOME_ICONS.items()
+        ),
+        page(f"/apps/{{login}}/{{app}}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
+        Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
+        Route(f"{draft_page}/{{role}}/rpc", drafts.draft_rpc, methods=["POST"]),
+        *(_mark(file) for file in FILES),
+        Route("/static/tokens.css", _tokens, methods=["GET"]),
+        Mount("/static", _Static(directory=STATIC), name="static"),
+    ]
+    # The pages and their forms, which a server has only with web sign-in.
+    shown: list[Route] = [
         page("/login", auth.login),
         page("/signup", auth.sign_up),
         page("/auth/callback", auth.callback),
@@ -159,7 +179,6 @@ def web_routes(
         page(draft_page, drafts.draft_preview),
         page(f"{draft_page}/{{role}}", drafts.draft_role_page),
         page(f"{draft_page}/{{role}}/screen", drafts.draft_screen),
-        Route(f"{draft_page}/{{role}}/rpc", drafts.draft_rpc, methods=["POST"]),
         *upload,
         page(manage, console.overview),
         page(f"{manage}/views", console.views_tab),
@@ -196,18 +215,21 @@ def web_routes(
         page(FILE_UPLOAD_PATH, files.show),
         Route(FILE_UPLOAD_PATH, files.receive, methods=["POST"]),
         page("/apps/{login}/{app}", pages.open_app),
-        Route(f"/apps/{{login}}/{{app}}/{ICON}", icon.answer, methods=["GET"]),
-        *(
-            Route(f"/apps/{{login}}/{{app}}/{file}", icon.home(home), methods=["GET"])
-            for file, home in HOME_ICONS.items()
-        ),
         page("/apps/{login}/{app}/{role}", pages.role_page),
-        page(f"/apps/{{login}}/{{app}}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
         page("/apps/{login}/{app}/{role}/screen", pages.screen),
-        Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
         page(INBOX_PATH, pages.inbox_page),
         Route(INBOX_PATH, pages.inbox_add, methods=["POST"]),
-        *(_mark(file) for file in FILES),
-        Route("/static/tokens.css", _tokens, methods=["GET"]),
-        Mount("/static", _Static(directory=STATIC), name="static"),
     ]
+    if not has_web_sign_in(settings):
+        shown = [_how_used(route, settings) for route in shown]
+    return [*public, *shown]
+
+
+def _how_used(route: Route, settings: Settings) -> Route:
+    """`route`'s address and methods on a server with no web sign-in: the one page it has,
+    which says how the server is used. Nobody is sent to sign in."""
+
+    async def answer(request: Request) -> Response:
+        return how_used_page(request, settings)
+
+    return Route(route.path, answer, methods=route.methods)
