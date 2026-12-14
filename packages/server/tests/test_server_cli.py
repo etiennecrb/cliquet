@@ -506,6 +506,31 @@ def test_start_in_a_terminal_says_to_press_ctrl_c(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.usefixtures("first_try")
+def test_start_without_web_sign_in_says_how_the_server_is_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("CLIQUET_AUTH", "none")
+    plain = cli._start_text(cli._start_settings(8800), 8800)
+    monkeypatch.setenv("CLIQUET_SECRET_KEY", "a-secret-key-that-is-at-least-32-characters")
+    monkeypatch.setenv("CLIQUET_EMBED_TOKEN", "an-embed-token-that-is-at-least-32-characters")
+    monkeypatch.delenv("CLIQUET_AUTH")
+    embedded = cli._start_text(cli._start_settings(8800), 8800)
+    # No console to name: the address alone, and how the server is used, as its one page says.
+    assert plain.splitlines()[0] == (
+        "Cliquet starts at http://127.0.0.1:8800. This server is used from an assistant or an "
+        "agent, with an API token. It has no web pages."
+    )
+    assert embedded.splitlines()[0] == (
+        "Cliquet starts at http://127.0.0.1:8800. This server is used through the app it is "
+        "embedded in. Open your apps there."
+    )
+    for said in (plain, embedded):
+        assert "signed in" not in said
+        assert "Connect your agent to http://127.0.0.1:8800/me/mcp" in said
+
+
+@pytest.mark.usefixtures("first_try")
 def test_start_takes_the_environment_s_settings_over_its_own(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -780,13 +805,15 @@ def test_the_bridge_passes_an_agent_s_requests_on_to_the_server(
         instructions, names = anyio.run(connect)
     # The person's own tools, and the builder's, under the development login.
     assert {"list_apps", "describe_app", "docs", "build_app"} <= names
-    # The server's instructions, the builder's, then where the console is.
+    # The server's instructions, the builder's, then how to find the console, in words true
+    # of a server without one too: list_apps gives its address only where there is one.
     assert instructions.startswith(ME_INSTRUCTIONS)
     assert BUILDER_INSTRUCTIONS in instructions
     assert instructions.endswith(
-        f"in Cliquet's console, at http://127.0.0.1:{port}/: give them that address when they "
-        "ask where their apps are."
+        "When the person asks where their apps are, call list_apps: on a server with web "
+        "pages, it gives the address of Cliquet's console, where they see and manage them."
     )
+    assert f"127.0.0.1:{port}" not in instructions
     # A server of this version, which the bridge didn't start: it says nothing of either.
     said = log.read_text()
     assert "version" not in said and "starting the server" not in said
@@ -897,7 +924,7 @@ def test_the_bridge_answers_a_ping_without_the_server() -> None:
     server = Server(address, 30, lambda: pytest.fail("it started the server"))
 
     async def ping() -> bool:
-        async with Client(bridge(server, f"{address}/"), mode="legacy") as client:
+        async with Client(bridge(server), mode="legacy") as client:
             return await client.ping()
 
     assert anyio.run(ping)
