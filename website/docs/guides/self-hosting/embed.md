@@ -47,9 +47,20 @@ For webhooks that call your app on its private network, also set `CLIQUET_WEBHOO
 
 ### Sandboxes beside your app
 
-Run each person's code in a Docker container of their own, as [Run with Docker Compose](compose.md) does. Copy its `server` and `sandbox` services, with their volumes, into your app's Compose file. The examples here name the server's service `cliquet`. The server needs the host's Docker socket, the sandbox image and the sockets volume, as [Docker containers](sandboxes.md#docker-containers) describes. That socket is as good as root on the host, as [Run with Docker Compose](compose.md#requirements) warns.
+Run each person's code in a Docker container of their own, as [Run with Docker Compose](compose.md) does. Copy its `server` and `sandbox` services, with their volumes, into your app's Compose file. The examples here name the server's service `cliquet`. The server needs the host's Docker socket, the sandbox image and the sockets volume, as [Docker containers](sandboxes.md#docker-containers) describes. Read [The Docker socket](#the-docker-socket) before you do.
 
-Under the server's `environment`, add `CLIQUET_EMBED_TOKEN`, and leave out `CLIQUET_DEV_LOGIN` and the `CLIQUET_OIDC_` settings. Publish none of its ports: only your app reaches Cliquet.
+Under the server's `environment`, add `CLIQUET_EMBED_TOKEN`, and leave out `CLIQUET_DEV_LOGIN` and the `CLIQUET_OIDC_` settings. Publish none of its ports: only your app reaches Cliquet, on its Compose network.
+
+### The Docker socket
+
+Whoever holds the host's Docker socket controls the host, as [Run with Docker Compose](compose.md#requirements) warns. Cliquet's server holds it, and your app usually runs on the same host. So a breach of Cliquet's server reaches your app, its secrets, and everything else on that host.
+
+Run Cliquet beside your app only if you trust it as part of your app's own stack. Two setups limit what a breach reaches:
+
+- **Rootless Docker.** Its socket controls only its own user's containers. A breach then reaches what that user's Docker runs, your app too if it runs there. [Start the server](compose.md#start-the-server) shows the settings it takes.
+- **A host of its own.** Run Cliquet and its sandboxes on another machine or virtual machine, which holds nothing else. The sandboxes go with the server, since Docker's daemon must be on the server's machine, as [Docker containers](sandboxes.md#docker-containers) says. Your app then reaches Cliquet over your private network. Publish Cliquet's port only there, and set `CLIQUET_BASE_URL` to the address your app reaches it at.
+
+Neither setup protects Cliquet itself: a breach of its server still reaches Cliquet's data and every person's sandbox.
 
 ## Set up each person
 
