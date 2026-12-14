@@ -17,12 +17,12 @@ Your server runs apps' code, and agents' programs, in sandboxes, never in the se
 
 Each person's code runs only in their own sandbox. An owner's sandbox runs their apps. A [program](../../agents.md#programs) runs in the sandbox of the person who sent it, never in the app owner's, so a member's program can't reach the owner's apps' code.
 
-A person who owns no app gets a sandbox the first time they send a program. It is set up as an owner's is, but holds no app: only the interpreter that runs programs. Meanwhile, the program is answered that their sandbox is being set up, and to send it again in a minute. At boot, the server sets up the sandbox of each person who sent one in the last `CLIQUET_WARM_DAYS` days, as it does an owner's.
+A person who owns no app gets a sandbox the first time they send a program. It is set up as an owner's is, but holds no app: only the interpreter that runs programs. The program waits up to 20 seconds for it, then runs. If setup takes longer, as a Sprite's does, the program is answered that their sandbox is being set up, and to send it again in a minute. At boot, the server sets up the sandbox of each person who sent one in the last `CLIQUET_WARM_DAYS` days, as it does an owner's.
 
 What it costs, by executor:
 
 - **`sprites`:** with one owner per Sprite, a Sprite of their own, set up in about a minute. A Sprite costs storage all month, for Python, the SDK and Chromium, and computing time only while it runs. With Sprites shared, a seat on one, with a Unix user of its own and nothing more stored: the person counts toward `CLIQUET_SPRITES_OWNERS_PER_SPRITE` as an owner does.
-- **`docker`:** a container of their own, with its two volumes, its Python environment and an empty folder for apps. It may use `CLIQUET_SANDBOX_MEMORY_MB` of memory, and stops after `CLIQUET_SANDBOX_IDLE_SECONDS` unused.
+- **`docker`:** a container of their own, with its two volumes, its Python environment and an empty folder for apps. It may use `CLIQUET_SANDBOX_MEMORY_MB` of memory, and stops after `CLIQUET_SANDBOX_IDLE_SECONDS` unused. [What a container costs](#what-a-container-costs) gives one run's figures.
 - **`local`:** nothing more: the one sandbox runs every program, each in a process of its own.
 
 A program's run counts as its sender's [sandbox time](operations.md#sandbox-time), and each action or query it calls as the app owner's.
@@ -90,6 +90,26 @@ A container is made the first time its owner needs it, and made again when the S
 - **The daemon must be on the server's machine**, since a Unix socket can't cross to another one. On macOS and Windows, Docker Desktop keeps its daemon in a virtual machine, so there the server must run in a container too.
 - **Keep the sockets' folder short**, such as `/srv/cliquet/sockets`: a Unix socket's path is at most 100 bytes.
 - **A server in a container** keeps the sockets' folder in a Docker volume. Mount the volume at `CLIQUET_SANDBOX_SOCKETS` in the server's container, and name it in `CLIQUET_SANDBOX_SOCKETS_VOLUME`. Each sandbox then mounts only its owner's folder of it, never another owner's socket. This needs Docker Engine 26 or later: an older daemon refuses to make the container. [Run with Docker Compose](compose.md) sets it all up.
+
+### What a container costs
+
+One run measured four people's containers on a GitHub runner on 2026-12-14, with 4 CPUs, Docker 29.4.2 and cgroup v2. Sam owns the meeting rooms and builds apps. Alex, Robin and Noor own no app and only send programs. These figures are that one run's:
+
+| Each person's container | Alex's, Robin's or Noor's | Sam's |
+| --- | --- | --- |
+| Memory at rest, while running | 49 MiB | 147 MiB |
+| Memory at work, at most | 91 MiB, running a program of 300 calls | 190 MiB, running one such program and answering the calls of all four at once. 518 MiB, drawing a screenshot |
+| Memory at its peak, file cache included | 99 MiB | 591 MiB |
+| Disk, its two volumes | 83 MiB, with no app | 143 MiB, with one app |
+
+Memory is counted as `docker stats` counts it: what the container uses, less the file cache the kernel can take back. At work, it was read every 0.2 seconds. The peak is the kernel's own count since the container started. A stopped container uses no memory, only its disk. Each container could use 2048 MiB, the default of `CLIQUET_SANDBOX_MEMORY_MB`, and none had its CPU capped.
+
+Beside the containers, the host keeps the sandbox image once: Docker reports 391 MiB. The server's process, run from a checkout, used 174 MiB of memory once started, and 209 MiB at its peak.
+
+- **Setup.** Each member's first program was answered in 3.2 to 3.3 seconds, setup of their container included. `cliquet-server import` set up Sam's container and built the app in 7.5 seconds.
+- **Wake.** A container stopped through Docker was awake again in 1.3 seconds. Robin's next program was answered in 2.2 seconds. Alex's, which called Sam's stopped app, took 3.3 seconds.
+
+The run didn't measure Docker's own processes, the warm-up as the server starts, several owners, or setups at once. To measure your own host, build the sandbox image, then run `uv run python scripts/measure-sandboxes.py` from the repository's root, on Linux. It prints these figures as tables, then removes what it made. The repository's **Integration: Docker** workflow, run by hand from its **Actions** tab, runs it too. Its step **Measure what a few people cost** shows the tables in the run's summary.
 
 ## Local, for development
 
