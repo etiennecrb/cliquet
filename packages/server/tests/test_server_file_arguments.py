@@ -133,8 +133,12 @@ def test_a_reference_is_missing_for_anyone_else(store: References) -> None:
             taken(store, reference, person, **wrong)
         assert "There is no file" in str(refused.value)
     assert store.find("sam", reference) is None
-    with pytest.raises(PartRefused, match="ended, or isn't yours"):
+    with pytest.raises(PartRefused, match="ended, or isn't yours") as ended:
         sent(store, reference, person="sam")
+    # Whichever tool their assistant asks with.
+    assert str(ended.value).endswith(
+        "Ask your assistant for a new one: it asks for the file again."
+    )
     # Its own person still has it, whole.
     assert taken(store, reference).content == CSV
 
@@ -294,6 +298,8 @@ def test_the_person_asks_for_a_file_and_the_action_reads_it(rows: Starlette) -> 
     }
     assert not done.is_error and done.structured_content["result"]["rows"] == 2
     assert again.is_error and "There is no file" in everything(again)
+    # Named by the tool the person's endpoint has.
+    assert f"Ask for a new one with {ASK_FILE} on the person's endpoint" in everything(again)
     assert not history.is_error
     for answer in (linked, shown, early, upload, done, again, history):
         assert MARKER not in everything(answer)

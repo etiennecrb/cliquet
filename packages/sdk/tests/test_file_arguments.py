@@ -438,6 +438,28 @@ def test_a_server_without_a_store_takes_no_file(runtime: Runtime) -> None:
     assert called.is_error and NO_FILES in everything(called)
 
 
+def test_a_server_with_no_upload_page_tells_no_one_to_ask_for_a_file(runtime: Runtime) -> None:
+    pages = AppServer(runtime, OWNER, files=Store())
+    pageless = AppServer(runtime, OWNER, files=Store(), upload_pages=False)
+    told, untold = pages.server.instructions or "", pageless.server.instructions or ""
+
+    advice = (
+        "When an action takes a file, call the tool `ask_for_file`, and pass the reference it "
+        "gives to the action once the person uploaded the file: never the file's contents."
+    )
+    # Only the advice goes: it would be refused there.
+    assert f"\n\n{advice}" in told
+    assert untold == told.replace(f"\n\n{advice}", "") and ASK_FOR_FILE not in untold
+    # The tool stays, for the person's own assistant to relay, saying where it is refused.
+    for server in (pages, pageless):
+        (tool,) = (one for one in server.tools if one.name == ASK_FOR_FILE)
+        assert tool.description == BUILT_IN[ASK_FOR_FILE].description
+        assert (
+            "A server with no upload page refuses it: there the person sends the file from "
+            "their own assistant." in tool.description
+        )
+
+
 def test_a_role_without_a_file_action_gets_no_ask_for_file(tmp_path: Path) -> None:
     source = (Path(__file__).parent / "tally_app.py").read_text()
     runtime = make_app(tmp_path / "tally", source, {"amounts.txt": ""}, owner=EVERYONE)

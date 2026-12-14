@@ -95,7 +95,7 @@ An app's screens never take these names: a screen may not be named `execute`, `a
 ask_for_file(action, argument)
 ```
 
-Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. A server with no web sign-in has no such page: you upload the file in the panel of `ask_for_app_file`, at your MCP server URL. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB. An [inbox](../run-agents.md#inbox) item's file needs no reference: a program passes it as `"inbox:<key>/<file name>"`, such as `"inbox:request:i-41/floor-plan.pdf"`.
+Asks you for a file an action takes, so your agent never copies it. It answers a reference at once, and the link to a page where you upload the file. A server with no web sign-in has no such page, and refuses `ask_for_file` at an app's own URL: you upload the file in the panel of `ask_for_app_file`, at your MCP server URL. Your agent's program passes the reference as the action's file argument once the file is in. A reference works once, for you alone: a program that keeps nothing leaves it for the next one. It ends an hour after the file came, or an hour after it was asked for if no file came. A file is at most 5 MB. An [inbox](../run-agents.md#inbox) item's file needs no reference: a program passes it as `"inbox:<key>/<file name>"`, such as `"inbox:request:i-41/floor-plan.pdf"`.
 
 | Argument | Description |
 | --- | --- |
