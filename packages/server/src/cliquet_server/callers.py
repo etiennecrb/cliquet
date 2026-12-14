@@ -9,6 +9,10 @@ metadata whose resource is not the address it connects to, and asks the provider
 for that address. A token limited to some apps is refused here, before FastMCP reads the
 request: it works on those apps' endpoints only. So is an expired token, with the sentence
 that says when it expired.
+
+A server with no web sign-in, `none` or `embed`, has no authorization server: its endpoint
+serves no metadata, and refuses any request without a valid Cliquet token itself, with a
+challenge that names none, as an app's address does, and who gives a token.
 """
 
 from collections.abc import Callable, Mapping
@@ -23,6 +27,7 @@ from mcp.server.apps import client_supports_apps
 from mcp_types import CallToolRequestParams, ReadResourceRequestParams
 from pydantic import AnyHttpUrl, ConfigDict, TypeAdapter
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cliquet_server import tokens
@@ -33,7 +38,9 @@ from cliquet_server.app_auth import (
     AuthRefused,
     Newcomer,
     PersonAccess,
+    has_web_sign_in,
     limited_elsewhere,
+    needs_token,
     token_giver,
 )
 from cliquet_server.apps import Apps
@@ -62,6 +69,14 @@ class EndpointAuth(RemoteAuthProvider):
         )
         self.app_auth = app_auth
 
+    def get_routes(self, mcp_path: str | None = None) -> list[Route]:
+        """The endpoint's protected-resource metadata: none on a server with no web sign-in,
+        whose endpoint takes only Cliquet's tokens, so that no client tries to sign in."""
+        if has_web_sign_in(self.app_auth.settings):
+            return super().get_routes(mcp_path)
+        self.set_mcp_path(mcp_path)
+        return []
+
     async def verify_token(self, token: str) -> AccessToken | None:
         """The access the token gives, with its person, or None when it is invalid or
         expired."""
@@ -82,14 +97,20 @@ class EndpointAuth(RemoteAuthProvider):
 class RefuseTokens:
     """Refuse a request whose bearer token is one of Cliquet's that expired, as a revoked one
     is, with the sentence that says when, or one limited to some apps, with the sentence that
-    says where it works and what reaches the rest. Every other request goes on to `app`."""
+    says where it works and what reaches the rest. On a server with no web sign-in, refuse a
+    request without a valid Cliquet token too, with who gives one. Every other request goes
+    on to `app`."""
 
     def __init__(self, app: ASGIApp, app_auth: AppAuth) -> None:
         self.app = app
         self.app_auth = app_auth
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        token = bearer(scope) if scope["type"] == "http" else None
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        token = bearer(scope)
+        access = None
         if token is not None and tokens.is_token(token):
             access = await self.app_auth.access(token)
             if access is not None and access.refused is not None:
@@ -100,6 +121,13 @@ class RefuseTokens:
             if refused is not None:
                 await JSONResponse({"error": refused}, status_code=403)(scope, receive, send)
                 return
+        giver = token_giver(self.app_auth.settings)
+        if access is None and giver is not None:
+            # No authorization server to send a client to: only Cliquet's tokens get in.
+            needs = needs_token(giver)
+            message = needs if token is None else f"The token is invalid or was revoked. {needs}"
+            await unauthorized(scope, receive, send, message, token is not None)
+            return
         await self.app(scope, receive, send)
 
 

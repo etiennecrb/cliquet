@@ -39,7 +39,7 @@ The server reads each setting from an environment variable, once, when it starts
 | `CLIQUET_VERIFICATION_EMAIL_BODY` | Unset | | That request's JSON body, with `{subject}` for the person's subject. Unset, it has none | [Send the email again](sign-in.md#send-the-email-again) |
 | `CLIQUET_VERIFICATION_EMAIL_AUDIENCE` | Unset | | The audience your server asks for its token, when the provider needs one, as Auth0 does | [Send the email again](sign-in.md#send-the-email-again) |
 
-With `none`, nobody signs in on the web pages: only [API tokens](../../agents.md#api-tokens) work.
+With `none`, nobody signs in on the web pages: only [API tokens](../../agents.md#api-tokens) work. An assistant can't sign in at the MCP server URL either: it sends a token, as [Use a token](../../agents.md#use-a-token) shows.
 
 With `embed`, nobody signs in on the web pages either. Cliquet runs inside another app, which signs its people in and makes their accounts and tokens: see [Embed Cliquet in an app](embed.md).
 

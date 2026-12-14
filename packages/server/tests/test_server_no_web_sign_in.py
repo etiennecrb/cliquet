@@ -366,6 +366,54 @@ def test_a_refused_token_is_told_who_gives_tokens_and_no_page(
     )
 
 
+@pytest.mark.parametrize(("mode", "giver"), [("none", NONE_GIVER), ("embed", EMBED_GIVER)])
+def test_the_person_s_endpoint_names_no_authorization_server(
+    settings: Settings, tmp_path: Path, executor: LocalExecutor, mode: str, giver: str
+) -> None:
+    if mode == "embed":
+        settings = embed_settings(tmp_path / "embed")
+    server = create_app(settings, executor=executor, clock=lambda: NOW)
+    database = server.state.apps.database
+    server.state.apps.import_folder(APPS / "stock", "etienne", "shop", email="etienne@example.com")
+    etienne = database.person_by_login("etienne")
+    revoked, gone = database.create_token(etienne.id, "Old laptop", NOW)
+    database.revoke_token(etienne.id, revoked.id)
+    _, wide = database.create_token(etienne.id, "Laptop", NOW)
+    needs = f"This address takes a Cliquet API token: ask {giver} for one."
+    invalid = f"The token is invalid or was revoked. {needs}"
+
+    def sent(token: str | None) -> httpx.Response:
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        return httpx.post(f"{address}/me/mcp", json={}, headers=headers)
+
+    with running(server) as address:
+        metadata = [
+            httpx.get(f"{address}{path}")
+            for path in (
+                "/.well-known/oauth-protected-resource/me/mcp",
+                "/.well-known/oauth-protected-resource",
+                "/me/.well-known/oauth-protected-resource/me/mcp",
+            )
+        ]
+        missing, provider, revoked_one, valid = (
+            sent(token) for token in (None, "a-provider-token", gone, wide)
+        )
+
+    # No metadata, so no client tries to sign in at an authorization server there is none of.
+    assert [answer.status_code for answer in metadata] == [404, 404, 401]
+    assert all("authorization_servers" not in answer.text for answer in metadata)
+    assert missing.status_code == 401
+    assert missing.headers["www-authenticate"] == "Bearer"
+    assert missing.json() == {"error": needs}
+    for refused in (provider, revoked_one):
+        assert refused.status_code == 401
+        challenge = refused.headers["www-authenticate"]
+        assert challenge == f'Bearer error="invalid_token", error_description="{invalid}"'
+        assert refused.json() == {"error": invalid}
+    # A token for everywhere gets past: an empty body is then a bad request.
+    assert valid.status_code == 400
+
+
 def test_the_token_tools_send_no_one_to_the_tokens_page(builds: tuple[Starlette, str]) -> None:
     server, address = builds
     _, wide = everywhere(server, "Laptop", days=30)

@@ -3,7 +3,8 @@
 An app endpoint takes only Cliquet's tokens limited to its app, among others: it serves no
 protected-resource metadata, so no client tries to sign in there. The person's endpoint takes
 the sign-in provider's access tokens for its audience, its own address by default, and
-Cliquet's tokens for everywhere, and refuses a limited one.
+Cliquet's tokens for everywhere, and refuses a limited one. On a server with no web sign-in,
+it takes only Cliquet's tokens, and serves no metadata either.
 """
 
 from collections.abc import Callable, Sequence
@@ -213,8 +214,9 @@ class AppAuth:
         return said
 
     def authorization_server(self) -> str:
-        """The authorization server every MCP endpoint names: the sign-in provider's issuer,
-        exactly, or this server under the development login."""
+        """The authorization server the person's endpoint's metadata names: the sign-in
+        provider's issuer, exactly, or this server under the development login. A server with
+        no web sign-in serves no metadata."""
         return self.settings.oidc_issuer or self.settings.base_url
 
     def _dev_person(self) -> PersonInfo | None:
@@ -374,6 +376,12 @@ def limited_elsewhere(
         f"{said}: connect an assistant at {me_address(base_url)}, or make another token at "
         f"{base_url}/tokens, to reach the rest."
     )
+
+
+def needs_token(giver: str) -> str:
+    """Why the person's endpoint refuses a request without one of Cliquet's tokens, on a
+    server with no web sign-in, and who gives one: `giver`, as `token_giver` names them."""
+    return f"This address takes a Cliquet API token: ask {giver} for one."
 
 
 def needs_limited_token(base_url: str, login: str, name: str, *, giver: str | None = None) -> str:
