@@ -234,6 +234,11 @@ def test_wrong_arguments_and_denied_calls_can_be_caught(rt: Runtime) -> None:
     assert said["transaction"].startswith("app_transaction can't be given to lines")
     assert said["no transaction"].startswith("transaction is required")
     assert said["file"].startswith("ask_for_file isn't a function of a program")
+    # Where the app's own address refuses the tool, it says who asks instead.
+    assert said["file"].endswith(
+        "A server with no upload page refuses ask_for_file at an app's own address: there the "
+        "person sends the file from their own assistant."
+    )
     assert said["old file"] == said["file"]
     # A built-in called as it was before `cliquet` says where it went.
     assert said["old name"] == (

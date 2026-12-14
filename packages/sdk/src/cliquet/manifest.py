@@ -1274,10 +1274,12 @@ def _undeclared(kind: object) -> str:
     return f"{kind!r}, which isn't a kind"
 
 
-# What a file argument's description ends with, for the agent: the reference to pass.
+# What a file argument's description ends with, for the agent: the reference to pass. It is
+# kept in the manifest, so it holds on every server: one with no upload page refuses
+# ask_for_file at an app's own address, and the person's endpoint relays it.
 FILE_TOLD = (
-    "A file the person uploads: call ask_for_file for a reference to it, and pass that "
-    "here, so you never copy the file's contents."
+    "A file the person uploads: pass the reference ask_for_file gave for it, so you never "
+    "copy the file's contents."
 )
 
 

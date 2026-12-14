@@ -327,7 +327,8 @@ def _missing(reference: str) -> str:
     return (
         f"There is no file {shortened(reference, 40)!r} for you here, so nothing was changed. A "
         "reference works once, for the person who asked for it, and only for the action it was "
-        f"asked for. Call {ASK_FOR_FILE} for a new one."
+        "asked for. Ask for a new one with ask_for_app_file on the person's endpoint, or with "
+        f"{ASK_FOR_FILE} at the app's own address, where the server has upload pages."
     )
 
 
@@ -335,5 +336,5 @@ def _ended(reference: str) -> str:
     """What an upload to a reference that isn't there for its person is told."""
     return (
         "This upload's reference has ended, or isn't yours, and nothing was kept. Ask your "
-        f"assistant for a new one: it calls {ASK_FOR_FILE} again."
+        "assistant for a new one: it asks for the file again."
     )

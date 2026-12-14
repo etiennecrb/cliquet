@@ -346,7 +346,8 @@ ASK_IN_A_PROGRAM = (
     f"{ASK_FOR_FILE} isn't a function of a program, so it wasn't called: the person uploads "
     f"the file before a program can pass it. Call the tool {ASK_FOR_FILE} (ask_for_app_file on "
     "the person's endpoint), then pass the reference it gives once the person says the file is "
-    "in."
+    f"in. A server with no upload page refuses {ASK_FOR_FILE} at an app's own address: there "
+    "the person sends the file from their own assistant."
 )
 # What a server that keeps no reference answers a call that names a file: `cliquet serve` and
 # the builder's preview, where a test gives an action its file.

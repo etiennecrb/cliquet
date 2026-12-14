@@ -907,10 +907,11 @@ BUILT_IN: dict[str, BuiltIn] = {
             ASK_FOR_FILE,
             "_ask_for_file",
             "Ask the person for a file an action takes, so you never copy its contents: it "
-            "answers a reference at once, and, when the server has one, a link to the page "
-            "where the person uploads the file. Pass the reference as the action's file "
-            "argument once they did: it works once, for you alone, and ends an hour after the "
-            "file came, or an hour after you asked if no file came.",
+            "answers a reference at once, and a link to the page where the person uploads the "
+            "file. Pass the reference as the action's file argument once they did: it works "
+            "once, for you alone, and ends an hour after the file came, or an hour after you "
+            "asked if no file came. A server with no upload page refuses it: there the person "
+            "sends the file from their own assistant.",
             _ask_for_file,
             ("action",),
             gets=_takes_files,

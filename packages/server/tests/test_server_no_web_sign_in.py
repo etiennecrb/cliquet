@@ -518,16 +518,19 @@ def test_a_file_is_asked_for_with_no_upload_page(
     monkeypatch.setattr(references, "ask", counted)
     token = app_token(server, "owner", "rows")
 
-    async def at_its_address(draws: bool) -> types.CallToolResult:
+    async def at_its_address(draws: bool) -> tuple[types.CallToolResult, str]:
         extensions = [DRAWS] if draws else []
         async with app_client(
             address, "/apps/etienne/rows/mcp", token, extensions=extensions
         ) as app:
-            return await app.call_tool(ASK_FOR_FILE, {"action": "import_rows"})
+            asked = await app.call_tool(ASK_FOR_FILE, {"action": "import_rows"})
+            return asked, app.instructions or ""
 
     for draws in (True, False):
-        own = anyio.run(at_its_address, draws)
+        own, instructions = anyio.run(at_its_address, draws)
         assert own.is_error and text(own) == f"Refused: {NO_UPLOAD_PAGE}"
+        # Nor do its instructions tell the agent to ask.
+        assert ASK_FOR_FILE not in instructions
     assert asked == []
     assert NO_UPLOAD_PAGE == (
         "This server has no upload page, so no file can be asked for at this address. The "
@@ -556,6 +559,27 @@ def test_a_file_is_asked_for_with_no_upload_page(
     imports = f'app.import_rows(statement="{reference}")'
     done = me(server, "etienne", RUN, app="etienne/rows", code=imports, remark="March")
     assert not sent.is_error and not done.is_error, text(done)
+
+
+def test_an_app_s_own_address_sends_no_agent_to_ask_for_a_file(
+    server: Starlette, address: str, tmp_path: Path
+) -> None:
+    with_rows(server, tmp_path / "rows")
+    token = app_token(server, "owner", "rows")
+
+    async def read() -> tuple[str, list[types.Tool]]:
+        async with app_client(address, "/apps/etienne/rows/mcp", token) as app:
+            return app.instructions or "", (await app.list_tools()).tools
+
+    instructions, listed = anyio.run(read)
+    # Nothing the agent reads there tells it to call the tool, which is refused there: not the
+    # instructions, nor a tool's description, nor a file argument's, in execute's.
+    said = "\n".join([instructions, *(tool.description or "" for tool in listed)])
+    assert "import_rows" in said and ASK_FOR_FILE in said
+    assert re.search(rf"\bcall (the tool )?{ASK_FOR_FILE}\b", said, re.IGNORECASE) is None
+    # The docs say so too.
+    docs = (Path(__file__).parents[3] / "website/docs/guides/mcp-tools.md").read_text()
+    assert f"refuses `{ASK_FOR_FILE}` at an app's own URL" in docs
 
 
 def test_a_host_that_draws_no_panel_is_given_no_link_to_upload(

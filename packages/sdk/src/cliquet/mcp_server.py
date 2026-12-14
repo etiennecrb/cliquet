@@ -198,7 +198,9 @@ class AppServer:
             # SDK before titles has none.
             title=manifest.get("title"),
             description=_summary(manifest),
-            instructions=_instructions(manifest, caller, instructions, self._access),
+            instructions=_instructions(
+                manifest, caller, instructions, self._access, upload_pages=upload_pages
+            ),
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
             on_list_resources=self._list_resources if self._views else None,
@@ -1241,12 +1243,22 @@ def _summary(manifest: dict[str, Any]) -> str:
 
 
 def _instructions(
-    manifest: dict[str, Any], caller: Caller, app_text: str, access: tools.Access
+    manifest: dict[str, Any],
+    caller: Caller,
+    app_text: str,
+    access: tools.Access,
+    *,
+    upload_pages: bool = True,
 ) -> str:
     """The server's instructions: the app's own text, then how to use the app with a program
-    over its functions, saying only what the caller's role may use."""
+    over its functions, saying only what the caller's role may use. Without `upload_pages`,
+    they don't tell the caller to call `ask_for_file`, which is refused there."""
     who = caller.id + (f", with the role {caller.role}" if caller.role else "")
-    told = [tool.instructions(access) for tool in tools.built_ins(access)]
+    told = [
+        tool.instructions(access)
+        for tool in tools.built_ins(access)
+        if upload_pages or tool.name != tools.ASK_FOR_FILE
+    ]
     about = "\n\n".join(
         [
             f"About this server: the Cliquet app {manifest['name']!r}. You act as {who}. "
