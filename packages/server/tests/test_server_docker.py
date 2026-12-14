@@ -1089,9 +1089,12 @@ def test_a_real_member_s_program_runs_in_their_own_container(
     seen: dict[str, str] = {}
 
     def top(login: str) -> str:
-        """What runs in the container of `login`, each process's command."""
+        """What runs in the container of `login`, each process's id and command. `docker top`
+        refuses ps options without the PID column, which it needs to keep the container's own."""
         listed = subprocess.run(
-            ["docker", "top", f"{prefix}{login}", "-eo", "args"], capture_output=True, text=True
+            ["docker", "top", f"{prefix}{login}", "-eo", "pid,args"],
+            capture_output=True,
+            text=True,
         )
         assert listed.returncode == 0, listed.stderr
         return listed.stdout
