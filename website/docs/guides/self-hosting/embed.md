@@ -191,6 +191,7 @@ An embedded server has no sign-in, no console and no app pages: people reach Cli
 
 - **Every page** of the console, of an app and of the sign-in answers `404` with a plain page, **No web pages here**. It says "This server is used through the app it is embedded in. Open your apps there."
 - **The app's bar,** above a screen, has no **Manage**, **Open in browser**, inbox or role page links. Its menu only switches role, in place.
+- **`/me/mcp`** offers an MCP client no sign-in. A request without a valid token answers `401`, which says to ask your app for a token.
 - **Tool answers** give no console, page, **API tokens** or upload page address. A refused token, such as an expired one, is told to ask your app for another.
 - **Files** reach Cliquet only through the upload panel, as [Give an app a file](../../agents.md#give-an-app-a-file) shows. Your app shows it if it draws MCP Apps, the MCP extension that shows a tool's screen in a conversation. Without it, a person can't give an app a file, nor the builder a data file.
 
