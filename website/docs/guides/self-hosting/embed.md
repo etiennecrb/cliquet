@@ -215,6 +215,14 @@ Each person whose code runs gets a Docker container of their own. That is an own
 - stops after `CLIQUET_SANDBOX_IDLE_SECONDS` without a call, 15 minutes by default, and starts again at the next call;
 - starts again as the server starts, four at a time, for each person active in the last `CLIQUET_WARM_DAYS` days, 7 by default.
 
-So memory follows the people busy at once, not everyone with an account. It peaks just after the server starts, while the containers it started wait out their idle time. The memory setting is a limit, not a reservation: a container takes only what its code uses, up to it. Nobody has measured what a person costs yet, so this page gives no figure. Watch your host with `docker stats` once your people use Cliquet. [Sandboxes](sandboxes.md#each-persons-sandbox) says more.
+So memory follows the people busy at once, not everyone with an account. It peaks just after the server starts, while the containers it started wait out their idle time. The memory setting is a limit, not a reservation: a container takes only what its code uses, up to it.
+
+One measured run gave:
+
+- **A member who only sends programs:** a container using 49 MiB at rest, 91 MiB at work, 99 MiB at its peak with file cache, and 83 MiB of disk.
+- **The owner of one app, who builds:** 147 MiB at rest, 518 MiB drawing a screenshot, 591 MiB at its peak with file cache, and 143 MiB of disk.
+- **Once for the host:** the server's process, up to 209 MiB, and the sandbox image, 391 MiB of disk.
+
+[What a container costs](sandboxes.md#what-a-container-costs) gives the whole run, what it ran on, and how to measure your own host. Your people's apps and programs may take more or less: once they use Cliquet, watch your host with `docker stats`.
 
 The local executor is no option for several people. It runs everyone's code in one sandbox, as processes of the server itself, with no wall between one person's apps and another's. A server at an address such as `http://cliquet:8080` refuses to start with it, unless `CLIQUET_ALLOW_REMOTE_LOCAL_EXECUTOR=1` allows a short demo. See [Local, for development](sandboxes.md#local-for-development).
