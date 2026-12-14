@@ -32,6 +32,7 @@ from cliquet_server.app_auth import (
     LOCAL_PORT,
     app_address,
     has_web_sign_in,
+    how_used,
     local_agents,
     me_address,
 )
@@ -509,7 +510,7 @@ def _mcp(port: int, *, browser: bool) -> int:
     )
     if stopped:
         server.start()
-    bridge(server, f"{settings.base_url}/").run("stdio", show_banner=False)
+    bridge(server).run("stdio", show_banner=False)
     return 0
 
 
@@ -659,10 +660,14 @@ def _port_taken(host: str, port: int) -> bool:
 
 
 def _start_text(settings: Settings, port: int) -> str:
-    """What `start` says: where the server is, what it is, how to connect an agent, and how to
-    stop it: with Ctrl+C in a terminal, else with `stop`, as for a server that `mcp` started."""
-    who = f", where you're signed in as {settings.dev_login}" if settings.dev_login else ""
-    lines = [f"Cliquet starts at {settings.base_url}/{who}."]
+    """What `start` says: where the server is, or with no web sign-in how it is used, what it
+    is, how to connect an agent, and how to stop it: with Ctrl+C in a terminal, else with
+    `stop`, as for a server that `mcp` started."""
+    if has_web_sign_in(settings):
+        who = f", where you're signed in as {settings.dev_login}" if settings.dev_login else ""
+        lines = [f"Cliquet starts at {settings.base_url}/{who}."]
+    else:
+        lines = [f"Cliquet starts at {settings.base_url}. {how_used(settings)}"]
     if settings.executor == "local":
         lines.append(
             "Dev preview, not for production: the local executor runs app code as you, with "

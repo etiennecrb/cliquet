@@ -21,6 +21,7 @@ from cliquet_server.app_auth import DEV_TOKEN, me_address
 from cliquet_server.build import Build, this_build
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
+from cliquet_server.me import LIST
 
 _log = logging.getLogger(__name__)
 
@@ -163,22 +164,27 @@ def _older(found: dict[str, Any], than: Build) -> bool:
         return True
 
 
+# How the agent finds the console, after the server's instructions, in words true of every
+# server: the bridge answers before the server does, and only the server knows whether it has
+# a console.
+CONSOLE = (
+    f"When the person asks where their apps are, call {LIST}: on a server with web pages, it "
+    "gives the address of Cliquet's console, where they see and manage them."
+)
+
+
 class Bridged(Middleware):
     """Hold each request but the bridge's own until the server answers, answer a ping at once,
-    and tell the agent where the console is, after the server's instructions."""
+    and tell the agent how to find the console, after the server's instructions."""
 
-    def __init__(self, server: Server, console: str) -> None:
+    def __init__(self, server: Server) -> None:
         self.server = server
-        self.console = (
-            f"The person sees and manages their apps in Cliquet's console, at {console}: give "
-            "them that address when they ask where their apps are."
-        )
 
     def _instructed(self, given: str | None) -> str:
-        """The server's instructions, or this install's when it doesn't answer yet, then where
-        the console is."""
+        """The server's instructions, or this install's when it doesn't answer yet, then how
+        to find the console."""
         given = given or f"{ME_INSTRUCTIONS}\n\n{BUILDER_INSTRUCTIONS}"
-        return f"{given}\n\n{self.console}"
+        return f"{given}\n\n{CONSOLE}"
 
     async def on_request(
         self,
@@ -216,10 +222,10 @@ class Bridged(Middleware):
         return result.model_copy(update={"instructions": self._instructed(result.instructions)})
 
 
-def bridge(server: Server, console: str) -> FastMCPProxy:
+def bridge(server: Server) -> FastMCPProxy:
     """The stdio server that passes each request on to the person's own endpoint, with the
     development token."""
     transport = StreamableHttpTransport(
         me_address(server.address), headers={"Authorization": f"Bearer {DEV_TOKEN}"}
     )
-    return create_proxy(transport, name="cliquet", middleware=[Bridged(server, console)])
+    return create_proxy(transport, name="cliquet", middleware=[Bridged(server)])
