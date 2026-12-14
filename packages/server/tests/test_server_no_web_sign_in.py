@@ -30,6 +30,7 @@ from cliquet_server import cli
 from cliquet_server.app import create_app
 from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
 from cliquet_server.builder.core import Builder
+from cliquet_server.builder.docs import GUIDES
 from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD, file_panel_html
 from cliquet_server.builder.publishing import SHOW_MCP_ADDRESSES
 from cliquet_server.db import Database, TokenLimit
@@ -86,6 +87,9 @@ BASE = "http://127.0.0.1:8800"
 
 # The bar's links on a server with no web pages: none.
 NO_LINKS = {"page": None, "manage": None, "inbox": None, "roles": {}}
+# What the builder's answers give only on a server with web pages: the app's pages, the API
+# tokens page and the download.
+PAGE_FIELDS = {"web_url", "web_urls", "tokens_url", "download_url"}
 
 # Every page of the console and of an app, the sign-in's too, with what each takes filled in.
 PAGES = (
@@ -714,9 +718,8 @@ def test_the_builder_gives_only_the_app_s_mcp_addresses(builder: Builder, shop: 
         "builder.click, take pictures with builder.screenshot, or show a view to the person "
         "with preview_app."
     )
-    pages = {"web_url", "web_urls", "tokens_url", "download_url"}
     for answer in (published, overview, shown):
-        assert pages.isdisjoint(answer)
+        assert PAGE_FIELDS.isdisjoint(answer)
     assert published["assistant_url"] == f"{BASE}/me/mcp"
     assert published["agent_url"] == f"{BASE}/apps/etienne/tasks/mcp"
     # An app with no view is used by asking; one with views is shown, or said in words.
@@ -731,6 +734,22 @@ def test_the_builder_gives_only_the_app_s_mcp_addresses(builder: Builder, shop: 
     assert published["next"].startswith(f"{overview['next']} Only when the person asks")
     assert "with a token limited to this app, which create_token makes." in published["next"]
     assert "tokens_url" not in published["next"] and "web page" not in published["next"]
+
+
+def test_the_guides_say_when_an_answer_gives_a_page(builder: Builder) -> None:
+    # Each sentence that names what a server with no web pages leaves out of an answer, a
+    # page's address or the link of a preview or an upload, says when there is one.
+    named = re.compile(rf"`({'|'.join(PAGE_FIELDS)})`|\b(preview's|its) link\b")
+    said = [
+        (topic, sentence)
+        for topic in GUIDES
+        for sentence in re.split(r"(?<=\.)\s+", builder.docs(topic))
+        if named.search(sentence)
+    ]
+    fields = {found[0] for _, sentence in said for found in named.findall(sentence)}
+    assert {"tokens_url", "download_url"} <= fields
+    for topic, sentence in said:
+        assert re.search(r"\b(if|when|where)\b", sentence), (topic, sentence)
 
 
 def test_the_builder_s_tools_give_no_page(builds: tuple[Starlette, str]) -> None:
