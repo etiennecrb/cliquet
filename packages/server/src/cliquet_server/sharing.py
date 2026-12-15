@@ -48,6 +48,31 @@ async def share(apps: Apps, info: AppInfo, email: str, role: str | None) -> tupl
     role. Raises `ValueError` or `Refusal` with the sentence that says why not, such as an
     owner whose email isn't verified."""
     login, name = info.login, info.name
+    role = await _shared_role(apps, info, role)
+    done = await anyio.to_thread.run_sync(apps.database.share, login, name, email, role, apps.now())
+    if done == "owner":
+        return "owner", OWNERS.format(email=email)
+    return "shared", SHARED.format(email=email, role=role_label(role))
+
+
+async def share_with_group(apps: Apps, info: AppInfo, group: str, role: str | None) -> str:
+    """Share the owner's published app with a group they accepted, as `role`, `-` for an app
+    without roles, or with none, the app's one role, and say what happened: each member who
+    accepted the group holds it, now and later. Raises `ValueError` with the sentence that
+    says why not, as `share` does, and `GroupRefused` for a group the owner isn't in."""
+    role = await _shared_role(apps, info, role)
+    share = apps.database.share_with_group
+    await anyio.to_thread.run_sync(share, info.login, info.name, group, role, apps.now())
+    return (
+        f"Shared with the group {group} as {role_label(role)}: each member who accepted the "
+        "group holds it, and each who joins later."
+    )
+
+
+async def _shared_role(apps: Apps, info: AppInfo, role: str | None) -> str:
+    """The role of the owner's app to share, as `chosen_role` reads it, once the app may be
+    shared at all. Raises `ValueError` or `Refusal` with the sentence that says why not."""
+    login, name = info.login, info.name
     owner = await anyio.to_thread.run_sync(apps.database.person_by_login, login)
     # An account nobody can trace puts no app in front of anyone.
     if owner is not None and not owner.email_verified:
@@ -55,11 +80,7 @@ async def share(apps: Apps, info: AppInfo, email: str, role: str | None) -> tupl
     if info.published_at is None:
         raise ValueError(f"{login}/{name} isn't published yet: publish it before you share it.")
     # The owner holds every role the app declares.
-    role = chosen_role(f"{login}/{name}", role, await apps.declared_roles(login, name))
-    done = await anyio.to_thread.run_sync(apps.database.share, login, name, email, role, apps.now())
-    if done == "owner":
-        return "owner", OWNERS.format(email=email)
-    return "shared", SHARED.format(email=email, role=role_label(role))
+    return chosen_role(f"{login}/{name}", role, await apps.declared_roles(login, name))
 
 
 def people(database: Database, login: str, name: str) -> list[Held]:

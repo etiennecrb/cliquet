@@ -90,21 +90,22 @@ def is_email(value: str) -> bool:
     return _EMAIL.fullmatch(value.strip()) is not None
 
 
-def login_problem(login: str) -> str | None:
-    """Why a login can't be chosen, in a sentence that says what to write, or None.
+def login_problem(login: str, what: str = "login") -> str | None:
+    """Why a login can't be chosen, in a sentence that says what to write, or None. A group's
+    name follows the same rules, as `what` names it, since it shares the logins' namespace.
 
     It checks the characters, the length and the reserved names, not whether it is free.
     """
     if login in RESERVED or login.startswith("app-"):
-        return f"{login!r} is kept for Cliquet's own pages. Choose another login."
+        return f"{login!r} is kept for Cliquet's own pages. Choose another {what}."
     if not MIN_LOGIN <= len(login) <= MAX_LOGIN:
         return (
-            f"A login is {MIN_LOGIN} to {MAX_LOGIN} characters long, and {login!r} has "
+            f"A {what} is {MIN_LOGIN} to {MAX_LOGIN} characters long, and {login!r} has "
             f"{len(login)}. Write one of that length."
         )
     if not _LOGIN.fullmatch(login):
         return (
-            f"{login!r} has characters a login can't hold. Use lower-case letters, digits "
+            f"{login!r} has characters a {what} can't hold. Use lower-case letters, digits "
             "and single hyphens, with no hyphen at either end, such as quiet-otter-4k2."
         )
     return None

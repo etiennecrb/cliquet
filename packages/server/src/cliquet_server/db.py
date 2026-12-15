@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -25,12 +25,15 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    cast,
     create_engine,
     delete,
     func,
+    null,
     or_,
     select,
     text,
+    union_all,
     update,
 )
 from sqlalchemy.engine import Dialect
@@ -82,6 +85,10 @@ MAX_WEBHOOKS = 10
 MAX_WEBHOOK_URL = 2000
 # The longest status a webhook keeps of its last call, such as `200` or `timeout`.
 MAX_WEBHOOK_STATUS = 200
+# The most people a group may hold, those invited and waiting included, and the most groups a
+# person may be in, as a member or a manager, accepted or waiting.
+MAX_GROUP_MEMBERS = 100
+MAX_GROUPS = 20
 
 
 class LoginRefused(ValueError):
@@ -103,6 +110,10 @@ class EmailTaken(ValueError):
 
 class AppExists(Exception):
     """This owner already has an app of this name."""
+
+
+class GroupRefused(ValueError):
+    """A change to a group that isn't allowed, in a sentence that says why and what to do."""
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -231,11 +242,69 @@ class MembershipInfo:
 
 @dataclass(frozen=True)
 class HeldRole:
-    """One role a person holds in an app they don't own, as `Database.roles` reads it: the
-    owner holds every role, which only the app knows."""
+    """One role a person holds in an app, as `Database.roles` reads it, and where it comes
+    from: their own membership, `own`, and the groups they accepted that it is shared with, by
+    name. Each gives it alone, and taking one back leaves the others. The owner holds every
+    role, which only the app knows."""
 
     app: AppInfo
     role: str
+    own: bool
+    groups: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GroupMemberInfo:
+    """A person who accepted a group, as its members see them: their login, whether they
+    manage it, and since when they are in it."""
+
+    login: str
+    manager: bool
+    since: datetime
+
+
+@dataclass(frozen=True)
+class WaitingMember:
+    """Someone a manager invited to a group, by the email the manager typed, who hasn't
+    accepted yet: whether that email has an account is never told, as with a share."""
+
+    email: str
+    since: datetime
+
+
+@dataclass(frozen=True)
+class GroupShareInfo:
+    """An app shared with a group, by its owner and name, under one role."""
+
+    login: str
+    name: str
+    role: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class GroupInfo:
+    """A group: its name, the login of the person who made it, None for one the embedding app
+    made, which has no managers, its members who accepted it, those invited who haven't yet,
+    and the apps shared with it. Its members see the rest; only its managers see `waiting`."""
+
+    name: str
+    made_by: str | None
+    created_at: datetime
+    members: tuple[GroupMemberInfo, ...]
+    waiting: tuple[WaitingMember, ...]
+    shares: tuple[GroupShareInfo, ...]
+
+
+@dataclass(frozen=True)
+class PersonGroup:
+    """A group a person is in, as they see it: whether they manage it, whether they accepted
+    it, and since when, the day they accepted it or were invited."""
+
+    name: str
+    manager: bool
+    accepted: bool
+    since: datetime
 
 
 # What sharing a role did: shared it with the email, whether that made a share to accept, an
@@ -279,7 +348,8 @@ class TokenLimit:
 class TokenInfo:
     """An API token, as its person sees it in the list: never the token itself. A token
     without limits works everywhere its person may go; one with limits only for their apps,
-    one role in each, in the order of their names."""
+    one role in each, in the order of their names; and one limited to a group, with none, only
+    for the apps shared with it, with the roles it gives."""
 
     id: int
     name: str
@@ -292,6 +362,8 @@ class TokenInfo:
     made_by: str | None
     # When it stops working: None for one that never does.
     expires_at: datetime | None
+    # The group it is limited to, if it is: then it has no limits of its own, `()`.
+    group: str | None = None
 
     def expired(self, now: datetime) -> bool:
         """Whether it no longer works, at `now`."""
@@ -414,6 +486,10 @@ class _App(Base):
     description: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     published_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # The group whose token started it as a draft, if one did: what that token may build.
+    made_for_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("groups.id", name="apps_made_for_group_id_fkey"), nullable=True
+    )
     look: Mapped[_AppLook | None] = relationship(lazy="joined", cascade="all, delete-orphan")
     titled: Mapped[_AppTitle | None] = relationship(lazy="joined", cascade="all, delete-orphan")
 
@@ -520,6 +596,11 @@ class _Token(Base):
     # When it stops working: None for one its person made to never expire, and for every
     # token made before tokens expired.
     expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The group a limited token is limited to, if it is, instead of apps: it holds the roles
+    # the group gives, never its person's own, and goes when they leave the group.
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("groups.id", name="tokens_group_id_fkey"), nullable=True
+    )
 
 
 class _TokenLimit(Base):
@@ -560,6 +641,90 @@ class _Invitation(Base):
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"))
     email: Mapped[str] = mapped_column(String(320))
     role: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class _Group(Base):
+    """A group of people: an app shared with it reaches each member who accepted it, now and
+    later. Its name shares the logins' namespace. One the embedding app made has no maker and
+    no managers: it manages it alone."""
+
+    __tablename__ = "groups"
+    __table_args__ = (UniqueConstraint("name", name="groups_name_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(39))
+    made_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("people.id", name="groups_made_by_id_fkey"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class _GroupMember(Base):
+    """A person in a group. Until they accept it, they wait, and reach nothing through it."""
+
+    __tablename__ = "group_members"
+    __table_args__ = (
+        UniqueConstraint("group_id", "person_id", name="group_members_group_id_person_id_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", name="group_members_group_id_fkey")
+    )
+    person_id: Mapped[int] = mapped_column(
+        ForeignKey("people.id", name="group_members_person_id_fkey")
+    )
+    manager: Mapped[bool] = mapped_column(Boolean, default=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The email a manager invited them with, which the group shows of them until they accept,
+    # as an invitation's: None for someone added by login.
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    invited_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("people.id", name="group_members_invited_by_id_fkey"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class _GroupInvitation(Base):
+    """An email invited to a group that no account has yet: it becomes a member waiting to
+    accept at the first sign-in with it."""
+
+    __tablename__ = "group_invitations"
+    __table_args__ = (
+        UniqueConstraint("group_id", "email", name="group_invitations_group_id_email_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", name="group_invitations_group_id_fkey")
+    )
+    email: Mapped[str] = mapped_column(String(320))
+    invited_by_id: Mapped[int] = mapped_column(
+        ForeignKey("people.id", name="group_invitations_invited_by_id_fkey")
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class _GroupShare(Base):
+    """A role of an app shared with a group: every member who accepted the group holds it."""
+
+    __tablename__ = "group_shares"
+    __table_args__ = (
+        UniqueConstraint(
+            "group_id", "app_id", "role", name="group_shares_group_id_app_id_role_key"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", name="group_shares_group_id_fkey")
+    )
+    app_id: Mapped[int] = mapped_column(ForeignKey("apps.id", name="group_shares_app_id_fkey"))
+    role: Mapped[str] = mapped_column(String(40))
+    shared_by_id: Mapped[int] = mapped_column(
+        ForeignKey("people.id", name="group_shares_shared_by_id_fkey")
+    )
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
@@ -803,6 +968,7 @@ class Database:
                 session.execute(delete(_Membership).where(_Membership.app_id == row.id))
                 session.execute(delete(_Share).where(_Share.app_id == row.id))
                 session.execute(delete(_Invitation).where(_Invitation.app_id == row.id))
+                session.execute(delete(_GroupShare).where(_GroupShare.app_id == row.id))
                 # A token limited to the app loses that limit, so it never reaches an app made
                 # later with the same name. Limited still, it keeps its other apps, or none.
                 session.execute(delete(_TokenLimit).where(_TokenLimit.app_id == row.id))
@@ -830,9 +996,9 @@ class Database:
         `builds`.
 
         Raises `LoginRefused` when the login breaks the rules a chosen one follows,
-        `LoginTaken` when someone else has it, and `AccountDeleted` when it was a deleted
-        account's, with the same words, so a stranger never learns of the deletion. Raises
-        `EmailTaken` as `known_person` does.
+        `LoginTaken` when someone else or a group has it, and `AccountDeleted` when it was a
+        deleted account's, with the same words as someone else's, so a stranger never learns
+        of the deletion. Raises `EmailTaken` as `known_person` does.
         """
         _aware(now)
         email = _email(email) if email is not None else None
@@ -851,6 +1017,8 @@ class Database:
                     raise AccountDeleted(str(taken))
                 if holder is not None:
                     raise taken
+                if _name_taken(session, login):
+                    raise _taken_by_group(login)
                 # The first person a server ever has is the one who set it up: they may build,
                 # with no command to run. A deleted account's row counts, so it happens once.
                 first = session.scalar(select(_Person.id).limit(1)) is None
@@ -983,10 +1151,11 @@ class Database:
         was forgotten of its identity. None when nobody ever had the login.
 
         In one transaction: the person's tokens, memberships and shares go, the invitations
-        for their email, and everyone's access to the apps they own, so nobody reaches those
-        apps while their files are removed. Their identity, email, rights and last use are
-        cleared, and the row is kept, deleted, as a tombstone that reserves the login. Safe to
-        run again: it then forgets nothing more.
+        for their email, their place in each group, as leaving it does, and everyone's access
+        to the apps they own, so nobody reaches those apps while their files are removed.
+        Their identity, email, rights and last use are cleared, and the row is kept, deleted,
+        as a tombstone that reserves the login. Safe to run again: it then forgets nothing
+        more.
         """
         _aware(now)
         with self._sessions.begin() as session:
@@ -1045,23 +1214,53 @@ class Database:
             )
             return _person_info(person) if person is not None else None
 
-    def roles(self, person_id: int, app: tuple[str, str] | None = None) -> list[HeldRole]:
+    def roles(
+        self,
+        person_id: int,
+        app: tuple[str, str] | None = None,
+        *,
+        only_group: str | None = None,
+    ) -> list[HeldRole]:
         """The roles the person holds in the apps they don't own, by app then role, or in the
         one app named by its owner and name: the one rule that says who reaches what, which
-        every check and every list reads."""
+        every check and every list reads. A role comes from their own membership, or from a
+        group they accepted that the app is shared with.
+
+        With `only_group`, only the roles that group gives them, in their own apps too: what a
+        token limited to the group holds, which never acts as an owner."""
         with self._sessions.begin() as session:
-            return _roles(session, person_id, app)
+            return _roles(session, person_id, app, only_group)
 
-    def may_use(self, login: str, app_login: str, app_name: str, role: str) -> bool:
-        """True when the person owns the app or holds this exact role."""
-        return self._may(login, app_login, app_name, role)
+    def may_use(
+        self,
+        login: str,
+        app_login: str,
+        app_name: str,
+        role: str,
+        *,
+        only_group: str | None = None,
+    ) -> bool:
+        """True when the person owns the app or holds this exact role, or with `only_group`,
+        when that group gives it to them."""
+        return self._may(login, app_login, app_name, role, only_group)
 
-    def may_open(self, login: str, app_login: str, app_name: str) -> bool:
-        """True when the person owns the app or holds any role in it."""
-        return self._may(login, app_login, app_name, None)
+    def may_open(
+        self, login: str, app_login: str, app_name: str, *, only_group: str | None = None
+    ) -> bool:
+        """True when the person owns the app or holds any role in it, or with `only_group`,
+        when that group gives them one."""
+        return self._may(login, app_login, app_name, None, only_group)
 
-    def _may(self, login: str, app_login: str, app_name: str, role: str | None) -> bool:
-        """True when the person owns the app, or holds `role` in it, or with None any role."""
+    def _may(
+        self,
+        login: str,
+        app_login: str,
+        app_name: str,
+        role: str | None,
+        only_group: str | None,
+    ) -> bool:
+        """True when the person owns the app, unless `only_group` is given, or holds `role` in
+        it, or with None any role, as `roles` reads them."""
         with self._sessions.begin() as session:
             app = session.execute(
                 select(_App, _Person)
@@ -1071,22 +1270,25 @@ class Database:
             if app is None:
                 return False
             row, owner = app
-            if owner.login == login:
+            if owner.login == login and only_group is None:
                 return True
             person = session.scalar(select(_Person).where(_Person.login == login))
-            return person is not None and _holds(session, person.id, row.id, role)
+            return person is not None and _holds(session, person.id, row.id, role, only_group)
 
-    def visible_apps(self, login: str) -> list[AppInfo]:
-        """Apps the person owns or holds a role in, sorted by owner and name."""
+    def visible_apps(self, login: str, *, only_group: str | None = None) -> list[AppInfo]:
+        """Apps the person owns or holds a role in, sorted by owner and name, or with
+        `only_group`, those the group gives them a role in."""
         with self._sessions.begin() as session:
             person = session.scalar(select(_Person).where(_Person.login == login))
             if person is None:
                 return []
-            held = _held(person.id)
+            reached = _App.id.in_(select(_held(person.id, only_group).c.app_id))
+            if only_group is None:
+                reached = or_(_App.owner_id == person.id, reached)
             rows = session.execute(
                 select(_App, _Person)
                 .join(_Person)
-                .where(or_(_App.owner_id == person.id, _App.id.in_(select(held.c.app_id))))
+                .where(reached)
                 .order_by(_Person.login, _App.name)
             )
             return [_info(row, owner.login) for row, owner in rows]
@@ -1247,8 +1449,9 @@ class Database:
             ]
 
     def claim_invitations(self, person: PersonInfo, now: datetime) -> list[PendingShare]:
-        """Turn this person's invitations into shares for them to accept; safe to call
-        twice."""
+        """Turn this person's invitations into shares for them to accept, and those to groups
+        into places in them to accept, and give the shares; safe to call twice. An invitation
+        to a group stays while they are in `MAX_GROUPS` groups, for a later sign-in."""
         _aware(now)
         if person.email is None:
             return []
@@ -1267,6 +1470,7 @@ class Database:
                     )
                     claimed.append(PendingShare(owner.login, app_row.name, invitation.role, now))
                 session.delete(invitation)
+            _claim_groups(session, person.id, person.email)
             return claimed
 
     def remove_member(
@@ -1316,6 +1520,330 @@ class Database:
                 )
             )
 
+    def name_taken(self, name: str) -> bool:
+        """Whether a person has or had `name` as their login, or a group has it as its name:
+        logins and groups' names are one namespace."""
+        with self._sessions.begin() as session:
+            return _name_taken(session, name)
+
+    def make_group(self, name: str, now: datetime, *, by: int | None = None) -> GroupInfo:
+        """Make a group named `name`, by the person `by`, who must be allowed to build and
+        becomes its first manager, accepted, or with None, by the embedding app: such a group
+        has no managers. Raises `GroupRefused` for a name that breaks the logins' rules, or
+        that a person or a group has, and for a maker who may not build or is in
+        `MAX_GROUPS` groups."""
+        _aware(now)
+        name = name.strip().lower()
+        if (problem := login_problem(name, "group name")) is not None:
+            raise GroupRefused(problem)
+        taken = GroupRefused(f"The name {name!r} is taken: choose another one.")
+        try:
+            with self._sessions.begin() as session:
+                if _name_taken(session, name):
+                    raise taken
+                if by is not None:
+                    maker = session.get(_Person, by)
+                    if maker is None or not may(_person_info(maker), Right.BUILD):
+                        raise GroupRefused(
+                            "Making a group isn't open to you on this server, as building "
+                            "apps isn't: ask its operator."
+                        )
+                    if not _has_room(session, maker):
+                        raise GroupRefused(
+                            f"You are in {MAX_GROUPS} groups, the most a person may be in: "
+                            "leave one first."
+                        )
+                group = _Group(name=name, made_by_id=by, created_at=now)
+                session.add(group)
+                session.flush()
+                if by is not None:
+                    session.add(
+                        _GroupMember(
+                            group_id=group.id,
+                            person_id=by,
+                            manager=True,
+                            accepted_at=now,
+                            created_at=now,
+                        )
+                    )
+                    session.flush()
+                return _group_info(session, group)
+        except IntegrityError:
+            # Another request took the name meanwhile.
+            raise taken from None
+
+    def group(self, name: str) -> GroupInfo | None:
+        """The group with this name, or None. Who may read what of it is the caller's to
+        check, as `GroupInfo` says."""
+        with self._sessions.begin() as session:
+            row = _group_row(session, name)
+            return None if row is None else _group_info(session, row)
+
+    def groups(self, person_id: int) -> list[PersonGroup]:
+        """The groups the person is in, accepted or waiting, by name."""
+        with self._sessions.begin() as session:
+            rows = session.execute(
+                select(_GroupMember, _Group.name)
+                .join(_Group, _Group.id == _GroupMember.group_id)
+                .where(_GroupMember.person_id == person_id)
+            )
+            found = [
+                PersonGroup(
+                    name,
+                    row.manager,
+                    row.accepted_at is not None,
+                    row.accepted_at or row.created_at,
+                )
+                for row, name in rows
+            ]
+            return sorted(found, key=lambda one: one.name)
+
+    def invite_to_group(self, name: str, email: str, now: datetime, *, by: int) -> None:
+        """Invite an email to the group, by one of its managers: a known person becomes a
+        member who waits to accept it, and an unknown email an invitation, which its first
+        sign-in claims. Someone in it already, or invited already, changes nothing. Which of
+        these happened is never told, nor anything that would tell it: until they accept,
+        the group shows only the email. Raises `GroupRefused` for anyone but a manager, and
+        for a group with `MAX_GROUP_MEMBERS` already, whoever the email is: refusing only some
+        would tell who is in it."""
+        _aware(now)
+        email = _email(email)
+        with self._sessions.begin() as session:
+            group = _managed(session, name, by)
+            # It holds the group before reading who is in it, so that two invitations at once
+            # see each other.
+            _room_in(session, group)
+            person = session.scalar(select(_Person).where(_Person.email == email, _LIVE))
+            member = None if person is None else _member_row(session, group.id, person.id)
+            if member is not None:
+                if member.accepted_at is None:
+                    # The email typed last, as a share keeps it.
+                    member.email = email
+                return
+            invited = session.scalar(
+                select(_GroupInvitation).where(
+                    _GroupInvitation.group_id == group.id, _GroupInvitation.email == email
+                )
+            )
+            # A person in `MAX_GROUPS` groups gets an invitation instead, which a later sign-in
+            # claims once they have room: refusing would tell that the email is theirs.
+            joins = person is not None and _has_room(session, person)
+            if invited is not None and not joins:
+                return
+            if person is None or not joins:
+                session.add(
+                    _GroupInvitation(
+                        group_id=group.id, email=email, invited_by_id=by, created_at=now
+                    )
+                )
+                return
+            if invited is not None:
+                session.delete(invited)
+            session.add(
+                _GroupMember(
+                    group_id=group.id,
+                    person_id=person.id,
+                    email=email,
+                    invited_by_id=by,
+                    created_at=now,
+                )
+            )
+
+    def add_to_group(self, name: str, login: str, now: datetime) -> None:
+        """Add the person with this login to the group, accepted, for the embedding app: one
+        waiting to accept it accepts it now, and one in it already changes nothing. Raises
+        `GroupRefused` when there is no such group or person, or either is full."""
+        _aware(now)
+        with self._sessions.begin() as session:
+            group = _managed(session, name, None)
+            _add_accepted(session, group, login, now)
+
+    def set_group_members(self, name: str, logins: Collection[str], now: datetime) -> None:
+        """Make the group's members exactly the people with these logins, for the embedding app:
+        those missing are added, accepted, those waiting accept it, and anyone else in it is
+        removed, as `leave_group` removes them. The same list again changes nothing. Raises
+        `GroupRefused`, and changes nothing, when there is no such group, a login is
+        nobody's, or someone added is in `MAX_GROUPS` groups, or the list and the group's
+        invitations hold more than `MAX_GROUP_MEMBERS`."""
+        _aware(now)
+        wanted = {login.strip().lower() for login in logins}
+        with self._sessions.begin() as session:
+            group = _managed(session, name, None)
+            _hold(session, _Group, group.id)
+            for member, login in session.execute(
+                select(_GroupMember, _Person.login)
+                .join(_Person, _Person.id == _GroupMember.person_id)
+                .where(_GroupMember.group_id == group.id)
+            ).all():
+                if login not in wanted:
+                    _leave(session, member)
+            for login in sorted(wanted):
+                _add_accepted(session, group, login, now)
+            _settle(session, group)
+
+    def accept_group(self, person_id: int, name: str, now: datetime) -> bool:
+        """Accept the group the person was invited to, so that every app shared with it reaches
+        them, now and later. False when no invitation of theirs waits there."""
+        _aware(now)
+        with self._sessions.begin() as session:
+            member = _membership_of(session, person_id, name)
+            if member is None or member.accepted_at is not None:
+                return False
+            member.accepted_at = now
+            return True
+
+    def decline_group(self, person_id: int, name: str) -> bool:
+        """Decline the group the person was invited to. False when no invitation of theirs
+        waits there: one who accepted it leaves it with `leave_group`."""
+        with self._sessions.begin() as session:
+            member = _membership_of(session, person_id, name)
+            if member is None or member.accepted_at is not None:
+                return False
+            _leave(session, member)
+            return True
+
+    def leave_group(self, person_id: int, name: str) -> bool:
+        """Take the person out of the group, accepted or waiting, as `_leave` says. False when
+        they weren't in it."""
+        with self._sessions.begin() as session:
+            member = _membership_of(session, person_id, name)
+            if member is None:
+                return False
+            group = session.get_one(_Group, member.group_id)
+            _leave(session, member)
+            _settle(session, group)
+            return True
+
+    def remove_from_group(self, name: str, who: str, *, by: int | None) -> bool:
+        """Remove someone from the group, by one of its managers, or with `by` None, by the
+        embedding app, as `leave_group` does: a member who accepted it, by their login, or
+        someone invited who hasn't, by the email the group shows of them. False when nobody
+        was there. Raises `GroupRefused` for anyone but a manager, and when there is no such
+        group."""
+        given = who.strip().lower()
+        with self._sessions.begin() as session:
+            group = _managed(session, name, by)
+            invited = False
+            if "@" in given:
+                gone = session.execute(
+                    delete(_GroupInvitation).where(
+                        _GroupInvitation.group_id == group.id, _GroupInvitation.email == given
+                    )
+                )
+                invited = bool(getattr(gone, "rowcount", 0))
+                named = (_GroupMember.email == given) & _GroupMember.accepted_at.is_(None)
+            else:
+                person = select(_Person.id).where(_Person.login == given).scalar_subquery()
+                named = _GroupMember.person_id == person
+                if by is not None:
+                    # Who waits shows by email alone, so a manager names only who accepted.
+                    named &= _GroupMember.accepted_at.is_not(None)
+            leaving = session.scalars(
+                select(_GroupMember).where(_GroupMember.group_id == group.id, named)
+            ).all()
+            for member in leaving:
+                _leave(session, member)
+            _settle(session, group)
+            return invited or bool(leaving)
+
+    def set_manager(self, name: str, login: str, manager: bool, *, by: int) -> None:
+        """Make a member who accepted the group one of its managers, or with `manager` False,
+        no longer one, by one of its managers. Raises `GroupRefused` for anyone but a manager,
+        for someone not in it, and for its last manager, who makes another one first."""
+        with self._sessions.begin() as session:
+            group = _managed(session, name, by)
+            person = session.scalar(select(_Person.id).where(_Person.login == login))
+            member = None if person is None else _member_row(session, group.id, person)
+            if member is None or member.accepted_at is None:
+                raise GroupRefused(
+                    f"{login} isn't a member of {name}: only a member who accepted it manages it."
+                )
+            if not manager and member.manager and _manager_count(session, group.id) == 1:
+                raise GroupRefused(
+                    f"{login} is the only manager of {name}: make another member a manager first."
+                )
+            member.manager = manager
+
+    def delete_group(self, name: str, *, by: int | None = None) -> bool:
+        """Delete the group, by one of its managers, or with `by` None, by the embedding app:
+        its members, invitations and shares go, and the tokens limited to it are revoked.
+        False when there was no such group, for the embedding app. Raises `GroupRefused` for
+        anyone but a manager."""
+        with self._sessions.begin() as session:
+            if by is None and _group_row(session, name) is None:
+                return False
+            _delete_group(session, _managed(session, name, by))
+            return True
+
+    def share_with_group(
+        self, owner_login: str, app_name: str, group: str, role: str, now: datetime
+    ) -> None:
+        """Share the owner's published app with a group they accepted, under `role`: every
+        member who accepted it holds the role, now and later, and the owner, who holds every
+        role, gains nothing. Shared already, it changes nothing. The caller checks the role
+        against the app, as `sharing.share_with_group` does. Raises `GroupRefused` for an app
+        not published, and a group the owner isn't a member of: only its members share with
+        it."""
+        _aware(now)
+        role = _role(role)
+        with self._sessions.begin() as session:
+            app = _owned_app(session, owner_login, app_name)
+            if app.published_at is None:
+                raise GroupRefused(
+                    f"{owner_login}/{app_name} isn't published yet: publish it before you share it."
+                )
+            member = _membership_of(session, app.owner_id, group)
+            if member is None or member.accepted_at is None:
+                raise GroupRefused(
+                    f"You aren't a member of a group named {group}: only its members share with it."
+                )
+            # Before reading what is shared, so that two shares at once see each other.
+            _hold(session, _App, app.id)
+            found = session.scalar(
+                select(_GroupShare.id).where(
+                    _GroupShare.group_id == member.group_id,
+                    _GroupShare.app_id == app.id,
+                    _GroupShare.role == role,
+                )
+            )
+            if found is None:
+                session.add(
+                    _GroupShare(
+                        group_id=member.group_id,
+                        app_id=app.id,
+                        role=role,
+                        shared_by_id=app.owner_id,
+                        created_at=now,
+                    )
+                )
+
+    def unshare_from_group(
+        self, owner_login: str, app_name: str, group: str, role: str | None = None
+    ) -> list[str]:
+        """Take the owner's app back from a group, as `role` alone or as every role, and give
+        the roles taken back: none when nothing was shared. `role` is read as `share_with_group`
+        keeps it, and member, as people read `-`, the one role of an app without roles, is
+        that one too."""
+        roles = None
+        if role is not None:
+            # Kept stripped; an empty one matches nothing, as before.
+            role = role.strip()
+            roles = {role, "-"} if role == "member" else {role}
+        with self._sessions.begin() as session:
+            app = _owned_app(session, owner_login, app_name)
+            row = _group_row(session, group)
+            if row is None:
+                return []
+            query = select(_GroupShare).where(
+                _GroupShare.group_id == row.id, _GroupShare.app_id == app.id
+            )
+            if roles is not None:
+                query = query.where(_GroupShare.role.in_(roles))
+            shares = session.scalars(query).all()
+            for share in shares:
+                session.delete(share)
+            return sorted(share.role for share in shares)
+
     def create_token(
         self,
         person_id: int,
@@ -1324,11 +1852,15 @@ class Database:
         limits: Sequence[TokenLimit] | None = None,
         made_by: str | None = None,
         days: int | None = api_tokens.DEFAULT_DAYS,
+        *,
+        group: str | None = None,
     ) -> tuple[TokenInfo, str]:
         """Make a named token for a person, and return it with the token itself, which is
         never kept. With `limits`, it works only on those apps' endpoints, each as its role:
         one the person holds, or any for the app's owner, whose roles the caller checks
-        against the app. It works for `days`, one of `LIFETIMES`, or for good with None.
+        against the app. With `group`, one the person accepted, instead of limits, it holds
+        only the roles that group gives them, and goes when they leave it. It works for
+        `days`, one of `LIFETIMES`, or for good with None.
 
         With `made_by`, the public id of the person's token that makes it, it names that
         token, goes when that one is revoked, and never outlives it: `days` None is then the
@@ -1338,8 +1870,9 @@ class Database:
         one app, a limit the person may not have, a lifetime that isn't one, or a token made
         by a token that is gone, is limited, expires too soon, would make one for everywhere
         or one that outlives it: `MakerExpiring` when it expires within the shortest
-        lifetime."""
-        info, token, _ = self._create_token(person_id, name, now, limits, made_by, days)
+        lifetime. Raises `ValueError` too for both limits and a group, and a group they aren't
+        a member of."""
+        info, token, _ = self._create_token(person_id, name, now, limits, made_by, days, group)
         return info, token
 
     def replace_embedded_token(
@@ -1349,14 +1882,17 @@ class Database:
         now: datetime,
         limits: Sequence[TokenLimit] | None,
         days: int | None,
+        *,
+        group: str | None = None,
     ) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
         """Make the embedding app's token for a person, `name` being its whole name, `embed:
-        …`, as `create_token` makes one, and return it with the token itself and the tokens
-        it replaced, each by its public id and name. In the same transaction, the person's
-        token of the same name, if any, is revoked first, with the tokens it made, as
-        `revoke_token` does: a token never outlives its maker. They are given in that order,
-        or none. Raises `ValueError` as `create_token` does, and then revokes nothing."""
-        return self._create_token(person_id, name, now, limits, None, days, embedded=True)
+        …`, as `create_token` makes one, limited to `limits` or to `group`, and return it with
+        the token itself and the tokens it replaced, each by its public id and name. In the
+        same transaction, the person's token of the same name, if any, is revoked first, with
+        the tokens it made, as `revoke_token` does: a token never outlives its maker. They are
+        given in that order, or none. Raises `ValueError` as `create_token` does, and then
+        revokes nothing."""
+        return self._create_token(person_id, name, now, limits, None, days, group, embedded=True)
 
     def _create_token(
         self,
@@ -1366,13 +1902,18 @@ class Database:
         limits: Sequence[TokenLimit] | None,
         made_by: str | None,
         days: int | None,
+        group: str | None = None,
         *,
         embedded: bool = False,
     ) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
         """Make a token, as `create_token` says, or with `embedded`, the embedding app's, as
         `replace_embedded_token` says."""
         _aware(now)
-        if limits is None and made_by is not None:
+        if group is not None and limits is not None:
+            raise ValueError(
+                "A token is limited to apps or to a group, never both: choose one of them."
+            )
+        if limits is None and group is None and made_by is not None:
             raise ValueError(
                 "A token made with a token works only for the apps you choose: limit it to them."
             )
@@ -1394,15 +1935,17 @@ class Database:
                 )
                 replaced = _revoke(session, same) if same is not None else []
             name, limits, apps = _new_token(session, person_id, name, limits, now, embedded)
+            group_id = None if group is None else _token_group(session, person_id, group)
             row = _Token(
                 person_id=person_id,
                 name=name,
                 hash=api_tokens.digest(token),
                 public_id=api_tokens.new_id(),
                 created_at=now,
-                limited=limits is not None,
+                limited=limits is not None or group is not None,
                 made_by=parent.id if parent is not None else None,
                 expires_at=expires_at,
+                group_id=group_id,
             )
             session.add(row)
             try:
@@ -1415,7 +1958,9 @@ class Database:
             for app, limit in apps:
                 session.add(_TokenLimit(token_id=row.id, app_id=app.id, role=limit.role))
             maker = parent.name if parent is not None else None
-            return _token_info(row, limits, maker), token, replaced
+            if group is not None:
+                limits = ()
+            return _token_info(row, limits, maker, group), token, replaced
 
     def check_token(
         self, person_id: int, name: str, limits: Sequence[TokenLimit], now: datetime
@@ -1429,19 +1974,23 @@ class Database:
     def tokens(self, person_id: int) -> list[TokenInfo]:
         """A person's tokens, newest first, each with the name of the token that made it."""
         with self._sessions.begin() as session:
-            rows = session.scalars(
-                select(_Token)
+            rows = session.execute(
+                select(_Token, _Group.name)
+                .outerjoin(_Group, _Group.id == _Token.group_id)
                 .where(_Token.person_id == person_id)
                 .order_by(_Token.created_at.desc(), _Token.id.desc())
             ).all()
-            limits = _limits_of(session, [row.id for row in rows if row.limited])
+            limits = _limits_of(session, [row.id for row, _ in rows if row.limited])
             # A token's maker is the same person's: it is in this list.
-            names = {row.id: row.name for row in rows}
+            names = {row.id: row.name for row, _ in rows}
             return [
                 _token_info(
-                    row, limits.get(row.id, ()) if row.limited else None, names.get(row.made_by)
+                    row,
+                    limits.get(row.id, ()) if row.limited else None,
+                    names.get(row.made_by),
+                    group,
                 )
-                for row in rows
+                for row, group in rows
             ]
 
     def find_token(self, person_id: int, public_id: str) -> tuple[int, str] | None:
@@ -1467,37 +2016,37 @@ class Database:
         self, token: str, now: datetime
     ) -> tuple[PersonInfo, tuple[TokenLimit, ...] | None, api_tokens.ApiToken] | None:
         """The person a token acts as, the apps and roles it is limited to, None for
-        everywhere, and its name and id, or None when it is no token of theirs. Its last use is
-        kept to the minute. Raises `TokenExpired` for one that expired, whose use isn't kept."""
+        everywhere, and its name, id and group, or None when it is no token of theirs. A token
+        limited to a group has no apps, `()`, and its group's name in `ApiToken.group`: it
+        reaches only what that group gives. A limited token with neither, whose apps are all
+        gone, is no token. Its last use is kept to the minute. Raises `TokenExpired` for one
+        that expired, whose use isn't kept."""
         _aware(now)
         if not api_tokens.is_token(token):
             return None
         wanted = api_tokens.digest(token)
         with self._sessions.begin() as session:
             found = session.execute(
-                select(_Token, _Person)
+                select(_Token, _Person, _Group.name)
                 .join(_Person, _Token.person_id == _Person.id)
+                .outerjoin(_Group, _Group.id == _Token.group_id)
                 .where(_Token.hash == wanted, _LIVE)
             ).one_or_none()
             if found is None:
                 return None
-            row, person = found
+            row, person, group = found
             limits = _limits_of(session, [row.id]).get(row.id, ()) if row.limited else None
+            named = api_tokens.ApiToken(row.name, row.public_id, row.limited, group)
             if _expired(row, now):
                 assert row.expires_at is not None
-                named = api_tokens.ApiToken(row.name, row.public_id, row.limited)
                 raise TokenExpired(_person_info(person), limits, named, row.expires_at)
-            if limits == ():
+            if limits == () and group is None:
                 # A limited token whose apps are all gone works nowhere, never everywhere.
                 return None
             last = row.last_used_at
             if last is None or (now - last).total_seconds() >= 60:
                 row.last_used_at = now
-            return (
-                _person_info(person),
-                limits,
-                api_tokens.ApiToken(row.name, row.public_id, row.limited),
-            )
+            return _person_info(person), limits, named
 
     def add_webhook(
         self,
@@ -2035,7 +2584,7 @@ def _ownerless(session: Session, name: str) -> _Sandbox | None:
     return session.scalars(query.order_by(_Sandbox.id).limit(1)).first()
 
 
-def _hold(session: Session, table: type[_App] | type[_Person], row_id: int) -> None:
+def _hold(session: Session, table: type[_App] | type[_Person] | type[_Group], row_id: int) -> None:
     """Write the row `row_id` of `table` first in the session's transaction: it holds back any
     other transaction that does the same, in any process, until this one ends, so that what
     it counts next is all there is."""
@@ -2175,12 +2724,13 @@ def _waiting(person: _Person) -> bool:
 
 
 def _holds_nothing(session: Session, person_id: int) -> bool:
-    """Whether the person owns no app, a draft included, and holds no membership, share or
-    token: nothing that deleting their account would lose."""
+    """Whether the person owns no app, a draft included, and holds no membership, share,
+    place in a group or token: nothing that deleting their account would lose."""
     held = (
         select(_App.id).where(_App.owner_id == person_id),
         select(_Membership.id).where(_Membership.person_id == person_id),
         select(_Share.id).where(_Share.person_id == person_id),
+        select(_GroupMember.id).where(_GroupMember.person_id == person_id),
         select(_Token.id).where(_Token.person_id == person_id),
     )
     return all(session.scalar(query.limit(1)) is None for query in held)
@@ -2206,8 +2756,9 @@ def _person_for_login(
 ) -> _Person:
     """The person row for an owner login, made with no provider identity when it is new.
 
-    A new login follows the rules a chosen one does. With `email`, a person with no identity
-    yet waits for that email. A deleted account's login is refused with `AccountDeleted`.
+    A new login follows the rules a chosen one does, and is no group's name, or raises
+    `LoginTaken`. With `email`, a person with no identity yet waits for that email. A deleted
+    account's login is refused with `AccountDeleted`.
     """
     person = session.scalar(select(_Person).where(_Person.login == login))
     if person is not None and person.deleted_at is not None:
@@ -2222,6 +2773,8 @@ def _person_for_login(
         refusal = login_problem(login)
         if refusal is not None:
             raise LoginRefused(refusal)
+        if _name_taken(session, login):
+            raise _taken_by_group(login)
         person = _Person(login=login, email=email, created_at=now)
         session.add(person)
         session.flush()
@@ -2243,10 +2796,18 @@ def _close(session: Session, person: _Person, now: datetime) -> Forgotten:
     session.execute(delete(_Share).where(_Share.person_id == person.id))
     if person.email is not None:
         session.execute(delete(_Invitation).where(_Invitation.email == person.email))
+        session.execute(delete(_GroupInvitation).where(_GroupInvitation.email == person.email))
+    for member in session.scalars(
+        select(_GroupMember).where(_GroupMember.person_id == person.id)
+    ).all():
+        group = session.get_one(_Group, member.group_id)
+        _leave(session, member)
+        _settle(session, group)
     owned = select(_App.id).where(_App.owner_id == person.id)
     session.execute(delete(_Membership).where(_Membership.app_id.in_(owned)))
     session.execute(delete(_Share).where(_Share.app_id.in_(owned)))
     session.execute(delete(_Invitation).where(_Invitation.app_id.in_(owned)))
+    session.execute(delete(_GroupShare).where(_GroupShare.app_id.in_(owned)))
     session.execute(delete(_TokenLimit).where(_TokenLimit.app_id.in_(owned)))
     # Nobody's runner is called about apps on their way out.
     session.execute(delete(_Webhook).where(_Webhook.app_id.in_(owned)))
@@ -2324,7 +2885,10 @@ def _deleted(login: str) -> str:
 
 
 def _token_info(
-    row: _Token, limits: tuple[TokenLimit, ...] | None, made_by: str | None
+    row: _Token,
+    limits: tuple[TokenLimit, ...] | None,
+    made_by: str | None,
+    group: str | None = None,
 ) -> TokenInfo:
     return TokenInfo(
         row.id,
@@ -2335,7 +2899,19 @@ def _token_info(
         row.public_id,
         made_by,
         row.expires_at,
+        group,
     )
+
+
+def _token_group(session: Session, person_id: int, name: str) -> int:
+    """The id of the group a new token is limited to, once its person accepted it. Raises
+    `ValueError`."""
+    member = _membership_of(session, person_id, name)
+    if member is None or member.accepted_at is None:
+        raise ValueError(
+            f"You aren't a member of a group named {name}: limit the token to one of yours."
+        )
+    return member.group_id
 
 
 def _maker(session: Session, person_id: int, public_id: str, now: datetime) -> _Token:
@@ -2514,33 +3090,293 @@ def _owner_email(session: Session, app: _App) -> str:
     return owner.email or "" if owner is not None else ""
 
 
-def _held(person_id: int) -> Subquery:
-    """The `app_id` and `role` of each role the person holds: the one rule that grants access,
-    which `_roles`, `_holds` and `Database.visible_apps` read."""
-    direct = select(_Membership.app_id, _Membership.role)
-    return direct.where(_Membership.person_id == person_id).subquery()
+def _name_taken(session: Session, name: str) -> bool:
+    """Whether a person has or had `name` as their login, as a deleted account's is kept, or
+    a group has it as its name: logins and groups' names are one namespace."""
+    person = select(_Person.id).where(_Person.login == name)
+    group = select(_Group.id).where(_Group.name == name)
+    return any(session.scalar(query.limit(1)) is not None for query in (person, group))
 
 
-def _roles(session: Session, person_id: int, app: tuple[str, str] | None) -> list[HeldRole]:
-    """The roles the person holds in the apps they don't own, by app then role, or in `app`
-    alone, by its owner and name."""
-    held = _held(person_id)
+def _taken_by_group(login: str) -> LoginTaken:
+    """Why a login a group has as its name is refused, and what to do."""
+    return LoginTaken(f"A group is named {login!r}, and no login may be: choose another one.")
+
+
+def _group_row(session: Session, name: str) -> _Group | None:
+    return session.scalar(select(_Group).where(_Group.name == name))
+
+
+def _member_row(session: Session, group_id: int, person_id: int) -> _GroupMember | None:
+    """The person's place in the group, accepted or waiting, if they have one."""
+    return session.scalar(
+        select(_GroupMember).where(
+            _GroupMember.group_id == group_id, _GroupMember.person_id == person_id
+        )
+    )
+
+
+def _membership_of(session: Session, person_id: int, name: str) -> _GroupMember | None:
+    """The person's place in the group with this name, accepted or waiting, if they have one."""
+    return session.scalar(
+        select(_GroupMember)
+        .join(_Group, _Group.id == _GroupMember.group_id)
+        .where(_GroupMember.person_id == person_id, _Group.name == name)
+    )
+
+
+def _manager_count(session: Session, group_id: int) -> int:
+    """How many managers the group has, who all accepted it."""
+    count = select(func.count()).select_from(_GroupMember)
+    count = count.where(_GroupMember.group_id == group_id, _GroupMember.manager)
+    return session.scalar(count) or 0
+
+
+def _managed(session: Session, name: str, by: int | None) -> _Group:
+    """The group with this name, for one of its managers, `by`, to change, or with None, for
+    the embedding app. Raises `GroupRefused` for anyone else, and when there is no such
+    group: one the person isn't in reads as missing."""
+    group = _group_row(session, name)
+    if by is None:
+        if group is None:
+            raise GroupRefused(f"There is no group {name} here: make it first.")
+        return group
+    member = None if group is None else _member_row(session, group.id, by)
+    if group is None or member is None or member.accepted_at is None:
+        raise GroupRefused(f"You aren't a member of a group named {name}: check its name.")
+    if not member.manager:
+        raise GroupRefused(f"Only a manager of {name} may do that: ask one of them.")
+    return group
+
+
+def _room_in(session: Session, group: _Group) -> None:
+    """Raise `GroupRefused` when the group holds `MAX_GROUP_MEMBERS` people, those waiting
+    and those invited by an email with no account included. It holds the group's row, so that
+    two people added at once count each other."""
+    _hold(session, _Group, group.id)
+    held = (
+        select(func.count()).select_from(_GroupMember).where(_GroupMember.group_id == group.id),
+        select(func.count())
+        .select_from(_GroupInvitation)
+        .where(_GroupInvitation.group_id == group.id),
+    )
+    if sum(session.scalar(query) or 0 for query in held) >= MAX_GROUP_MEMBERS:
+        raise GroupRefused(
+            f"{group.name} has {MAX_GROUP_MEMBERS} members and invitations, the most a group "
+            "may have: remove one first."
+        )
+
+
+def _has_room(session: Session, person: _Person) -> bool:
+    """Whether the person is in fewer than `MAX_GROUPS` groups, accepted or waiting. It holds
+    the person's row, so that two groups added at once count each other."""
+    _hold(session, _Person, person.id)
+    count = select(func.count()).select_from(_GroupMember)
+    count = count.where(_GroupMember.person_id == person.id)
+    return (session.scalar(count) or 0) < MAX_GROUPS
+
+
+def _add_accepted(session: Session, group: _Group, login: str, now: datetime) -> None:
+    """Add the person with this login to the group, accepted, as `Database.add_to_group`
+    says."""
+    person = session.scalar(select(_Person).where(_Person.login == login, _LIVE))
+    if person is None:
+        raise GroupRefused(f"Nobody has the login {login!r} here: make the account first.")
+    # Before reading who is in it, so that two adds at once see each other.
+    _hold(session, _Group, group.id)
+    member = _member_row(session, group.id, person.id)
+    if member is not None:
+        if member.accepted_at is None:
+            member.accepted_at = now
+        return
+    if person.email is not None:
+        # Their own invitation makes room for them: they take its place.
+        session.execute(
+            delete(_GroupInvitation).where(
+                _GroupInvitation.group_id == group.id, _GroupInvitation.email == person.email
+            )
+        )
+    _room_in(session, group)
+    if not _has_room(session, person):
+        raise GroupRefused(
+            f"{login} is in {MAX_GROUPS} groups, the most a person may be in: take them out of "
+            "one first."
+        )
+    session.add(
+        _GroupMember(group_id=group.id, person_id=person.id, accepted_at=now, created_at=now)
+    )
+    session.flush()
+
+
+def _claim_groups(session: Session, person_id: int, email: str) -> None:
+    """Turn the invitations to groups for the person's email into places to accept, each as
+    the manager made it, while they have room."""
+    person = session.get_one(_Person, person_id)
+    invitations = select(_GroupInvitation).where(_GroupInvitation.email == email)
+    for invitation in session.scalars(invitations).all():
+        # Before reading who is in it, so that two sign-ins at once, or an invitation made
+        # meanwhile, see each other: the first one claims it, and the others find it claimed.
+        _hold(session, _Group, invitation.group_id)
+        if _member_row(session, invitation.group_id, person_id) is None:
+            if not _has_room(session, person):
+                continue
+            session.add(
+                _GroupMember(
+                    group_id=invitation.group_id,
+                    person_id=person_id,
+                    email=invitation.email,
+                    invited_by_id=invitation.invited_by_id,
+                    created_at=invitation.created_at,
+                )
+            )
+        session.execute(delete(_GroupInvitation).where(_GroupInvitation.id == invitation.id))
+        session.flush()
+
+
+def _leave(session: Session, member: _GroupMember) -> None:
+    """Take a person out of a group, at once: from their next call, they reach nothing
+    through it. The shares of their apps with it go, as only members share with it, and their
+    tokens limited to it are revoked. The caller then settles the group, with `_settle`."""
+    owned = select(_App.id).where(_App.owner_id == member.person_id)
+    session.execute(
+        delete(_GroupShare).where(
+            _GroupShare.group_id == member.group_id, _GroupShare.app_id.in_(owned)
+        )
+    )
+    tokens = select(_Token).where(
+        _Token.person_id == member.person_id, _Token.group_id == member.group_id
+    )
+    for token in session.scalars(tokens).all():
+        _revoke(session, token)
+    session.delete(member)
+    session.flush()
+
+
+def _settle(session: Session, group: _Group) -> None:
+    """Keep a group a person made managed once someone left it: with nobody left who
+    accepted it, it is deleted, and with no manager, the member who accepted it first becomes
+    one. One the embedding app made has no managers, and is left as it is."""
+    if group.made_by_id is None:
+        return
+    accepted = session.scalars(
+        select(_GroupMember)
+        .where(_GroupMember.group_id == group.id, _GroupMember.accepted_at.is_not(None))
+        .order_by(_GroupMember.accepted_at, _GroupMember.id)
+    ).all()
+    if not accepted:
+        _delete_group(session, group)
+    elif not any(one.manager for one in accepted):
+        accepted[0].manager = True
+
+
+def _delete_group(session: Session, group: _Group) -> None:
+    """Delete a group: its members, invitations and shares go, the tokens limited to it are
+    revoked, and the drafts its tokens started are no longer its."""
+    for table in (_GroupShare, _GroupInvitation, _GroupMember):
+        session.execute(delete(table).where(table.group_id == group.id))
+    for token in session.scalars(select(_Token).where(_Token.group_id == group.id)).all():
+        _revoke(session, token)
+    session.execute(
+        update(_App).where(_App.made_for_group_id == group.id).values(made_for_group_id=None)
+    )
+    session.delete(group)
+    session.flush()
+
+
+def _group_info(session: Session, group: _Group) -> GroupInfo:
+    """The group as `GroupInfo` says, read in a few queries."""
+    made_by = None
+    if group.made_by_id is not None:
+        made_by = session.scalar(select(_Person.login).where(_Person.id == group.made_by_id))
+    members, waiting = [], []
+    rows = session.execute(
+        select(_GroupMember, _Person.login)
+        .join(_Person, _Person.id == _GroupMember.person_id)
+        .where(_GroupMember.group_id == group.id)
+    )
+    for member, login in rows:
+        if member.accepted_at is not None:
+            members.append(GroupMemberInfo(login, member.manager, member.accepted_at))
+        else:
+            # Shown by the email the manager typed, as an invitation is.
+            waiting.append(WaitingMember(member.email or "", member.created_at))
+    invited = session.scalars(select(_GroupInvitation).where(_GroupInvitation.group_id == group.id))
+    waiting += [WaitingMember(one.email, one.created_at) for one in invited]
+    owner = aliased(_Person)
+    shares = [
+        GroupShareInfo(login, name, share.role, share.created_at)
+        for share, name, login in session.execute(
+            select(_GroupShare, _App.name, owner.login)
+            .join(_App, _App.id == _GroupShare.app_id)
+            .join(owner, owner.id == _App.owner_id)
+            .where(_GroupShare.group_id == group.id)
+        )
+    ]
+    return GroupInfo(
+        group.name,
+        made_by,
+        group.created_at,
+        tuple(sorted(members, key=lambda one: one.login)),
+        tuple(sorted(waiting, key=lambda one: one.email)),
+        tuple(sorted(shares, key=lambda one: (one.login, one.name, one.role))),
+    )
+
+
+def _held(person_id: int, only_group: str | None = None) -> Subquery:
+    """The `app_id`, `role` and `group_name` of each role the person holds: the one rule that
+    grants access, which `_roles`, `_holds` and `Database.visible_apps` read. A role is theirs
+    by their own membership, with no group, or by each group they accepted that the app is
+    shared with under it, or with `only_group`, by that group alone."""
+    through = (
+        select(_GroupShare.app_id, _GroupShare.role, _Group.name.label("group_name"))
+        .join(_Group, _Group.id == _GroupShare.group_id)
+        .join(_GroupMember, _GroupMember.group_id == _GroupShare.group_id)
+        .where(_GroupMember.person_id == person_id, _GroupMember.accepted_at.is_not(None))
+    )
+    if only_group is not None:
+        return through.where(_Group.name == only_group).subquery()
+    direct = select(
+        _Membership.app_id, _Membership.role, cast(null(), String(39)).label("group_name")
+    ).where(_Membership.person_id == person_id)
+    return union_all(direct, through).subquery()
+
+
+def _roles(
+    session: Session, person_id: int, app: tuple[str, str] | None, only_group: str | None
+) -> list[HeldRole]:
+    """The roles the person holds, as `Database.roles` says, each once with where it comes
+    from."""
+    held = _held(person_id, only_group)
     query = (
-        select(_App, _Person.login, held.c.role)
+        select(_App, _Person.login, held.c.role, held.c.group_name)
         .join(held, held.c.app_id == _App.id)
         .join(_Person, _App.owner_id == _Person.id)
-        .where(_App.owner_id != person_id)
     )
+    if only_group is None:
+        # The owner holds every role: a group shares nothing more with them.
+        query = query.where(_App.owner_id != person_id)
     if app is not None:
         query = query.where(_Person.login == app[0], _App.name == app[1])
-    roles = [HeldRole(_info(row, login), role) for row, login, role in session.execute(query)]
+    apps: dict[int, AppInfo] = {}
+    # Each role's sources: None for the person's own membership, else a group's name.
+    sources: dict[tuple[int, str], set[str | None]] = {}
+    for row, login, role, group in session.execute(query):
+        apps.setdefault(row.id, _info(row, login))
+        sources.setdefault((row.id, role), set()).add(group)
+    roles = [
+        HeldRole(apps[app_id], role, None in given, tuple(sorted(filter(None, given))))
+        for (app_id, role), given in sources.items()
+    ]
     # In Python, the same whatever the database's collation.
     return sorted(roles, key=lambda one: (one.app.login, one.app.name, one.role))
 
 
-def _holds(session: Session, person_id: int, app_id: int, role: str | None) -> bool:
-    """Whether the person holds `role` in the app, or with None any role."""
-    held = _held(person_id)
+def _holds(
+    session: Session, person_id: int, app_id: int, role: str | None, only_group: str | None = None
+) -> bool:
+    """Whether the person holds `role` in the app, or with None any role, as `_held` reads
+    them."""
+    held = _held(person_id, only_group)
     query = select(held.c.app_id).where(held.c.app_id == app_id)
     if role is not None:
         query = query.where(held.c.role == role)

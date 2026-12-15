@@ -7,8 +7,8 @@ and issues no token of its own. It is one resource: its metadata names its addre
 takes the provider's tokens for one audience only, that address by default. claude.ai refuses
 metadata whose resource is not the address it connects to, and asks the provider for a token
 for that address. A token limited to some apps is refused here, before FastMCP reads the
-request: it works on those apps' endpoints only. So is an expired token, with the sentence
-that says when it expired.
+request: it works on those apps' endpoints only. So is a token limited to a group, which no
+address takes yet. So is an expired token, with the sentence that says when it expired.
 
 A server with no web sign-in, `none` or `embed`, has no authorization server: its endpoint
 serves no metadata, and refuses any request without a valid Cliquet token itself, with a
@@ -38,6 +38,7 @@ from cliquet_server.app_auth import (
     AuthRefused,
     Newcomer,
     PersonAccess,
+    group_elsewhere,
     has_web_sign_in,
     limited_elsewhere,
     needs_token,
@@ -132,11 +133,15 @@ class RefuseTokens:
 
 
 def _limited(app_auth: AppAuth, access: PersonAccess | None) -> str | None:
-    """Why a token limited to some apps is refused here, or None for any other."""
+    """Why a token limited to some apps, or to a group, is refused here, or None for any
+    other."""
     if access is None or access.limits is None:
         return None
     settings = app_auth.settings
-    return limited_elsewhere(settings.base_url, access.limits, giver=token_giver(settings))
+    giver = token_giver(settings)
+    if access.group is not None:
+        return group_elsewhere(settings.base_url, access.group, giver=giver)
+    return limited_elsewhere(settings.base_url, access.limits, giver=giver)
 
 
 async def unauthorized(

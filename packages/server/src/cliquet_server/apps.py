@@ -730,14 +730,17 @@ class Apps:
         self._cache[(login, name)] = live
         return live
 
-    def held_roles(self, person: PersonInfo, live: Live) -> list[str]:
+    def held_roles(
+        self, person: PersonInfo, live: Live, *, only_group: str | None = None
+    ) -> list[str]:
         """The app's roles this person may use, in the app's order: every role for its owner,
-        and those they hold for anyone else, as `Database.roles` reads them."""
+        and those they hold for anyone else, as `Database.roles` reads them, or with
+        `only_group`, only those that group gives them, its owner too."""
         roles = list(live.runtime.manifest["roles"])
-        if person.login == live.info.login:
+        if person.login == live.info.login and only_group is None:
             return roles
         app = (live.info.login, live.info.name)
-        held = {one.role for one in self.database.roles(person.id, app)}
+        held = {one.role for one in self.database.roles(person.id, app, only_group=only_group)}
         return [role for role in roles if role in held]
 
     def forget(self, login: str, name: str) -> None:
