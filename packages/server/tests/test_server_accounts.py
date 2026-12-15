@@ -85,7 +85,7 @@ def test_deleting_an_account_removes_all_it_owns_and_every_access(server: Starle
     assert database.tokens(ann.id) == []
     for token in (limited, everywhere, sams_token):
         assert database.token_access(token, NOW) is None
-    assert database.memberships(sam.id) == []
+    assert database.roles(sam.id) == []
     assert [one.person.login for one in database.members("etienne", "shop")] == []
     with TestClient(server) as client:
         for path, token in (("/apps/etienne/shop/mcp", limited), ("/me/mcp", everywhere)):

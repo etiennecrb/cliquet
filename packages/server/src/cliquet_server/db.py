@@ -45,6 +45,7 @@ from sqlalchemy.orm import (
     relationship,
     sessionmaker,
 )
+from sqlalchemy.sql import Subquery
 from sqlalchemy.types import TypeDecorator
 
 from cliquet.manifest import MAX_TITLE, title_problem
@@ -226,6 +227,15 @@ class MembershipInfo:
     app: AppInfo
     role: str
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class HeldRole:
+    """One role a person holds in an app they don't own, as `Database.roles` reads it: the
+    owner holds every role, which only the app knows."""
+
+    app: AppInfo
+    role: str
 
 
 # What sharing a role did: shared it with the email, whether that made a share to accept, an
@@ -1035,40 +1045,23 @@ class Database:
             )
             return _person_info(person) if person is not None else None
 
-    def memberships(self, person_id: int) -> list[MembershipInfo]:
-        """Every membership for one person, sorted by app."""
+    def roles(self, person_id: int, app: tuple[str, str] | None = None) -> list[HeldRole]:
+        """The roles the person holds in the apps they don't own, by app then role, or in the
+        one app named by its owner and name: the one rule that says who reaches what, which
+        every check and every list reads."""
         with self._sessions.begin() as session:
-            member, owner = aliased(_Person), aliased(_Person)
-            rows = session.execute(
-                select(_Membership, member, _App, owner)
-                .join(member, _Membership.person_id == member.id)
-                .join(_App, _Membership.app_id == _App.id)
-                .join(owner, _App.owner_id == owner.id)
-                .where(_Membership.person_id == person_id)
-                .order_by(owner.login, _App.name, _Membership.role)
-            )
-            return [_membership_info(*row) for row in rows]
+            return _roles(session, person_id, app)
 
     def may_use(self, login: str, app_login: str, app_name: str, role: str) -> bool:
         """True when the person owns the app or holds this exact role."""
-        with self._sessions.begin() as session:
-            app = session.execute(
-                select(_App, _Person)
-                .join(_Person)
-                .where(_Person.login == app_login, _App.name == app_name)
-            ).one_or_none()
-            if app is None:
-                return False
-            row, owner = app
-            if owner.login == login:
-                return True
-            person = session.scalar(select(_Person).where(_Person.login == login))
-            if person is None:
-                return False
-            return _membership(session, person.id, row.id, role) is not None
+        return self._may(login, app_login, app_name, role)
 
     def may_open(self, login: str, app_login: str, app_name: str) -> bool:
-        """True when the person owns the app or is a member of it."""
+        """True when the person owns the app or holds any role in it."""
+        return self._may(login, app_login, app_name, None)
+
+    def _may(self, login: str, app_login: str, app_name: str, role: str | None) -> bool:
+        """True when the person owns the app, or holds `role` in it, or with None any role."""
         with self._sessions.begin() as session:
             app = session.execute(
                 select(_App, _Person)
@@ -1081,36 +1074,22 @@ class Database:
             if owner.login == login:
                 return True
             person = session.scalar(select(_Person).where(_Person.login == login))
-            if person is None:
-                return False
-            found = session.scalar(
-                select(_Membership).where(
-                    _Membership.person_id == person.id,
-                    _Membership.app_id == row.id,
-                )
-            )
-            return found is not None
+            return person is not None and _holds(session, person.id, row.id, role)
 
     def visible_apps(self, login: str) -> list[AppInfo]:
-        """Apps the person owns or is a member of, sorted by owner and name."""
+        """Apps the person owns or holds a role in, sorted by owner and name."""
         with self._sessions.begin() as session:
-            owned = session.execute(
-                select(_App, _Person).join(_Person).order_by(_Person.login, _App.name)
-            )
             person = session.scalar(select(_Person).where(_Person.login == login))
-            member_ids: set[int] = set()
-            if person is not None:
-                member_ids = set(
-                    session.scalars(
-                        select(_Membership.app_id).where(_Membership.person_id == person.id)
-                    )
-                )
-            found = [
-                _info(row, owner.login)
-                for row, owner in owned
-                if owner.login == login or row.id in member_ids
-            ]
-            return found
+            if person is None:
+                return []
+            held = _held(person.id)
+            rows = session.execute(
+                select(_App, _Person)
+                .join(_Person)
+                .where(or_(_App.owner_id == person.id, _App.id.in_(select(held.c.app_id))))
+                .order_by(_Person.login, _App.name)
+            )
+            return [_info(row, owner.login) for row, owner in rows]
 
     def members(self, app_login: str, app_name: str) -> list[MembershipInfo]:
         """Members and their roles for an app."""
@@ -2495,7 +2474,7 @@ def _limit_app(session: Session, person: _Person, limit: TokenLimit) -> _App:
     app = _app_row(session, limit.login, limit.name)
     if app is None or app.published_at is None:
         raise ValueError(f"There is no app {limit.login}/{limit.name} to limit a token to.")
-    if app.owner_id != person.id and _membership(session, person.id, app.id, limit.role) is None:
+    if app.owner_id != person.id and not _holds(session, person.id, app.id, limit.role):
         raise ValueError(
             f"You don't hold the role {limit.role} in {limit.login}/{limit.name}: "
             "choose one of your roles."
@@ -2533,6 +2512,39 @@ def _owner_email(session: Session, app: _App) -> str:
     """The email of the app's owner when a person row records it, else an impossible value."""
     owner = session.get(_Person, app.owner_id)
     return owner.email or "" if owner is not None else ""
+
+
+def _held(person_id: int) -> Subquery:
+    """The `app_id` and `role` of each role the person holds: the one rule that grants access,
+    which `_roles`, `_holds` and `Database.visible_apps` read."""
+    direct = select(_Membership.app_id, _Membership.role)
+    return direct.where(_Membership.person_id == person_id).subquery()
+
+
+def _roles(session: Session, person_id: int, app: tuple[str, str] | None) -> list[HeldRole]:
+    """The roles the person holds in the apps they don't own, by app then role, or in `app`
+    alone, by its owner and name."""
+    held = _held(person_id)
+    query = (
+        select(_App, _Person.login, held.c.role)
+        .join(held, held.c.app_id == _App.id)
+        .join(_Person, _App.owner_id == _Person.id)
+        .where(_App.owner_id != person_id)
+    )
+    if app is not None:
+        query = query.where(_Person.login == app[0], _App.name == app[1])
+    roles = [HeldRole(_info(row, login), role) for row, login, role in session.execute(query)]
+    # In Python, the same whatever the database's collation.
+    return sorted(roles, key=lambda one: (one.app.login, one.app.name, one.role))
+
+
+def _holds(session: Session, person_id: int, app_id: int, role: str | None) -> bool:
+    """Whether the person holds `role` in the app, or with None any role."""
+    held = _held(person_id)
+    query = select(held.c.app_id).where(held.c.app_id == app_id)
+    if role is not None:
+        query = query.where(held.c.role == role)
+    return session.scalar(query.limit(1)) is not None
 
 
 def _membership(session: Session, person_id: int, app_id: int, role: str) -> _Membership | None:

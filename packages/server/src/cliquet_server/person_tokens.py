@@ -78,19 +78,20 @@ async def named_places(apps: Apps, person: PersonInfo, wanted: list[str]) -> lis
 async def _usable(
     apps: Apps, person: PersonInfo
 ) -> tuple[list[AppInfo], dict[tuple[str, str], list[str]]]:
-    """The published apps the person may use, and the roles of their memberships, by app."""
+    """The published apps the person may use, and the roles they hold in those they don't own,
+    by app."""
     database = apps.database
     visible = await anyio.to_thread.run_sync(database.visible_apps, person.login)
-    memberships = await anyio.to_thread.run_sync(database.memberships, person.id)
-    held = roles_by_app((one.app.login, one.app.name, one.role) for one in memberships)
+    roles = await anyio.to_thread.run_sync(database.roles, person.id)
+    held = roles_by_app((one.app.login, one.app.name, one.role) for one in roles)
     return [info for info in visible if info.published_at is not None], held
 
 
 async def _place(
     apps: Apps, person: PersonInfo, info: AppInfo, held: dict[tuple[str, str], list[str]]
 ) -> Place:
-    """An app the person may use, with the roles of their memberships in it, or for its
-    owner every role it declares: `-` for an app without roles."""
+    """An app the person may use, with the roles they hold in it, or for its owner every role
+    it declares: `-` for an app without roles."""
     login, name = info.login, info.name
     if login != person.login:
         roles = held.get((login, name), [])

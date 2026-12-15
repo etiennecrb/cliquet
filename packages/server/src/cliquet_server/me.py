@@ -205,9 +205,9 @@ class Me:
         shares waiting for them, and how to show the person one, as the host can."""
         database = self.apps.database
         visible = await anyio.to_thread.run_sync(database.visible_apps, person.login)
-        memberships = await anyio.to_thread.run_sync(database.memberships, person.id)
-        # A member's roles are their memberships: listing wakes no other owner's sandbox.
-        held = held_roles(memberships)
+        roles = await anyio.to_thread.run_sync(database.roles, person.id)
+        # A member's roles are read from the database: listing wakes no other owner's sandbox.
+        held = held_roles(roles)
         rows = [
             await self._row(person, info, held.get((info.login, info.name), []))
             for info in visible
@@ -453,8 +453,8 @@ class Me:
         return pick_app(app, names, _nothing_waits(app.strip()))
 
     async def _row(self, person: PersonInfo, info: AppInfo, member: list[str]) -> dict[str, Any]:
-        """One of the person's apps, with the roles they hold: `member`, their memberships, for
-        an app they don't own."""
+        """One of the person's apps, with the roles they hold: `member`, as `Database.roles`
+        reads them, for an app they don't own."""
         row: dict[str, Any] = {
             "app": f"{info.login}/{info.name}",
             "owner": info.login,
