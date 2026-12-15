@@ -37,6 +37,7 @@ from mcp import Client
 from mcp.client import ClientExtension
 from mcp.client._transport import TransportStreams
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
@@ -894,9 +895,12 @@ async def app_client(
 ) -> AsyncGenerator[Client]:
     """An MCP client for an endpoint, with a bearer token: for an app endpoint, one limited
     to the app, from `app_token`. `mode` is how the client picks its protocol version, as
-    `Client` takes it, and `extensions` are those it says it supports."""
+    `Client` takes it, and `extensions` are those it says it supports. It waits as long as
+    MCP's own client does, not httpx's 5 seconds, which a slow tool call outlasts."""
+    headers = {"Authorization": f"Bearer {token}"}
+    timeout = httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT)
     async with (
-        httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http,
+        httpx2.AsyncClient(headers=headers, timeout=timeout) as http,
         streamable_http_client(f"{address}{path}", http_client=http) as streams,
         Client(_Entered(streams), mode=mode, extensions=extensions) as client,
     ):
