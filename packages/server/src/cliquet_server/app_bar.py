@@ -34,20 +34,22 @@ def app_bar(
     held: Sequence[str],
     *,
     pages: bool = True,
+    owner: bool = True,
 ) -> dict[str, Any]:
     """The bar of the app `server` serves, for `person` as `role`, the role in its page's
     address (`-` for an app without roles), with the `held` roles to switch to, in `host`.
     Its links start with `base_url`: the server's address for an assistant, which opens them
     in the browser, or none for the app's own page, which opens them on its own site. Without
     `pages`, on a server with no web sign-in, it links to none: an assistant's bar has no
-    Manage and no Open in browser, and still switches role."""
+    Manage and no Open in browser, and still switches role. Not as the `owner`, as with a
+    token limited to a group, even the app's owner gets no Manage."""
     # An app without roles lists none: its one role is `-`.
     held = list(held) or [role]
     manifest = server.runtime.manifest
     words = title(manifest)
     drawn = icon(manifest)
     app = f"{base_url}/apps/{info.login}/{info.name}"
-    owner = person.login == info.login and may(person, Right.BUILD)
+    owner = owner and person.login == info.login and may(person, Right.BUILD)
     inbox = bool(server.adds or server.handles)
     return {
         "host": host,

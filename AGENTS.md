@@ -90,7 +90,7 @@ Apps depend on these things. Changing one breaks apps, so mark the commit `!` an
 
 - What `cliquet` exports: `App`, `ActionContext`, `QueryContext`, `InvariantContext`, `Caller`, `Refused`, `Denied`, `Screen`, `BaseModel`, `Field`, `File`, `Claimable`, `Claim` and `InboxItem`.
   - What an action's `File` argument gets: a read-only path in its working folder, gone after the call.
-  - `Caller`'s fields: `id`, `role`, `token_id` and `owner`, which is True for the app's owner signed in, through their assistant or with a token for all their apps, and False for a member and for any token limited to the app.
+  - `Caller`'s fields: `id`, `role`, `token_id` and `owner`, which is True for the app's owner signed in, through their assistant or with a token for all their apps, and False for a member and for any token limited to the app or to a group.
 - Claims, which are opt-in:
   - `App.claimable(name, description, roles, minutes, max_minutes)`, which returns a `Claimable`, a kind whose keys are `<kind>:<value>`.
   - An action's `claims`, which maps its plain-text arguments to kinds.

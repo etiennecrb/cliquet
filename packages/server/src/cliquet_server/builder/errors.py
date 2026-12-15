@@ -12,6 +12,25 @@ def no_such_app(app: str) -> str:
     )
 
 
+def not_shared_yet(app: str, group: str, published: bool) -> str:
+    """Why a token limited to the group, which started the person's app, can't use it yet:
+    the group doesn't have it."""
+    when = "" if published else " once it is published"
+    return (
+        f"{app} isn't shared with the group {group} yet, so its members don't reach it, with "
+        f"this token too: its owner shares it with the group{when}."
+    )
+
+
+def made_elsewhere(app: str, group: str) -> str:
+    """Why a token limited to the group doesn't change the person's app the group has: it
+    wasn't started for the group, so the token only uses it."""
+    return (
+        f"{app} wasn't started for the group {group}, so this token only uses it: its owner "
+        "changes it from a private conversation."
+    )
+
+
 class BuilderError(Exception):
     """A tool can't do what was asked. The message says why, and what to call next."""
 

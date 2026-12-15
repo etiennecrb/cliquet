@@ -9,6 +9,9 @@ page does, so every built-in and argument works as on the app's endpoint. The to
 with a publish, so a publish keeps this endpoint's connections, and the server's instructions
 are Cliquet's own words: an app's instructions come only in the answer of describing it.
 
+A token limited to a group, for a conversation the group reads, calls only `GROUP_TOOLS`, and
+reaches only the group's apps, with the roles the group gives, never as their owner.
+
 A person who may build also gets the builder's tools, and the builder's instructions after the
 endpoint's own: `BuildersOnly` decides at each request, from the database. A newcomer, with no
 login yet, also gets `choose_login`, as `cliquet_server.newcomers` says.
@@ -67,10 +70,18 @@ from cliquet_server.arguments import (
     pick_app,
 )
 from cliquet_server.builder import Builder
+from cliquet_server.builder.errors import not_shared_yet
 from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD, file_panel_html, file_panel_uri
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.builder.server import BuildersOnly, add_builder
-from cliquet_server.callers import PersonLimits, api_token, caller, counted_as, draws_screens
+from cliquet_server.callers import (
+    GroupTokens,
+    PersonLimits,
+    api_token,
+    caller,
+    counted_as,
+    draws_screens,
+)
 from cliquet_server.db import AppInfo, PersonInfo
 from cliquet_server.endpoints import (
     NoRole,
@@ -79,6 +90,7 @@ from cliquet_server.endpoints import (
     Registry,
     UnknownRole,
     app_key,
+    as_owner,
     held_roles,
     role_label,
     why_not_started,
@@ -118,6 +130,28 @@ SCREEN = SCREEN_CALL
 # The tool that asks the person for a file an action takes, by the app's `ask_for_file`,
 # and the one its panel sends the file to, which the model never sees.
 ASK_FILE, UPLOAD_FILE = "ask_for_app_file", "upload_app_file"
+
+# The only tools a token limited to a group may call, each of which reaches only the group's
+# apps: the person's, and the builder's, which build only the person's own apps the group has
+# or that the token started for it. Every other tool refuses it, one added later too, until it
+# is decided here.
+GROUP_TOOLS = frozenset(
+    {
+        LIST,
+        DESCRIBE,
+        RUN,
+        SHOW,
+        SCREEN,
+        ASK_FILE,
+        UPLOAD_FILE,
+        "build_app",
+        "docs",
+        "preview_app",
+        "preview_call",
+        "ask_for_data_file",
+        "upload_file",
+    }
+)
 
 # The server's instructions, for the hosts that give them to the model. Some, such as Hermes,
 # never do: each rule here is also in the description or the answer of the tool it is about.
@@ -199,21 +233,45 @@ class Me:
         self.pages = has_web_sign_in(apps.settings)
 
     async def list_apps(
-        self, person: PersonInfo, draws_screens: bool = False
+        self, person: PersonInfo, draws_screens: bool = False, agent: ApiToken | None = None
     ) -> types.CallToolResult:
         """The apps the person may use, with the draft and publish state of their own, and the
-        shares waiting for them, and how to show the person one, as the host can."""
+        shares waiting for them, and how to show the person one, as the host can. For `agent`,
+        a token limited to a group, only the group's apps, with the roles it gives, and the
+        person's own it may build, with no share and no console."""
         database = self.apps.database
-        visible = await anyio.to_thread.run_sync(database.visible_apps, person.login)
-        roles = await anyio.to_thread.run_sync(database.roles, person.id)
+        group = None if agent is None else agent.group
+        visible = await anyio.to_thread.run_sync(
+            partial(database.visible_apps, person.login, only_group=group)
+        )
+        roles = await anyio.to_thread.run_sync(partial(database.roles, person.id, only_group=group))
+        builds: set[tuple[str, str]] = set()
+        if group is not None:
+            built = await anyio.to_thread.run_sync(database.built_for_group, person.login, group)
+            builds = {(info.login, info.name) for info in built}
+            shown = {(info.login, info.name) for info in visible}
+            visible += [info for info in built if (info.login, info.name) not in shown]
+            visible.sort(key=lambda info: (info.login, info.name))
         # A member's roles are read from the database: listing wakes no other owner's sandbox.
         held = held_roles(roles)
-        rows = [
-            await self._row(person, info, held.get((info.login, info.name), []))
-            for info in visible
-            if info.published_at is not None or info.login == person.login
-        ]
-        waiting = await anyio.to_thread.run_sync(database.pending_shares, person.id)
+        rows = []
+        for info in visible:
+            if info.published_at is None and info.login != person.login:
+                continue
+            key = (info.login, info.name)
+            row = await self._row(person, info, held.get(key, []), group is None)
+            if group is not None and info.published_at is not None and key not in held:
+                # Started for the group, and published, but the group doesn't have it yet:
+                # said unless the row has a problem already, such as a start that failed.
+                row.setdefault("problem", not_shared_yet(info.name, group, published=True))
+            if group is not None and key not in builds:
+                # An app it only uses, made elsewhere: nothing of its draft is said.
+                row.pop("published", None)
+                row.pop("changed", None)
+            rows.append(row)
+        waiting = []
+        if group is None:
+            waiting = await anyio.to_thread.run_sync(database.pending_shares, person.id)
         data = {
             "apps": rows,
             "waiting": [
@@ -228,6 +286,14 @@ class Me:
                 if draws_screens
                 else f"This server has no web pages: {SHOW} says what an app's view shows, and "
                 f"you answer the person with {RUN}."
+            )
+        elif group is not None:
+            # The console shows all the person's apps: none but the group's reach this token.
+            shows = (
+                f"Show the person the app they mean with {SHOW}."
+                if draws_screens
+                else "Each app's page is a web page the person uses: open the page of the app "
+                f"they mean. {OPEN_PAGE}"
             )
         elif draws_screens:
             data["console"] = f"{self.base_url}/"
@@ -452,9 +518,11 @@ class Me:
         names = sorted({(share.login, share.name) for share in waiting})
         return pick_app(app, names, _nothing_waits(app.strip()))
 
-    async def _row(self, person: PersonInfo, info: AppInfo, member: list[str]) -> dict[str, Any]:
+    async def _row(
+        self, person: PersonInfo, info: AppInfo, member: list[str], owns: bool = True
+    ) -> dict[str, Any]:
         """One of the person's apps, with the roles they hold: `member`, as `Database.roles`
-        reads them, for an app they don't own."""
+        reads them, for an app they don't own, or don't hold as its owner, unless `owns`."""
         row: dict[str, Any] = {
             "app": f"{info.login}/{info.name}",
             "owner": info.login,
@@ -477,7 +545,7 @@ class Me:
         if failed is not None:
             why = why_not_started(failed, person.login, info.login, info.name, self.apps.settings)
             row["problem"] = f"It can't be started: {why}"
-        if info.login != person.login:
+        if info.login != person.login or not owns:
             row["roles"] = member
             await self._count_needs_you(row, info, owner=False, roles=member)
             return row
@@ -570,6 +638,7 @@ class Me:
                 address,
                 opened.roles,
                 pages=self.pages,
+                owner=as_owner(agent),
             )
             return relayed(result, {}, _fixed(opened), {BAR: bar})
         return result
@@ -621,9 +690,11 @@ class Me:
         can't open is missing, as an app that doesn't exist."""
         names = None
         if "/" not in app:
-            # A name alone: whichever of the person's apps has it, if only one does.
-            database = self.apps.database
-            visible = await anyio.to_thread.run_sync(database.visible_apps, person.login)
+            # A name alone: whichever of the person's apps has it, if only one does, among
+            # the group's for a token limited to one.
+            group = None if agent is None else agent.group
+            visible_apps = partial(self.apps.database.visible_apps, only_group=group)
+            visible = await anyio.to_thread.run_sync(visible_apps, person.login)
             names = sorted((info.login, info.name) for info in visible if info.published_at)
         login, name = pick_app(app, names)
         app = f"{login}/{name}"
@@ -717,6 +788,8 @@ def make_me(
         else f"and you answer with {RUN}."
     )
     mcp.add_middleware(PlainArguments())
+    # A token limited to a group calls only the tools that reach the group's apps.
+    mcp.add_middleware(GroupTokens(GROUP_TOOLS))
     # First, for a newcomer only, who chooses a login before any other tool works.
     add_newcomers(mcp, apps, settings)
 
@@ -737,7 +810,7 @@ def make_me(
         ),
     )
     async def list_apps() -> types.CallToolResult:
-        return await answered(LIST, core.list_apps(person(), draws_screens()))
+        return await answered(LIST, core.list_apps(person(), draws_screens(), api_token()))
 
     @mcp.tool(
         name=DESCRIBE,

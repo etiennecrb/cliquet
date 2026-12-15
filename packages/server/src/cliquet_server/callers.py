@@ -7,24 +7,25 @@ and issues no token of its own. It is one resource: its metadata names its addre
 takes the provider's tokens for one audience only, that address by default. claude.ai refuses
 metadata whose resource is not the address it connects to, and asks the provider for a token
 for that address. A token limited to some apps is refused here, before FastMCP reads the
-request: it works on those apps' endpoints only. So is a token limited to a group, which no
-address takes yet. So is an expired token, with the sentence that says when it expired.
+request: it works on those apps' endpoints only. A token limited to a group works here only,
+and `GroupTokens` lets it call only the tools that reach the group's apps. An expired token is
+refused, with the sentence that says when it expired.
 
 A server with no web sign-in, `none` or `embed`, has no authorization server: its endpoint
 serves no metadata, and refuses any request without a valid Cliquet token itself, with a
 challenge that names none, as an app's address does, and who gives a token.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier
 from fastmcp.server.dependencies import get_access_token, get_context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import ToolResult
+from fastmcp.tools import Tool, ToolResult
 from mcp.server.apps import client_supports_apps
-from mcp_types import CallToolRequestParams, ReadResourceRequestParams
+from mcp_types import CallToolRequestParams, ListToolsRequest, ReadResourceRequestParams
 from pydantic import AnyHttpUrl, ConfigDict, TypeAdapter
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -38,7 +39,7 @@ from cliquet_server.app_auth import (
     AuthRefused,
     Newcomer,
     PersonAccess,
-    group_elsewhere,
+    group_refuses,
     has_web_sign_in,
     limited_elsewhere,
     needs_token,
@@ -98,9 +99,9 @@ class EndpointAuth(RemoteAuthProvider):
 class RefuseTokens:
     """Refuse a request whose bearer token is one of Cliquet's that expired, as a revoked one
     is, with the sentence that says when, or one limited to some apps, with the sentence that
-    says where it works and what reaches the rest. On a server with no web sign-in, refuse a
-    request without a valid Cliquet token too, with who gives one. Every other request goes
-    on to `app`."""
+    says where it works and what reaches the rest: one limited to a group goes on. On a server
+    with no web sign-in, refuse a request without a valid Cliquet token too, with who gives
+    one. Every other request goes on to `app`."""
 
     def __init__(self, app: ASGIApp, app_auth: AppAuth) -> None:
         self.app = app
@@ -133,15 +134,12 @@ class RefuseTokens:
 
 
 def _limited(app_auth: AppAuth, access: PersonAccess | None) -> str | None:
-    """Why a token limited to some apps, or to a group, is refused here, or None for any
-    other."""
-    if access is None or access.limits is None:
+    """Why a token limited to some apps is refused here, or None for any other: one limited
+    to a group works here."""
+    if access is None or access.limits is None or access.group is not None:
         return None
     settings = app_auth.settings
-    giver = token_giver(settings)
-    if access.group is not None:
-        return group_elsewhere(settings.base_url, access.group, giver=giver)
-    return limited_elsewhere(settings.base_url, access.limits, giver=giver)
+    return limited_elsewhere(settings.base_url, access.limits, giver=token_giver(settings))
 
 
 async def unauthorized(
@@ -230,6 +228,44 @@ def api_token() -> tokens.ApiToken | None:
     """The call's API token, by its name and id, if it is one of Cliquet's: None for a sign-in."""
     token = get_access_token()
     return token.api_token if isinstance(token, PersonAccess) else None
+
+
+def token_group() -> str | None:
+    """The group the call's API token is limited to, if it is: its calls reach only the apps
+    that group gives its person a role in, and never as their owner."""
+    token = api_token()
+    return None if token is None else token.group
+
+
+class GroupTokens(Middleware):
+    """Keep a token limited to a group to the tools in `tools`, each of which reaches only
+    the group's apps: it lists only those, and any other refuses it, a tool added later too,
+    with the sentence that says what such a token is for. Any other caller goes on."""
+
+    def __init__(self, tools: Collection[str]) -> None:
+        self.tools = frozenset(tools)
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[ListToolsRequest],
+        call_next: CallNext[ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        """Every tool, or for a group's token, those open to it."""
+        listed = await call_next(context)
+        if token_group() is None:
+            return listed
+        return [tool for tool in listed if tool.name in self.tools]
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        """Run the call, unless a group's token calls a tool not open to it."""
+        group, name = token_group(), context.message.name
+        if group is not None and name not in self.tools:
+            raise ToolError(group_refuses(group, name))
+        return await call_next(context)
 
 
 def draws_screens() -> bool:

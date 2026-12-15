@@ -25,7 +25,7 @@ from cliquet_server.settings import Settings
 
 from . import docs
 from .drafts import Drafts
-from .errors import BuilderError
+from .errors import BuilderError, not_shared_yet
 from .files import DraftFiles, Edit, LineRange
 from .previews import Previews, PreviewSession
 from .publishing import Publishing
@@ -52,10 +52,23 @@ class Builder:
 
     # The apps
 
-    def read_app_overview(self, login: str, app: str) -> dict[str, Any]:
+    def read_app_overview(
+        self, login: str, app: str, *, group: str | None = None
+    ) -> dict[str, Any]:
         """One app: its web pages, MCP addresses, tools, rules, members, latest changes and
-        errors."""
-        return self.publishing.read_app_overview(login, app)
+        errors, and, for a token limited to `group`, whether the group has it yet. The whole
+        group reads what such a token gets, so it names none of the people who hold the app:
+        never a member's login or a waiting share's email."""
+        overview = self.publishing.read_app_overview(login, app)
+        if group is None:
+            return overview
+        overview.pop("members", None)
+        overview.pop("waiting", None)
+        found = self.apps.database.group(group)
+        shares = () if found is None else found.shares
+        if not any((one.login, one.name) == (login, app) for one in shares):
+            overview["group"] = not_shared_yet(app, group, overview["published"])
+        return overview
 
     def read_change(self, login: str, app: str, commit: str) -> dict[str, Any]:
         """What one change did to the published app's data, for its owner: its diff."""
@@ -74,8 +87,9 @@ class Builder:
             )
         return app_errors.record(found)
 
-    def create_app(self, login: str, app: str) -> dict[str, Any]:
-        """Start a draft from the small template."""
+    def create_app(self, login: str, app: str, *, group: str | None = None) -> dict[str, Any]:
+        """Start a draft from the small template, for `group` when a token limited to one
+        starts it: that token may then build it."""
         if not APP_NAME.fullmatch(app):
             raise BuilderError(
                 f"An app's name is at most {MAX_APP_NAME} lower case letters, digits, - or _, "
@@ -90,7 +104,7 @@ class Builder:
             )
         files = self._template_files(app)
         try:
-            self.apps.database.create_app(login, app, datetime.now(UTC))
+            self.apps.database.create_app(login, app, datetime.now(UTC), made_for_group=group)
         except AppExists:
             raise BuilderError(
                 f"You already have an app named {app}. Change its files with build_app, "

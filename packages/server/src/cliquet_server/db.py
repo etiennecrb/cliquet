@@ -837,11 +837,18 @@ class Database:
         self._assigning = threading.Lock()
 
     def create_app(
-        self, login: str, name: str, now: datetime, *, email: str | None = None
+        self,
+        login: str,
+        name: str,
+        now: datetime,
+        *,
+        email: str | None = None,
+        made_for_group: str | None = None,
     ) -> AppInfo:
         """Make an app for `login`, with no description and no publish yet.
 
         With `email`, a new owner, or one who has not signed in yet, waits for that email.
+        With `made_for_group`, a token limited to that group started it, and may build it.
         """
         _aware(now)
         if not LOGIN.fullmatch(login):
@@ -859,7 +866,18 @@ class Database:
             found = session.scalar(select(_App).where(_App.owner_id == owner.id, _App.name == name))
             if found is not None:
                 raise AppExists(f"{login} already has an app called {name}")
-            session.add(_App(owner_id=owner.id, name=name, description="", created_at=now))
+            group = None
+            if made_for_group is not None:
+                group = session.scalar(select(_Group.id).where(_Group.name == made_for_group))
+            session.add(
+                _App(
+                    owner_id=owner.id,
+                    name=name,
+                    description="",
+                    created_at=now,
+                    made_for_group_id=group,
+                )
+            )
         return AppInfo(login, name, "", now, None, None, None, None)
 
     def app(self, login: str, name: str) -> AppInfo | None:
@@ -1292,6 +1310,20 @@ class Database:
                 .order_by(_Person.login, _App.name)
             )
             return [_info(row, owner.login) for row, owner in rows]
+
+    def built_for_group(self, login: str, group: str) -> list[AppInfo]:
+        """The person's own apps a token of theirs limited to the group may build, sorted by
+        name: those it started for the group, drafts too. An app of theirs the group has but
+        that was made elsewhere, it only uses."""
+        with self._sessions.begin() as session:
+            named = select(_Group.id).where(_Group.name == group).scalar_subquery()
+            rows = session.scalars(
+                select(_App)
+                .join(_Person, _App.owner_id == _Person.id)
+                .where(_Person.login == login, _App.made_for_group_id == named)
+                .order_by(_App.name)
+            )
+            return [_info(row, login) for row in rows]
 
     def members(self, app_login: str, app_name: str) -> list[MembershipInfo]:
         """Members and their roles for an app."""

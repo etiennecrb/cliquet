@@ -133,7 +133,7 @@ def add_access_tools(
 
     async def _owned(app: str) -> AppInfo:
         """The caller's own app, named alone or as their owner/name."""
-        login, name = owned_app(served, app)
+        login, name = await owned_app(served, app)
         info = await anyio.to_thread.run_sync(served.database.app, login, name)
         if info is None:
             raise ToolError(no_such_app(name))

@@ -224,14 +224,32 @@ When your assistant can sign in, prefer signing in.
 
 ### Token scope
 
-Each token works in one of two places, never both:
+Each token has one scope, which says where it works and what it reaches:
 
 | Scope | Where it works | What it reaches |
 | --- | --- | --- |
 | **Everywhere** | Your MCP server URL, `https://app.cliquet.dev/me/mcp` | Every app you may use, as when you sign in |
 | **Limited to some apps** | Each app's own URL, such as `https://app.cliquet.dev/apps/sam/meeting-rooms/mcp` | Each of those apps, with the role you chose in it |
+| **Limited to a group** | Your MCP server URL only | The apps shared with one of your groups, with the roles the group gives |
 
-A limited token suits a routine: it reaches only the apps it needs, with the smallest role that does the job. At an app's own URL, the routine sees that app's functions and screens directly, with no app to open first.
+A token limited to some apps suits a routine: it reaches only the apps it needs, with the smallest role that does the job. At an app's own URL, the routine sees that app's functions and screens directly, with no app to open first.
+
+### Tokens limited to a group
+
+A token limited to a group suits an assistant in a conversation the whole group reads, such as a family chat. It acts as you, but reaches only what the group shares, so none of your other apps comes up there.
+
+- **It works only at your MCP server URL.** An app's own URL refuses it.
+- **It reaches the group's apps.** In each app shared with the group, it holds the roles the group gives, and `list_apps` lists only those apps.
+- **It is never an app's owner,** even in your own app. An action only the owner may take refuses it, as it refuses a member.
+- **It uses apps, and nothing else.** It lists, describes and shows the group's apps, and runs programs over them. It doesn't accept or decline shares, share an app, make, list or revoke tokens, manage webhooks or delete an app: each of those tools refuses it, and says what the token is for.
+- **It goes with your place in the group.** When you leave the group, or are removed from it, the token is revoked.
+
+If your account can build apps, the token also builds for the group:
+
+- An app it starts with `build_app` is yours, made for the group. `list_apps` lists it with the group's apps.
+- It changes only the apps it started for the group. An app of yours that the group has but that you made elsewhere, it only uses, with the group's roles: change it from a private conversation. Your other apps read as missing to every builder tool, and another member's app stays theirs to build.
+- Publishing doesn't share the app with the group: share it once it is published. Until then, the token can't use it, and `list_apps` and `builder.overview()` say the group doesn't have it yet.
+- A preview runs on a copy of the app's live data as you, its owner, see it, so the conversation may see more than the group's roles show.
 
 ### Make a token
 
