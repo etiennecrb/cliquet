@@ -116,6 +116,10 @@ class GroupRefused(ValueError):
     """A change to a group that isn't allowed, in a sentence that says why and what to do."""
 
 
+class _Raced(Exception):
+    """Another request made the group this one was making, after this one looked for it."""
+
+
 class UtcDateTime(TypeDecorator[datetime]):
     """A time kept in UTC. SQLite drops the offset, so it is put back on the way out."""
 
@@ -1565,44 +1569,13 @@ class Database:
         that a person or a group has, and for a maker who may not build or is in
         `MAX_GROUPS` groups."""
         _aware(now)
-        name = name.strip().lower()
-        if (problem := login_problem(name, "group name")) is not None:
-            raise GroupRefused(problem)
-        taken = GroupRefused(f"The name {name!r} is taken: choose another one.")
+        name = _group_name(name)
         try:
             with self._sessions.begin() as session:
-                if _name_taken(session, name):
-                    raise taken
-                if by is not None:
-                    maker = session.get(_Person, by)
-                    if maker is None or not may(_person_info(maker), Right.BUILD):
-                        raise GroupRefused(
-                            "Making a group isn't open to you on this server, as building "
-                            "apps isn't: ask its operator."
-                        )
-                    if not _has_room(session, maker):
-                        raise GroupRefused(
-                            f"You are in {MAX_GROUPS} groups, the most a person may be in: "
-                            "leave one first."
-                        )
-                group = _Group(name=name, made_by_id=by, created_at=now)
-                session.add(group)
-                session.flush()
-                if by is not None:
-                    session.add(
-                        _GroupMember(
-                            group_id=group.id,
-                            person_id=by,
-                            manager=True,
-                            accepted_at=now,
-                            created_at=now,
-                        )
-                    )
-                    session.flush()
-                return _group_info(session, group)
+                return _group_info(session, _new_group(session, name, now, by))
         except IntegrityError:
             # Another request took the name meanwhile.
-            raise taken from None
+            raise _name_refused(name) from None
 
     def group(self, name: str) -> GroupInfo | None:
         """The group with this name, or None. Who may read what of it is the caller's to
@@ -1700,17 +1673,40 @@ class Database:
             group = _managed(session, name, None)
             _add_accepted(session, group, login, now)
 
-    def set_group_members(self, name: str, logins: Collection[str], now: datetime) -> None:
+    def set_group_members(
+        self, name: str, logins: Collection[str], now: datetime, *, make: bool = False
+    ) -> bool:
         """Make the group's members exactly the people with these logins, for the embedding app:
         those missing are added, accepted, those waiting accept it, and anyone else in it is
-        removed, as `leave_group` removes them. The same list again changes nothing. Raises
-        `GroupRefused`, and changes nothing, when there is no such group, a login is
-        nobody's, or someone added is in `MAX_GROUPS` groups, or the list and the group's
-        invitations hold more than `MAX_GROUP_MEMBERS`."""
+        removed, as `leave_group` removes them. The same list again changes nothing. With
+        `make`, a group that isn't there is made first, with no managers, in the same
+        transaction, and True says it was. Raises `GroupRefused`, and changes nothing, makes
+        nothing, when there is no such group, or one can't be made as `make_group` says, a
+        login is nobody's, or someone added is in `MAX_GROUPS` groups, or the list and the
+        group's invitations hold more than `MAX_GROUP_MEMBERS`."""
         _aware(now)
         wanted = {login.strip().lower() for login in logins}
+        try:
+            return self._set_group_members(name, wanted, now, make)
+        except IntegrityError, _Raced:
+            if not make:
+                raise
+            # Another request made it meanwhile, and nothing was kept: it is set as one found.
+            return self._set_group_members(name, wanted, now, make)
+
+    def _set_group_members(self, name: str, wanted: set[str], now: datetime, make: bool) -> bool:
+        """Set the group's members, as `set_group_members` says, in one transaction."""
         with self._sessions.begin() as session:
-            group = _managed(session, name, None)
+            made = make and _group_row(session, _group_name(name)) is None
+            if made:
+                try:
+                    group = _new_group(session, _group_name(name), now, None)
+                except GroupRefused:
+                    if _group_row(session, _group_name(name)) is None:
+                        raise
+                    raise _Raced from None
+            else:
+                group = _managed(session, name, None)
             _hold(session, _Group, group.id)
             for member, login in session.execute(
                 select(_GroupMember, _Person.login)
@@ -1722,6 +1718,7 @@ class Database:
             for login in sorted(wanted):
                 _add_accepted(session, group, login, now)
             _settle(session, group)
+            return made
 
     def accept_group(self, person_id: int, name: str, now: datetime) -> bool:
         """Accept the group the person was invited to, so that every app shared with it reaches
@@ -3143,6 +3140,48 @@ def _name_taken(session: Session, name: str) -> bool:
 def _taken_by_group(login: str) -> LoginTaken:
     """Why a login a group has as its name is refused, and what to do."""
     return LoginTaken(f"A group is named {login!r}, and no login may be: choose another one.")
+
+
+def _group_name(name: str) -> str:
+    """A group's name as it is kept. Raises `GroupRefused` when it breaks the logins' rules."""
+    name = name.strip().lower()
+    if (problem := login_problem(name, "group name")) is not None:
+        raise GroupRefused(problem)
+    return name
+
+
+def _name_refused(name: str) -> GroupRefused:
+    """Why a group can't take a name a person or a group has."""
+    return GroupRefused(f"The name {name!r} is taken: choose another one.")
+
+
+def _new_group(session: Session, name: str, now: datetime, by: int | None) -> _Group:
+    """Make a group, as `Database.make_group` says, its name already checked. Raises
+    `GroupRefused`, and `IntegrityError` when another request takes the name meanwhile."""
+    if _name_taken(session, name):
+        raise _name_refused(name)
+    if by is not None:
+        maker = session.get(_Person, by)
+        if maker is None or not may(_person_info(maker), Right.BUILD):
+            raise GroupRefused(
+                "Making a group isn't open to you on this server, as building apps isn't: "
+                "ask its operator."
+            )
+        if not _has_room(session, maker):
+            raise GroupRefused(
+                f"You are in {MAX_GROUPS} groups, the most a person may be in: leave one first."
+            )
+    group = _Group(name=name, made_by_id=by, created_at=now)
+    session.add(group)
+    session.flush()
+    if by is not None:
+        session.add(
+            _GroupMember(
+                group_id=group.id, person_id=by, manager=True, accepted_at=now, created_at=now
+            )
+        )
+        session.flush()
+    return group
 
 
 def _group_row(session: Session, name: str) -> _Group | None:

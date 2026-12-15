@@ -287,7 +287,8 @@ def test_an_embedded_server_sends_people_to_the_app_it_is_embedded_in(
         assert made.status_code == 201 and made.json()["login"] == "ada"
         nothing = client.get("/embed/nothing")
         assert nothing.status_code == 404 and nothing.json() == {
-            "error": "There is nothing at /embed/nothing: the API is under /embed/people/<login>."
+            "error": "There is nothing at /embed/nothing: the API is under /embed/people/<login> "
+            "and /embed/groups/<name>."
         }
         wrong = client.get("/embed/people/ada", headers={"Authorization": "Bearer wrong"})
         assert wrong.status_code == 401 and wrong.json() == {"error": WRONG_SECRET}

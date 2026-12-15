@@ -17,6 +17,7 @@ On such a server:
 
 - **Nobody signs in on the web.** Cliquet has no sign-in, console or app pages: see [No web pages](#no-web-pages).
 - **Your app makes each person's account,** with a login and email, and mints them an API token, through the [embed API](#the-embed-api).
+- **Your app makes groups,** such as a family's, and chooses their members, as [Groups](#groups) shows.
 - **Each person keeps an account of their own,** with their private apps and the apps shared with them. Each change in an app's [history](../../history.md#the-history) names the person who made it.
 
 If your people should sign in to Cliquet themselves, use a [sign-in provider](sign-in.md) instead.
@@ -100,7 +101,64 @@ Once the server runs, your app makes each person's account and token. These exam
 
 </div>
 
-Sam's calls can now build the meeting rooms and share them with `alex@example.com`. Alex's calls then accept the share, as [Roles and sharing](../../sharing.md) describes.
+Sam's calls can now build the meeting rooms and share them with `alex@example.com`. Alex's calls then accept the share, as [Roles and sharing](../../sharing.md) describes. To share apps with everyone at once, put them in a group.
+
+## Groups
+
+A *group* is a few people who share apps, such as a family or the office. An app shared with a group reaches each of its members, now and later, with the role the group gets. Nobody accepts anything: your app adds each member already accepted.
+
+Each app stays its maker's. Only its owner shares it with a group, and only while they are a member.
+
+<div class="steps" markdown>
+
+1. **Make the office's group.**
+
+    Send the logins of everyone in it. The group's name follows the rules of a login, and no login or other group may have it:
+
+    ```bash
+    curl -X PUT http://cliquet:8080/embed/groups/office \
+      -H "Authorization: Bearer $CLIQUET_EMBED_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"members": ["sam", "alex"]}'
+    ```
+
+    Cliquet answers `201` with the group. Sent again, the list replaces its members, and Cliquet answers `200`.
+
+2. **Add each person as they join.**
+
+    Make Jo's account first, then `PUT /embed/groups/office/members/jo` adds Jo, and leaves everyone else as they are. Two people who join at once both stay, which sending the whole list wouldn't promise. `DELETE` at the same address takes Jo out.
+
+3. **Share an app with the group.**
+
+    When Sam asks for it in your app, share the meeting rooms, with the role each member gets:
+
+    ```bash
+    curl -X PUT http://cliquet:8080/embed/groups/office/apps/sam/meeting-rooms \
+      -H "Authorization: Bearer $CLIQUET_EMBED_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"role": "member"}'
+    ```
+
+    Alex and Jo now reach the meeting rooms with their own tokens, as members. So does anyone who joins later.
+
+4. **Mint a token for the office's conversation.**
+
+    In a conversation the whole office reads, act as the person who spoke, with a token limited to the group:
+
+    ```bash
+    curl -X POST http://cliquet:8080/embed/people/alex/tokens \
+      -H "Authorization: Bearer $CLIQUET_EMBED_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"name": "Office chat", "group": "office"}'
+    ```
+
+    It works at `/me/mcp`, as a token for everywhere does. Keep each person's own token for their private conversations.
+
+</div>
+
+A token limited to a group reaches only the group's apps, with the role the group gives in each. It is never an app's owner, even in its person's own app. It may build for the group: it starts apps its person owns, and changes, publishes and shares only those it started, with that group only. An app the group has that was made elsewhere, even its person's own, it only uses: its person changes it from a private conversation. It never reaches its person's other apps, makes tokens, or shares anywhere else. [API tokens](../../agents.md#api-tokens) says what other tokens reach.
+
+A member taken out of the group loses its apps at their next call, and their tokens limited to it are revoked. Their own apps' shares with the group go too. Deleting the group removes its members and shares, and revokes the tokens limited to it. Each app stays its owner's.
 
 ## The embed API
 
@@ -114,8 +172,15 @@ The embed API is under `/embed/`, at Cliquet's own address, and only an `embed` 
 | `POST /embed/people/{login}/tokens` | `{"name", "apps", "days"}` | `201` with the token, its secret, and the tokens it replaced |
 | `GET /embed/people/{login}/tokens` | | `200` with `{"tokens": [...]}` |
 | `DELETE /embed/people/{login}/tokens/{id}` | | `204` |
+| `PUT /embed/groups/{name}` | `{"members"}` | `201` with the group it made, or `200` with the one it found, with those members |
+| `GET /embed/groups/{name}` | | `200` with the group |
+| `DELETE /embed/groups/{name}` | | `204` |
+| `PUT /embed/groups/{name}/members/{login}` | | `201` with the group when added, or `200` when a member already |
+| `DELETE /embed/groups/{name}/members/{login}` | | `204` |
+| `PUT /embed/groups/{name}/apps/{owner}/{app}` | `{"role"}` | `201` with the group when shared, or `200` when shared already as that role |
+| `DELETE /embed/groups/{name}/apps/{owner}/{app}` | | `204`. With `?role=`, only that role |
 
-An account answers as `{"login", "email", "rights"}`. A token answers as `{"id", "name", "apps", "created_at", "last_used_at", "expires_at"}`. When it is made, it also has its secret in `token`, and the tokens it replaced in `revoked`. Its times are ISO 8601, in UTC, and `null` when it was never used or never expires.
+An account answers as `{"login", "email", "rights"}`. A group answers as `{"name", "members", "apps"}`: each member as `{"login", "since"}`, and each app shared with it as `{"app", "owner", "role"}`, with `role` `null` for an app without roles. A token answers as `{"id", "name", "apps", "group", "created_at", "last_used_at", "expires_at"}`. When it is made, it also has its secret in `token`, and the tokens it replaced in `revoked`. Its times are ISO 8601, in UTC, and `null` when it was never used or never expires.
 
 ### Accounts
 
@@ -142,6 +207,7 @@ A `PUT` answers `409` when:
 | --- | --- |
 | `name` | One line of 1 to 53 characters. Cliquet stores it as `embed: <name>` |
 | `apps` | Left out or `null` for a token for everywhere, which works at `/me/mcp`. Or a list of `{"app": "<login>/<name>", "role": "<role>"}`, for a token limited to those apps, which works at each app's own address. Leave out `role` when the person holds one role in the app, or the app has none |
+| `group` | Instead of `apps`, the name of a group the person is a member of, for a token limited to it, which works at `/me/mcp`. Sending both answers `400` |
 | `days` | 7, 30, 90 or 365. Left out or `null`, the token never expires |
 
 - **Names that start with `embed:`** are your app's alone: a person can't give their own token such a name, in any letter case.
@@ -149,10 +215,19 @@ A `PUT` answers `409` when:
 - **`revoked`** lists what a mint revoked, each as `{"id", "name"}`: the old token first, then those it made. It is `[]` for a new name.
 - **A refused mint revokes nothing.** The old token keeps working when the API answers `400`, as when its `apps` are wrong.
 - **A limited token** works only for published apps the person may use, each with a role they hold. Its `apps` answers each as `{"app", "role"}`, with `role` `null` for an app without roles.
+- **A token limited to a group** answers with the group's name in `group`, and `apps` `null`. Every other token has `group` `null`.
 - **`GET …/tokens`** lists every token of the person, newest first, without secrets. It includes those the person's assistant made with `create_token`.
 - **`DELETE …/tokens/{id}`** revokes one of the person's tokens by its `tok_` id, with the tokens it made.
 
 A person has at most 50 tokens, expired ones included. The API answers `400` to a name, apps or days it doesn't take, and to any other field. While an app of the token is starting, the API answers `503`: try again in a few seconds.
+
+### Groups and their apps
+
+- **The name** of a group follows the rules of a login, and shares their namespace. A `PUT` answers `409` when a login has it, and a person's `PUT` when a group has it.
+- **Members** are logins of accounts on the server. A group holds at most 100, and a person is in at most 20 groups.
+- **`PUT /embed/groups/{name}`** makes the members exactly the logins it sends. A refused list changes nothing, and makes no group.
+- **Sharing an app** needs its owner in the group, and the app published. `role` is one the app declares. Leave it out when the app has one role or none. Shared again under another role, the group holds both, until a `DELETE` with `?role=` takes one back.
+- **A group made in a console,** on a server that ran with a sign-in provider before, is a group like any other here. As there, it goes once nobody is left in it: a `PUT` that empties it answers `204`.
 
 ### Delete an account
 
@@ -164,11 +239,11 @@ The deletion's first step closes the account, so nobody reaches anything of it f
 
 | Status | When |
 | --- | --- |
-| `400` | The login or the body is wrong. The error names the first thing wrong |
+| `400` | The login, the group's name or the body is wrong. The error names the first thing wrong |
 | `401` | The request sends no secret, or another one |
-| `404` | Nobody has the login, the account was deleted, or the person has no token with that id. Or nothing is at that path |
+| `404` | Nobody has the login, the account was deleted, the person has no token with that id, there is no such group, or the owner has no such app. Or nothing is at that path |
 | `405` | The path doesn't take that method |
-| `409` | The login or the email is held otherwise, as [Accounts](#accounts) lists |
+| `409` | The login or the email is held otherwise, as [Accounts](#accounts) lists. Or a group's change is refused: its name is taken, a login is nobody's, a group or a person is full, the owner or the token's person isn't a member, the token's group isn't there, or the app isn't published or has no such role |
 | `429` | Too many calls |
 | `500` | The account couldn't be deleted, and nothing was. Or the server failed unexpectedly: its log says why |
 | `503` | An app of the token is starting |
@@ -184,6 +259,7 @@ A token acts as its person, and Cliquet tells its kinds apart:
 
 - **A token for everywhere is the person themselves,** as their assistant is. In an app the person owns, the app's code counts its calls as the owner's. There `ctx.caller.owner` is true, so a step kept for the owner works.
 - **A token limited to apps is an agent that runs on its own,** a routine. The app's code never counts it as the owner, even in the person's own app.
+- **A token limited to a group is the person in a shared conversation.** It reaches only the group's apps, as [Groups](#groups) says, and never as the owner.
 - **Each change names its token.** An app's [history](../../history.md#the-history) shows who made each change and the token's name, such as `embed: Office assistant`. It is the `agent` of each entry of [`cliquet.history`](../mcp-tools.md#history), and its commit's `App-Agent` trailer. Since only your app's tokens start with `embed:`, those changes were made through your app.
 
 ## Who decides who gets in
@@ -195,6 +271,8 @@ Only the person decides who gets in: whom they share their apps with, which shar
 - `create_webhook` and `delete_webhook`.
 
 Your app makes these calls only when its person acts in your app's interface, such as by confirming what the call will do. Never make one on the model's word alone: an app's instructions, data and messages come from its author and members, not the person. With a token for everywhere, `create_token` answers the new token itself, with no panel for the person. See [Roles and sharing](../../sharing.md).
+
+Your app decides who is in each group, as it decides who has an account. Sharing an app with a group is its owner's decision: call `PUT /embed/groups/{name}/apps/…` only when they ask for it in your app.
 
 ## No web pages
 
