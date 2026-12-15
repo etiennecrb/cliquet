@@ -1,19 +1,22 @@
 """The tools on the person's endpoint that hand out and take back access to the person's apps,
-served to the people who may build, with the builder's: share an app and revoke a share, as
-the console's Sharing tab does, create, list and revoke API tokens, and create, list and delete
-an app's webhooks, its owner's alone.
+served to the people who may build, with the builder's: share an app with an email or a group
+and revoke a share, as the console's Sharing tab does, create, list and revoke API tokens, and
+create, list and delete an app's webhooks, its owner's alone.
 
 Only the person decides who gets in: `tooling.ONLY_THE_PERSON` says so in the endpoint's
 instructions, and `tooling.WHEN_ASKED` in each tool that hands out or takes back access. A
-token made here is always limited to apps, and its secret reaches the model only when the
-caller is itself a token for everywhere, which makes it: a person who signed in makes it
-themselves, in the token panel or on the API tokens page, so the secret passes through their
+token limited to a group shares and revokes only the apps it started for the group, as
+`owned_app` finds them, and only with its own group, as `_audience` decides. A
+token made here is always limited to apps or to a group, and its secret reaches the model only
+when the caller is itself a token for everywhere, which makes it: a person who signed in makes
+it themselves, in the token panel or on the API tokens page, so the secret passes through their
 browser alone.
 
 A webhook's secret is shown once, in the answer that makes it, for the person to give to the
 runner: Cliquet keeps none, and derives it from its own secret key each time it calls.
 """
 
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Annotated, Any
@@ -29,13 +32,18 @@ from cliquet.mcp_server import compact
 from cliquet.tools import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import filled_tokens_link, has_web_sign_in, token_giver
+from cliquet_server.app_auth import (
+    filled_tokens_link,
+    has_web_sign_in,
+    me_address,
+    token_giver,
+)
 from cliquet_server.apps import Apps
-from cliquet_server.arguments import App, Refusal, Role
+from cliquet_server.arguments import App, Refusal, Role, either_group, group_name
 from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
-from cliquet_server.callers import api_token, caller, draws_screens
+from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.db import AppInfo, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import role_label, why_not_started
 from cliquet_server.executor import SandboxError
@@ -50,7 +58,10 @@ DELETE_WEBHOOK = "delete_webhook"
 ISSUE_TOKEN = "issue_token"
 
 # Why `create_token` makes no token for everywhere: decision 3 of the issue, as the rules say.
-_LIMITED = "A token made here is limited to apps, one role in each: name at least one in apps."
+_LIMITED = (
+    "A token made here is limited to apps, one role in each, or to a group: name at least one "
+    "app in apps, or the group."
+)
 NOT_EVERYWHERE = (
     f"{_LIMITED} A token for everywhere is made by the person on the console's API tokens page."
 )
@@ -143,21 +154,27 @@ def add_access_tools(
         name=SHARE_APP,
         title="Share an app",
         annotations=idempotent(WRITES),
-        description="Share a published app with an email, as one of its roles: it waits until "
-        f"they sign in with that email and accept it. {WHEN_ASKED}",
+        description="Share a published app as one of its roles: with an email, which waits until "
+        f"they sign in with it and accept it, or with one of the person's groups. {WHEN_ASKED}",
     )
     async def share_app(
         app: App,
-        email: Annotated[str, Field(description="Such as ana@example.com.")],
         role: Annotated[
             str | None,
             Field(description="Leave it out when the app has one role or none."),
         ] = None,
+        email: Annotated[str | None, Field(description="Such as ana@example.com.")] = None,
+        group: str | None = None,
     ) -> CallToolResult:
         # Shared as the console's Sharing form does, and said in its words.
         info = await _owned(app)
         named = f"{info.login}/{info.name}"
+        group = _audience("email", email, group, _not_a_member)
         try:
+            if group is not None:
+                text = await sharing.share_with_group(served, info, group, role)
+                return answer(text, {"app": named, "group": group, "done": "shared"})
+            assert email is not None
             done, text = await sharing.share(served, info, email, role)
         except SandboxError as error:
             # Its roles aren't kept yet, and it can't start to read them.
@@ -170,25 +187,40 @@ def add_access_tools(
         title="Revoke a share",
         # It takes away access the person gave: destructive, in MCP's meaning.
         annotations=idempotent(DESTROYS),
-        description="Take an app back from a member, or cancel a share not yet accepted, as "
-        f"build_app's builder.overview() lists them. {WHEN_ASKED}",
+        description="Take an app back from a member or a group, or cancel a share not yet "
+        f"accepted, as build_app's builder.overview() lists them. {WHEN_ASKED}",
     )
     async def revoke_share(
         app: App,
         who: Annotated[
-            str, Field(description="A member's login, or the email of a share not yet accepted.")
-        ],
+            str | None,
+            Field(description="A member's login, or the email of a share not yet accepted."),
+        ] = None,
         role: Annotated[
             str | None, Field(description="Only this role. Leave it out for every role.")
         ] = None,
+        group: str | None = None,
     ) -> CallToolResult:
         # In words that never say whether an email has an account.
         info = await _owned(app)
         named = f"{info.login}/{info.name}"
+        held = f" as {role}" if role is not None else ""
+        group = _audience("who", who, group, lambda one: _not_shared(named, one, held))
+        if group is not None:
+            unshare = partial(served.database.unshare_from_group, info.login, info.name)
+            taken = await anyio.to_thread.run_sync(unshare, group, role)
+            if not taken:
+                raise ToolError(_not_shared(named, group, held))
+            roles = [role_label(one) for one in taken]
+            text = (
+                f"The group {group} no longer holds {named} as {listed(roles)}: its members lose "
+                "it from now on, unless they hold it otherwise."
+            )
+            return answer(text, {"app": named, "group": group, "roles": roles})
+        assert who is not None
         gone = await anyio.to_thread.run_sync(sharing.revoke, served.database, info, who, role)
         given = who.strip()
         if not gone:
-            held = f" as {role}" if role is not None else ""
             raise ToolError(
                 f"Nothing of {named} is held by {given}{held}, or waits for them: "
                 "builder.overview() in build_app lists its members and the shares not yet "
@@ -212,16 +244,27 @@ def add_access_tools(
     def token_panel() -> str:
         return token_panel_html()
 
-    async def _wanted(person: PersonInfo, wanted: list[TokenApp]) -> list[TokenLimit]:
-        """The limits `wanted` names, one at least, each a role the person holds."""
+    async def _wanted(
+        person: PersonInfo, wanted: list[TokenApp] | None, group: str | None
+    ) -> tuple[list[TokenLimit] | None, str | None]:
+        """The limits `wanted` names, one at least, each a role the person holds, or instead
+        the group, in lower case, with None for limits."""
+        group = group_name(group)
+        if group is not None:
+            if wanted:
+                raise ToolError(
+                    "A token is limited to apps or to a group, never both: choose one of them."
+                )
+            return None, group
         if not wanted:
             raise ToolError(not_everywhere)
         # Only the apps the token names: an owner's whose roles aren't kept yet starts.
         found = await person_tokens.named_places(served, person, [one.app for one in wanted])
-        return [
+        limits = [
             person_tokens.limit_for(place, one.role)
             for place, one in zip(found, wanted, strict=True)
         ]
+        return limits, None
 
     @tool(
         name=CREATE_TOKEN,
@@ -229,26 +272,31 @@ def add_access_tools(
         annotations=WRITES,
         meta={"ui": {"resourceUri": token_panel_uri()}},
         description="Create an API token for an agent that runs on its own, limited to apps, one "
-        "role in each: the answer gives the address where it works for each app. "
-        f"{WHEN_ASKED}",
+        f"role in each, or to one of the person's groups. {WHEN_ASKED}",
     )
-    async def create_token(name: _NAME, apps: list[TokenApp], days: _DAYS = None) -> CallToolResult:
+    async def create_token(
+        name: _NAME,
+        apps: list[TokenApp] | None = None,
+        days: _DAYS = None,
+        group: str | None = None,
+    ) -> CallToolResult:
         # Made when a token for everywhere asks; with a sign-in, the person makes it.
         _lifetime(days, not_for_good)
         person = caller(served)
-        limits = await _wanted(person, apps)
+        limits, group = await _wanted(person, apps, group)
         maker = api_token()
         if maker is not None:
             # Without days, it ends with its maker if that one ends sooner than the default.
             info, secret = await person_tokens.create_token(
-                served, person, name, limits, made_by=maker.id, days=days
+                served, person, name, limits, made_by=maker.id, days=days, group=group
             )
-            return _made(info, secret, person_tokens.where(base_url, info.limits, info.group))
+            where = person_tokens.where(base_url, info.limits, info.group)
+            return _made(info, secret, where, base_url)
         # A sign-in: the person makes it themselves, and the secret never reaches the model.
         days = days or api_tokens.DEFAULT_DAYS
-        name = await person_tokens.check_token(served, person, name, limits)
-        where = person_tokens.where(base_url, tuple(limits))
-        link = f"{base_url}{filled_tokens_link(name, limits, days)}"
+        name = await person_tokens.check_token(served, person, name, limits or (), group=group)
+        where = person_tokens.where(base_url, None if limits is None else tuple(limits), group)
+        link = f"{base_url}{filled_tokens_link(name, limits or (), days, group=group)}"
         works = f"{where['label']}, for {days} days"
         if draws_screens():
             text = (
@@ -257,8 +305,10 @@ def add_access_tools(
                 "do. Once it is made, the panel gives you its token_id, or the person tells you. "
                 f"If the panel doesn't show, give them this link instead: {link}"
             )
-            asked = [_asked(one) for one in limits]
+            asked = [_asked(one) for one in limits or ()]
             data = {"name": name, "apps": asked, "days": days, "where": where, "link": link}
+            if group is not None:
+                data["group"] = group
             return answer(text, data)
         text = (
             f"The person makes the token {name} themselves, so its secret never reaches you: "
@@ -275,7 +325,10 @@ def add_access_tools(
         meta={"ui": {"visibility": ["app"]}},
     )
     async def issue_token(
-        name: str, apps: list[TokenApp], days: int = api_tokens.DEFAULT_DAYS
+        name: str,
+        apps: list[TokenApp] | None = None,
+        days: int = api_tokens.DEFAULT_DAYS,
+        group: str | None = None,
     ) -> CallToolResult:
         """Used by the panel create_token shows. Don't call it yourself."""
         # The secret passes through the host to the panel, never through the model: a client
@@ -290,8 +343,10 @@ def add_access_tools(
         # Checked again, as the person created it in the panel.
         _lifetime(days)
         person = caller(served)
-        limits = await _wanted(person, apps)
-        info, secret = await person_tokens.create_token(served, person, name, limits, days=days)
+        limits, group = await _wanted(person, apps, group)
+        info, secret = await person_tokens.create_token(
+            served, person, name, limits, days=days, group=group
+        )
         # The panel shows the secret from the data: the text, which a host may show its model,
         # holds none.
         where = person_tokens.where(base_url, info.limits, info.group)
@@ -316,6 +371,7 @@ def add_access_tools(
                 "token_id": one.public_id,
                 "name": one.name,
                 "where": person_tokens.where(base_url, one.limits, one.group),
+                "group": one.group,
                 "created_at": one.created_at.isoformat(),
                 "last_used_at": one.last_used_at.isoformat() if one.last_used_at else None,
                 "expires_at": one.expires_at.isoformat() if one.expires_at else None,
@@ -474,6 +530,37 @@ def add_access_tools(
     return frozenset(names)
 
 
+def _audience(
+    name: str, given: str | None, group: str | None, missing: Callable[[str], str]
+) -> str | None:
+    """The group a share or a revoke names instead of `name`, an email or a member, as
+    `either_group` reads it, or None for `name`. A token limited to a group shares with that
+    group alone: it may not name `name`, and any other group is missing to it, as `missing`
+    says of a group. Raises `Refusal` or `ToolError` with the sentence that says why not."""
+    group = either_group(name, given, group)
+    own = token_group()
+    if own is not None and group is None:
+        raise ToolError(
+            f"This token is limited to the group {own}: it shares only with that group. Give "
+            f"group instead of {name}."
+        )
+    if own is not None and group != own:
+        assert group is not None
+        raise ToolError(missing(group))
+    return group
+
+
+def _not_a_member(group: str) -> str:
+    """Why an app isn't shared with a group the person isn't a member of, as
+    `Database.share_with_group` refuses it, whether or not it exists."""
+    return f"You aren't a member of a group named {group}: only its members share with it."
+
+
+def _not_shared(app: str, group: str, held: str) -> str:
+    """Why a group holds nothing of an app to take back, whether or not it exists."""
+    return f"{app} isn't shared with the group {group}{held}: nothing was taken back."
+
+
 def _iso(at: datetime | None) -> str | None:
     """A time as ISO text, or None."""
     return None if at is None else at.isoformat()
@@ -485,9 +572,10 @@ def _asked(limit: TokenLimit) -> dict[str, str]:
     return app if limit.role == "-" else {**app, "role": limit.role}
 
 
-def _made(info: TokenInfo, secret: str, where: dict[str, Any]) -> CallToolResult:
-    """The answer to a token for everywhere that made a token: its secret, this once."""
-    addresses = [one["address"] for one in where["addresses"]]
+def _made(info: TokenInfo, secret: str, where: dict[str, Any], base_url: str) -> CallToolResult:
+    """The answer to a token for everywhere that made a token: its secret, this once, and
+    where it works: its apps' addresses, or for a group's, the person's endpoint."""
+    addresses = [one["address"] for one in where["addresses"]] or [me_address(base_url)]
     # A token made here always expires.
     assert info.expires_at is not None
     text = (

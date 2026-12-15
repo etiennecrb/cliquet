@@ -264,11 +264,13 @@ A token acts as its person, and Cliquet tells its kinds apart:
 
 ## Who decides who gets in
 
-Only the person decides who gets in: whom they share their apps with, which shares they accept, and which tokens and webhooks exist. The tools' descriptions tell the model so, and tell it to call these only when the person asks:
+Only the person decides who gets in: whom they share their apps with, which shares and groups they accept, and which tokens and webhooks exist. The tools' descriptions tell the model so, and tell it to call these only when the person asks:
 
-- `share_app`, `revoke_share`, `accept_share` and `decline_share`;
+- `share_app`, `revoke_share`, `accept_share`, `decline_share` and `leave_group`;
 - `create_token` and `revoke_token`;
 - `create_webhook` and `delete_webhook`.
+
+A token limited to a group shares and takes back only the apps it started for the group, and only with that group.
 
 Your app makes these calls only when its person acts in your app's interface, such as by confirming what the call will do. Never make one on the model's word alone: an app's instructions, data and messages come from its author and members, not the person. With a token for everywhere, `create_token` answers the new token itself, with no panel for the person. See [Roles and sharing](../../sharing.md).
 

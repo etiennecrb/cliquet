@@ -241,7 +241,7 @@ A token limited to a group suits an assistant in a conversation the whole group 
 - **It works only at your MCP server URL.** An app's own URL refuses it.
 - **It reaches the group's apps.** In each app shared with the group, it holds the roles the group gives, and `list_apps` lists only those apps.
 - **It is never an app's owner,** even in your own app. An action only the owner may take refuses it, as it refuses a member.
-- **It uses apps, and nothing else.** It lists, describes and shows the group's apps, and runs programs over them. It doesn't accept or decline shares, share an app, make, list or revoke tokens, manage webhooks or delete an app: each of those tools refuses it, and says what the token is for.
+- **It uses apps, and nothing else.** It lists, describes and shows the group's apps, and runs programs over them. It doesn't accept, decline or leave shares and groups, make, list or revoke tokens, manage webhooks or delete an app: each of those tools refuses it, and says what the token is for.
 - **It goes with your place in the group.** When you leave the group, or are removed from it, the token is revoked.
 
 If your account can build apps, the token also builds for the group:
@@ -249,7 +249,10 @@ If your account can build apps, the token also builds for the group:
 - An app it starts with `build_app` is yours, made for the group. `list_apps` lists it with the group's apps.
 - It changes only the apps it started for the group. An app of yours that the group has but that you made elsewhere, it only uses, with the group's roles: change it from a private conversation. Your other apps read as missing to every builder tool, and another member's app stays theirs to build.
 - Publishing doesn't share the app with the group: share it once it is published. Until then, the token can't use it, and `list_apps` and `builder.overview()` say the group doesn't have it yet.
+- It shares the apps it started with the group, and takes them back, with `share_app` and `revoke_share`, when you ask. It never shares with an email, a member or another group.
 - A preview runs on a copy of the app's live data as you, its owner, see it, so the conversation may see more than the group's roles show.
+
+To make one, choose the group on the **API tokens** tab, as [Make a token](#make-a-token) says, or ask an assistant connected with a sign-in or a token for everywhere, such as "Make a token for the family chat, limited to the family group". It calls `create_token` with the group, which must be one you accepted. Signed in, you make the token yourself, in a panel in the conversation or from the link it gives, as for any token.
 
 ### Make a token
 
@@ -265,7 +268,7 @@ If your account can build apps, the token also builds for the group:
 
 3. **Choose where it works.**
 
-    Under **Where it works**, choose your role in each app the token is for, such as **As member**, and leave the others on **Not this app**. Or tick **Everywhere, through your own endpoint**.
+    Under **Where it works**, choose your role in each app the token is for, such as **As member**, and leave the others on **Not this app**. Or choose one of your groups, for a [token limited to it](#tokens-limited-to-a-group). Or tick **Everywhere, through your own endpoint**.
 
 4. **Choose when it expires.**
 
@@ -335,7 +338,7 @@ The same list shows when each token was made and last used. A limited token also
 
 ### Let your assistant make one
 
-If your account can build apps, your assistant can make a limited token for you, such as for a routine it sets up. Ask it, and it calls `create_token` with a name, a role in each app, and how many days the token works: 7, 30, 90 or 365, 90 if it doesn't say. In Claude and other assistants that can show a panel, one opens in the conversation with the token's name and apps: click **Create**, then **Copy**. In any other, it gives you a link to the **API tokens** page with the form filled in: check it, click **Make a token**, and copy the token. Either way, your assistant never sees it.
+If your account can build apps, your assistant can make a limited token for you, such as for a routine it sets up. Ask it, and it calls `create_token` with a name, a role in each app or one of your groups, and how many days the token works: 7, 30, 90 or 365, 90 if it doesn't say. In Claude and other assistants that can show a panel, one opens in the conversation with the token's name and apps: click **Create**, then **Copy**. In any other, it gives you a link to the **API tokens** page with the form filled in: check it, click **Make a token**, and copy the token. Either way, your assistant never sees it.
 
 An agent connected with a token for everywhere gets the new token in its answer instead. The new token shows **Made by** and that token's name, and goes when you revoke that token. It never outlives that token either: it expires when that token does, at the latest.
 

@@ -2002,13 +2002,23 @@ class Database:
             return _token_info(row, limits, maker, group), token, replaced
 
     def check_token(
-        self, person_id: int, name: str, limits: Sequence[TokenLimit], now: datetime
+        self,
+        person_id: int,
+        name: str,
+        limits: Sequence[TokenLimit],
+        now: datetime,
+        *,
+        group: str | None = None,
     ) -> str:
-        """Check a limited token as `create_token` would, without making it, and return its
-        name, trimmed. Raises `ValueError` as `create_token` does."""
+        """Check a limited token, to `limits` or, with none, to `group`, as `create_token`
+        would, without making it, and return its name, trimmed. Raises `ValueError` as
+        `create_token` does."""
         _aware(now)
         with self._sessions.begin() as session:
-            return _new_token(session, person_id, name, limits, now)[0]
+            if group is not None:
+                _token_group(session, person_id, group)
+            checked = None if group is not None else limits
+            return _new_token(session, person_id, name, checked, now)[0]
 
     def tokens(self, person_id: int) -> list[TokenInfo]:
         """A person's tokens, newest first, each with the name of the token that made it."""

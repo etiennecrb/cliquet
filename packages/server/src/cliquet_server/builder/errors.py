@@ -18,7 +18,7 @@ def not_shared_yet(app: str, group: str, published: bool) -> str:
     when = "" if published else " once it is published"
     return (
         f"{app} isn't shared with the group {group} yet, so its members don't reach it, with "
-        f"this token too: its owner shares it with the group{when}."
+        f"this token too: share_app shares it with the group{when}, when the person asks."
     )
 
 

@@ -23,6 +23,7 @@ from cliquet_server.me import (
     ASK_FILE,
     DECLINE,
     DESCRIBE,
+    LEAVE,
     LIST,
     RUN,
     SCREEN,
@@ -238,6 +239,7 @@ ME_TOOLS = {
     SCREEN,
     ACCEPT,
     DECLINE,
+    LEAVE,
     ASK_FILE,
     UPLOAD_FILE,
 }
@@ -286,13 +288,14 @@ def test_the_tools_have_the_new_names(apps: Apps, settings: Settings) -> None:
 # description and input schema, never the host's own `_meta`. Every conversation carries them
 # all, so details go in the guides and in the answers. The rules of the server's instructions
 # are in them too, as some hosts never give the model the instructions.
-# The person's tools are everyone's, a user's who never builds too: about 7.4 KB, of which
-# ask_for_app_file is 0.65 KB and execute 3 KB, with the positional arguments it describes.
-MAX_ME_TOOLS_SIZE = 7_500
-# The builder's tools that a model calls, besides the person's: about 10.3 KB, of which
+# The person's tools are everyone's, a user's who never builds too: about 8.1 KB, of which
+# ask_for_app_file is 0.65 KB, leave_group 0.4 KB and execute 3 KB, with the positional
+# arguments it describes.
+MAX_ME_TOOLS_SIZE = 8_200
+# The builder's tools that a model calls, besides the person's: about 10.8 KB, of which
 # build_app is 2.9 KB with the arguments of each edit and the list of the builder's functions,
 # and the webhooks' three 1.5 KB.
-MAX_BUILDER_TOOLS_SIZE = 10_500
+MAX_BUILDER_TOOLS_SIZE = 10_900
 
 
 def test_the_tool_definitions_stay_short(apps: Apps, settings: Settings) -> None:

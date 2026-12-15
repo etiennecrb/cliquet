@@ -31,7 +31,16 @@ from .test_server_groups import an_app, family, joined, person, share
 
 STOCK = "app.stock()"
 # The builder's tools open to a group's token, for a person who may build.
-BUILDERS = {"build_app", "docs", "preview_app", "preview_call", "ask_for_data_file", "upload_file"}
+BUILDERS = {
+    "build_app",
+    "docs",
+    "preview_app",
+    "preview_call",
+    "ask_for_data_file",
+    "upload_file",
+    "share_app",
+    "revoke_share",
+}
 
 # Every tool of the person's endpoint, each decided for a token limited to a group: a tool
 # added without a decision fails `test_every_tool_is_decided_for_a_group_token`.
@@ -49,12 +58,13 @@ ALLOWED = {
     "preview_call",
     "ask_for_data_file",
     "upload_file",
+    "share_app",
+    "revoke_share",
 }
 REFUSED_TOOLS = {
     "accept_share",
     "decline_share",
-    "share_app",
-    "revoke_share",
+    "leave_group",
     "create_token",
     "issue_token",
     "list_tokens",
@@ -164,10 +174,10 @@ def test_every_tool_is_decided_for_a_group_token(server: Starlette, address: str
     for name, answer in zip(every, answers, strict=True):
         refused = answer.is_error and texts(answer) == [group_refuses("family", name)]
         assert refused == (name in REFUSED_TOOLS), (name, texts(answer))
-    assert group_refuses("family", "share_app") == (
-        "This token is limited to the group family: it uses the apps the group shares, and "
-        "builds apps for the group, nothing else. share_app isn't open to it: the person calls "
-        "it from an assistant with a token for everywhere."
+    assert group_refuses("family", "create_token") == (
+        "This token is limited to the group family: it uses the apps the group shares, builds "
+        "apps for the group and shares them with it, nothing else. create_token isn't open to "
+        "it: the person calls it from an assistant with a token for everywhere."
     )
 
 
@@ -393,3 +403,13 @@ def test_a_group_token_builds_for_the_group_only(server: Starlette, address: str
     assert rows["etienne/chores"]["problem"] == not_shared_yet("chores", "family", True)
     assert rows["etienne/chores"]["roles"] == []
     assert described.is_error and text(described) == no_app("etienne/chores")
+
+    # The token shares it with its group, as it started it there: the group then has it.
+    shared, described = at_me(
+        address,
+        token,
+        ("share_app", {"app": "chores", "group": "family"}),
+        (DESCRIBE, {"app": "etienne/chores"}),
+    )
+    assert not shared.is_error, texts(shared)
+    assert not described.is_error, texts(described)

@@ -129,7 +129,8 @@ def test_an_app_shared_with_a_group_reaches_each_member_now_and_later(server: St
     # bob, invited later, reaches nothing until he accepts, then reaches it, with no share.
     bob = person(database, "bob")
     database.invite_to_group("family", "bob@example.com", NOW, by=etienne.id)
-    assert listed(server, "bob") == {"apps": {}, "waiting": []}
+    invited = [{"group": "family", "invited_by": "etienne"}]
+    assert listed(server, "bob") == {"apps": {}, "waiting": invited}
     assert not reaches(server, "bob")
     assert database.accept_group(bob.id, "family", NOW)
     assert listed(server, "bob")["apps"] == {"etienne/shop": ["staff"]}

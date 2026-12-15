@@ -321,10 +321,14 @@ def tokens_link(login: str, name: str) -> str:
     return f"/tokens?app={login}/{name}"
 
 
-def filled_tokens_link(name: str, limits: Sequence[TokenLimit], days: int) -> str:
+def filled_tokens_link(
+    name: str, limits: Sequence[TokenLimit], days: int, *, group: str | None = None
+) -> str:
     """The path of the tokens page with its form filled in: the token's name, the role in
-    each of its apps, and how many days it works, for the person to make it."""
+    each of its apps or its group, and how many days it works, for the person to make it."""
     chosen = [("limit", limit_value(one)) for one in limits]
+    if group is not None:
+        chosen.append(("group", group))
     return f"/tokens?{urlencode([('name', name), *chosen, ('days', days)], safe='/')}"
 
 
@@ -387,9 +391,9 @@ def group_refuses(group: str, tool: str) -> str:
     """Why the person's endpoint refuses `tool` to a token limited to a group: what such a
     token is for."""
     return (
-        f"This token is limited to the group {group}: it uses the apps the group shares, and "
-        f"builds apps for the group, nothing else. {tool} isn't open to it: the person calls it "
-        "from an assistant with a token for everywhere."
+        f"This token is limited to the group {group}: it uses the apps the group shares, builds "
+        f"apps for the group and shares them with it, nothing else. {tool} isn't open to it: the "
+        "person calls it from an assistant with a token for everywhere."
     )
 
 

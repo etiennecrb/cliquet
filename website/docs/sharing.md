@@ -155,6 +155,10 @@ If the last manager leaves, the member who joined first becomes one. A group wit
 
 On the group's page, click **Leave**. From then on, its apps no longer reach you through it, your own apps are no longer shared with it, and your tokens limited to it are revoked. A manager who removes you does the same.
 
+### Ask your assistant
+
+Your assistant can do the same for you, only when you ask: "Share the meeting rooms with the office as member", "Accept the office group" or "Leave the office group". It can't make a group or choose who is in it: that stays on the group's page.
+
 ## Access
 
 The Sharing tab lists everyone under **People**, with where each share stands:

@@ -55,6 +55,24 @@ def pick_app(
     return found[0]
 
 
+def group_name(group: str | None) -> str | None:
+    """A group's name as a tool is given it, stripped and in lower case, as groups' names are
+    kept, or None when it is left out or blank, as a model may send it."""
+    return (group or "").strip().lower() or None
+
+
+def either_group(name: str, given: str | None, group: str | None) -> str | None:
+    """The group a tool is given instead of its argument `name`, as `group_name` reads it, or
+    None when it is given `name`: exactly one of the two, a blank one counting as left out.
+    Raises `Refusal` for both, and for neither."""
+    group = group_name(group)
+    if (given or "").strip() and group is not None:
+        raise Refusal(f"Give {name} or group, not both.")
+    if not (given or "").strip() and group is None:
+        raise Refusal(f"Give {name}, or group for a group.")
+    return group
+
+
 def no_app(app: str) -> str:
     """Why there is no such app: the person may not use it, or it doesn't exist."""
     return f"There is no app {app} for you. Call list_apps to see the apps you may use."

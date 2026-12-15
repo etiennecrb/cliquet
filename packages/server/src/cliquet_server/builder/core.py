@@ -57,13 +57,15 @@ class Builder:
     ) -> dict[str, Any]:
         """One app: its web pages, MCP addresses, tools, rules, members, latest changes and
         errors, and, for a token limited to `group`, whether the group has it yet. The whole
-        group reads what such a token gets, so it names none of the people who hold the app:
-        never a member's login or a waiting share's email."""
+        group reads what such a token gets, so it names none of the people who hold the app,
+        never a member's login or a waiting share's email, and of its groups only that one."""
         overview = self.publishing.read_app_overview(login, app)
         if group is None:
             return overview
         overview.pop("members", None)
         overview.pop("waiting", None)
+        if "groups" in overview:
+            overview["groups"] = [one for one in overview["groups"] if one["group"] == group]
         found = self.apps.database.group(group)
         shares = () if found is None else found.shares
         if not any((one.login, one.name) == (login, app) for one in shares):

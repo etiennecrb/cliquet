@@ -3,14 +3,16 @@ apps when they may.
 
 A host that connects one endpoint, such as a self-hosted family assistant, reaches each app its
 person owns or accepted through the same tools, the person's: list the apps, describe one, run
-a program over its functions, show one of its views, and accept or decline a share. Each call
-goes through the app's own `AppServer.call`, for the person and a role they hold, as the app's
-page does, so every built-in and argument works as on the app's endpoint. The tools never change
-with a publish, so a publish keeps this endpoint's connections, and the server's instructions
-are Cliquet's own words: an app's instructions come only in the answer of describing it.
+a program over its functions, show one of its views, accept or decline a share or a group, and
+leave a group. Each call goes through the app's own `AppServer.call`, for the person and a role
+they hold, as the app's page does, so every built-in and argument works as on the app's
+endpoint. The tools never change with a publish, so a publish keeps this endpoint's
+connections, and the server's instructions are Cliquet's own words: an app's instructions come
+only in the answer of describing it.
 
 A token limited to a group, for a conversation the group reads, calls only `GROUP_TOOLS`, and
-reaches only the group's apps, with the roles the group gives, never as their owner.
+reaches only the group's apps, with the roles the group gives, never as their owner. It builds
+and shares only the apps it started for the group, and shares them with that group alone.
 
 A person who may build also gets the builder's tools, and the builder's instructions after the
 endpoint's own: `BuildersOnly` decides at each request, from the database. A newcomer, with no
@@ -63,6 +65,8 @@ from cliquet_server.arguments import (
     PlainArguments,
     Refusal,
     Role,
+    either_group,
+    group_name,
     name_your_role,
     no_app,
     no_roles,
@@ -82,7 +86,7 @@ from cliquet_server.callers import (
     counted_as,
     draws_screens,
 )
-from cliquet_server.db import AppInfo, PersonInfo
+from cliquet_server.db import AppInfo, Database, PersonInfo
 from cliquet_server.endpoints import (
     NoRole,
     NotStarted,
@@ -116,12 +120,13 @@ from cliquet_server.tooling import (
 )
 from cliquet_server.webhook_calls import WebhookCalls
 
-LIST, DESCRIBE, SHOW, ACCEPT, DECLINE, RUN = (
+LIST, DESCRIBE, SHOW, ACCEPT, DECLINE, LEAVE, RUN = (
     "list_apps",
     "describe_app",
     "show_app",
     "accept_share",
     "decline_share",
+    "leave_group",
     "execute",
 )
 # The tool a screen calls its app with: the app's own `screen_call`, relayed, which the model
@@ -132,9 +137,10 @@ SCREEN = SCREEN_CALL
 ASK_FILE, UPLOAD_FILE = "ask_for_app_file", "upload_app_file"
 
 # The only tools a token limited to a group may call, each of which reaches only the group's
-# apps: the person's, and the builder's, which build only the person's own apps the group has
-# or that the token started for it. Every other tool refuses it, one added later too, until it
-# is decided here.
+# apps: the person's, and the builder's, which build only the apps the token started for the
+# group, and share them with that group alone: an app of the person's the group has, made
+# elsewhere, it only uses. Every other tool
+# refuses it, one added later too, until it is decided here.
 GROUP_TOOLS = frozenset(
     {
         LIST,
@@ -150,6 +156,8 @@ GROUP_TOOLS = frozenset(
         "preview_call",
         "ask_for_data_file",
         "upload_file",
+        "share_app",
+        "revoke_share",
     }
 )
 
@@ -159,7 +167,7 @@ INSTRUCTIONS = f"""\
 Cliquet keeps the person's apps, and those others share with them: data in files, rules that \
 always hold, and views. You reach every app through these tools.
 
-1. {LIST} lists the person's apps and the shares waiting for them.
+1. {LIST} lists the person's apps, and the shares and groups waiting for them.
 2. {DESCRIBE} gives an app's instructions, and the functions and views of one of the person's \
 roles. Call it before you use the app, and again when a call says the app may have changed.
 3. Use the app with {RUN}: one short Python program over its functions, such as a loop that \
@@ -177,6 +185,8 @@ _VIEW = Annotated[
     str | None,
     Field(description=f"The view's name, as {DESCRIBE} lists it. Leave it out for the first."),
 ]
+# An app or a group waiting for the person: a tool takes one or the other.
+_WAITING = Annotated[str | None, Field(description=f"As {LIST} names it.")]
 _ARGUMENTS = Annotated[
     Arguments,
     Field(description=f"The view's arguments, as an object, as {DESCRIBE} describes them."),
@@ -235,10 +245,11 @@ class Me:
     async def list_apps(
         self, person: PersonInfo, draws_screens: bool = False, agent: ApiToken | None = None
     ) -> types.CallToolResult:
-        """The apps the person may use, with the draft and publish state of their own, and the
-        shares waiting for them, and how to show the person one, as the host can. For `agent`,
-        a token limited to a group, only the group's apps, with the roles it gives, and the
-        person's own it may build, with no share and no console."""
+        """The apps the person may use, with the draft and publish state of their own and the
+        groups each comes through, the shares and groups waiting for them, and how to show the
+        person one, as the host can. For `agent`, a token limited to a group, only the group's
+        apps, with the roles it gives, and the apps it started for the group, the only ones
+        whose draft it is told of, with nothing waiting and no console."""
         database = self.apps.database
         group = None if agent is None else agent.group
         visible = await anyio.to_thread.run_sync(
@@ -254,12 +265,18 @@ class Me:
             visible.sort(key=lambda info: (info.login, info.name))
         # A member's roles are read from the database: listing wakes no other owner's sandbox.
         held = held_roles(roles)
+        through: dict[tuple[str, str], list[str]] = {}
+        for one in roles:
+            named = through.setdefault((one.app.login, one.app.name), [])
+            named.extend(name for name in one.groups if name not in named)
         rows = []
         for info in visible:
             if info.published_at is None and info.login != person.login:
                 continue
             key = (info.login, info.name)
             row = await self._row(person, info, held.get(key, []), group is None)
+            if through.get(key):
+                row["groups"] = through[key]
             if group is not None and info.published_at is not None and key not in held:
                 # Started for the group, and published, but the group doesn't have it yet:
                 # said unless the row has a problem already, such as a start that failed.
@@ -269,16 +286,10 @@ class Me:
                 row.pop("published", None)
                 row.pop("changed", None)
             rows.append(row)
-        waiting = []
+        waiting: list[dict[str, Any]] = []
         if group is None:
-            waiting = await anyio.to_thread.run_sync(database.pending_shares, person.id)
-        data = {
-            "apps": rows,
-            "waiting": [
-                {"app": f"{share.login}/{share.name}", "owner": share.login, "role": share.role}
-                for share in waiting
-            ],
-        }
+            waiting = await anyio.to_thread.run_sync(_waiting_for, database, person)
+        data = {"apps": rows, "waiting": waiting}
         if not self.pages:
             # No console, and no app's page: a view is all there is to show.
             shows = (
@@ -311,8 +322,8 @@ class Me:
         lead = f"Call {DESCRIBE} on an app before you use it. {shows}"
         if waiting:
             lead += (
-                f" Some apps wait for the person to accept them: say so, and call {ACCEPT} or "
-                f"{DECLINE} only if they ask you to."
+                f" Some apps or groups wait for the person to accept them: say so, and call "
+                f"{ACCEPT} or {DECLINE} only if they ask you to."
             )
         return answer(f"{lead}\n\n{compact(data)}", data)
 
@@ -486,8 +497,15 @@ class Me:
         data_given = {"reference": reference, "name": got.file_name, "size": got.size}
         return answer(text, {**data_given, "done": True})
 
-    async def accept_share(self, person: PersonInfo, app: str) -> types.CallToolResult:
-        """Accept every role of an app shared with the person."""
+    async def accept_share(
+        self, person: PersonInfo, app: str | None = None, group: str | None = None
+    ) -> types.CallToolResult:
+        """Accept every role of an app shared with the person, or a group they were invited to,
+        whose apps then reach them, now and later."""
+        group = either_group("app", app, group)
+        if group is not None:
+            return await self._accept_group(person, group)
+        assert app is not None
         login, name = await self._waiting(person, app)
         roles = await anyio.to_thread.run_sync(
             self.apps.database.accept_share, person.id, login, name, self.apps.now()
@@ -498,8 +516,20 @@ class Me:
         text = f"You accepted {login}/{name}, as {held}. Call {DESCRIBE} to see how to use it."
         return answer(text, {"app": f"{login}/{name}", "roles": roles})
 
-    async def decline_share(self, person: PersonInfo, app: str) -> types.CallToolResult:
-        """Decline every role of an app shared with the person, as the console's form does."""
+    async def decline_share(
+        self, person: PersonInfo, app: str | None = None, group: str | None = None
+    ) -> types.CallToolResult:
+        """Decline every role of an app shared with the person, or a group they were invited
+        to, as the console's forms do."""
+        group = either_group("app", app, group)
+        if group is not None:
+            database = self.apps.database
+            declined = await anyio.to_thread.run_sync(database.decline_group, person.id, group)
+            if not declined:
+                raise Refusal(_no_invitation(group))
+            text = f"You declined the group {group}. It gives the person nothing."
+            return answer(text, {"group": group})
+        assert app is not None
         login, name = await self._waiting(person, app)
         declined = await anyio.to_thread.run_sync(
             self.apps.database.decline_share, person.id, login, name
@@ -508,6 +538,38 @@ class Me:
             raise Refusal(_nothing_waits(f"{login}/{name}"))
         text = f"You declined {login}/{name}. It gives the person nothing."
         return answer(text, {"app": f"{login}/{name}"})
+
+    async def leave_group(self, person: PersonInfo, group: str) -> types.CallToolResult:
+        """Take the person out of a group, accepted or waiting, as its page's Leave does."""
+        named = group_name(group)
+        if named is None:
+            raise Refusal(f"Give the group's name, as {LIST} names it.")
+        group = named
+        left = await anyio.to_thread.run_sync(self.apps.database.leave_group, person.id, group)
+        if not left:
+            raise Refusal(f"You aren't in a group named {group}: check its name.")
+        text = (
+            f"You left the group {group}. Its apps no longer reach the person through it, their "
+            "own apps are no longer shared with it, and their tokens limited to it are revoked."
+        )
+        return answer(text, {"group": group})
+
+    async def _accept_group(self, person: PersonInfo, group: str) -> types.CallToolResult:
+        """Accept a group the person was invited to, and say which apps it gives them."""
+        database = self.apps.database
+        now = self.apps.now()
+        if not await anyio.to_thread.run_sync(database.accept_group, person.id, group, now):
+            raise Refusal(_no_invitation(group))
+        roles = await anyio.to_thread.run_sync(database.roles, person.id)
+        apps = sorted({f"{one.app.login}/{one.app.name}" for one in roles if group in one.groups})
+        if apps:
+            gives = (
+                f"It gives the person {listed(apps)}, and each app shared with it later. Call "
+                f"{DESCRIBE} to see how to use one."
+            )
+        else:
+            gives = "No app is shared with it yet: each one shared with it later reaches them."
+        return answer(f"You accepted the group {group}. {gives}", {"group": group, "apps": apps})
 
     async def _waiting(self, person: PersonInfo, app: str) -> tuple[str, str]:
         """The owner and name of an app shared with the person: owner/name as given, or a name
@@ -800,12 +862,14 @@ def make_me(
         description=(
             "List the apps the person may use: their own and those shared with them that they "
             f"accepted, each with its owner, its description, the person's roles{listed_page}, "
+            "the groups it comes through, "
             "and for their own, whether it is published and its draft changed"
             f"{listed_console}. An app "
             "whose actions complete claimed work, or that has effects, gives needs_you, how many "
             "items of what needs the person it has: tell them, and read them with "
             "cliquet.needs_you(). Then the "
-            "shares waiting for them to accept, with only their name, owner and role. It says "
+            "shares waiting for them to accept, with only their name, owner and role, and the "
+            "groups they're invited to. It says "
             "how to show the person the app they mean."
         ),
     )
@@ -918,12 +982,12 @@ def make_me(
         title="Accept a share",
         annotations=idempotent(WRITES),
         description=(
-            f"Accept an app someone shared with the person, as {LIST} shows it waiting: its "
-            f"instructions and functions then reach you. {WHEN_ASKED}"
+            f"Accept an app shared with the person, or a group they're invited to, as {LIST} "
+            f"shows it waiting. {WHEN_ASKED}"
         ),
     )
-    async def accept_share(app: App) -> types.CallToolResult:
-        return await answered(ACCEPT, core.accept_share(person(), app))
+    async def accept_share(app: _WAITING = None, group: _WAITING = None) -> types.CallToolResult:
+        return await answered(ACCEPT, core.accept_share(person(), app, group))
 
     @mcp.tool(
         name=DECLINE,
@@ -931,12 +995,27 @@ def make_me(
         # It takes away access the person was given: destructive, in MCP's meaning.
         annotations=idempotent(DESTROYS),
         description=(
-            f"Decline an app someone shared with the person, as {LIST} shows it waiting: the "
-            f"share goes, and its owner must share it again. {WHEN_ASKED}"
+            f"Decline an app shared with the person, or a group they're invited to, as {LIST} "
+            f"shows it waiting: it goes. {WHEN_ASKED}"
         ),
     )
-    async def decline_share(app: App) -> types.CallToolResult:
-        return await answered(DECLINE, core.decline_share(person(), app))
+    async def decline_share(app: _WAITING = None, group: _WAITING = None) -> types.CallToolResult:
+        return await answered(DECLINE, core.decline_share(person(), app, group))
+
+    @mcp.tool(
+        name=LEAVE,
+        title="Leave a group",
+        # It takes away the access the group gave: destructive, in MCP's meaning.
+        annotations=idempotent(DESTROYS),
+        description=(
+            "Leave one of the person's groups: its apps no longer reach them through it. "
+            f"{WHEN_ASKED}"
+        ),
+    )
+    async def leave_group(
+        group: Annotated[str, Field(description="Its name.")],
+    ) -> types.CallToolResult:
+        return await answered(LEAVE, core.leave_group(person(), group))
 
     @mcp.tool(
         name=ASK_FILE,
@@ -1018,8 +1097,27 @@ def make_me(
     return mcp
 
 
+def _waiting_for(database: Database, person: PersonInfo) -> list[dict[str, Any]]:
+    """What waits for the person to accept, as `LIST` gives it: each app's share, then each
+    group's invitation, with who invited them, None for the embedding app."""
+    shares: list[dict[str, Any]] = [
+        {"app": f"{share.login}/{share.name}", "owner": share.login, "role": share.role}
+        for share in database.pending_shares(person.id)
+    ]
+    groups = [
+        {"group": one.name, "invited_by": database.group_inviter(person.id, one.name)}
+        for one in database.groups(person.id)
+        if not one.accepted
+    ]
+    return shares + groups
+
+
 def _nothing_waits(app: str) -> str:
     return f"Nothing of {app} waits for you. Call {LIST} to see what does."
+
+
+def _no_invitation(group: str) -> str:
+    return f"No invitation to the group {group} waits for you. Call {LIST} to see what does."
 
 
 def _first_view(opened: Opened) -> str:

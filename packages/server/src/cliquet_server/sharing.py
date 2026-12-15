@@ -106,6 +106,23 @@ def waiting(database: Database, login: str, name: str) -> list[Held]:
     return sorted(shares, key=lambda one: (one.who, one.role))
 
 
+def group_shares(database: Database, login: str, name: str) -> list[tuple[str, str]]:
+    """The groups the owner's app is shared with, each with its role, sorted. Only a member who
+    accepted a group shares with it, so the owner's own groups hold every share."""
+    owner = database.person_by_login(login)
+    if owner is None:
+        return []
+    shares = []
+    for group in database.groups(owner.id):
+        found = database.group(group.name) if group.accepted else None
+        shares += [
+            (group.name, one.role)
+            for one in (() if found is None else found.shares)
+            if (one.login, one.name) == (login, name)
+        ]
+    return sorted(shares)
+
+
 def revoke(database: Database, info: AppInfo, who: str, role: str | None) -> list[str]:
     """Take back the owner's app from `who`, as `role` alone or as every role: from a member,
     named by login, with the shares still waiting for them when it is every role, or from a

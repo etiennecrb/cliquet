@@ -132,14 +132,19 @@ async def create_token(
 
 
 async def check_token(
-    apps: Apps, person: PersonInfo, name: str, limits: Sequence[TokenLimit]
+    apps: Apps,
+    person: PersonInfo,
+    name: str,
+    limits: Sequence[TokenLimit],
+    *,
+    group: str | None = None,
 ) -> str:
-    """Check a limited token as `create_token` would, without making it, for the person to
-    make it themselves: its name, trimmed. Raises `ValueError` as `create_token` does."""
+    """Check a limited token, to `limits` or to `group`, as `create_token` would, without
+    making it, for the person to make it themselves: its name, trimmed. Raises `ValueError` as
+    `create_token` does."""
     _verified(apps, person)
-    return await anyio.to_thread.run_sync(
-        apps.database.check_token, person.id, name, limits, apps.now()
-    )
+    check = partial(apps.database.check_token, group=group)
+    return await anyio.to_thread.run_sync(check, person.id, name, limits, apps.now())
 
 
 async def replace_embedded_token(
