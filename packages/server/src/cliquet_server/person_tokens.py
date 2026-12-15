@@ -8,6 +8,7 @@ chosen as `limit_for` chooses one.
 """
 
 import asyncio
+import functools
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -147,15 +148,17 @@ async def replace_embedded_token(
     name: str,
     limits: Sequence[TokenLimit] | None,
     days: int | None,
+    *,
+    group: str | None = None,
 ) -> tuple[TokenInfo, str, list[tuple[str, str]]]:
     """Make the embedding app's token for the person, `name` being its whole name, `embed:
-    …`, in place of their token of that name, and return it with the token itself, shown
-    once, and the tokens it replaced, as `Database.replace_embedded_token` says. Raises
-    `ValueError` as `create_token` does, and then replaces nothing."""
+    …`, limited to `limits` or to `group`, in place of their token of that name, and return
+    it with the token itself, shown once, and the tokens it replaced, as
+    `Database.replace_embedded_token` says. Raises `ValueError` as `create_token` does, and
+    then replaces nothing."""
     _verified(apps, person)
-    return await anyio.to_thread.run_sync(
-        apps.database.replace_embedded_token, person.id, name, apps.now(), limits, days
-    )
+    replace = functools.partial(apps.database.replace_embedded_token, group=group)
+    return await anyio.to_thread.run_sync(replace, person.id, name, apps.now(), limits, days)
 
 
 def _verified(apps: Apps, person: PersonInfo) -> None:
