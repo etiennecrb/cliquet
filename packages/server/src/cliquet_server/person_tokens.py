@@ -10,6 +10,7 @@ chosen as `limit_for` chooses one.
 import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import anyio
@@ -107,18 +108,22 @@ async def create_token(
     limits: Sequence[TokenLimit] | None,
     made_by: str | None = None,
     days: int | None = api_tokens.DEFAULT_DAYS,
+    *,
+    group: str | None = None,
 ) -> tuple[TokenInfo, str]:
     """Make a named token for the person, and return it with the token itself, shown once:
     for everywhere with no `limits`, or limited to those, each one of their places' limits,
-    from `places` or `limit_for`. It works for `days`, or for good with None. With `made_by`,
+    from `places` or `limit_for`, or with `group` and no `limits`, to a group they accepted.
+    It works for `days`, or for good with None. With `made_by`,
     the public id of the token the person calls with, it is made by that token, limited,
     goes when that one is revoked, and never outlives it, as `Database.create_token` says.
     Raises `ValueError` with the sentence that says why not, such as for a person whose email
     isn't verified."""
     _verified(apps, person)
     try:
+        make = partial(apps.database.create_token, group=group)
         return await anyio.to_thread.run_sync(
-            apps.database.create_token, person.id, name, apps.now(), limits, made_by, days
+            make, person.id, name, apps.now(), limits, made_by, days
         )
     except MakerExpiring as expiring:
         giver = token_giver(apps.settings)

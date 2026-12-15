@@ -1,0 +1,76 @@
+{% extends "settings.html" %}
+{% block title %}Groups - Settings - cliquet.dev{% endblock %}
+{% block tab %}
+<p class="text-base-content/70">A group is a few people who share apps. Accept a group once: each
+  app shared with it then reaches you, now and later. Its members share their own apps with it,
+  and its managers choose who is in it.</p>
+
+{% if notice %}
+<div class="alert" role="status"><span>{{ notice }}</span></div>
+{% endif %}
+{% if refusal %}
+<div class="alert alert-error" role="alert" id="groups-refusal"><span>{{ refusal }}</span></div>
+{% endif %}
+
+{% if waiting %}
+<section id="pending-groups" aria-labelledby="pending-groups-title">
+  <h2 class="sr-only" id="pending-groups-title">Waiting for you</h2>
+  <ul class="waiting-list">
+    {% for group in waiting %}
+    <li class="card waiting-row">
+      <span class="waiting-dot" aria-hidden="true"></span>
+      <p class="waiting-text"><span>{% if group.inviter %}<strong>{{ group.inviter }}</strong> invited you{% else %}You are invited{% endif %} to the group <a class="link" href="/groups/{{ group.name }}"><strong>{{ group.name }}</strong></a></span>
+        <span class="text-base-content/70">Waiting for you: once you accept it, each app shared with the group reaches you, now and later.</span></p>
+      <div class="row-end">
+        <form method="post" action="/groups/{{ group.name }}/accept">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-primary btn-sm" type="submit">Accept<span class="sr-only"> {{ group.name }}</span></button>
+        </form>
+        <form method="post" action="/groups/{{ group.name }}/decline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn btn-tertiary btn-sm" type="submit">Decline<span class="sr-only"> {{ group.name }}</span></button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card card-border" aria-labelledby="groups-title">
+  <div class="card-body">
+    <h2 class="card-title" id="groups-title">Your groups</h2>
+    {% if groups %}
+    <ul class="list" id="groups">
+      {% for group in groups %}
+      <li class="list-row">
+        <div class="list-col-grow row-text">
+          <a class="link" href="/groups/{{ group.name }}">{{ group.name }}</a>
+        </div>
+        <span class="badge badge-ghost">{% if group.manager %}Manager{% else %}Member{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-base-content/70">You aren't in a group yet.</p>
+    {% endif %}
+  </div>
+</section>
+
+{% if makes_groups %}
+<section class="card card-border" aria-labelledby="make-group-title">
+  <div class="card-body">
+    <h2 class="card-title" id="make-group-title">Make a group</h2>
+    <p class="text-base-content/70">Its name follows the rules of a login, and no person or group may have it already. You manage it, and invite people by email.</p>
+    <form class="token-form" method="post" action="/groups">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset class="fieldset">
+        <label class="fieldset-legend" for="group-name">Name</label>
+        <input class="input" id="group-name" name="name" type="text" required maxlength="39" placeholder="office"{% if name %} value="{{ name }}"{% endif %}>
+      </fieldset>
+      <button class="btn btn-primary" type="submit">Make a group</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

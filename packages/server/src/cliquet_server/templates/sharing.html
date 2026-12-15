@@ -38,6 +38,62 @@
     </div>
   </section>
 
+  <section class="card card-border" aria-labelledby="share-group-title">
+    <div class="card-body">
+      <h2 class="card-title" id="share-group-title">Share with a group</h2>
+      {% if sharing.groups %}
+      <p class="text-base-content/70">Each member who accepted the group gets the role, and each who joins later. Only its members share with it.</p>
+      <form class="share-form" method="post" action="{{ base }}/share-group"
+            hx-post="{{ base }}/share-group" hx-target="#sharing" hx-swap="outerHTML">
+        <input type="hidden" name="csrf" value="{{ sharing.csrf }}">
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="share-group">Group</label>
+          <select class="select" id="share-group" name="group" required>
+            {% set one_group = sharing.groups|length == 1 %}
+            {% if not one_group %}<option value="" disabled selected>Choose a group</option>{% endif %}
+            {% for group in sharing.groups %}
+            <option value="{{ group }}"{% if one_group %} selected{% endif %}>{{ group }}</option>
+            {% endfor %}
+          </select>
+        </fieldset>
+        <fieldset class="fieldset">
+          <label class="fieldset-legend" for="share-group-role">Role</label>
+          <select class="select" id="share-group-role" name="role" required aria-describedby="share-role-uses">
+            {% set one = sharing.roles|length == 1 %}
+            {% if not one %}<option value="" disabled selected>Choose a role</option>{% endif %}
+            {% for role in sharing.roles %}
+            <option value="{{ role.value }}"{% if one %} selected{% endif %}>{{ role.label }}</option>
+            {% endfor %}
+          </select>
+        </fieldset>
+        <button class="btn btn-primary" type="submit">Share</button>
+      </form>
+      {% else %}
+      <p class="text-base-content/70">You aren't in a group yet. Make one, or accept one, on the <a class="link" href="/groups">Groups</a> page, then share {{ title }} with it here.</p>
+      {% endif %}
+      {% if sharing.group_shares %}
+      <ul class="list" id="group-shares">
+        {% for share in sharing.group_shares %}
+        <li class="list-row">
+          <div class="list-col-grow row-text">
+            <span>{{ share.group }}</span>
+            <small class="text-base-content/70">A group</small>
+          </div>
+          <div class="row-end">
+            <span class="badge badge-ghost">{{ share.role }}</span>
+            <form method="post" action="{{ share.remove }}" hx-post="{{ share.remove }}" hx-target="#sharing" hx-swap="outerHTML"
+                  data-confirm="Take {{ title }} back from {{ share.group }}? Its members lose this role at once, unless they hold it otherwise.">
+              <input type="hidden" name="csrf" value="{{ sharing.csrf }}">
+              <button class="btn btn-sm row-button" type="submit">Remove<span class="sr-only"> {{ share.group }}</span></button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="card card-border" aria-labelledby="people-title">
     <div class="card-body">
       <h2 class="card-title" id="people-title">People</h2>

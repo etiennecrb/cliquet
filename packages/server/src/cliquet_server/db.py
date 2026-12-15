@@ -1598,6 +1598,16 @@ class Database:
             ]
             return sorted(found, key=lambda one: one.name)
 
+    def group_inviter(self, person_id: int, name: str) -> str | None:
+        """The login of whoever invited the person to the group with this name, while they
+        wait to accept it: None once they accepted it, for someone the embedding app added,
+        and for a group they aren't in."""
+        with self._sessions.begin() as session:
+            member = _membership_of(session, person_id, name)
+            if member is None or member.accepted_at is not None or member.invited_by_id is None:
+                return None
+            return session.scalar(select(_Person.login).where(_Person.id == member.invited_by_id))
+
     def invite_to_group(self, name: str, email: str, now: datetime, *, by: int) -> None:
         """Invite an email to the group, by one of its managers: a known person becomes a
         member who waits to accept it, and an unknown email an invitation, which its first
