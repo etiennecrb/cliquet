@@ -255,7 +255,7 @@ class Console:
             "name": info.name,
             "token": token,
             "prefix": api_tokens.PREFIX,
-            "where": person_tokens.where(self.settings.base_url, info.limits),
+            "where": person_tokens.where(self.settings.base_url, info.limits, info.group),
             "expires": readable_time(info.expires_at.isoformat()) if info.expires_at else "",
         }
         return await self._tokens_page(request, person, made=made, only=only, places=places)
@@ -318,7 +318,7 @@ class Console:
                     "made": readable_time(one.created_at.isoformat()),
                     "used": readable_time(one.last_used_at.isoformat()) if one.last_used_at else "",
                     **_expiry(one, now),
-                    "where": person_tokens.where(self.settings.base_url, one.limits),
+                    "where": person_tokens.where(self.settings.base_url, one.limits, one.group),
                     "made_by": one.made_by,
                     "confirm": _revoke_question(one.name, makes[one.name]),
                 }

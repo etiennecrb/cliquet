@@ -30,12 +30,13 @@ def email_verified(value: Any) -> bool:
 
 
 def free_login(database: Database, email: str | None = None, seed: str | None = None) -> str:
-    """A suggested login nobody has or had, as a deleted account's is kept, or a taken one
-    after many tries, for the choice to refuse: the email's local part, then with a key.
-    With `seed`, such as an identity, the same one each time while it stays free."""
+    """A suggested login nobody has or had, as a deleted account's is kept, and no group has,
+    or a taken one after many tries, for the choice to refuse: the email's local part, then
+    with a key. With `seed`, such as an identity, the same one each time while it stays
+    free."""
     chance = None if seed is None else random.Random(seed)
     for login in islice(login_suggestions(email, chance), 20):
-        if database.account(login) is None:
+        if not database.name_taken(login):
             break
     return login
 

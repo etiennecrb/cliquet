@@ -243,7 +243,7 @@ def add_access_tools(
             info, secret = await person_tokens.create_token(
                 served, person, name, limits, made_by=maker.id, days=days
             )
-            return _made(info, secret, person_tokens.where(base_url, info.limits))
+            return _made(info, secret, person_tokens.where(base_url, info.limits, info.group))
         # A sign-in: the person makes it themselves, and the secret never reaches the model.
         days = days or api_tokens.DEFAULT_DAYS
         name = await person_tokens.check_token(served, person, name, limits)
@@ -294,7 +294,7 @@ def add_access_tools(
         info, secret = await person_tokens.create_token(served, person, name, limits, days=days)
         # The panel shows the secret from the data: the text, which a host may show its model,
         # holds none.
-        where = person_tokens.where(base_url, info.limits)
+        where = person_tokens.where(base_url, info.limits, info.group)
         text = f"Made the token {info.name}, {info.public_id}. The panel shows its secret, once."
         return answer(text, _made_data(info, secret, where))
 
@@ -315,7 +315,7 @@ def add_access_tools(
             {
                 "token_id": one.public_id,
                 "name": one.name,
-                "where": person_tokens.where(base_url, one.limits),
+                "where": person_tokens.where(base_url, one.limits, one.group),
                 "created_at": one.created_at.isoformat(),
                 "last_used_at": one.last_used_at.isoformat() if one.last_used_at else None,
                 "expires_at": one.expires_at.isoformat() if one.expires_at else None,

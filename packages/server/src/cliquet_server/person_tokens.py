@@ -169,8 +169,13 @@ def limit_for(place: Place, role: str | None) -> TokenLimit:
     return next(one for one in place.limits if one.role == chosen)
 
 
-def where(base_url: str, limits: tuple[TokenLimit, ...] | None) -> dict[str, Any]:
-    """Where a token works, as a person reads it, and the address of each of its apps."""
+def where(
+    base_url: str, limits: tuple[TokenLimit, ...] | None, group: str | None = None
+) -> dict[str, Any]:
+    """Where a token works, as a person reads it, and the address of each of its apps: for
+    one limited to a group, none."""
+    if group is not None:
+        return {"label": f"Limited to the group {group}", "addresses": []}
     if limits is None:
         return {"label": "Works everywhere you may go", "addresses": []}
     if not limits:

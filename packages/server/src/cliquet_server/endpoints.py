@@ -36,6 +36,7 @@ from cliquet_server.app_auth import (
     PersonAccess,
     app_address,
     expired_token,
+    group_elsewhere,
     has_web_sign_in,
     limited_elsewhere,
     me_address,
@@ -861,8 +862,9 @@ class AppEndpoint:
     ) -> tuple[PersonAccess, str] | None:
         """The access of a token limited to this app, among others, and its role here, or None
         once the request has been refused: with no token, one that isn't Cliquet's or isn't
-        valid, one that expired, one for everywhere, or one limited to other apps. No answer
-        names an authorization server. A person who must verify their email first is told so."""
+        valid, one that expired, one for everywhere, one limited to a group, or one limited to
+        other apps. No answer names an authorization server. A person who must verify their
+        email first is told so."""
         base = self._auth.settings.base_url
         giver = token_giver(self._auth.settings)
         needs = needs_limited_token(base, login, name, giver=giver)
@@ -886,6 +888,10 @@ class AppEndpoint:
         limits = access.limits
         if limits is None:
             await _error(scope, receive, send, 403, needs)
+            return None
+        if access.group is not None:
+            refused = group_elsewhere(base, access.group, giver=giver)
+            await _error(scope, receive, send, 403, refused)
             return None
         role = next((one.role for one in limits if (one.login, one.name) == (login, name)), None)
         if role is None:

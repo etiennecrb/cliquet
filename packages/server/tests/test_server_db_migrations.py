@@ -675,3 +675,79 @@ def test_going_back_before_webhooks_drops_them(url: str) -> None:
     _has_the_app(url)
     assert _revision(url) == HEAD
     assert _sql(url, "select count(*) from webhooks") == [(0,)]
+
+
+def _before_groups(url: str) -> None:
+    """Take the database back to the revision before groups were kept."""
+    engine = migration_engine(url)
+    try:
+        with engine.begin() as connection:
+            command.downgrade(_config(SCRIPTS, connection), "7a3e5c91b2d4")
+    finally:
+        engine.dispose()
+    assert _revision(url) == "7a3e5c91b2d4"
+
+
+def test_every_token_and_app_is_for_no_group_when_groups_are_first_kept(url: str) -> None:
+    _with_an_app(url)
+    database = Database(url)
+    try:
+        sam = database.person_by_login("sam")
+        assert sam is not None
+        database.mark_published("sam", "shop", NOW)
+        limit = TokenLimit("sam", "shop", "owner")
+        made = [
+            database.create_token(sam.id, "laptop", NOW),
+            database.create_token(sam.id, "routine", NOW, [limit]),
+        ]
+    finally:
+        database.close()
+    _before_groups(url)
+    assert _sql(url, "select name from sqlite_master where name like 'group%'") == []
+    columns = {row[1] for row in _sql(url, "pragma table_info(tokens)")}
+    assert "group_id" not in columns
+
+    database = Database(url)
+    try:
+        # Each token works as before, for its apps or everywhere, and for no group.
+        found = [database.token_access(token, NOW) for _, token in made]
+        assert [(one[1], one[2].group) for one in found if one is not None] == [
+            (None, None),
+            ((limit,), None),
+        ]
+        assert database.groups(sam.id) == [] and database.group("sam") is None
+        assert database.roles(sam.id) == []
+    finally:
+        database.close()
+    assert _sql(url, "select count(*) from apps where made_for_group_id is null") == [(1,)]
+    assert _revision(url) == HEAD
+
+
+def test_going_back_before_groups_drops_them_and_revokes_their_tokens(url: str) -> None:
+    _with_an_app(url)
+    database = Database(url)
+    try:
+        sam = database.person_by_login("sam")
+        assert sam is not None
+        database.mark_published("sam", "shop", NOW)
+        database.grant("sam", Right.BUILD)
+        database.make_group("family", NOW, by=sam.id)
+        database.share_with_group("sam", "shop", "family", "owner", NOW)
+        _, chat = database.create_token(sam.id, "family chat", NOW, group="family")
+        _, laptop = database.create_token(sam.id, "laptop", NOW)
+    finally:
+        database.close()
+    _before_groups(url)
+    assert _sql(url, "select name from sqlite_master where name like 'group%'") == []
+    # The group's token is revoked: the code before would read it as limited to no app.
+    assert _sql(url, "select name from tokens") == [("laptop",)]
+
+    # And forward again, with no group.
+    database = Database(url)
+    try:
+        assert database.token_access(chat, NOW) is None
+        assert database.token_access(laptop, NOW) is not None
+        assert database.group("family") is None
+    finally:
+        database.close()
+    assert _revision(url) == HEAD

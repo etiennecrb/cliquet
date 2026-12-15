@@ -51,11 +51,13 @@ def new_id() -> str:
 class ApiToken:
     """The API token a caller connected with: its name, which each change it makes keeps, its
     id, which the app's code sees, and whether it is limited to some apps, one role in each,
-    which keeps it from acting as an app's owner."""
+    or to `group`, the roles a group gives, either of which keeps it from acting as an app's
+    owner."""
 
     name: str
     id: str
     limited: bool = False
+    group: str | None = None
 
 
 def lifetimes() -> str:

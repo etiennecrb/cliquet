@@ -94,6 +94,11 @@ class PersonAccess(AccessToken):
     # says: they still see their tools.
     locked_out: str | None = None
 
+    @property
+    def group(self) -> str | None:
+        """The group one of Cliquet's tokens is limited to, if it is: it holds no apps."""
+        return self.api_token.group if self.api_token is not None else None
+
 
 class AppAuth:
     """Who a bearer token is: one of Cliquet's tokens, an access token of the sign-in
@@ -367,13 +372,26 @@ def limited_elsewhere(
     addresses = ", ".join(app_address(base_url, one.login, one.name) for one in limits)
     at = "at" if len(limits) == 1 else "each at its own address,"
     said = f"This token is limited to {limits_label(limits)}, {at} {addresses}"
+    return f"{said}: {_reach_the_rest(base_url, giver)}"
+
+
+def group_elsewhere(base_url: str, group: str, *, giver: str | None = None) -> str:
+    """Why a token limited to a group is refused, here and at every app's own address, and
+    what reaches the person's apps, as `limited_elsewhere` says."""
+    said = f"This token is limited to the group {group}, and no address of this server takes it"
+    return f"{said}: {_reach_the_rest(base_url, giver)}"
+
+
+def _reach_the_rest(base_url: str, giver: str | None) -> str:
+    """What reaches the apps a limited token doesn't: a token for everywhere from `giver`, on
+    a server with no web sign-in, else an assistant or another token."""
     if giver is not None:
         return (
-            f"{said}: ask {giver} for a token for everywhere, which works at "
-            f"{me_address(base_url)}, to reach the rest."
+            f"ask {giver} for a token for everywhere, which works at {me_address(base_url)}, "
+            "to reach the rest."
         )
     return (
-        f"{said}: connect an assistant at {me_address(base_url)}, or make another token at "
+        f"connect an assistant at {me_address(base_url)}, or make another token at "
         f"{base_url}/tokens, to reach the rest."
     )
 
