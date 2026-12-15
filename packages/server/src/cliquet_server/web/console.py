@@ -30,6 +30,7 @@ from cliquet_server.db import (
     AppInfo,
     Database,
     ErrorInfo,
+    GroupShareInfo,
     PersonInfo,
     Right,
     TokenInfo,
@@ -82,6 +83,8 @@ from .common import (
     to_login,
     view_labels,
 )
+from .groups import NOTICES as GROUP_NOTICES
+from .groups import waiting_groups
 
 # How many of the latest changes the overview lists.
 _RECENT = 5
@@ -123,6 +126,7 @@ class Console:
         if person is None:
             return to_login(request)
         pending = await anyio.to_thread.run_sync(self.apps.database.pending_shares, person.id)
+        pending_groups = await anyio.to_thread.run_sync(waiting_groups, self.apps.database, person)
         # Read once, for the list and the sidebar.
         read = await anyio.to_thread.run_sync(read_apps, self.apps.database, person)
         facts = await _app_facts(self.apps, person, read)
@@ -138,6 +142,7 @@ class Console:
                 {"login": login, "name": name, "roles": roles}
                 for (login, name), roles in apps.items()
             ],
+            "pending_groups": pending_groups,
             "notice": _HOME_NOTICES.get(request.query_params.get("notice") or "", ""),
             "facts": facts,
         }
@@ -225,8 +230,12 @@ class Console:
         places = await person_tokens.places(self.apps, person, only)
         # The person chooses where it works: never everywhere by default.
         wanted = [form_value(one) for one in form.getlist("limit")]
+        # A group's token instead, never from an app's page.
+        group = None if only else form_value(form.get("group")) or None
         # From an app's page, a role of that app: never everywhere.
         chosen = _CHOOSE if only and _EVERYWHERE in wanted else _chosen_limits(places, wanted)
+        if group is not None:
+            chosen = _GROUP_ALONE if any(wanted) else None
         days = form_value(form.get("days")) or str(api_tokens.DEFAULT_DAYS)
         name = form_value(form.get("name"))
         # A refused form comes back as the person filled it.
@@ -239,6 +248,7 @@ class Console:
             places=places,
             name=name[: api_tokens.MAX_NAME],
             chosen=frozenset(wanted),
+            group=group,
             days=days,
         )
         if isinstance(chosen, str) or days not in _LIFETIMES:
@@ -247,7 +257,12 @@ class Console:
             )
         try:
             info, token = await person_tokens.create_token(
-                self.apps, person, name, chosen, days=None if days == _NEVER else int(days)
+                self.apps,
+                person,
+                name,
+                chosen,
+                days=None if days == _NEVER else int(days),
+                group=group,
             )
         except ValueError as error:
             return await again(notice=str(error))
@@ -284,9 +299,17 @@ class Console:
         places: list[person_tokens.Place] | None = None,
         name: str = "",
         chosen: frozenset[str] = frozenset(),
+        group: str | None = None,
         days: str = "",
     ) -> Response:
-        listed = await anyio.to_thread.run_sync(self.apps.database.tokens, person.id)
+        database = self.apps.database
+        listed = await anyio.to_thread.run_sync(database.tokens, person.id)
+        # The groups a token may be limited to: those the person accepted.
+        groups = [
+            one.name
+            for one in await anyio.to_thread.run_sync(database.groups, person.id)
+            if one.accepted
+        ]
         now = self.apps.now()
         days = days if days in _LIFETIMES else str(api_tokens.DEFAULT_DAYS)
         # How many tokens each token made: a name is the person's one token of that name.
@@ -306,6 +329,9 @@ class Console:
             "only": only if app_places else None,
             "places": [_place_choices(place, chosen) for place in app_places or places],
             "everywhere": _EVERYWHERE,
+            # From an app's page, a role of that app: never a group.
+            "groups": [] if app_places else groups,
+            "group": group,
             "lifetimes": [
                 {"value": value, "label": label, "selected": value == days}
                 for value, label in _LIFETIMES.items()
@@ -648,7 +674,7 @@ class Console:
         person, live = found
         context = manage_context(live, "sharing")
         context["sharing"] = await anyio.to_thread.run_sync(
-            _sharing_context, self.apps.database, live, request, self.auth
+            _sharing_context, self.apps.database, live, person, request, self.auth
         )
         return await self.site.console(request, person, "manage_sharing.html", context)
 
@@ -893,6 +919,37 @@ class Console:
 
         return await self._change_sharing(request, remove)
 
+    async def share_with_group(self, request: Request) -> Response:
+        """Share the app with a group the owner accepted, as one role."""
+
+        async def share(live: Live, form: Any) -> Said:
+            role = form_value(form.get("role"))
+            group = form_value(form.get("group"))
+            try:
+                said = await sharing.share_with_group(self.apps, live.info, group, role)
+            except (ValueError, Refusal) as error:
+                return None, str(error)
+            return "group-shared", said
+
+        return await self._change_sharing(request, share)
+
+    async def remove_group_share(self, request: Request) -> Response:
+        """Take one role of the app back from a group: each member loses it, unless they hold
+        it otherwise."""
+
+        async def remove(live: Live, form: Any) -> Said:
+            group, role = request.path_params["group"], request.path_params["role"]
+            unshare = self.apps.database.unshare_from_group
+            taken = await anyio.to_thread.run_sync(
+                unshare, live.info.login, live.info.name, group, role
+            )
+            if not taken:
+                why = f"{live.info.name} isn't shared with the group {group} as {role_label(role)}."
+                return None, why
+            return _said("group-share-removed")
+
+        return await self._change_sharing(request, remove)
+
     async def _change_sharing(self, request: Request, change: Any) -> Response:
         """Run one change to the app's members, then show the sharing part again.
 
@@ -917,7 +974,7 @@ class Console:
             return RedirectResponse(done, status_code=303)
         context = manage_context(live, "sharing")
         context["sharing"] = await anyio.to_thread.run_sync(
-            _sharing_context, self.apps.database, live, request, self.auth, message
+            _sharing_context, self.apps.database, live, person, request, self.auth, message
         )
         context["sharing"]["refused"] = code is None
         if partial:
@@ -933,6 +990,8 @@ _HOME_NOTICES = {
     "accepted": "You accepted the share. The app is under Shared with you now.",
     "declined": "You declined the share. It gives you nothing.",
     "deleted": "The app is deleted, with its data and its history.",
+    "group-accepted": GROUP_NOTICES["joined"],
+    "group-declined": GROUP_NOTICES["declined"],
 }
 _HISTORY_NOTICES = {
     "restored": "The version you chose is live again.",
@@ -947,6 +1006,7 @@ _LIFETIMES = {str(days): f"{days} days" for days in api_tokens.LIFETIMES} | {_NE
 # How soon a token's expiry is marked on the Tokens page: a 7-day token from the start.
 _SOON = timedelta(days=7)
 _CHOOSE = "Choose where the token works: everywhere, or a role in each app it is for."
+_GROUP_ALONE = "A token works for one group, or for the apps you choose, or everywhere: not more."
 # What the Webhooks tab says after a delete: a fixed sentence for each code.
 _WEBHOOK_NOTICES = {
     "deleted": "Webhook deleted. Its runner is called no more.",
@@ -966,6 +1026,10 @@ _SHARING_NOTICES = {
     "owner": "That is the owner's email: the owner holds every role.",
     "member-removed": "Member removed.",
     "share-removed": "Share removed.",
+    "group-shared": (
+        "Shared with the group: each member who accepted it holds it, and each who joins later."
+    ),
+    "group-share-removed": "Share with the group removed.",
 }
 
 
@@ -1158,11 +1222,30 @@ def _kinds(tools: list[dict[str, Any]], roles: list[str], role: str | None) -> l
 
 
 def _sharing_context(
-    database: Database, live: Live, request: Request, auth: WebAuth, notice: str | None = None
+    database: Database,
+    live: Live,
+    owner: PersonInfo,
+    request: Request,
+    auth: WebAuth,
+    notice: str | None = None,
 ) -> dict[str, Any]:
+    """The Sharing tab's part: the forms that share the app with an email or with one of the
+    owner's groups, and who holds it, each group once."""
     roles = list(live.runtime.manifest["roles"]) or ["-"]
     login, name = live.info.login, live.info.name
     base = f"/manage/{login}/{name}"
+    # Only a member who accepted a group shares with it, so the owner's groups hold every share.
+    groups = [one.name for one in database.groups(owner.id) if one.accepted]
+    group_shares = [
+        {
+            "group": group,
+            "role": role_label(share.role),
+            "remove": f"{base}/groups/{group}/{share.role}/remove",
+        }
+        for group in groups
+        for share in _shares_of(database, group)
+        if (share.login, share.name) == (login, name)
+    ]
     # Each person who holds the app, or whom it waits for, and the form that removes them.
     people = [
         _person(m.person.login, m.person.email, m.role, "member", f"members/{m.person.id}/{m.role}")
@@ -1183,8 +1266,16 @@ def _sharing_context(
             {"value": role, "label": role_label(role), "uses": _uses(live, role)} for role in roles
         ],
         "people": people,
+        "groups": groups,
+        "group_shares": group_shares,
         "notice": notice[:300],
     }
+
+
+def _shares_of(database: Database, group: str) -> tuple[GroupShareInfo, ...]:
+    """The apps shared with a group, or none once it is gone."""
+    info = database.group(group)
+    return () if info is None else info.shares
 
 
 def _person(who: str, email: str | None, role: str, status: str, remove: str) -> dict[str, Any]:

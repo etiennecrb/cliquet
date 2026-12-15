@@ -103,6 +103,8 @@ PAGES = (
     "/assistants",
     "/tokens",
     "/tokens?app=etienne/shop",
+    "/groups",
+    "/groups/family",
     "/account",
     "/build/shop/preview",
     "/build/shop/preview/owner",
@@ -134,6 +136,11 @@ FORMS = (
     "/logout",
     "/tokens",
     "/tokens/1/revoke",
+    "/groups",
+    *(
+        f"/groups/family/{action}"
+        for action in ("accept", "decline", "leave", "invite", "remove", "manager", "delete")
+    ),
     "/account/delete",
     "/account/verification-email",
     "/manage/etienne/shop/webhooks",
@@ -142,6 +149,8 @@ FORMS = (
     "/manage/etienne/shop/versions/0123abcd/restore",
     "/manage/etienne/shop/delete",
     "/manage/etienne/shop/share",
+    "/manage/etienne/shop/share-group",
+    "/manage/etienne/shop/groups/family/staff/remove",
     "/manage/etienne/shop/members/1/staff/remove",
     "/manage/etienne/shop/shares/ana@example.com/staff/remove",
     "/shares/etienne/shop/accept",

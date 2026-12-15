@@ -32,7 +32,12 @@ from cliquet_server.web_sign_in import WebAuth
 _LENGTH = re.compile(r"[0-9]{1,20}")
 # The settings' tabs, in order, by their address and label. A person whose time to verify their
 # email is over opens only the last, their account.
-_SETTINGS_TABS = (("/assistants", "Assistants"), ("/tokens", "API tokens"), ("/account", "Account"))
+_SETTINGS_TABS = (
+    ("/assistants", "Assistants"),
+    ("/tokens", "API tokens"),
+    ("/groups", "Groups"),
+    ("/account", "Account"),
+)
 
 
 def content_length(headers: Mapping[str, str]) -> int | None:
@@ -254,10 +259,16 @@ def _nav(
     person's drafts that were never published, from `read`. An app of `previewing` has a
     preview open; with None, the builder is off or the person may not build, and no draft is
     listed. Only a person who may build has their own apps link to the pages that manage
-    them."""
+    them. A shared app says how it reaches the person: `direct`, shared with them, and
+    `groups`, the groups they accepted that it is shared with."""
     roles = roles_by_app(
         (held.app.login, held.app.name, role_label(held.role)) for held in read.roles
     )
+    direct = {(held.app.login, held.app.name) for held in read.roles if held.own}
+    through: dict[tuple[str, str], list[str]] = {}
+    for held in read.roles:
+        named = through.setdefault((held.app.login, held.app.name), [])
+        named.extend(one for one in held.groups if one not in named)
     own, shared, drafts = [], [], []
     manages = may(person, Right.BUILD)
     for info in read.visible:
@@ -278,8 +289,16 @@ def _nav(
             href = f"/{'manage' if manages else 'apps'}/{info.login}/{info.name}"
             own.append({**item, **draft, "href": href, "roles": ["owner"]})
         else:
-            held = roles.get((info.login, info.name), [])
-            shared.append({**item, "href": f"/apps/{info.login}/{info.name}", "roles": held})
+            key = (info.login, info.name)
+            shared.append(
+                {
+                    **item,
+                    "href": f"/apps/{info.login}/{info.name}",
+                    "roles": roles.get(key, []),
+                    "direct": key in direct,
+                    "groups": through.get(key, []),
+                }
+            )
     return {"own": own, "shared": shared, "drafts": drafts}
 
 

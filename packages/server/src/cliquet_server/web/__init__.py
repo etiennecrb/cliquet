@@ -34,6 +34,7 @@ from .common import Site
 from .console import Console
 from .data_files import DataFiles
 from .download import Download
+from .groups import GroupPages
 from .icon import AppIcon, send_validated
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
 
@@ -134,6 +135,7 @@ def web_routes(
     pages = AppPages(site, registry)
     icon = AppIcon(apps)
     account = AccountPage(site, accounts)
+    groups = GroupPages(site)
     files = FileUploads(site, registry.inputs)
     upload: list[Route] = []
     if builder_core is not None:
@@ -173,6 +175,13 @@ def web_routes(
         page("/tokens", console.tokens),
         Route("/tokens", console.make_token, methods=["POST"]),
         Route("/tokens/{token_id:int}/revoke", console.revoke_token, methods=["POST"]),
+        page("/groups", groups.page),
+        Route("/groups", groups.make, methods=["POST"]),
+        page("/groups/{name}", groups.show),
+        *(
+            Route(f"/groups/{{name}}/{action}", getattr(groups, action), methods=["POST"])
+            for action in ("accept", "decline", "leave", "invite", "remove", "manager", "delete")
+        ),
         page("/account", account.show),
         Route("/account/delete", account.delete, methods=["POST"]),
         Route("/account/verification-email", account.send_email, methods=["POST"]),
@@ -199,6 +208,12 @@ def web_routes(
         Route(f"{manage}/delete", console.delete_app, methods=["POST"]),
         page(f"{manage}/data/{{file:path}}", data_files.show),
         Route(f"{manage}/share", console.share, methods=["POST"]),
+        Route(f"{manage}/share-group", console.share_with_group, methods=["POST"]),
+        Route(
+            f"{manage}/groups/{{group}}/{{role}}/remove",
+            console.remove_group_share,
+            methods=["POST"],
+        ),
         Route(
             f"{manage}/members/{{person_id}}/{{role}}/remove",
             console.remove_member,

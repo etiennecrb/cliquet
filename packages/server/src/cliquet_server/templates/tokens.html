@@ -58,6 +58,15 @@
           {% endfor %}
         </div>
         {% endif %}
+        {% if groups %}
+        <label class="label" for="token-group">Or only the apps shared with one of your groups, as the role the group gives</label>
+        <select class="select" id="token-group" name="group">
+          <option value=""{% if not group %} selected{% endif %}>No group</option>
+          {% for one in groups %}
+          <option value="{{ one }}"{% if one == group %} selected{% endif %}>{{ one }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
         {% if not only %}
         {# The widest place comes last, so that it is chosen on purpose. #}
         <label class="label"><input class="checkbox checkbox-sm" type="checkbox" name="limit" value="{{ everywhere }}"> Everywhere, through your own endpoint</label>

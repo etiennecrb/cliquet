@@ -105,6 +105,56 @@ Once they accept, the app appears under **Shared with you** in their console. Th
 
 Members see your login, never your email. Their assistant acts as them, with their roles.
 
+## Groups
+
+A *group* is a few people who share apps, such as the office's team. An app shared with a group reaches each of its members, now and later, without a share for each person.
+
+### Make a group
+
+If your account can build apps, you can make a group.
+
+<div class="steps" markdown>
+
+1. **Open the Groups tab.**
+
+    In the console, click **Settings**, then **Groups**.
+
+2. **Type a name and click Make a group.**
+
+    A group's name follows the rules of a login, and no person or other group may have it. You are its first manager.
+
+3. **Invite people.**
+
+    On the group's page, enter someone's email under **Invite someone** and click **Invite**. As with a share, Cliquet sends no email, and the group says the same whether or not the email has an account yet.
+
+</div>
+
+### Accept a group
+
+An invitation waits at the top of the **Apps** page, and on the **Groups** page, with who invited you. Click **Accept**, or **Decline**. Until you accept, the group gives you nothing.
+
+You accept a group once. From then on, each app shared with it reaches you, the ones shared before you joined and those shared later, under **Shared with you**. The **Apps** page says which group an app comes through, such as "through office". An app shared with you and with your group says both.
+
+### Share an app with a group
+
+On the app's **Sharing** tab, choose one of your groups and a role under **Share with a group**, then click **Share**. Each member gets that role.
+
+Only a member of the group may share with it, and only their own apps. The group's page lists every app shared with it, with its role.
+
+### What members see
+
+Members see the group's name, its managers and each other's logins, never their emails. Only managers see who is invited, by the email they were invited with.
+
+### Managers
+
+A group's managers invite people and remove them, cancel an invitation, and make another member a manager or no longer one. They can also delete the group: type its name and click **Delete group**. The apps stay their owners', and are no longer shared with it.
+
+If the last manager leaves, the member who joined first becomes one. A group with nobody left is deleted. A group holds at most 100 people, those invited included, and you can be in at most 20 groups.
+
+### Leave a group
+
+On the group's page, click **Leave**. From then on, its apps no longer reach you through it, your own apps are no longer shared with it, and your tokens limited to it are revoked. A manager who removes you does the same.
+
 ## Access
 
 The Sharing tab lists everyone under **People**, with where each share stands:
@@ -114,7 +164,11 @@ The Sharing tab lists everyone under **People**, with where each share stands:
 | **Member** | They accepted the share. |
 | **Hasn't accepted** | The share waits for them to sign in with that email and accept it. |
 
-Each row is one role of one person. To take a role away, click **Remove** on its row, and confirm. Or ask your assistant, such as "Take the meeting rooms back from sam", which takes every role of theirs unless you name one. They lose it at once. Their past changes stay in the history.
+Each row is one role of one person. A group is one row under **Share with a group**, whoever is in it, and its members aren't listed under **People**.
+
+To take a role away, click **Remove** on its row, and confirm. Or ask your assistant, such as "Take the meeting rooms back from sam", which takes every role of theirs unless you name one. They lose it at once. Their past changes stay in the history.
+
+Someone may hold a role both through a share of their own and through a group. Each gives it alone: remove one, and they keep the role through the other.
 
 To change a member's role, share the new role with their email. Once they accept it, click **Remove** on the old role's row, or ask your assistant to revoke the old role only, such as "Revoke sam's admin role in the meeting rooms". Until they accept, they keep the old role.
 

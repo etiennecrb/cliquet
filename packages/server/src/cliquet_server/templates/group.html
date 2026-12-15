@@ -1,0 +1,148 @@
+{% extends "settings.html" %}
+{% block title %}{{ group.name }} - Groups - cliquet.dev{% endblock %}
+{% block tab %}
+<p><a class="link" href="/groups">Groups</a> / <strong>{{ group.name }}</strong></p>
+
+{% if notice %}
+<div class="alert" role="status"><span>{{ notice }}</span></div>
+{% endif %}
+{% if refusal %}
+<div class="alert alert-error" role="alert" id="group-refusal"><span>{{ refusal }}</span></div>
+{% endif %}
+
+{% if not group.accepted %}
+<section class="card card-border" id="group-invitation" aria-labelledby="group-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-title">{{ group.name }}</h2>
+    <p>{% if group.inviter %}<strong>{{ group.inviter }}</strong> invited you to this group.{% else %}You are invited to this group.{% endif %}
+      Once you accept it, each app shared with it reaches you, now and later, and its members see your login.</p>
+    <div class="card-actions">
+      <form method="post" action="/groups/{{ group.name }}/accept">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-primary btn-sm" type="submit">Accept</button>
+      </form>
+      <form method="post" action="/groups/{{ group.name }}/decline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-tertiary btn-sm" type="submit">Decline</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% else %}
+<section class="card card-border" aria-labelledby="group-apps-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-apps-title">Apps</h2>
+    <p class="text-base-content/70">Each app shared with {{ group.name }} reaches every member, as its role. Share your own apps with it from their Sharing tab.</p>
+    {% if group.shares %}
+    <ul class="list" id="group-apps">
+      {% for share in group.shares %}
+      <li class="list-row">
+        <div class="list-col-grow row-text">
+          {% if share.href %}<a class="link" href="{{ share.href }}">{{ share.app }}</a>{% else %}<span>{{ share.app }}</span>{% endif %}
+        </div>
+        <span class="badge badge-ghost">{{ share.role }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-base-content/70">No app is shared with {{ group.name }} yet.</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card card-border" aria-labelledby="group-members-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-members-title">Members</h2>
+    <p class="text-base-content/70">Members see each other's logins, never their emails. Managers choose who is in the group.</p>
+    <ul class="list" id="group-members">
+      {% for member in group.members %}
+      <li class="list-row">
+        <div class="list-col-grow row-text">
+          <span>{{ member.login }}{% if member.you %} <span class="text-base-content/70">(you)</span>{% endif %}</span>
+        </div>
+        <div class="row-end">
+          <span class="badge badge-ghost">{% if member.manager %}Manager{% else %}Member{% endif %}</span>
+          {% if group.manager and not member.you %}
+          <form method="post" action="/groups/{{ group.name }}/manager">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="login" value="{{ member.login }}">
+            <input type="hidden" name="manager" value="{{ 'no' if member.manager else 'yes' }}">
+            <button class="btn btn-sm row-button" type="submit">{% if member.manager %}Unmake manager{% else %}Make manager{% endif %}<span class="sr-only"> {{ member.login }}</span></button>
+          </form>
+          <form method="post" action="/groups/{{ group.name }}/remove"
+                data-confirm="Remove {{ member.login }} from {{ group.name }}? The group's apps no longer reach them, and theirs are no longer shared with it.">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="who" value="{{ member.login }}">
+            <button class="btn btn-sm row-button" type="submit">Remove<span class="sr-only"> {{ member.login }}</span></button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+      {% for email in group.waiting %}
+      <li class="list-row">
+        <div class="list-col-grow row-text">
+          <span>{{ email }}</span>
+        </div>
+        <div class="row-end">
+          <span class="badge badge-soft badge-warning">Hasn't accepted</span>
+          <form method="post" action="/groups/{{ group.name }}/remove"
+                data-confirm="Cancel the invitation of {{ email }} to {{ group.name }}?">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="who" value="{{ email }}">
+            <button class="btn btn-sm row-button" type="submit">Remove<span class="sr-only"> {{ email }}</span></button>
+          </form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+
+{% if group.manager %}
+<section class="card card-border" aria-labelledby="group-invite-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-invite-title">Invite someone</h2>
+    <p class="text-base-content/70">They join once they sign in with this email and accept the group.</p>
+    <form class="share-form" method="post" action="/groups/{{ group.name }}/invite">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset class="fieldset">
+        <label class="fieldset-legend" for="group-email">Email</label>
+        <input class="input" id="group-email" name="email" type="email" required placeholder="person@example.com"{% if email %} value="{{ email }}"{% endif %}>
+      </fieldset>
+      <button class="btn btn-primary" type="submit">Invite</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<section class="card card-border" aria-labelledby="group-leave-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-leave-title">Leave {{ group.name }}</h2>
+    <p class="text-base-content/70">Its apps no longer reach you through it, your own apps are no longer shared with it, and your tokens limited to it are revoked.</p>
+    <form method="post" action="/groups/{{ group.name }}/leave"
+          data-confirm="Leave {{ group.name }}? Its apps no longer reach you through it.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-sm" type="submit">Leave</button>
+    </form>
+  </div>
+</section>
+
+{% if group.manager %}
+<section class="card card-border" aria-labelledby="group-delete-title">
+  <div class="card-body">
+    <h2 class="card-title" id="group-delete-title">Delete {{ group.name }}</h2>
+    <p class="text-base-content/70">Every member leaves it, its apps are no longer shared with it, and the tokens limited to it are revoked. Each app stays its owner's. Type the group's name to delete it.</p>
+    <form class="share-form" method="post" action="/groups/{{ group.name }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset class="fieldset">
+        <label class="fieldset-legend" for="group-confirm">Group name</label>
+        <input class="input" id="group-confirm" name="confirm" type="text" required autocomplete="off">
+      </fieldset>
+      <button class="btn btn-error" type="submit">Delete group</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

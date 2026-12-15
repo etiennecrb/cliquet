@@ -28,7 +28,7 @@
 <div class="alert" role="status"><span>{{ notice }}</span></div>
 {% endif %}
 
-{% if pending %}
+{% if pending or pending_groups %}
 <section id="pending-shares" aria-labelledby="pending-title">
   <h2 class="sr-only" id="pending-title">Waiting for you</h2>
   <ul class="waiting-list">
@@ -45,6 +45,25 @@
         <form method="post" action="/shares/{{ share.login }}/{{ share.name }}/decline">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <button class="btn btn-tertiary btn-sm" type="submit">Decline<span class="sr-only"> {{ share.name }}</span></button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+    {% for group in pending_groups %}
+    <li class="card waiting-row">
+      <span class="waiting-dot" aria-hidden="true"></span>
+      <p class="waiting-text"><span>{% if group.inviter %}<strong>{{ group.inviter }}</strong> invited you{% else %}You are invited{% endif %} to the group <strong>{{ group.name }}</strong></span>
+        <span class="text-base-content/70">Waiting for you: once you accept it, each app shared with the group reaches you, now and later.</span></p>
+      <div class="row-end">
+        <form method="post" action="/groups/{{ group.name }}/accept">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="home" value="1">
+          <button class="btn btn-primary btn-sm" type="submit">Accept<span class="sr-only"> {{ group.name }}</span></button>
+        </form>
+        <form method="post" action="/groups/{{ group.name }}/decline">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="home" value="1">
+          <button class="btn btn-tertiary btn-sm" type="submit">Decline<span class="sr-only"> {{ group.name }}</span></button>
         </form>
       </div>
     </li>
@@ -67,7 +86,7 @@
       {{ mark(app.tile) }}
       <div class="row-text">
         <a class="app-link" href="{{ app.href }}">{{ app.title }}</a>
-        {% if app.description or shared %}<span class="app-line">{% if shared %}Shared by {{ app.login }}{% if app.description %} · {% endif %}{% endif %}{{ app.description or "" }}</span>{% endif %}
+        {% if app.description or shared %}<span class="app-line">{% if shared %}Shared by {{ app.login }}{% if app.groups %}{% if app.direct %} with you and{% else %},{% endif %} through {{ app.groups | join(", ") }}{% endif %}{% if app.description %} · {% endif %}{% endif %}{{ app.description or "" }}</span>{% endif %}
       </div>
     </div>
   </td>
