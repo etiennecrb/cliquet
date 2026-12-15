@@ -490,16 +490,20 @@ class Registry:
                 person=who,
                 handlers_held=programs.handlers_held,
                 nudge=partial(self._nudge, login, name),
-                screen_meta=partial(self._bar, live.info, role, who),
+                # A token limited to a group is never the owner: its bar offers no Manage.
+                screen_meta=partial(self._bar, live.info, role, who, owner=as_owner(agent)),
             )
             self._servers[key] = server
             self._used[key] = self.monotonic()
             return server
 
-    def _bar(self, info: AppInfo, role: str, who: str, server: AppServer) -> dict[str, Any]:
+    def _bar(
+        self, info: AppInfo, role: str, who: str, server: AppServer, *, owner: bool = True
+    ) -> dict[str, Any]:
         """The `_meta` of a screen the app's own address shows: the app's bar, for `who` as
-        the token's one role, so it offers no other. Read in a worker thread: the person's
-        right to build, which Manage needs, as it is now."""
+        the token's one role, so it offers no other, and not as the `owner` for a token
+        limited to a group. Read in a worker thread: the person's right to build, which
+        Manage needs, as it is now."""
         # Imported here: the bar's module reads this one's roles.
         from cliquet_server.app_bar import BAR, app_bar
 
@@ -507,7 +511,15 @@ class Registry:
         if person is None:
             return {}
         bar = app_bar(
-            "assistant", self._base_url, person, info, server, role, [role], pages=self._pages
+            "assistant",
+            self._base_url,
+            person,
+            info,
+            server,
+            role,
+            [role],
+            pages=self._pages,
+            owner=owner,
         )
         return {BAR: bar}
 
@@ -584,22 +596,27 @@ class Registry:
     ) -> Opened:
         """The app opened for the person as `role`, an address's role, or with no role named,
         the first role they hold, or with `only` the one they hold. `agent` names the token
-        that acts, as `app_server` keeps it. Every surface that opens
-        an app asks here. Raises `Unopened`, and `AppStarting` while the app starts.
+        that acts, as `app_server` keeps it: one limited to a group holds only the roles the
+        group gives, in the person's own apps too, and is never their owner. Every surface
+        that opens an app asks here. Raises `Unopened`, and `AppStarting` while the app starts.
 
         A share that waits gives nothing, and an app the person may not open is missing.
         The database is called in threads, each call short, never on the event loop.
         """
         database = self._apps.database
-        if not await anyio.to_thread.run_sync(database.may_open, person.login, login, name):
-            shares = await anyio.to_thread.run_sync(database.pending_shares, person.id)
-            waiting = [one.role for one in shares if (one.login, one.name) == (login, name)]
-            if waiting:
-                raise ShareWaiting(login, name, waiting)
+        group = None if agent is None else agent.group
+        may_open = partial(database.may_open, only_group=group)
+        if not await anyio.to_thread.run_sync(may_open, person.login, login, name):
+            if group is None:
+                shares = await anyio.to_thread.run_sync(database.pending_shares, person.id)
+                waiting = [one.role for one in shares if (one.login, one.name) == (login, name)]
+                if waiting:
+                    raise ShareWaiting(login, name, waiting)
             raise NotYours(f"there is no app {login}/{name}")
         with _refused(self._apps.settings, person.login, login, name):
             live = await self._apps.started(login, name)
-        held = await anyio.to_thread.run_sync(self._apps.held_roles, person, live)
+        held_roles = partial(self._apps.held_roles, only_group=group)
+        held = await anyio.to_thread.run_sync(held_roles, person, live)
         roles = list(live.runtime.manifest["roles"])
         if role is None and roles:
             if not held or (only and len(held) > 1):
@@ -610,7 +627,7 @@ class Registry:
             # still hold.
             named, role = role is not None, role or "-"
             may_use = await anyio.to_thread.run_sync(
-                database.may_use, person.login, login, name, role
+                partial(database.may_use, only_group=group), person.login, login, name, role
             )
             if named:
                 try:
@@ -631,6 +648,12 @@ class Registry:
         settings = self._apps.settings
         with _refused(settings, who, info.login, info.name, opened.address, opened.held):
             return await self.manager(info.login, info.name, opened.address, who, opened.agent)
+
+
+def as_owner(agent: tokens.ApiToken | None) -> bool:
+    """Whether the token a caller connected with may act as the owner of the person's own
+    apps, as their bar's Manage does: any but one limited to a group."""
+    return agent is None or agent.group is None
 
 
 def app_key(login: str, name: str) -> str:

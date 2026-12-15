@@ -2,9 +2,9 @@
 
 An app endpoint takes only Cliquet's tokens limited to its app, among others: it serves no
 protected-resource metadata, so no client tries to sign in there. The person's endpoint takes
-the sign-in provider's access tokens for its audience, its own address by default, and
-Cliquet's tokens for everywhere, and refuses a limited one. On a server with no web sign-in,
-it takes only Cliquet's tokens, and serves no metadata either.
+the sign-in provider's access tokens for its audience, its own address by default, Cliquet's
+tokens for everywhere and those limited to a group, and refuses one limited to apps. On a
+server with no web sign-in, it takes only Cliquet's tokens, and serves no metadata either.
 """
 
 from collections.abc import Callable, Sequence
@@ -96,7 +96,8 @@ class PersonAccess(AccessToken):
 
     @property
     def group(self) -> str | None:
-        """The group one of Cliquet's tokens is limited to, if it is: it holds no apps."""
+        """The group one of Cliquet's tokens is limited to, if it is: it holds no apps, and
+        reaches the group's at the person's endpoint only."""
         return self.api_token.group if self.api_token is not None else None
 
 
@@ -376,10 +377,20 @@ def limited_elsewhere(
 
 
 def group_elsewhere(base_url: str, group: str, *, giver: str | None = None) -> str:
-    """Why a token limited to a group is refused, here and at every app's own address, and
-    what reaches the person's apps, as `limited_elsewhere` says."""
-    said = f"This token is limited to the group {group}, and no address of this server takes it"
+    """Why a token limited to a group is refused at an app's own address, where it works,
+    and what reaches the rest, as `limited_elsewhere` says."""
+    said = f"This token is limited to the group {group}, at {me_address(base_url)} only"
     return f"{said}: {_reach_the_rest(base_url, giver)}"
+
+
+def group_refuses(group: str, tool: str) -> str:
+    """Why the person's endpoint refuses `tool` to a token limited to a group: what such a
+    token is for."""
+    return (
+        f"This token is limited to the group {group}: it uses the apps the group shares, and "
+        f"builds apps for the group, nothing else. {tool} isn't open to it: the person calls it "
+        "from an assistant with a token for everywhere."
+    )
 
 
 def _reach_the_rest(base_url: str, giver: str | None) -> str:

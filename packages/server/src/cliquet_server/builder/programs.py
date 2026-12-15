@@ -155,7 +155,8 @@ class _DraftFailed(Exception):
 
 class BuildRun:
     """One run of a builder's program, for the owner `login`'s app `app`, its draft's
-    functions called as `role`: answers each of its calls."""
+    functions called as `role`, and for `group` when a token limited to one sent it: answers
+    each of its calls."""
 
     def __init__(
         self,
@@ -165,9 +166,10 @@ class BuildRun:
         app: str,
         role: str | None,
         built: Built,
+        group: str | None = None,
     ) -> None:
         self.builder, self.apps, self.limits = builder, builder.apps, limits
-        self.login, self.app, self.role = login, app, role
+        self.login, self.app, self.role, self.group = login, app, role, group
         self.built = built
 
     def run(self, interpreter: Interpreter, code: str) -> None:
@@ -241,6 +243,8 @@ class BuildRun:
         except WrongArguments as error:
             return Raised(WRONG_ARGUMENTS, str(error))
         app = self.app if step.on_app else ""
+        if step.for_group:
+            given["group"] = self.group
         try:
             with self.apps.builder_call():
                 if step.sandbox:
@@ -357,10 +361,12 @@ def build(
     files: Mapping[str, str] | None,
     edits: Sequence[Mapping[str, Any]],
     role: str | None,
+    group: str | None = None,
 ) -> Built:
     """Write `files`, then make `edits`, all or nothing, then run `code` over the builder's
-    steps and the draft's functions as `role`: what `build_app` does. A change that can't be
-    made raises `BuilderError`, and then nothing is written and the program doesn't run."""
+    steps and the draft's functions as `role`, for `group` when a token limited to one sent
+    it: what `build_app` does. A change that can't be made raises `BuilderError`, and then
+    nothing is written and the program doesn't run."""
     if code is None and not files and not edits:
         raise BuilderError("Give code to run, or files or edits to write: build_app got none.")
     if (files or edits) and builder.apps.database.app(login, app) is None:
@@ -382,7 +388,7 @@ def build(
             if change["path"] not in built.written:
                 built.written.append(change["path"])
     if code is not None:
-        BuildRun(builder, limits, login, app, role, built).run(interpreter, code)
+        BuildRun(builder, limits, login, app, role, built, group).run(interpreter, code)
         if not built.calls:
             _note_did_nothing(builder, login, app, built)
     return built

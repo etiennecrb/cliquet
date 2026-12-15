@@ -69,6 +69,9 @@ class Step:
     sandbox: bool
     # Whether it acts on one app. One that doesn't, such as find_icons, takes none.
     on_app: bool
+    # Whether `run` also takes `group`, by name: the group a token limited to one builds for,
+    # or None. The program never gives it.
+    for_group: bool = False
 
     def by_position(self) -> int:
         """How many of its arguments, the first ones, a call may give by position, as
@@ -128,17 +131,22 @@ def _step(
     part: Part, does: str, *, sandbox: bool = False, on_app: bool = True
 ) -> Callable[[FunctionType], FunctionType]:
     """Add the function to `STEPS`, named after it, taking the arguments of its signature
-    after the builder, the login and the app."""
+    after the builder, the login and the app, but for `group`, keyword-only, which the run
+    gives."""
 
     def added(function: FunctionType) -> FunctionType:
         name = function.__name__
         hints = get_type_hints(function, include_extras=True)
         fields: dict[str, Any] = {}
-        for parameter in list(inspect.signature(function).parameters.values())[3:]:
+        parameters = list(inspect.signature(function).parameters.values())[3:]
+        for parameter in parameters:
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY:
+                continue
             default = ... if parameter.default is inspect.Parameter.empty else parameter.default
             fields[parameter.name] = (hints[parameter.name], default)
         arguments = create_model(name, __config__=ConfigDict(extra="forbid"), **fields)
-        STEPS[name] = Step(name, part, does, arguments, function, sandbox, on_app)
+        for_group = any(parameter.name == "group" for parameter in parameters)
+        STEPS[name] = Step(name, part, does, arguments, function, sandbox, on_app, for_group)
         return function
 
     return added
@@ -174,8 +182,8 @@ def admit_try(builder: Builder, limits: Limits | None, login: str, app: str) -> 
     f"Start a new app from the small template. Its name, such as reading-list, has at most "
     f"{MAX_APP_NAME} lower case letters, digits, - or _.",
 )
-def create(builder: Builder, login: str, app: str) -> dict[str, Any]:
-    return builder.create_app(login, app)
+def create(builder: Builder, login: str, app: str, *, group: str | None = None) -> dict[str, Any]:
+    return builder.create_app(login, app, group=group)
 
 
 @_step(
@@ -183,8 +191,8 @@ def create(builder: Builder, login: str, app: str) -> dict[str, Any]:
     "Describe the app: where it is reached, its functions and views, rules, members, "
     "versions, latest changes and latest errors.",
 )
-def overview(builder: Builder, login: str, app: str) -> dict[str, Any]:
-    return builder.read_app_overview(login, app)
+def overview(builder: Builder, login: str, app: str, *, group: str | None = None) -> dict[str, Any]:
+    return builder.read_app_overview(login, app, group=group)
 
 
 @_step(

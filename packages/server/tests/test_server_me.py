@@ -1006,7 +1006,7 @@ def test_every_endpoint_serves_the_renderer_that_loads_nothing(
 def test_a_fault_answers_as_an_error(
     server: Starlette, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def broken(login: str) -> None:
+    def broken(login: str, *, only_group: str | None = None) -> None:
         raise RuntimeError("the database went away")
 
     monkeypatch.setattr(server.state.apps.database, "visible_apps", broken)

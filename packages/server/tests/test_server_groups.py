@@ -1,7 +1,7 @@
 """Groups: an app shared with a group reaches every member who accepted it, now and later,
 through the one rule that says who reaches what. A member who leaves loses it, and the shares
-of their own apps with it go. A token limited to a group is kept, and refused everywhere until
-the person's endpoint takes it."""
+of their own apps with it go. A token limited to a group is kept with its group: what it
+reaches is in test_server_group_tokens.py."""
 
 import threading
 from collections.abc import Callable
@@ -17,9 +17,7 @@ from sqlalchemy import text as sql
 from starlette.applications import Starlette
 
 from cliquet_server import db, sharing, tokens
-from cliquet_server.app_auth import PersonAccess, group_elsewhere
 from cliquet_server.arguments import Refusal, no_app
-from cliquet_server.callers import EndpointAuth
 from cliquet_server.db import (
     AccountDeleted,
     Database,
@@ -691,27 +689,6 @@ def test_a_group_token_counts_among_a_person_s_tokens(
     database.create_token(ann.id, "family chat", NOW, group="family")
     with pytest.raises(ValueError, match="You have 2 tokens, the most there may be"):
         database.create_token(ann.id, "phone", NOW, group="family")
-
-
-def test_a_group_token_is_refused_at_the_person_s_endpoint_and_at_an_app_s_address(
-    server: Starlette, address: str
-) -> None:
-    database = server.state.apps.database
-    etienne = family(database)
-    share(server)
-    _, token = database.create_token(etienne.id, "family chat", NOW, group="family")
-    said = group_elsewhere(server.state.settings.base_url, "family")
-    assert said.startswith("This token is limited to the group family, and no address")
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-
-    refused = httpx.post(f"{address}/me/mcp", json={}, headers=headers)
-    assert refused.status_code == 403 and refused.json() == {"error": said}
-    refused = httpx.post(f"{address}/apps/etienne/shop/mcp", json={}, headers=headers)
-    assert rpc_refusal(refused, 403) == said
-    # Behind the gate too, it names no person.
-    access = anyio.run(EndpointAuth(server.state.app_auth, "/me").verify_token, token)
-    assert isinstance(access, PersonAccess) and access.person is None
-    assert access.refused is not None and access.refused.message == said
 
 
 def test_a_token_limited_to_an_app_the_group_gives_stops_once_the_group_does(
