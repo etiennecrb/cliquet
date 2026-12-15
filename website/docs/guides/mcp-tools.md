@@ -15,15 +15,18 @@ At `https://app.cliquet.dev/me/mcp`, an agent reaches every app you may use thro
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, and the shares waiting for you. For an app whose actions complete claimed work, or that has an [effect](../run-agents.md#effects) or an [inbox](../run-agents.md#inbox), it gives `needs_you`, the count of items that [need you](../run-agents.md#what-needs-you), effects and inbox items included |
+| `list_apps` | | Lists your apps, with whether each is published and whether its draft has changes, the apps shared with you, with the [groups](../sharing.md#groups) each comes through, and the shares and group invitations waiting for you. For an app whose actions complete claimed work, or that has an [effect](../run-agents.md#effects) or an [inbox](../run-agents.md#inbox), it gives `needs_you`, the count of items that [need you](../run-agents.md#what-needs-you), effects and inbox items included |
 | `describe_app` | `app`, `role` | Gives the app's instructions, written by its author, and for your role the app's functions, each with its arguments and what it answers, and its screens |
 | `execute` | `app`, `code`, `role`, `read_only`, `request_id`, `remark`, `if_unchanged_since`, `transaction`, `claims` | Runs a short Python program over the app's functions, kept as one change. With `read_only`, it only reads. With `transaction`, its calls are made in that transaction instead. It answers the program's `result`, the `data_version` it left or read, and the `commit` it kept, if any |
 | `show_app` | `app`, `view`, `role`, `arguments` | Shows one of the app's screens, its first when `view` is left out. Above it, the app's bar has a tab per screen, and a **…** menu with your roles, **Manage** for the owner, and **Open in browser**. A server with no web sign-in leaves out the last two. Its buttons work as on the app's page |
-| `accept_share` | `app` | Accepts every role of an app shared with you. Agents call it only when you ask |
-| `decline_share` | `app` | Declines every role of an app shared with you: the share goes. Agents call it only when you ask |
+| `accept_share` | `app` or `group` | Accepts every role of an app shared with you, or a group you're invited to, whose apps then reach you. Agents call it only when you ask |
+| `decline_share` | `app` or `group` | Declines every role of an app shared with you, or a group's invitation: it goes. Agents call it only when you ask |
+| `leave_group` | `group` | Takes you out of a group: its apps no longer reach you through it, your apps are no longer shared with it, and your tokens limited to it are revoked. Agents call it only when you ask |
 | `ask_for_app_file` | `app`, `action`, `role` | Lets you upload a file one of the app's actions takes, in the conversation or on its upload page, which a server with no web sign-in doesn't have. It answers the [reference](../agents.md#give-an-app-a-file) your agent passes to the action |
 
-`app` names an app as `<login>/<name>`, or by its name alone when that is enough. `role` is needed only when you hold several roles in the app.
+`app` names an app as `<login>/<name>`, or by its name alone when that is enough. `role` is needed only when you hold several roles in the app. `group` names a group by its name.
+
+A [token limited to a group](../agents.md#tokens-limited-to-a-group) gets only `list_apps`, `describe_app`, `execute`, `show_app` and `ask_for_app_file`, and, if your account can build apps, `docs`, `build_app`, `preview_app`, `ask_for_data_file`, `share_app` and `revoke_share`. It builds and shares only the apps it started for the group: the group's other apps it only uses.
 
 Until you have a login, the same URL also gives `choose_login`, which takes the `login` you chose. Your agent asks you first, and offers a free login. Every other tool waits for it, and `choose_login` goes once you have a login.
 
@@ -42,10 +45,10 @@ When you're given the right to build, or lose it, your assistant sees the builde
 | `preview_app` | Shows you a screen of the draft, on the preview: its first, unless your agent names one |
 | `ask_for_data_file` | Lets you upload a data file to the draft, in the conversation or on the upload page, which a server with no web sign-in doesn't have |
 | `delete_app` | Deletes an app and its data |
-| `share_app` | Shares a published app with an email, as one of its roles. Agents call it only when you ask |
-| `revoke_share` | Takes an app back from a member, by login, or cancels a share not yet accepted, by email: every role, or one. Agents call it only when you ask |
-| `create_token` | Makes an [API token](../agents.md#api-tokens) limited to apps, for an agent that runs on its own, for 7, 30, 90 or 365 days: 90 by default. Signed in, you make it yourself, in a panel in the conversation or from the link it gives, and your assistant never sees it |
-| `list_tokens` | Lists your API tokens: where each works, when it was made, last used and expires, and which token made it |
+| `share_app` | Shares a published app, as one of its roles, with an email or with one of your groups. A token limited to a group shares only the apps it started for the group, with that group. Agents call it only when you ask |
+| `revoke_share` | Takes an app back from a member, by login, or from a group, or cancels a share not yet accepted, by email: every role, or one. Agents call it only when you ask |
+| `create_token` | Makes an [API token](../agents.md#api-tokens) limited to apps, for an agent that runs on its own, or to one of your groups, for 7, 30, 90 or 365 days: 90 by default. Signed in, you make it yourself, in a panel in the conversation or from the link it gives, and your assistant never sees it |
+| `list_tokens` | Lists your API tokens: where each works, the group it is limited to, if any, when it was made, last used and expires, and which token made it |
 | `revoke_token` | Revokes one of your API tokens, and the tokens it made, at once |
 | `create_webhook` | Has one of your published apps call a runner's `https://` address when a role has work: a [webhook](../run-agents.md#webhooks). Its answer gives the webhook's id and the secret its calls are signed with, shown this once, and how to give it to Hermes. Agents call it only when you ask |
 | `list_webhooks` | Lists an app's webhooks: each one's role, address, who made it and when, and how its last call went. Never a secret |

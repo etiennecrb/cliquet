@@ -22,6 +22,7 @@ from cliquet_server.me import (
     ASK_FILE,
     DECLINE,
     DESCRIBE,
+    LEAVE,
     LIST,
     RUN,
     SCREEN,
@@ -54,6 +55,7 @@ PERSON_TOOLS = {
     SCREEN,
     ACCEPT,
     DECLINE,
+    LEAVE,
     ASK_FILE,
     UPLOAD_FILE,
 }

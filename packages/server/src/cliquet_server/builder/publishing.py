@@ -585,11 +585,13 @@ class Publishing:
         return answer
 
     def _people(self, login: str, app: str, roles: list[str]) -> dict[str, list[dict[str, Any]]]:
-        """Who holds the app, by login, and the shares not yet accepted, by email, as
-        `sharing.people` lists them. An app without roles names none."""
+        """Who holds the app, by login, the shares not yet accepted, by email, as
+        `sharing.people` lists them, and the groups it is shared with, as the console's Sharing
+        tab does. An app without roles names none."""
+        database = self.apps.database
         members: dict[str, list[str]] = {}
         waiting: list[dict[str, Any]] = []
-        for one in sharing.people(self.apps.database, login, app):
+        for one in sharing.people(database, login, app):
             if one.accepted:
                 members.setdefault(one.who, []).append(one.role)
             else:
@@ -602,6 +604,10 @@ class Publishing:
                 for who, held in members.items()
             ],
             "waiting": waiting,
+            "groups": [
+                {"group": group, "role": role} if roles else {"group": group}
+                for group, role in sharing.group_shares(database, login, app)
+            ],
         }
 
 

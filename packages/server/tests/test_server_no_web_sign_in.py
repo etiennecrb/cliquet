@@ -445,8 +445,8 @@ def test_the_token_tools_send_no_one_to_the_tokens_page(builds: tuple[Starlette,
     (blind,) = calls(address, wide, ("issue_token", {"name": "Panel", "apps": STAFF}))
 
     assert for_everywhere.is_error and text(for_everywhere) == (
-        "A token made here is limited to apps, one role in each: name at least one in apps. A "
-        f"token for everywhere comes from {EMBED_GIVER}."
+        "A token made here is limited to apps, one role in each, or to a group: name at least "
+        f"one app in apps, or the group. A token for everywhere comes from {EMBED_GIVER}."
     )
     assert never.is_error and text(never) == (
         "A token made here works for 7, 30, 90 or 365 days, 90 by default: choose one in days. "

@@ -673,3 +673,41 @@ def test_a_token_created_in_the_panel_shows_its_secret_there_alone(
     browser.evaluate("window.notifyAgain()")
     assert browser.evaluate(f"{ask}.hidden") is True
     assert browser.evaluate(f"{PANEL}.getElementById('secret').textContent") == secret
+
+
+@pytest.mark.browser
+@pytest.mark.slow
+@needs_browser
+def test_the_panel_creates_a_token_limited_to_a_group(
+    shop, builder: Builder, host: str, browser: screenshot.Browser
+) -> None:
+    database = builder.apps.database
+    etienne = database.person_by_login("etienne")
+    assert etienne is not None
+    database.make_group("family", NOW, by=etienne.id)
+    browser.visit(host, 768)
+    asked = {"name": "Family chat", "group": "family"}
+    browser.evaluate(f"window.start({json.dumps(asked)}, true, 'create_token', 'token.html')")
+    ask = f"{PANEL}.getElementById('ask')"
+    wait_for(browser, f"{ask} && !{ask}.hidden")
+    assert "only in the apps shared with the group family, as the roles it gives, for 90" in (
+        browser.evaluate(f"{PANEL}.getElementById('lead').textContent")
+    )
+    row = f"{PANEL}.getElementById('apps').firstElementChild"
+    assert browser.evaluate(f"[...{row}.children].map((part) => part.textContent)") == [
+        "The group family",
+        "as the roles it gives",
+    ]
+
+    browser.evaluate(f"{PANEL}.getElementById('create').click()")
+    secret = wait_for(
+        browser,
+        f"!{PANEL}.getElementById('made').hidden && {PANEL}.getElementById('secret').textContent",
+    )
+
+    (made,) = database.tokens(etienne.id)
+    assert (made.name, made.group) == ("Family chat", "family")
+    found = database.token_access(secret, NOW)
+    assert found is not None and found[2].group == "family"
+    where = browser.evaluate(f"{PANEL}.getElementById('where').textContent")
+    assert where == "Limited to the group family"

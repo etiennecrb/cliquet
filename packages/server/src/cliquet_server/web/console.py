@@ -204,7 +204,8 @@ class Console:
 
     async def tokens(self, request: Request) -> Response:
         """The person's API tokens, and the form that makes one: filled in with the name, the
-        roles and the lifetime the address gives, as `filled_tokens_link` writes it."""
+        roles or the group and the lifetime the address gives, as `filled_tokens_link` writes
+        it."""
         person = await self.auth.person(request)
         if person is None:
             return to_login(request)
@@ -217,6 +218,7 @@ class Console:
             only=query.get("app") or None,
             name=query.get("name", "")[: api_tokens.MAX_NAME],
             chosen=frozenset(query.getlist("limit")),
+            group=query.get("group") or None,
             days=query.get("days", ""),
         )
 

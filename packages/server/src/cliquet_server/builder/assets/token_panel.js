@@ -10,7 +10,7 @@
   const { request, $, isObject, textOf, callsTools, showRows } = window.CliquetPanel;
 
   const state = {
-    asked: null, // what create_token answered: the name, the apps, its days, where, the link
+    asked: null, // what create_token answered: the name, the apps or group, days, where, link
     host: null, // what the host can do, from the handshake, if it answered
     sending: false,
     made: false, // once made, the panel never offers to make it again
@@ -39,12 +39,17 @@
       return;
     }
     state.asked = asked;
+    const group = typeof asked.group === "string" ? asked.group : null;
+    const where = group
+      ? `only in the apps shared with the group ${group}, as the roles it gives,`
+      : "only in these apps and as these roles,";
     $("lead").textContent =
-      "It lets an agent act as you, only in these apps and as these roles, for " +
+      `It lets an agent act as you, ${where} for ` +
       `${asked.days} days, unless you revoke it sooner on the API tokens page.`;
     $("name").textContent = asked.name;
-    showRows($("apps"), asked.apps.filter(isObject).map((one) =>
-      [String(one.app), one.role ? `as ${one.role}` : "without a role"]));
+    showRows($("apps"), group ? [[`The group ${group}`, "as the roles it gives"]] :
+      asked.apps.filter(isObject).map((one) =>
+        [String(one.app), one.role ? `as ${one.role}` : "without a role"]));
     $("link").href = asked.link;
     $("elsewhere").hidden = false;
     if (!callsTools(state.host)) {
@@ -62,9 +67,10 @@
     state.sending = true;
     $("create").disabled = true;
     say("");
-    const { name, apps, days } = state.asked;
+    const { name, apps, days, group } = state.asked;
     try {
-      const call = { name: "issue_token", arguments: { name, apps, days } };
+      const given = typeof group === "string" ? { name, days, group } : { name, apps, days };
+      const call = { name: "issue_token", arguments: given };
       const result = await request("tools/call", call);
       const made = isObject(result) && !result.isError ? result.structuredContent : null;
       if (!isObject(made) || typeof made.token !== "string") {
