@@ -458,4 +458,4 @@ def test_a_deleted_account_s_login_is_kept_and_its_identity_starts_afresh(
         assert choose_login(client, "ann-again", csrf).status_code == 303
     again = database.person_by_login("ann-again")
     assert again is not None and again.id != ann.id and again.email == "ann@example.com"
-    assert database.memberships(again.id) == [] and database.tokens(again.id) == []
+    assert database.roles(again.id) == [] and database.tokens(again.id) == []

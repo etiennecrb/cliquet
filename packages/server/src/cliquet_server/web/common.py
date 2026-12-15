@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 from cliquet_server.app_auth import app_address, local_agents, me_address, tokens_link
 from cliquet_server.apps import Apps, Live, UnknownApp
 from cliquet_server.builder.previews import Previews
-from cliquet_server.db import AppInfo, Database, MembershipInfo, PersonInfo, Right, may
+from cliquet_server.db import AppInfo, Database, HeldRole, PersonInfo, Right, may
 from cliquet_server.endpoints import role_label
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
@@ -235,16 +235,16 @@ class Site:
 
 @dataclass(frozen=True)
 class AppsRead:
-    """The apps a person may open, drafts included, and their memberships, as one page reads
-    them from the database once."""
+    """The apps a person may open, drafts included, and the roles they hold in those they don't
+    own, as one page reads them from the database once."""
 
     visible: list[AppInfo]
-    memberships: list[MembershipInfo]
+    roles: list[HeldRole]
 
 
 def read_apps(database: Database, person: PersonInfo) -> AppsRead:
-    """The person's apps and memberships, read from the database."""
-    return AppsRead(database.visible_apps(person.login), database.memberships(person.id))
+    """The person's apps and roles, read from the database."""
+    return AppsRead(database.visible_apps(person.login), database.roles(person.id))
 
 
 def _nav(
@@ -256,7 +256,7 @@ def _nav(
     listed. Only a person who may build has their own apps link to the pages that manage
     them."""
     roles = roles_by_app(
-        (held.app.login, held.app.name, role_label(held.role)) for held in read.memberships
+        (held.app.login, held.app.name, role_label(held.role)) for held in read.roles
     )
     own, shared, drafts = [], [], []
     manages = may(person, Right.BUILD)

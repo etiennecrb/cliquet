@@ -133,8 +133,7 @@ def _account(database: Database, person: PersonInfo) -> dict[str, Any]:
     their roles, the shares waiting for them and their tokens."""
     owned = database.apps(person.login)
     used = roles_by_app(
-        (held.app.login, held.app.name, role_label(held.role))
-        for held in database.memberships(person.id)
+        (held.app.login, held.app.name, role_label(held.role)) for held in database.roles(person.id)
     )
     waiting = roles_by_app(
         (share.login, share.name, role_label(share.role))

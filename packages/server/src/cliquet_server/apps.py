@@ -732,15 +732,12 @@ class Apps:
 
     def held_roles(self, person: PersonInfo, live: Live) -> list[str]:
         """The app's roles this person may use, in the app's order: every role for its owner,
-        and those of the memberships they accepted for anyone else."""
+        and those they hold for anyone else, as `Database.roles` reads them."""
         roles = list(live.runtime.manifest["roles"])
         if person.login == live.info.login:
             return roles
-        held = {
-            membership.role
-            for membership in self.database.memberships(person.id)
-            if membership.app.login == live.info.login and membership.app.name == live.info.name
-        }
+        app = (live.info.login, live.info.name)
+        held = {one.role for one in self.database.roles(person.id, app)}
         return [role for role in roles if role in held]
 
     def forget(self, login: str, name: str) -> None:

@@ -805,7 +805,7 @@ def test_closing_an_account_removes_every_access_and_forgets_the_identity(
     # Nobody reaches ann's app any more, and ann reaches nothing.
     assert database.members("ann", "notes") == []
     assert database.pending_invitations("ann", "notes") == []
-    assert database.memberships(ann.id) == []
+    assert database.roles(ann.id) == []
     assert database.pending_shares(ann.id) == []
     assert database.pending_invitations("sam", "till") == []
     assert database.tokens(ann.id) == []
@@ -862,7 +862,7 @@ def test_a_deleted_account_s_login_is_kept_for_good(database: Database) -> None:
     again = database.person_for("issuer", "subject-ann", "ann@example.com", "ann-again", NOW)
     # A new id: a session that named the old one finds nobody.
     assert again.id > ann.id and again.rights == frozenset()
-    assert database.memberships(again.id) == [] and database.tokens(again.id) == []
+    assert database.roles(again.id) == [] and database.tokens(again.id) == []
     # Nobody gives the login a new person, an app or a right.
     for refused in (
         lambda: database.create_app("ann", "notes2", NOW),

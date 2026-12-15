@@ -47,7 +47,7 @@ from cliquet_server.app_errors import keeper, where_kept
 from cliquet_server.app_icon import app_icons
 from cliquet_server.apps import SETTING_UP_TOLD, Apps, Live, SandboxStarting, UnknownApp
 from cliquet_server.callers import bearer, challenge
-from cliquet_server.db import AppInfo, MembershipInfo, PersonInfo, TokenExpired
+from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, admitted, logged, why
@@ -77,15 +77,15 @@ def role_label(role: str) -> str:
     return "member" if role == "-" else role
 
 
-def held_roles(memberships: Iterable[MembershipInfo]) -> dict[tuple[str, str], list[str]]:
-    """The roles a person holds in each app, by its owner and name, from their memberships:
+def held_roles(roles: Iterable[HeldRole]) -> dict[tuple[str, str], list[str]]:
+    """The roles a person holds in each app, by its owner and name, from `Database.roles`:
     read from the database, so it wakes no owner's sandbox. An app without roles has none to
     name, for a member as for its owner."""
     held: dict[tuple[str, str], list[str]] = {}
-    for one in memberships:
-        roles = held.setdefault((one.app.login, one.app.name), [])
+    for one in roles:
+        named = held.setdefault((one.app.login, one.app.name), [])
         if one.role != "-":
-            roles.append(one.role)
+            named.append(one.role)
     return held
 
 

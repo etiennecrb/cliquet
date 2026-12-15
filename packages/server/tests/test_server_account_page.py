@@ -125,7 +125,7 @@ def test_only_the_signed_in_person_deletes_their_account_by_typing_their_login(
     assert after.status_code == 303 and after.headers["location"] == "/login?next=%2F"
     account = database.account("etienne")
     assert account is not None and account.deleted_at == NOW
-    assert database.apps("etienne") == [] and database.memberships(sam.id) == []
+    assert database.apps("etienne") == [] and database.roles(sam.id) == []
     assert database.person_by_login("sam") is not None
 
 

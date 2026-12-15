@@ -973,7 +973,7 @@ async def _app_facts(apps: Apps, person: PersonInfo, read: AppsRead) -> dict[str
     """What the home page's list says of each published app of `read`, the person's, by
     `owner/name`: what needs them there, and its latest change they may see (`_facts`). Each
     app is read in a thread, a few at once, from its files alone: nothing is started."""
-    held = held_roles(read.memberships)
+    held = held_roles(read.roles)
     now = apps.now()
     facts: dict[str, dict[str, Any]] = {}
     # A few at once for each page, within the threads every request shares.
