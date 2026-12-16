@@ -561,6 +561,51 @@ def test_an_invitation_is_claimed_once(database: Database) -> None:
     assert database.may_use("sam", "etienne", "shop", "reader") is True
 
 
+def test_two_sign_ins_at_once_claim_an_invitation_once(database: Database) -> None:
+    invited = [("shop", "clerk"), ("shop", "reader"), ("stock", "reader")]
+    for name in ("shop", "stock"):
+        database.create_app("etienne", name, NOW)
+        database.mark_published("etienne", name, NOW)
+
+    def claim(kid: PersonInfo, start: threading.Barrier) -> None:
+        start.wait(timeout=10)
+        database.claim_invitations(kid, NOW)
+
+    for n in range(20):
+        login = f"kid-{n}"
+        for name, role in invited:
+            database.invite("etienne", name, f"{login}@example.com", role, NOW)
+        kid = make_person(database, f"{login}@example.com", login, f"subject-{login}")
+        # Both must succeed: list() raises what either one raised.
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(claim, [kid] * 2, [threading.Barrier(2)] * 2))
+        shares = database.pending_shares(kid.id)
+        assert [(share.name, share.role) for share in shares] == invited, login
+    assert database.pending_invitations("etienne", "shop") == []
+    assert database.pending_invitations("etienne", "stock") == []
+
+
+def test_an_invitation_withdrawn_while_a_sign_in_waits_gives_nothing(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cliquet_server.db as db
+
+    database.create_app("etienne", "shop", NOW)
+    database.mark_published("etienne", "shop", NOW)
+    database.invite("etienne", "shop", "sam@example.com", "reader", NOW)
+    sam = make_person(database)
+    real = db._hold
+
+    def withdrawn_meanwhile(session: Any, table: Any, row_id: int) -> None:
+        # The owner withdraws it after the sign-in read it, while it waits for the app.
+        database.remove_invitation("etienne", "shop", "sam@example.com", "reader")
+        real(session, table, row_id)
+
+    monkeypatch.setattr(db, "_hold", withdrawn_meanwhile)
+    assert database.claim_invitations(sam, NOW) == []
+    assert database.pending_shares(sam.id) == []
+
+
 def test_members_are_listed_with_their_roles(database: Database) -> None:
     database.create_app("etienne", "shop", NOW)
     database.mark_published("etienne", "shop", NOW)
