@@ -987,6 +987,9 @@ class Database:
                 select(_App).join(_Person).where(_Person.login == login, _App.name == name)
             )
             if row is not None:
+                # Before its shares and invitations, as a sign-in that claims one holds it, so
+                # that the two take turns.
+                _hold(session, _App, row.id)
                 session.execute(delete(_Membership).where(_Membership.app_id == row.id))
                 session.execute(delete(_Share).where(_Share.app_id == row.id))
                 session.execute(delete(_Invitation).where(_Invitation.app_id == row.id))
@@ -1363,6 +1366,9 @@ class Database:
         role = _role(role)
         with self._sessions.begin() as session:
             app = _owned_app(session, owner_login, app_name)
+            # Before writing the share or the invitation, as a sign-in that claims one does, so
+            # that the two take turns.
+            _hold(session, _App, app.id)
             if email == _owner_email(session, app):
                 return "owner"
             person = session.scalar(select(_Person).where(_Person.email == email))
@@ -1486,26 +1492,35 @@ class Database:
 
     def claim_invitations(self, person: PersonInfo, now: datetime) -> list[PendingShare]:
         """Turn this person's invitations into shares for them to accept, and those to groups
-        into places in them to accept, and give the shares; safe to call twice. An invitation
-        to a group stays while they are in `MAX_GROUPS` groups, for a later sign-in."""
+        into places in them to accept, and give the shares; safe to call twice, even at once.
+        An invitation to a group stays while they are in `MAX_GROUPS` groups, for a later
+        sign-in."""
         _aware(now)
         if person.email is None:
             return []
         with self._sessions.begin() as session:
+            # By app, so that two claims at once hold their apps in the same order.
             rows = session.execute(
                 select(_Invitation, _App, _Person)
                 .join(_App, _Invitation.app_id == _App.id)
                 .join(_Person, _App.owner_id == _Person.id)
                 .where(_Invitation.email == person.email)
+                .order_by(_App.id)
             ).all()
             claimed: list[PendingShare] = []
             for invitation, app_row, owner in rows:
+                # Two sign-ins at once take the app's invitations in turn.
+                _hold(session, _App, app_row.id)
+                # The delete is the check: an invitation another sign-in claimed, or its owner
+                # withdrew, since it was read gives nothing.
+                taken = session.execute(delete(_Invitation).where(_Invitation.id == invitation.id))
+                if not getattr(taken, "rowcount", 0):
+                    continue
                 if owner.id != person.id:
                     _add_share(
                         session, person.id, app_row.id, invitation.email, invitation.role, now
                     )
                     claimed.append(PendingShare(owner.login, app_row.name, invitation.role, now))
-                session.delete(invitation)
             _claim_groups(session, person.id, person.email)
             return claimed
 
@@ -3303,14 +3318,27 @@ def _claim_groups(session: Session, person_id: int, email: str) -> None:
     """Turn the invitations to groups for the person's email into places to accept, each as
     the manager made it, while they have room."""
     person = session.get_one(_Person, person_id)
-    invitations = select(_GroupInvitation).where(_GroupInvitation.email == email)
+    # By group, so that two claims at once hold their groups in the same order.
+    invitations = (
+        select(_GroupInvitation)
+        .where(_GroupInvitation.email == email)
+        .order_by(_GroupInvitation.group_id)
+    )
     for invitation in session.scalars(invitations).all():
         # Before reading who is in it, so that two sign-ins at once, or an invitation made
-        # meanwhile, see each other: the first one claims it, and the others find it claimed.
+        # meanwhile, see each other.
         _hold(session, _Group, invitation.group_id)
-        if _member_row(session, invitation.group_id, person_id) is None:
-            if not _has_room(session, person):
-                continue
+        member = _member_row(session, invitation.group_id, person_id)
+        if member is None and not _has_room(session, person):
+            continue
+        # The delete is the check: an invitation another sign-in claimed, or a manager
+        # withdrew, since it was read gives nothing.
+        taken = session.execute(
+            delete(_GroupInvitation).where(_GroupInvitation.id == invitation.id)
+        )
+        if not getattr(taken, "rowcount", 0):
+            continue
+        if member is None:
             session.add(
                 _GroupMember(
                     group_id=invitation.group_id,
@@ -3320,7 +3348,6 @@ def _claim_groups(session: Session, person_id: int, email: str) -> None:
                     created_at=invitation.created_at,
                 )
             )
-        session.execute(delete(_GroupInvitation).where(_GroupInvitation.id == invitation.id))
         session.flush()
 
 

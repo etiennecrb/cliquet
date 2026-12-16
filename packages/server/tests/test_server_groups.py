@@ -494,6 +494,28 @@ def test_two_sign_ins_at_once_claim_a_group_s_invitation_once(database: Database
     assert group(database, "family").waiting == tuple(WaitingMember(one, NOW) for one in emails)
 
 
+def test_a_group_s_invitation_withdrawn_while_a_sign_in_waits_gives_nothing(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ann = person(database, "ann")
+    database.grant("ann", Right.BUILD)
+    database.make_group("family", NOW, by=ann.id)
+    database.invite_to_group("family", "kid@example.com", NOW, by=ann.id)
+    kid = person(database, "kid")
+    real = db._hold
+
+    def withdrawn_meanwhile(session: Any, table: Any, row_id: int) -> None:
+        if table is db._Group:
+            # Ann withdraws it after the sign-in read it, while it waits for the group.
+            assert database.remove_from_group("family", "kid@example.com", by=ann.id)
+        real(session, table, row_id)
+
+    monkeypatch.setattr(db, "_hold", withdrawn_meanwhile)
+    database.claim_invitations(kid, NOW)
+    assert database.groups(kid.id) == []
+    assert group(database, "family").waiting == ()
+
+
 def test_two_shares_of_one_app_at_once_both_hold(database: Database) -> None:
     ann = person(database, "ann")
     database.grant("ann", Right.BUILD)
