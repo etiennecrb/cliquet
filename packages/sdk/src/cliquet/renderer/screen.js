@@ -1710,11 +1710,12 @@
           ? {
               color: ink,
               padding: 6,
-              maxTicksLimit: 6,
+              maxTicksLimit: TICK_SPACES + 1,
               ...tickPrecision(own.format),
               callback: tickLabels(own.format),
             }
           : { color: ink, padding: 6, autoSkipPadding: 12, maxRotation: 0 },
+        ...(isValue ? durationAxis(own.format, TICK_SPACES) : {}),
       };
     };
     // The legend and the tooltip follow the series' order, though a line over bars is drawn
@@ -2084,19 +2085,25 @@
   // A number format and the digits it may take after a colon, as Angular's digitsInfo writes
   // them: {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as
   // currency:EUR:1.0-0, signed with a + before them, such as currency:EUR:+1.0-0. Integer
-  // takes none: it is number:1.0-0 already.
+  // takes none: it is number:1.0-0 already. Nor does duration, a number of seconds written as
+  // a length of time: see durationWords.
   const NUMBER_FORMAT =
-    /^(?:integer|(number|percent|currency:([A-Z]{3}))(?::(\+?)([1-9])\.([0-6])-([0-6]))?)$/;
+    /^(?:integer|duration|(number|percent|currency:([A-Z]{3}))(?::(\+?)([1-9])\.([0-6])-([0-6]))?)$/;
 
-  // A number format as Intl reads it: its options; whether it is whole, a percent or a
-  // currency; the digits it fixes, or null when it lets a number show every decimal it has;
-  // its sign, which writes + before a positive value when its digits are signed; and the most
-  // decimals of a value it shows, or undefined for every one: two more than its digits for a
-  // percent, as 0.255 is 25.5%. Null for a format that isn't a number's. A value that rounds
-  // to zero is written without a sign: 0, never -0 or +0.
+  // A number format as Intl reads it: its options; whether it is whole, a percent, a
+  // currency or a duration; the digits it fixes, or null when it lets a number show every
+  // decimal it has; its sign, which writes + before a positive value when its digits are
+  // signed; and the most decimals of a value it shows, or undefined for every one: two more
+  // than its digits for a percent, as 0.255 is 25.5%. Null for a format that isn't a number's.
+  // A value that rounds to zero is written without a sign: 0, never -0 or +0.
   function numberStyle(format) {
     const found = typeof format === "string" ? NUMBER_FORMAT.exec(format) : null;
     if (!found) return null;
+    if (format === "duration") {
+      // Its words show whole seconds at most: a duration that rounds to 0 s has no sign.
+      return { options: {}, whole: false, percent: false, currency: false, duration: true,
+        digits: null, sign: {}, places: 0 };
+    }
     const [, kind, currency, signed, integers, least, most] = found;
     const whole = !kind;
     const percent = kind === "percent";
@@ -2114,14 +2121,72 @@
     let places;
     if (digits) places = Number(most) + (percent ? 2 : 0);
     else if (whole) places = 0;
-    return { options, whole, percent, currency: Boolean(currency), digits, sign, places };
+    return {
+      options, whole, percent, currency: Boolean(currency), duration: false, digits, sign, places,
+    };
   }
 
   // A format with digits steps an axis's ticks by its most decimals at least: whole euros have
-  // no tick at €1.50. Integer keeps Chart.js's own steps, as before digits.
+  // no tick at €1.50. Integer keeps Chart.js's own steps, as before digits. A duration steps
+  // by its own: see durationAxis.
   function tickPrecision(format) {
     const style = numberStyle(format);
     return style?.digits ? { precision: style.places } : {};
+  }
+
+  // The most spaces between a value axis's ticks: six ticks at most.
+  const TICK_SPACES = 5;
+
+  // The steps of a duration axis, in seconds, from the smallest: each a whole number of the
+  // units a duration is written in. Past them, a number of days that is 1, 2 or 5 times a
+  // power of ten.
+  const DURATION_STEPS = [
+    1, 2, 5, 10, 15, 30,
+    60, 2 * 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60,
+    3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
+    86400, 2 * 86400, 7 * 86400, 14 * 86400,
+  ];
+
+  // The step of a duration axis from `low` to `high`: the smallest that keeps it to `most`
+  // spaces between ticks, once its ends move out to a tick, and that its words still tell
+  // apart: an hour at least once they write days, and a minute once they write hours.
+  function durationStep(low, high, most) {
+    const top = Math.max(Math.abs(low), Math.abs(high));
+    const least = top >= 86400 ? 3600 : top >= 3600 ? 60 : 1;
+    const fits = (step) =>
+      step >= least && Math.ceil(high / step) - Math.floor(low / step) <= most;
+    const step = DURATION_STEPS.find(fits);
+    if (step) return step;
+    for (let power = 86400; ; power *= 10) {
+      const days = [1, 2, 5, 10].map((times) => times * power).find(fits);
+      if (days) return days;
+    }
+  }
+
+  // The callbacks of a value axis in the duration format, or none for another format: its
+  // ticks fall on whole durations, such as every 15 min or every 6 h, rather than on the
+  // decimal steps Chart.js gives a number, and its ends on a tick. `most` is the most spaces
+  // between its ticks.
+  function durationAxis(format, most) {
+    if (!numberStyle(format)?.duration) return {};
+    let limits = null;
+    return {
+      afterDataLimits: (scale) => {
+        limits = [scale.min, scale.max];
+      },
+      afterBuildTicks: (scale) => {
+        const [low, high] = limits;
+        if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+        const step = durationStep(low, high, most);
+        const from = Math.floor(low / step);
+        const to = Math.ceil(high / step);
+        scale.min = from * step;
+        scale.max = to * step;
+        scale.ticks = Array.from({ length: to - from + 1 }, (_, at) => ({
+          value: (from + at) * step,
+        }));
+      },
+    };
   }
 
   // A function that writes a number in its format. A format with digits rounds to them, half
@@ -2132,6 +2197,8 @@
   // as Intl rounds it, such as €1.3M, whatever the format's digits: see writeNumber.
   function numberFormat(format, { most = MAX_PLACES, tick, compact } = {}) {
     const style = numberStyle(format) ?? numberStyle("number");
+    // A duration is written in its own words, the same on an axis, in a stat and on a phone.
+    if (style.duration) return durationWords;
     const make = (more) => {
       try {
         return new Intl.NumberFormat(language.numbers, { ...style.options, ...more });
@@ -2169,6 +2236,47 @@
   // The most decimals a number is written with.
   const MAX_PLACES = 20;
 
+  // The units a duration is written in, in seconds, from the largest.
+  const DURATION_UNITS = [["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
+
+  // A number of seconds written as a length of time, in the app's language: its two largest
+  // units that aren't zero, such as 1 h 35 min, 2 d 3 h or 45 s, rounded to the smaller one.
+  // A unit that rounds up carries: 3599.6 seconds is 1 h, never 59 min 60 s. A duration that
+  // rounds to zero is 0 s, and a negative one takes a minus. Its parts never break apart.
+  function durationWords(value) {
+    if (!Number.isFinite(value)) return "–";
+    const left = Math.abs(value);
+    // The largest unit, then the one below it, to which the duration rounds.
+    let at = DURATION_UNITS.findIndex(([, size]) => left >= size);
+    if (at < 0) at = DURATION_UNITS.length - 1;
+    const below = Math.min(at + 1, DURATION_UNITS.length - 1);
+    const rounded = Math.round(left / DURATION_UNITS[below][1]) * DURATION_UNITS[below][1];
+    // Rounding up reaches the unit above at most, exactly: 59.6 s is 1 min.
+    if (at > 0 && rounded >= DURATION_UNITS[at - 1][1]) at -= 1;
+    const [unit, size] = DURATION_UNITS[at];
+    const first = Math.floor(rounded / size);
+    const parts = [`${durationCount(first)}\u00a0${words.units[unit]}`];
+    const rest = rounded - first * size;
+    if (rest && at + 1 < DURATION_UNITS.length) {
+      const [next, nextSize] = DURATION_UNITS[at + 1];
+      parts.push(`${durationCount(rest / nextSize)}\u00a0${words.units[next]}`);
+    }
+    return (value < 0 && rounded ? "-" : "") + parts.join("\u00a0");
+  }
+
+  // How each language writes a whole count of a duration's unit, made the first time a screen
+  // asks for it: 1,200 d.
+  const durationCounts = new Map();
+
+  // A whole count of a duration's unit, in the app's language.
+  function durationCount(count) {
+    if (!durationCounts.has(language.numbers)) {
+      const made = new Intl.NumberFormat(language.numbers, { maximumFractionDigits: 0 });
+      durationCounts.set(language.numbers, made);
+    }
+    return durationCounts.get(language.numbers).format(count);
+  }
+
   // How many decimals a number has, as its format shows it: 0.99998 has three as a percent.
   // The last digits that arithmetic leaves in a float, as in 0.1 + 0.2, are not its own.
   function placesOf(percent, value) {
@@ -2196,6 +2304,7 @@
         none: "No rows", noMatch: "No row matches. ", yes: "Yes", no: "No",
         total: "Total", avg: "Avg", min: "Min", max: "Max", count: "Count",
         series: "Series", label: "Label",
+        units: { day: "d", hour: "h", minute: "min", second: "s" },
       },
     },
     fr: {
@@ -2215,6 +2324,7 @@
         none: "Aucune ligne", noMatch: "Aucune ligne ne correspond. ", yes: "Oui", no: "Non",
         total: "Total", avg: "Moy.", min: "Min", max: "Max", count: "Nombre",
         series: "Série", label: "Libellé",
+        units: { day: "j", hour: "h", minute: "min", second: "s" },
       },
     },
   };
@@ -2736,7 +2846,13 @@
         for (const [end, word, shown] of ends) {
           const input = make("input");
           input.type = column.kind === "date" ? "date" : "number";
-          if (column.kind === "number") {
+          if (column.number?.duration) {
+            // A duration is typed in whole minutes, from the minute its least value is in to
+            // the one its most reaches: 95 min.
+            input.step = "any";
+            const minutes = (end === "from" ? Math.floor : Math.ceil)(shown / 60);
+            input.placeholder = `${minutes} ${words.units.minute}`;
+          } else if (column.kind === "number") {
             input.step = "any";
             // A percent reads as people write it, without a float's last digits: 7, not
             // 7.000000000000001.
@@ -2862,13 +2978,14 @@
   }
 
   // A range filter's bounds, as its column's values: null for a bound left empty. The person
-  // types a percent as they read it: 25 for 25%.
+  // types a percent as they read it, 25 for 25%, and a duration in minutes, 90 for 1 h 30 min.
   function rangeOf(column, range) {
     return [range.from, range.to].map((text) => {
       if (typeof text !== "string" || text.trim() === "") return null;
       if (column.kind === "date") return ISO_DATE.test(text) ? text : null;
       const number = Number(text);
       if (!Number.isFinite(number)) return null;
+      if (column.number.duration) return number * 60;
       return column.number.percent ? number / 100 : number;
     });
   }
@@ -2954,7 +3071,7 @@
     // An average is written in the column's digits, when it has some. Without, it has one
     // decimal more than its most precise value, and at least two, or one as a percent: an
     // average of whole numbers has decimals too.
-    if (column.number.digits) return written(mean);
+    if (column.number.digits || column.number.duration) return written(mean);
     const format = column.number.whole ? "number" : column.format;
     const percent = column.number.percent;
     const places = Math.max(...values.map((value) => placesOf(percent, value)));

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -421,12 +422,15 @@ class Line(BaseModel):
 def test_tojson_writes_models_and_numbers() -> None:
     from decimal import Decimal
 
+    # A timedelta is its seconds, as the duration format reads them: whole when it is.
+    lengths = (timedelta(minutes=95), timedelta(seconds=1.5), timedelta(days=-1, hours=23))
     laid = lay_out(
         Screen(
-            '<form data-view data-args=\'{{ {"lines": lines, "total": total} | tojson }}\'>'
-            "<button>Go</button></form>",
+            '<form data-view data-args=\'{{ {"lines": lines, "total": total, "lengths": lengths}'
+            " | tojson }}'><button>Go</button></form>",
             lines=(Line(sku="A", quantity=2),),
             total=Decimal("8.50"),
+            lengths=lengths,
         ),
         "v",
         _NO_ARGUMENTS,
@@ -435,7 +439,9 @@ def test_tojson_writes_models_and_numbers() -> None:
     assert json.loads(form[1]["data-args"]) == {
         "lines": [{"sku": "A", "quantity": 2}],
         "total": 8.5,
+        "lengths": [5700, 1.5, -3600],
     }
+    assert '"lengths":[5700,1.5,-3600]' in form[1]["data-args"]
 
 
 # The check
@@ -976,17 +982,29 @@ UNREADABLE_DIGITS = (
 )
 
 
+# The formats that take no digits and no sign, written with some.
+NO_DIGITS = ("integer:1.0-0", "integer:+", "duration:1.0-0", "duration:+1.0-0", "duration:")
+
+
 def test_the_renderer_reads_the_number_formats_the_check_accepts() -> None:
     # A format the renderer didn't read would be written as a plain number, without its digits.
     script = (RENDERER / "screen.js").read_text()
     pattern = re.search(r"const NUMBER_FORMAT =\s*/(.*)/;", script)
     assert pattern
     reads = re.compile(pattern[1])
-    accepted = ("number", "integer", "percent", "currency:EUR", "currency:EUR:1.0-0", *SIGNED)
+    accepted = (
+        "number",
+        "integer",
+        "percent",
+        "duration",
+        "currency:EUR",
+        "currency:EUR:1.0-0",
+        *SIGNED,
+    )
     for form in accepted:
         assert reads.fullmatch(form), form
         assert screens._format_problem(form, "the axis") is None, form
-    for form in (*UNREADABLE_DIGITS, "integer:1.0-0", "integer:+", "euros", "currency:eur"):
+    for form in (*UNREADABLE_DIGITS, *NO_DIGITS, "euros", "currency:eur", "durations"):
         assert screens._format_problem(form, "the axis") is not None, form
         # Only the check sees that the fewest decimals pass the most.
         assert not reads.fullmatch(form) or form == "percent:1.3-2", form
@@ -1092,6 +1110,19 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
         integer = grid(columns=[{"field": "a", "format": form}], rows=[])
         assert "integer takes no digits: it is number:1.0-0 already" in integer
         assert "number:+1.0-0 for whole numbers signed" in integer
+    # A duration is a number of seconds, which takes every total a number does, and no digits.
+    for total in ("sum", "avg", "min", "max", "count"):
+        lengths = [{"field": "a", "format": "duration", "total": total, "tone": "signed"}]
+        assert grid(columns=lengths, rows=[{"a": 5700}, {"a": 0.5}, {"a": None}]) == ""
+    assert "the column 'a' holds numbers, and the row 1 has '1 h 35'" in grid(
+        columns=[{"field": "a", "format": "duration"}], rows=[{"a": "1 h 35"}]
+    )
+    for form in ("duration:1.0-0", "duration:+1.0-0", "duration:"):
+        duration = grid(columns=[{"field": "a", "format": form}], rows=[])
+        assert f"the column 'a' has the format {form!r}, and duration takes no digits" in duration
+        assert "such as 1 h 35 min" in duration
+    duration = grid(columns=[{"field": "a", "format": "durations"}], rows=[])
+    assert "duration (seconds, written as 1 h 35 min)" in duration
     unsigned = grid(columns=[{"field": "a", "format": "number:1.0-+0"}], rows=[])
     assert "and a + first to sign gains, as number:+1.0-0" in unsigned
     assert "the total 'total': give sum, avg" in grid(
@@ -1418,8 +1449,9 @@ def test_a_number_is_written_by_the_renderer_in_its_format() -> None:
     amount = '<p>Net <data value="{}" data-format="{}"></data></p>'
     for value in ("1295870", "-3.6", "1295870.00", "1E+6", "2e-3", ".5", "0"):
         assert found(amount.format(value, "currency:EUR:1.0-0")) == "", value
-    for form in ("number", "integer", "percent", "currency:EUR", *SIGNED):
+    for form in ("number", "integer", "percent", "duration", "currency:EUR", *SIGNED):
         assert found(f'<p>Up <data value="0.12" data-format="{form}"></data></p>') == "", form
+    assert "duration takes no digits" in found(amount.format("5700", "duration:1.0-0"))
     for value in ("abc", "1,000", "1_000", " 1", "1 ", "nan", "inf", "-Infinity", "1e999", "0x1"):
         wrong = found(amount.format(value, "number"))
         assert f'<data value="{value}"> isn\'t a number the renderer can write' in wrong, value

@@ -14,12 +14,12 @@ chart = {
         {"name": "Food", "values": [412.5, 380.0, 455.2]},
         {"name": "Rent", "values": [950, 950, 950]},
     ],
-    "y": {"format": "currency:EUR"},  # number, integer, percent (0.25 is 25%) or currency:XXX
+    "y": {"format": "currency:EUR"},  # number, integer, percent, duration or currency:XXX
     "title": "Spending by category and month",
 }
 ```
 
-A number format's digits and its sign work as `docs("views", "Number formats")` says, here as in a `<data>`.
+A number format's digits and its sign work as `docs("views", "Number formats")` says, here as in a `<data>`. `percent` writes 0.25 as 25%, and `duration` writes seconds as a length of time, such as 5700 as 1 h 35 min. A duration axis ticks whole lengths of time, such as every 30 minutes or every day.
 
 ```html
 <div data-chart='{{ chart | tojson }}'></div>
@@ -148,13 +148,13 @@ grid = {
 ```
 
 - Each column shows one `field` of the rows, a name of letters, digits and `_`, under its `header`. Without a header, it reads as its field: `paid_to` reads "Paid to". A grid has 1 to 30 columns.
-- A column's `format` is `text`, the default; a chart's number format: `number`, `integer`, `percent` (0.25 is 25%) or `currency:XXX`; or a label's, as a chart's `x` takes it: `date`, `month` or `weekday`, each with `:short` or `:long`, such as `month:short` for `Nov`. A column in any date format, `date` included, holds days as `YYYY-MM-DD`, as `tojson` writes a `date`. The renderer writes each cell in it, numbers on the right. A number format with digits, such as `currency:EUR:1.0-0`, rounds to them, as in a chart. Without digits, a cell shows every decimal its value has, and a currency at least its cents: an uptime of `0.99998` reads 99.998%, never 100%. Give cells as values, never as formatted text: `12.5`, not `"€12.50"`, so that they sort and add up.
+- A column's `format` is `text`, the default; a chart's number format: `number`, `integer`, `percent` (0.25 is 25%), `duration` (seconds, 5700 is 1 h 35 min) or `currency:XXX`; or a label's, as a chart's `x` takes it: `date`, `month` or `weekday`, each with `:short` or `:long`, such as `month:short` for `Nov`. A column in any date format, `date` included, holds days as `YYYY-MM-DD`, as `tojson` writes a `date`. The renderer writes each cell in it, numbers on the right. A number format with digits, such as `currency:EUR:1.0-0`, rounds to them, as in a chart. Without digits, a cell shows every decimal its value has, and a currency at least its cents: an uptime of `0.99998` reads 99.998%, never 100%. Give cells as values, never as formatted text: `12.5`, not `"€12.50"`, so that they sort and add up.
 - A `month` or `weekday` column still holds dates: its cells are `YYYY-MM-DD`, and it sorts, filters and totals by its date, while it shows only what its format names.
 - A cell is text, a number, `true`, `false`, or `null` for none. A number column holds numbers, and a date column dates.
 - `total` adds a footer row: `sum`, `avg`, `min`, `max` or `count`. `sum` and `avg` are for numbers, `min` and `max` for numbers and dates. A total counts the column's values, of the rows that pass the search and the filters, on every page. `sum`, `avg`, `min` and `max` are written in the column's own format, so a `min` or `max` on a column that shows only a month or a weekday reads `Nov`, not the date it came from: give that column `date:short`, or leave the total out, when the footer must say which day it is. `count` is always a whole number. An `avg` is in the column's digits when it has some; without, an `avg` of whole numbers has decimals too.
 - A column can colour its cells, each case with one look. An amount is coloured by its text: a number column takes `"tone": "signed"`, a positive in green and a negative in red, for a result or a transaction that is income or spending, or `"tone": "negative"`, only the negatives in red, for a balance that must not fall below zero. Zero stays plain, the number keeps its minus, and the total takes the same tone. A state is a soft badge: a text column takes `"tones"`, a map from a cell's value to a tone, `success`, `error`, `warning`, `info` or `neutral`, as a chart's series takes it: `{"field": "status", "tones": {"Paid": "success", "Late": "error"}}`. Other values stay plain text, and sorting, search and filters still read the value. A column takes one or the other, never both.
 - A long grid scrolls in its own box, with its header row and its totals always in sight. The first column stays in sight as the table scrolls sideways: make it the one that names a row, such as a day or a name. Put the column people look at most, such as an amount, right after it: a phone shows two or three columns at once.
-- Each column's filter follows its data: from and to for numbers and dates, values to tick for text with few of them, such as a category, and "contains" for other text.
+- Each column's filter follows its data: from and to for numbers and dates, values to tick for text with few of them, such as a category, and "contains" for other text. A `duration` column is filtered in minutes.
 - The bar above the table holds the search box, with a button that clears it, and the Filters button, with how many filters are on in a badge. Each filter on shows under the bar as a chip, such as "Category: Food, Rent", that removes it, so a filter shows while its panel is closed. On a phone, the Filters button shows only its icon and the badge.
 - Send the rows in the order people read first, such as the latest first: the grid shows that order until a header is clicked.
 - `tools` lists the tools a grid shows: any of `"sort"`, `"search"`, `"filters"` and `"pages"`, or `[]` for none. It shows exactly those, however many rows it has. Without `tools`, a grid of 10 rows or fewer only sorts, and a longer one has every tool. A grid without `"pages"` shows every row in its scrolling box, with no count under it.
