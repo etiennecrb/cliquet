@@ -1051,11 +1051,13 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "from 1 to 30 columns" in grid(columns=many, rows=[])
     assert grid(columns=many[:30], rows=[]) == ""
     # Its columns.
-    assert '"header", "format", "total", and "tone" or "tones"' in grid(columns=[{"header": "Day"}])
-    assert '"header", "format", "total", and "tone" or "tones"' in grid(
+    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(
+        columns=[{"header": "Day"}]
+    )
+    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(
         columns=[{"field": "a", "width": 80}]
     )
-    assert '"header", "format", "total", and "tone" or "tones"' in grid(columns=["day"])
+    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(columns=["day"])
     assert "letters, digits and _, such as paid_to, not 'paid to'" in grid(
         columns=[{"field": "paid to"}]
     )
@@ -1144,9 +1146,9 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert grid(rows=[{}] * 5000) == ""
     assert "a grid has 5,001 rows, and shows 5,000 at most" in grid(rows=[{}] * 5001)
     assert "the row 2 of a grid isn't an object" in grid(rows=[row, ["Green Basket"]])
-    assert "the row 1 of a grid has the field 'colour', which no column shows" in grid(
-        rows=[{"colour": "red"}]
-    )
+    unknown = grid(rows=[{"colour": "red"}])
+    assert "the row 1 of a grid has the field 'colour', which no column shows or names" in unknown
+    assert "name it in a column's link or detail" in unknown
     assert "the column 'amount' holds numbers, and the row 1 has '41.30'" in grid(
         rows=[{"amount": "41.30"}]
     )
@@ -1170,6 +1172,57 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
         "<div ", """<div data-chart='{"kind": "bar"}' """
     )
     assert "data-chart or data-grid, not both" in found(both)
+
+
+def test_a_grid_s_rows_hold_the_fields_its_columns_open_or_show_under_their_cells() -> None:
+    columns = [
+        {"field": "title", "link": "page", "detail": "about"},
+        {"field": "length", "format": "duration", "link": "trailer", "detail": "minutes"},
+        {"field": "email", "link": "email"},
+    ]
+    rows = [
+        {
+            "title": "Carnage",
+            "page": "https://films.example/carnage",
+            "about": "2011 · Polanski · Canal+",
+            "length": 4800,
+            "trailer": "not an address",
+            "minutes": 80,
+            "email": "mailto:sam@example.com",
+        },
+        {"title": "Untitled", "page": None, "about": "", "trailer": "", "minutes": None},
+        {"title": "Short"},
+    ]
+
+    def grid(**changes: Any) -> str:
+        return found(grid_html({"columns": columns, "rows": rows, **changes}))
+
+    # A field a column links to or shows under its cells needs no column of its own, and an
+    # address that isn't one is no refusal: the cell shows its text alone.
+    assert grid() == ""
+    # A link or a detail names a field.
+    for key, holds in (("link", "the address its cells open"), ("detail", "its detail")):
+        for named in ("a page", 3, "", None):
+            wrong = grid(columns=[{"field": "title", key: named}])
+            assert f"the column 'title' has the {key} {named!r}: give the field" in wrong
+            assert f"holds {holds}, such as" in wrong
+    # An address is text, and a detail text or a number.
+    for address in (3, True, ["https://films.example"]):
+        wrong = grid(rows=[{"title": "Carnage", "page": address}])
+        assert "in page, the address a column opens: give it as text" in wrong
+    assert "the row 1 has a list in page" in grid(rows=[{"page": ["x"]}])
+    for detail in (True, {"year": 2011}, [2011]):
+        wrong = grid(rows=[{"title": "Carnage", "about": detail}])
+        assert "in about, the detail a column shows: give text or a number" in wrong
+    assert "the row 1 has True in about" in grid(rows=[{"about": True}])
+    # A field named both ways holds a link, and a column's own field may be its link.
+    both = [{"field": "title", "link": "page"}, {"field": "email", "detail": "page"}]
+    assert "the address a column opens" in grid(columns=both, rows=[{"page": 3}])
+    assert grid(columns=both, rows=[{"page": "https://films.example"}]) == ""
+    assert grid(columns=[{"field": "page", "link": "page"}], rows=[{"page": "x"}]) == ""
+    # Any other field is still refused.
+    wrong = grid(rows=[{"title": "Carnage", "year": 2011}])
+    assert "the row 1 of a grid has the field 'year', which no column shows or names" in wrong
 
 
 def test_a_grid_groups_its_rows_by_a_field_no_column_shows() -> None:

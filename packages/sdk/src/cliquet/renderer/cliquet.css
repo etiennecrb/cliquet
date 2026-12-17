@@ -602,6 +602,8 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
   max-width: 20rem; overflow: hidden; text-overflow: ellipsis;
 }
 .s-grid tbody th { font-weight: inherit; }
+/* A cell's detail is a line of its own under its text, cut short as a long cell is. */
+.s-grid .s-grid-detail { display: block; overflow: hidden; text-overflow: ellipsis; }
 /* A group's subtotal reads as the totals do, where the group ends. */
 .s-grid :is(tfoot, .s-grid-subtotal) { color: var(--foreground); font-weight: 600; }
 .s-grid :is(tfoot, .s-grid-subtotal) :is(th, td) { border-top: 1px solid var(--s-grid-line); }

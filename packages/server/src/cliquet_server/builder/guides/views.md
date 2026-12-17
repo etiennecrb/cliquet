@@ -323,7 +323,7 @@ A chart, or a table people sort, search and filter, is drawn from Cliquet's own 
 - `{{ }}` inside a tag outside quotes, a tool named by a value, `style`, `on…` attributes, `<script>`, `<img>`, `<svg>`, and a link that isn't to a web, mail or phone address;
 - an icon whose name isn't one of Lucide's, a `<span data-icon>` with something inside, and a button or a link that shows only an icon without `aria-label`;
 - a chart whose series don't have one value per label;
-- a grid with a cell that doesn't fit its column, such as text in a number column or a date not written as `YYYY-MM-DD`, a row with a field no column shows, other than a grouped grid's group and `indent`, or a tool or a density it doesn't know;
+- a grid with a cell that doesn't fit its column, such as text in a number column or a date not written as `YYYY-MM-DD`, a row with a field no column shows or names in its `link` or `detail`, other than a grouped grid's group and `indent`, or a tool or a density it doesn't know;
 - a column with a `tone` that isn't a number column, `tones` on one that isn't text, a tone it doesn't know, or both on one column;
 - a grouped grid whose `group_by` field no row has, or a column shows, a group that isn't text or `null`, and an `indent` other than 0, 1 or 2, or in a grid without `group_by`.
 

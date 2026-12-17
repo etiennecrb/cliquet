@@ -2444,6 +2444,10 @@
     const rows = spec.rows.filter(isObject).map((row, index) => {
       const values = columns.map((c) => cellValue(c, has(row, c.field) ? row[c.field] : null));
       const shown = columns.map((column, at) => column.write(values[at]));
+      // The address each cell opens, or null, and the detail under it, or "".
+      const field = (name) => (name !== null && has(row, name) ? row[name] : null);
+      const links = columns.map((c) => (isText(field(c.link)) ? linkAddress(field(c.link)) : null));
+      const details = columns.map((c) => sideText(field(c.detail)));
       // Rows with no value of their own share one group, titled with a dash: its key is no
       // text, so a group whose value is a dash stays apart from it.
       const value = row[spec.group_by];
@@ -2454,7 +2458,12 @@
       }
       const group = groups.get(key);
       const indent = grouped && [1, 2].includes(row.indent) ? row.indent : 0;
-      const made = { index, values, shown, words: shown.map(fold), indent, group };
+      // A search reads the details too, and a filter its column's cells alone.
+      const words = shown.map(fold);
+      const searched = [...words, ...details.filter(Boolean).map(fold)];
+      const made = {
+        index, record: row, values, shown, links, details, words, searched, indent, group,
+      };
       group.rows.push(made);
       return made;
     });
@@ -2527,6 +2536,8 @@
       total,
       tone, // signed or negative: how a number column colours its text
       tones, // a text column's values -> the tone of their badge
+      link: isText(spec.link) ? spec.link : null, // the field of the address a cell opens
+      detail: isText(spec.detail) ? spec.detail : null, // the field of the line under a cell
       filter: null,
     };
   }
@@ -2556,6 +2567,12 @@
   // writes 9 Nov 2026, or its month or its weekday, as Nov or Mon.
   function cellDates(form) {
     return (value) => (value === null ? "" : labelText(form, value, ""));
+  }
+
+  // The text of a field a column names beside its own, such as its detail: text or a number,
+  // else "".
+  function sideText(value) {
+    return typeof value === "string" || Number.isFinite(value) ? String(value) : "";
   }
 
   // A text cell: true and false read as Yes and No, in the app's language.
@@ -2995,7 +3012,7 @@
     const search = fold(grid.search.trim());
     // A search matches a row's group too, as its title reads above it.
     const found = (words) => words.includes(search);
-    if (search && !row.words.some(found) && !found(row.group.words)) return false;
+    if (search && !row.searched.some(found) && !found(row.group.words)) return false;
     for (const [at, filter] of grid.filters) {
       const value = row.values[at];
       if (filter instanceof Set) {
@@ -3126,16 +3143,29 @@
   function gridRow(grid, row) {
     const tr = make("tr");
     for (const column of grid.columns) {
-      const first = column.index === 0;
-      const text = row.shown[column.index];
-      const value = row.values[column.index];
-      const cell = make(first ? "th" : "td", cellClass(column), cellContent(column, value, text));
+      const at = column.index;
+      const first = at === 0;
+      const text = row.shown[at];
+      const value = row.values[at];
+      const detail = row.details[at];
+      // A long text or detail is cut short on its line: the whole of both shows on hover.
+      const whole = detail ? `${text}\n${detail}` : text;
+      const long = text.length > LONG_TEXT || detail.length > LONG_TEXT;
+      let content = cellContent(column, value, text);
+      if (row.links[at] && text) {
+        content = make("a", "", content);
+        wireLink(content, null, null, row.links[at]);
+        // The link's own title, which its hover shows over the cell's, says where it goes.
+        if (long) content.title = `${whole}\n${content.title}`;
+      }
+      const cell = make(first ? "th" : "td", cellClass(column), content);
+      // The detail is a line of its own, under the text, as a list's detail is.
+      if (detail) cell.append(make("small", "muted s-grid-detail", detail));
       const sign = signTone(column, value);
       if (sign) cell.setAttribute("data-variant", sign);
       if (first) cell.setAttribute("scope", "row");
       if (first && row.indent) cell.classList.add(`s-grid-indent-${row.indent}`);
-      // A long text is cut short on its line: the whole of it shows on hover.
-      if (text.length > LONG_TEXT) cell.setAttribute("title", text);
+      if (long) cell.setAttribute("title", whole);
       tr.append(cell);
     }
     return tr;
