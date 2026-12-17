@@ -9,9 +9,9 @@ import subprocess
 import sys
 import time
 import urllib.request
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import mcp_types as types
@@ -19,7 +19,7 @@ import pytest
 from conftest import HEADER
 from mcp import Client
 from mcp.client.extension import advertise
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError, create_model
 from starlette.testclient import TestClient
 from test_runtime import LOG_APP, git, make_app, skip_as_root
 
@@ -39,7 +39,7 @@ from cliquet.screens import (
     parse,
     text,
 )
-from cliquet.tools import result_fields
+from cliquet.tools import fits, result_fields
 from cliquet.worker import WrongArguments
 
 OWNER = Caller("sam", "owner")
@@ -447,6 +447,15 @@ def test_tojson_writes_models_and_numbers() -> None:
 # The check
 
 
+def arguments_schema(**arguments: Any) -> dict[str, Any]:
+    """The input schema of a function that takes these arguments, as the manifest writes it:
+    each a type, or a type and its default."""
+    fields: dict[str, Any] = {
+        name: kind if isinstance(kind, tuple) else (kind, ...) for name, kind in arguments.items()
+    }
+    return create_model("arguments", **fields).model_json_schema()
+
+
 MANIFEST: dict[str, Any] = {
     "name": "shop",
     "accent": None,
@@ -492,6 +501,35 @@ MANIFEST: dict[str, Any] = {
                     }
                 },
             },
+        },
+        # A grid's rows call these, each with the values of its fields: typed as an app types
+        # its arguments.
+        {
+            "name": "mark",
+            "roles": ["owner", "staff"],
+            "input_schema": arguments_schema(
+                title=str,
+                state=(Literal["to_see", "seen"], "seen"),
+                stars=(int | None, None),
+                on=(date | None, None),
+                again=(bool, False),
+                weight=(float, 1.0),
+                tags=(list[str], []),
+            ),
+            "output_schema": None,
+        },
+        {
+            "name": "remove",
+            "roles": ["owner"],
+            "input_schema": arguments_schema(title=str),
+            "output_schema": None,
+        },
+        {
+            "name": "attach",
+            "roles": ["owner", "staff"],
+            "input_schema": arguments_schema(title=str, poster=str),
+            "output_schema": None,
+            "file_argument": "poster",
         },
     ],
     "queries": [{"name": "stock", "roles": ["owner", "staff"], "input_schema": {}}],
@@ -1033,8 +1071,8 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "data-grid isn't JSON" in found("<div data-grid='{'></div>")
     assert "data-grid must be a JSON object" in found("<div data-grid='[]'></div>")
     assert (
-        "a grid takes columns and rows, and optional tools, density and group_by, not search, "
-        in (grid(title="a", search=True))
+        "a grid takes columns and rows, and optional tools, density, group_by and actions, not "
+        "search, title." in (grid(title="a", search=True))
     )
     # Its tools and its density.
     assert grid(tools=[], density="normal") == ""
@@ -1302,6 +1340,262 @@ def test_a_grid_groups_its_rows_by_a_field_no_column_shows() -> None:
     # A grid that groups nothing keeps a column of indents it had.
     shown = [{"field": "indent", "format": "integer"}]
     assert found(grid_html({"columns": shown, "rows": [{"indent": 4}]})) == ""
+
+
+FILMS = [
+    {"title": "Chinatown", "stars": 4},
+    {"title": "Carnage", "stars": None},
+]
+MARK = {"call": "mark", "label": "Seen", "icon": "check", "args": {"title": "title"}}
+REMOVE = {"call": "remove", "label": "Remove", "icon": "trash", "args": {"title": "title"}}
+
+
+def films_grid(*actions: dict[str, Any], rows: list[dict[str, Any]] = FILMS) -> str:
+    """A grid of films whose rows call these actions."""
+    columns = [{"field": "title"}, {"field": "stars", "format": "integer"}]
+    return grid_html({"columns": columns, "rows": rows, "actions": list(actions)})
+
+
+def test_a_grid_s_rows_call_the_actions_the_role_may_call() -> None:
+    entries = [{**MARK, "when": "to_see"}, REMOVE]
+    rows = [{**row, "to_see": not row["stars"]} for row in FILMS]
+    body, _ = parse(films_grid(*entries, rows=rows))
+    # Each action the role may call is one of the screen's tools, as a form's action is.
+    owner = finish({"arguments": {}, "body": body}, MANIFEST, "owner", "till")
+    assert owner["tools"]["mark"] == {
+        "kind": "action",
+        "input": MANIFEST["actions"][4]["input_schema"],
+        "result": None,
+    }
+    assert owner["tools"]["remove"]["kind"] == "action"
+    # The screen draws each action's icon, and the button that opens a row's other actions.
+    assert {"check", "trash", "ellipsis"} <= set(owner["icons"])
+    assert owner["icons"]["ellipsis"] == icons.drawings()["ellipsis"]
+    # One the role may not call is left out of its screen, not refused: the call is held to
+    # the role anyway.
+    staff = finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")
+    assert set(staff["tools"]) == {"till", "mark"}
+    assert {"check", "trash", "ellipsis"} & set(staff["icons"]) == {"check"}
+    # The fields the actions read need no column: the rows may hold them.
+    assert found(films_grid(*entries, rows=rows), "owner") == ""
+    seen = [{"title": "Chinatown", "day": "2026-11-09"}]
+    assert "the field 'day', which no column shows" in found(films_grid(MARK, rows=seen))
+    assert found(films_grid({**MARK, "args": {"title": "title", "on": "day"}}, rows=seen)) == ""
+    assert found(films_grid(MARK, rows=[{"title": "Up", "seen": True}])) == (
+        "the row 1 of a grid has the field 'seen', which no column shows or names: add a column "
+        "for it, name it in a column's link, detail or custom: format, or in an action's args or "
+        "when, or leave it out of the rows."
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "wanted"),
+    [
+        ({**MARK, "call": "nope"}, "the app has no action nope. This role may call attach, "),
+        ({**MARK, "call": "stock"}, "stock is a query, and what a click calls shows nobody"),
+        ({**MARK, "call": "history"}, "history is one of the built-ins every app gives an agent"),
+        ({**MARK, "call": "takings"}, "takings is a view, and a grid's action calls an action"),
+        ({**MARK, "call": "attach"}, "attach's argument poster is a file the person uploads"),
+        ({**MARK, "args": {}}, "mark needs title: give each in args, from the field of the row"),
+        ({**MARK, "args": {"title": "title", "colour": "title"}}, "args gives colour, which mark"),
+        ({**MARK, "call": "a-b"}, "calls an action by its name, such as mark_paid, not 'a-b'"),
+        ({"call": "mark", "args": {"title": "title"}}, "that calls mark needs a label"),
+        ({**MARK, "label": "x" * 41}, "has a label of 41 characters: keep to 40"),
+        ({**MARK, "icon": "chek"}, "the icon 'chek', which isn't one of Cliquet's icons. Did"),
+        ({**MARK, "icon": ["check"]}, "the icon \"['check']\", which isn't one of Cliquet's"),
+        ({**MARK, "icon": {"name": "check"}}, "which isn't one of Cliquet's icons. Find one"),
+        ({**MARK, "icon": 1}, "the icon '1', which isn't one of Cliquet's icons. Find one"),
+        ({**MARK, "args": {"title": 3}}, "map each argument of mark to the field of the row"),
+        ({**MARK, "args": ["title"]}, "map each argument of mark to the field of the row"),
+        ({**MARK, "when": "to see"}, "has the when 'to see': give the field of the rows"),
+        ({**MARK, "colour": "red"}, 'with an optional "icon" and "when", and nothing else'),
+        ({"label": "Seen"}, 'each of a grid\'s actions is {"call": "mark_paid"'),
+    ],
+)
+def test_the_check_reads_a_grid_s_action_as_it_reads_a_form_s(
+    entry: dict[str, Any], wanted: str
+) -> None:
+    assert wanted in found(films_grid(entry), "owner")
+
+
+def test_a_grid_has_a_few_actions_each_with_its_own_label() -> None:
+    eight = [{**MARK, "label": f"Seen {n}"} for n in range(8)]
+    assert found(films_grid(*eight)) == ""
+    assert "a grid's actions are a list of at most 8" in found(films_grid(*eight, MARK))
+    assert "two of the grid's actions read 'Seen'" in found(films_grid(MARK, MARK))
+    # An inbox's handler is nobody's to call: a row can't call it either.
+    inbox = {**MANIFEST, "inbox": [{"name": "ticket", "handler": "remove", "add": [], "roles": []}]}
+    body, _ = parse(films_grid(REMOVE))
+    problems, called = check(body, {}, inbox, "owner", "till")
+    assert problems == [
+        "the grid's action 'Remove': the app has no action remove. This role may call attach, "
+        "count, find, mark, price and record."
+    ]
+    assert "remove" not in called
+
+
+def test_each_row_gives_its_actions_values_they_take() -> None:
+    def entry(**args: str) -> dict[str, Any]:
+        return {**MARK, "args": {"title": "title", **args}}
+
+    def row(**fields: Any) -> list[dict[str, Any]]:
+        return [{"title": "Chinatown"}, {"title": "Carnage", **fields}]
+
+    # Each row's values fit the argument's type, as the call's checks would take them.
+    fits = [
+        ("state", "to_see"),
+        ("stars", 4),
+        ("stars", 4.0),
+        ("on", "2026-11-09"),
+        ("again", True),
+        ("weight", 2),
+        ("tags", ["drama", "noir"]),
+    ]
+    for argument, value in fits:
+        assert found(films_grid(entry(**{argument: "x"}), rows=row(x=value))) == "", argument
+    # A row that doesn't refuses the screen, naming the row, the field and what it takes.
+    wrong = found(films_grid(entry(state="x"), rows=row(x="later")))
+    assert wrong == (
+        "the grid's action 'Seen': the row 2 has \"later\" in x, which mark can't take as state: "
+        'it takes {"default": "seen", "enum": ["to_see", "seen"], "type": "string"}.'
+    )
+    for argument, value in [
+        ("stars", "four"),
+        ("stars", 4.5),
+        ("on", "9 Nov"),
+        ("again", "maybe"),
+        ("tags", ["noir", 3]),
+    ]:
+        wrong = found(films_grid(entry(**{argument: "x"}), rows=row(x=value)))
+        assert f"the row 2 has {json.dumps(value)} in x, which mark can't take as {argument}" in (
+            wrong
+        )
+    wrong = found(films_grid(MARK, rows=[{"title": "Up"}, {"title": 1974}]))
+    assert "the row 2 has 1974 in title, which mark can't take as title: it takes" in wrong
+    # A row without a value leaves an optional argument out, so its default applies, and has
+    # none to give a required one.
+    assert found(films_grid(entry(stars="x"), rows=row(x=None))) == ""
+    assert found(films_grid(entry(stars="x"), rows=row())) == ""
+    missing = found(films_grid(entry(), rows=[{"title": None}]))
+    assert missing == (
+        "the grid's action 'Seen': the row 1 has no title, which mark needs as title. Give every "
+        "row a value, or hide the action where it has none with when."
+    )
+    # A row's values are read only where its action shows: when it is true.
+    hidden = {**entry(), "when": "to_see"}
+    assert found(films_grid(hidden, rows=[{"title": None, "to_see": False}])) == ""
+    assert found(films_grid(hidden, rows=[{"title": None}])) == ""
+    assert "the row 1 has no title" in found(films_grid(hidden, rows=[{"to_see": True}]))
+    # The field when names is true, false or null.
+    for value in ("yes", 1, ["x"]):
+        wrong = found(films_grid(hidden, rows=[{"title": "Up", "to_see": value}]))
+        assert wrong == (
+            f"the row 1 has {json.dumps(value)} in to_see, which says where an action of the "
+            "grid shows: give true, false or null."
+        )
+    # The rows are the same for every role: a field only an action it can't call reads is
+    # still the rows' to hold.
+    assert found(films_grid({**REMOVE, "when": "to_see"}), "staff") == ""
+
+
+# Values a view may send, and the types an action may take them as.
+LAX_VALUES = [
+    1,
+    0,
+    1.0,
+    1.5,
+    -2,
+    3600,
+    True,
+    False,
+    None,
+    "1",
+    "1.5",
+    " 2 ",
+    "true",
+    "yes",
+    "nope",
+    "a",
+    "c",
+    "2026-11-09",
+    "2026-11-09T10:00",
+    "2026-11-09T00:00:00",
+    "2026-11-09T10:00:00Z",
+    "2026-13-01",
+    "PT1H",
+    ["a"],
+    [1],
+    ["a", 1],
+    [],
+    {"a": 1},
+    {"a": "1"},
+    {"b": "x"},
+    {},
+]
+
+
+class Rated(BaseModel):
+    a: int
+    b: Literal["x", "y"] = "x"
+
+
+LAX_TYPES: list[Any] = [
+    int,
+    float,
+    str,
+    bool,
+    date,
+    datetime,
+    timedelta,
+    Literal["a", "b"],
+    Literal[1, 2],
+    int | None,
+    date | None,
+    list[str],
+    list[int],
+    Rated,
+    list[Rated],
+    dict[str, int],
+]
+
+
+@pytest.mark.parametrize("kind", LAX_TYPES, ids=str)
+def test_a_value_fits_a_schema_as_pydantic_takes_it(kind: Any) -> None:
+    adapter = TypeAdapter(kind)
+    schema = adapter.json_schema()
+    for value in LAX_VALUES:
+        try:
+            adapter.validate_python(value)
+        except ValidationError:
+            # It may pass what pydantic refuses, such as numbers for a date, never the reverse.
+            continue
+        assert fits(value, schema), (schema, value)
+
+
+def test_a_value_that_doesn_t_fit_its_schema_is_refused() -> None:
+    refused = {
+        int: ["one", "1.5", 1.5, None, [1]],
+        float: ["x", None],
+        str: [1, True, None, ["a"]],
+        bool: ["maybe", 2, None],
+        date: ["9 Nov", "2026-13-01", "2026-11-09T10:00"],
+        Literal["a", "b"]: ["c", 1, None],
+        int | None: ["x"],
+        list[str]: ["a", ["a", 1]],
+        Rated: [{}, {"a": "x"}, {"a": 1, "b": "z"}, "a"],
+        dict[str, int]: [{"a": "x"}],
+    }
+    for kind, values in refused.items():
+        adapter = TypeAdapter(kind)
+        for value in values:
+            with pytest.raises(ValidationError):
+                adapter.validate_python(value)
+            assert not fits(value, adapter.json_schema()), (kind, value)
+    # What it doesn't read, it takes: a schema a sandbox made up refers nowhere, or to itself.
+    assert fits("x", {"$ref": "#/$defs/Nowhere"})
+    endless = {"$ref": "#/$defs/A", "$defs": {"A": {"$ref": "#/$defs/A"}}}
+    assert fits("x", endless)
+    assert fits(1, {"type": "string", "format": "duration"})
 
 
 def test_a_format_belongs_to_the_axis_it_describes() -> None:

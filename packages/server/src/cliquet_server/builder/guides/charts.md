@@ -154,7 +154,7 @@ grid = {
 - `link` names a field of the rows that holds the address a cell opens, whole, with its scheme: `https://`, `http://`, `mailto:` or `tel:`. `{"field": "title", "link": "page"}` with `"page": "https://films.example/carnage"` makes each film's title open its page, through the assistant. Write an email or a phone number's address in Python, as `f"mailto:{email}"`, even for a cell that shows the email itself. A row whose address is empty, `null` or not a link shows its text alone. It goes with any format. Use it to reach a record's page, or to write or call someone, rather than showing a column of addresses.
 - `detail` names a field of the rows whose text shows on a second line under the cell's, small and muted, as a list's detail: `{"field": "title", "detail": "about"}` with `"about": "2011 · Polanski · Canal+"`. A long one is cut short on its line, and shows whole, with the cell's text, on hover. The search reads it, but sorting and filters read the cell alone. Use it for what helps tell rows apart but deserves no column of its own.
 - `custom:` and a field is the format of a text column that shows that field's text and sorts by its own value, for what no format writes yet: `{"field": "rank", "header": "Priority", "format": "custom:priority"}` with `"rank": 1, "priority": "High"` shows `High` and sorts by 1, so High, Medium and Low keep their order. It sorts numbers as numbers and `YYYY-MM-DD` dates as dates, with empty values last. Otherwise it is a text column: the search and the filters read the text it shows, and it takes no `total`, `tone` or `tones`. It goes with `link` and `detail`. Use it only when no format fits: a currency or a date written through `custom:` loses its total, its range filter and its place on the right, so give a number or a date its own format.
-- A row holds the fields its columns show, and those their `link`, `detail` or `custom:` name, which need no column of their own. An address is text, and a detail or a `custom:` column's text is text or a number. Any other field is refused, so a misspelled one is caught.
+- A row holds the fields its columns show, and those their `link`, `detail` or `custom:` name, or its actions' `args` and `when`, below, which need no column of their own. An address is text, and a detail or a `custom:` column's text is text or a number. Any other field is refused, so a misspelled one is caught.
 - `total` adds a footer row: `sum`, `avg`, `min`, `max` or `count`. `sum` and `avg` are for numbers, `min` and `max` for numbers and dates. A total counts the column's values, of the rows that pass the search and the filters, on every page. `sum`, `avg`, `min` and `max` are written in the column's own format, so a `min` or `max` on a column that shows only a month or a weekday reads `Nov`, not the date it came from: give that column `date:short`, or leave the total out, when the footer must say which day it is. `count` is always a whole number. An `avg` is in the column's digits when it has some; without, an `avg` of whole numbers has decimals too.
 - A column can colour its cells, each case with one look. An amount is coloured by its text: a number column takes `"tone": "signed"`, a positive in green and a negative in red, for a result or a transaction that is income or spending, or `"tone": "negative"`, only the negatives in red, for a balance that must not fall below zero. Zero stays plain, the number keeps its minus, and the total takes the same tone. A state is a soft badge: a text column takes `"tones"`, a map from a cell's value to a tone, `success`, `error`, `warning`, `info` or `neutral`, as a chart's series takes it: `{"field": "status", "tones": {"Paid": "success", "Late": "error"}}`. Other values stay plain text, and sorting, search and filters still read the value. A column takes one or the other, never both.
 - A long grid scrolls in its own box, with its header row and its totals always in sight. The first column stays in sight as the table scrolls sideways: make it the one that names a row, such as a day or a name. Put the column people look at most, such as an amount, right after it: a phone shows two or three columns at once.
@@ -198,3 +198,46 @@ grid = {
 - A heading row, such as Essentials, leaves its figures empty, with `null`: a figure there would count twice in the subtotal, once for the heading and once for its lines. A `count` subtotal counts the heading rows too, so count a column the headings leave empty.
 - Search and filters hide rows, and the subtotals add up the rows left. A group with no row left is hidden. The search matches a group's title too.
 - A page holds 25 rows, titles and subtotals aside. A group cut by a page shows its title again at the top of the next, and its subtotal, of all its rows, where it ends.
+
+### Row actions
+
+A list people act on row by row, such as invoices to pay or films to mark seen, gives its grid `actions`: a last column of buttons that call the app's actions with each row's values. The grid keeps its sort, search, filters and pages, so a grid with actions needs no `<table>` of your own and no form per row.
+
+```python
+grid = {
+    "columns": [
+        {"field": "title", "header": "Film"},
+        {"field": "added", "header": "Added", "format": "date"},
+    ],
+    "rows": [
+        {"title": f.title, "added": f.added, "to_see": not f.seen, "seen": f.seen} for f in films
+    ],
+    "actions": [
+        {
+            "call": "mark_seen",
+            "label": "Seen",
+            "icon": "check",
+            "args": {"title": "title"},
+            "when": "to_see",
+        },
+        {
+            "call": "mark_unseen",
+            "label": "Not seen",
+            "icon": "rotate-ccw",
+            "args": {"title": "title"},
+            "when": "seen",
+        },
+        {"call": "remove_film", "label": "Remove", "icon": "trash", "args": {"title": "title"}},
+    ],
+}
+```
+
+- Each entry calls one of the app's actions, `call`, under a `label`: its button's words, at most 40 characters, its own in the grid. `icon` is one of Cliquet's icons, as `data-icon` takes it. A grid has at most 8 entries.
+- `args` maps each argument of the action to the field of the row that gives it: `{"title": "title"}` calls `mark_seen` with the row's `title` as its `title`. It gives every argument the action requires. A row without a value, `null` or missing, leaves its argument out, so the argument's default applies.
+- `when` names a field of the rows that is `true` where the entry shows, and `false` or `null` where it doesn't: a film to see shows Seen, and a film seen shows Not seen. Without `when`, an entry shows on every row.
+- The fields `args` and `when` name need no column: put them in the rows, as `to_see` and `seen` above.
+- Each row shows the first entry it has as a button, and the others in a menu behind a ⋯ button: put first the one people press most. The column has no header, and stays in sight on the right as the table scrolls sideways. On a phone, the button shows only its icon.
+- A click calls the action, as a form's button does: the button shows that it works, and a refusal shows above the table, in the action's own words. Once the action is done, the view is laid out again: the grid keeps its sort, search, filters, page and scroll, and the row moves to where its new values sort it.
+- Each control is named for screen readers by its label and the row's first cell, such as "Seen: Chinatown", and its ⋯ button "More: Chinatown".
+- The check reads each entry as it reads a `data-call` form: the action exists, `args` names only arguments it takes and gives each one it requires, none is a file, and each row's values fit their arguments' types where the entry shows. A query, a built-in or a view in `call` is refused.
+- `when` and the menu only decide what a row shows. What may happen is the role's and the action's rule: an entry whose action the role may not call is left out of that role's screen, not refused, and the action still refuses what its own checks refuse. So one grid serves every role, with no `{% if %}` around it.
