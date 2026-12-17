@@ -347,7 +347,7 @@ The pictures are in the light theme. A person whose assistant is in dark mode se
 
 | Step | Does |
 | --- | --- |
-| `{"click": "Record receipt"}` | Clicks the button, link or tab that reads this |
+| `{"click": "Record receipt"}` | Clicks the button, link or tab that reads this, or else that screen readers name so |
 | `{"fill": "Receipt", "with": "R-0200"}` | Types into the field with this label or placeholder |
 | `{"choose": "Product", "option": "Glass teapot 0.8 l"}` | Picks the option of the select with this label |
 | `{"wait": 500}` | Waits, in milliseconds, 5,000 at most |
@@ -357,6 +357,8 @@ For the board above, as its owner:
 ```json
 [{"fill": "New task", "with": "Order tea"}, {"click": "Add"}]
 ```
+
+A click reaches the first control that reads its words, and one in an open question or menu before the rest. To reach one row of a data grid, give the name its action's button has for screen readers, its label and the row's first cell: `{"click": "Seen: Chinatown"}`, where `{"click": "Seen"}` clicks the first row's. A row's other actions are behind its ⋯ button, `{"click": "More: Chinatown"}` ("Plus: Chinatown" in a French app), and the question an action asks is answered by its button, `{"click": "Remove"}` once it is open. A click reaches only the rows the grid shows: for a row on another page, search for it first, `{"fill": "Search", "with": "Chinatown"}`.
 
 Its `calls` lists each call the screen made: the action or the view, its arguments, and its result or its refusal. The picture is the screen after the last step. A step that finds nothing stops there: the error says which step, and lists what is on the screen. An action the screen's copy refused changed nothing, so it isn't made again. An action made again runs at a new `ctx.now`, on the preview's data as it is then.
 

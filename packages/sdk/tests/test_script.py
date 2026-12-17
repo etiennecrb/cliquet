@@ -625,7 +625,8 @@ def test_a_button_that_shows_only_an_icon_is_clicked_by_its_label(tmp_path: Path
         assert call["arguments"]["note"] == "Milk" and call["error"] is None
 
 
-# The notes in a data grid, each cleared from its row, once the person says so.
+# The notes in a data grid, each cleared from its row, once the person says so, or added again
+# from its row's menu.
 GRID_NOTES = (
     NOTES
     + """
@@ -639,6 +640,7 @@ def grid(ctx: QueryContext) -> Screen:
         "actions": [
             {"call": "clear", "label": "Clear", "icon": "x", "args": {"note": "note"},
              "confirm": "Clear this note?"},
+            {"call": "add", "label": "Again", "args": {"note": "note"}},
         ],
     }
     return Screen("<div data-grid='{{ grid | tojson }}' aria-label='Notes'></div>", grid=grid)
@@ -647,12 +649,24 @@ def grid(ctx: QueryContext) -> Screen:
 
 
 @needs_browser
-def test_a_click_reaches_the_question_a_row_s_action_asks(tmp_path: Path) -> None:
+def test_a_click_reaches_a_row_s_action_and_the_question_it_asks(tmp_path: Path) -> None:
     with (
         closing(make_app(tmp_path / "notes", GRID_NOTES, {"notes.txt": "Tea\nMilk\n"})) as app,
         preview_server(AppServer(app, OWNER), driver=True) as url,
     ):
+        # A row's controls are reached by the names they give screen readers, their label and
+        # the row's first cell: its actions past the first are in its menu, behind its ⋯.
+        steps = [{"click": "More: Milk"}, {"click": "Again: Milk"}]
+        result = run_script(url, "grid", steps, 390)
+        assert result.error is None
+        (call,) = [call for call in result.calls if call["tool"] == "add"]
+        assert call["arguments"] == {"note": "Milk"} and call["error"] is None
         # The second Clear is the question's, which covers the rows' own.
+        result = run_script(url, "grid", [{"click": "Clear: Milk"}, {"click": "Clear"}], 390)
+        assert result.error is None
+        (call,) = [call for call in result.calls if call["tool"] == "clear"]
+        assert call["arguments"] == {"note": "Milk"} and call["error"] is None
+        # Its words alone reach the first row's.
         result = run_script(url, "grid", [{"click": "Clear"}, {"click": "Clear"}], 390)
         assert result.error is None
         (call,) = [call for call in result.calls if call["tool"] == "clear"]
