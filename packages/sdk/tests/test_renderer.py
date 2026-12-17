@@ -2234,6 +2234,87 @@ def test_a_grid_signs_its_gains_when_its_digits_start_with_a_plus(
     assert browser.evaluate(GRID_TOTALS) == ["Total", "+€1,295,867", ""]
 
 
+def spaced(value: Any) -> Any:
+    """What the grid or a chart wrote, with a language's unbreakable spaces as plain ones."""
+    if isinstance(value, str):
+        return value.replace("\u202f", " ").replace("\u00a0", " ")
+    if isinstance(value, list):
+        return [spaced(one) for one in value]
+    return value
+
+
+# Films and their lengths in seconds, as tojson writes a timedelta.
+LENGTHS = {
+    "Short": 45,
+    "Feature": 5700,
+    "Almost an hour": 3599.6,
+    "Series": 187200,
+    "Trailer": 150,
+}
+
+
+def test_a_grid_writes_lengths_of_time_and_filters_them_in_minutes(
+    browser: Browser, host: str
+) -> None:
+    grid = {
+        "columns": [
+            {"field": "film"},
+            {"field": "length", "format": "duration", "total": "sum"},
+            {"field": "mean", "header": "Mean", "format": "duration", "total": "avg"},
+        ],
+        "rows": [{"film": f, "length": s, "mean": s} for f, s in LENGTHS.items()],
+        "tools": ["sort", "filters"],
+    }
+    body = [["div", {"data-grid": json.dumps(grid)}]]
+    screens = {"board": screen("board", body), "french": screen("french", body, language="fr")}
+    show(browser, host, screens, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # Its two largest units, rounded to the smaller: 3599.6 s carries up to an hour.
+    lengths = ["45 s", "1 h 35 min", "1 h", "2 d 4 h", "2 min 30 s"]
+    assert spaced(browser.evaluate(GRID_ROWS)) == [
+        [film, length, length] for film, length in zip(LENGTHS, lengths, strict=True)
+    ]
+    # Totals are durations too, and an average rounds to its smaller unit.
+    assert spaced(browser.evaluate(GRID_TOTALS)) == ["Total", "2 d 7 h", "Avg 10 h 56 min"]
+    # A duration is a number: on the right, and sorted by its value.
+    ends = f"[...{GRID}.querySelectorAll('tbody tr > :nth-child(2)')].map((c) => c.className)"
+    assert set(browser.evaluate(ends)) == {"layout-end layout-nowrap"}
+    press(browser, "Length")
+    films = [row[0] for row in browser.evaluate(GRID_ROWS)]
+    assert films == ["Short", "Trailer", "Almost an hour", "Feature", "Series"]
+    # Its range is typed in minutes, which its fields say, and its chip writes durations.
+    press(browser, "Filters")
+    placeholders = (
+        f"[...{GRID}.querySelectorAll('fieldset')].find((f) => f.textContent.startsWith("
+        "'Length')).querySelectorAll('input')"
+    )
+    assert browser.evaluate(f"[...{placeholders}].map((i) => i.placeholder)") == [
+        "0 min",
+        "3120 min",
+    ]
+    enter(browser, "59", "Length", "From")
+    enter(browser, "100", "Length", "To")
+    films = [row[0] for row in browser.evaluate(GRID_ROWS)]
+    assert films == ["Almost an hour", "Feature"]
+    chip = f"{GRID}.querySelector('.s-grid-chip').textContent"
+    assert spaced(browser.evaluate(chip)) == "Length: 59 min\N{EN DASH}1 h 40 min"
+    # In French, a day is a jour.
+    show(browser, host, screens, "french")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert spaced(browser.evaluate(f"{GRID_ROWS}[3][1]")) == "2 j 4 h"
+    assert spaced(browser.evaluate(GRID_TOTALS))[1] == "2 j 7 h"
+
+
+def test_a_stat_s_duration_reads_the_same_on_a_phone(browser: Browser, host: str) -> None:
+    length = ["data", {"value": "187200", "data-format": "duration"}]
+    body = [["dl", {"class": "stats"}, ["div", {}, ["dt", {}, "Watched"], ["dd", {}, length]]]]
+    values = f"[...{DOC}.querySelectorAll('dd')].map((v) => v.innerText)"
+    show(browser, host, {"board": screen("board", body)}, "board", 390)
+    assert spaced(browser.evaluate(values)) == ["2 d 4 h"]
+    show(browser, host, {"board": screen("board", body)}, "board", 768)
+    assert spaced(browser.evaluate(values)) == ["2 d 4 h"]
+
+
 # The text of each <data> of the screen, as the page shows it.
 DATA_TEXT = f"[...{DOC}.querySelectorAll('data')].map((d) => d.innerText)"
 
@@ -2256,6 +2337,20 @@ DATA_TEXT = f"[...{DOC}.querySelectorAll('data')].map((d) => d.innerText)"
         ("0.001", "number:+1.0-2", "en", "0"),
         ("1295870.4", "currency:EUR:1.0-0", "fr", "1 295 870 €"),
         ("0.12", "percent", "fr", "12 %"),
+        # A duration is seconds, written as its two largest units that aren't zero.
+        ("5700", "duration", "en", "1 h 35 min"),
+        ("3570", "duration", "en", "59 min 30 s"),
+        ("3599.6", "duration", "en", "1 h"),
+        ("86399.6", "duration", "en", "1 d"),
+        ("86460", "duration", "en", "1 d"),
+        ("59.6", "duration", "en", "1 min"),
+        ("45", "duration", "en", "45 s"),
+        ("0", "duration", "en", "0 s"),
+        ("-0.4", "duration", "en", "0 s"),
+        ("-5700", "duration", "en", "-1 h 35 min"),
+        ("1E+8", "duration", "en", "1,157 d 10 h"),
+        ("183600", "duration", "fr", "2 j 3 h"),
+        ("1E+8", "duration", "fr", "1 157 j 10 h"),
     ],
 )
 def test_a_number_is_written_in_its_format_and_the_app_s_language(
@@ -2856,6 +2951,52 @@ def test_a_chart_writes_its_numbers_in_the_digits_their_format_gives(
     assert len(set(ticks)) == len(ticks)
 
 
+# The y axis of the screen's first chart: its ticks' labels and values, and its ends.
+FIRST_Y = f"""(() => {{{FIND_CHART}
+  const y = chart && chart.scales.y;
+  return y && {{labels: y.ticks.map((t) => t.label), values: y.ticks.map((t) => t.value),
+               min: y.min, max: y.max}};
+}})()"""
+
+
+@pytest.mark.parametrize(
+    ("kind", "values", "labels", "step"),
+    [
+        ("bar", [1800, 5400, 4500], ["0 s", "30 min", "1 h", "1 h 30 min"], 1800),
+        ("line", [60, 600, 300], ["0 s", "2 min", "4 min", "6 min", "8 min", "10 min"], 120),
+        ("line", [7200, 200000, 400000], ["0 s", "1 d", "2 d", "3 d", "4 d", "5 d"], 86400),
+        # Never finer than the words show: an hour once they write days, a minute once hours.
+        ("line", [176400, 180000, 183600], ["2 d 1 h", "2 d 2 h", "2 d 3 h"], 3600),
+        ("line", [3630, 3690, 3720], ["1 h", "1 h 1 min", "1 h 2 min"], 60),
+    ],
+)
+def test_a_duration_axis_ticks_whole_lengths_of_time(
+    browser: Browser, host: str, kind: str, values: list[int], labels: list[str], step: int
+) -> None:
+    chart = {
+        "kind": kind,
+        "labels": ["Jun", "Jul", "Aug"],
+        "series": [{"name": "Watched", "values": values}],
+        "y": {"format": "duration"},
+    }
+    show(
+        browser,
+        host,
+        {"board": screen("board", [["div", {"data-chart": json.dumps(chart)}]])},
+        "board",
+    )
+    y = wait_for(browser, FIRST_Y)
+    assert spaced(y["labels"]) == labels
+    assert len(set(labels)) == len(labels)
+    # Each tick is a whole step, and the axis ends on its last tick.
+    assert all(value % step == 0 for value in y["values"])
+    assert y["max"] == y["values"][-1] and y["min"] == y["values"][0]
+    # The table a screen reader reads writes each value as a duration.
+    wait_for(browser, f"{DOC}.querySelectorAll('[data-chart] tr').length === 4")
+    first = spaced(browser.evaluate(CHART_TABLE)[1])
+    assert first[0] == "Jun" and first[1].endswith((" s", " min", " h", " d"))
+
+
 @pytest.mark.parametrize(
     ("form", "centre"),
     [
@@ -2863,6 +3004,7 @@ def test_a_chart_writes_its_numbers_in_the_digits_their_format_gives(
         ("currency:EUR", "€2,204,621.53"),
         ("integer", "3"),
         ("number:+1.0-0", "+3"),
+        ("duration", "3\u00a0s"),
     ],
 )
 def test_a_donut_writes_its_total_in_its_format_without_a_float_s_noise(

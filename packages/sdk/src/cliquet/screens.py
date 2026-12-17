@@ -14,7 +14,7 @@ import json
 import math
 import re
 from collections.abc import Iterator, Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from html.parser import HTMLParser
@@ -44,13 +44,17 @@ PHONE_COLUMNS = 3
 _CHART_KINDS = frozenset({"bar", "stacked-bar", "line", "area", "donut", "scatter"})
 # A number format, and the digits it may take after a colon, as Angular's digitsInfo writes them:
 # {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as currency:EUR:1.0-0, with a
-# + before them for a sign on gains, such as currency:EUR:+1.0-0.
-_NUMBER_FORMAT = re.compile(r"(number|integer|percent|currency:[A-Z]{3})(?::(.*))?", re.DOTALL)
+# + before them for a sign on gains, such as currency:EUR:+1.0-0. A duration is a number of
+# seconds, written as a length of time, such as 1 h 35 min: it takes no digits, as integer.
+_NUMBER_FORMAT = re.compile(
+    r"(number|integer|percent|duration|currency:[A-Z]{3})(?::(.*))?", re.DOTALL
+)
 _DIGITS = re.compile(r"(\+?)([1-9])\.([0-6])-([0-6])")
 # The number formats, as a refusal names them.
 _NUMBER_FORMATS = (
-    "number, integer, percent or currency: and a currency's code, such as currency:EUR, each "
-    "with optional digits, such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
+    "number, integer, percent, duration (seconds, written as 1 h 35 min) or currency: and a "
+    "currency's code, such as currency:EUR, each but integer and duration with optional digits, "
+    "such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
 )
 # A number as a <data>'s value writes it: decimal, with an exponent if any, as Decimal's 1E+6.
 _DECIMAL = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
@@ -176,7 +180,7 @@ def lay_out(screen: object, view: str, arguments: type[BaseModel]) -> dict[str, 
 
 def _jsonable(value: Any, depth: int = 0) -> Any:
     """`value` as plain JSON data: models by their aliases, a Decimal as a number, a date as
-    ISO text."""
+    ISO text, a timedelta as its seconds."""
     if depth > 64:
         raise ValueError("the value is nested too deep for tojson")
     if value is None or isinstance(value, bool | int | float | str):
@@ -185,6 +189,10 @@ def _jsonable(value: Any, depth: int = 0) -> Any:
         return int(value) if value == value.to_integral_value() else float(value)
     if isinstance(value, datetime | date | time):
         return value.isoformat()
+    if isinstance(value, timedelta):
+        # A duration's seconds, as the duration format reads them.
+        whole = value.days * 86400 + value.seconds
+        return whole if not value.microseconds else value.total_seconds()
     if isinstance(value, BaseModel):
         return _jsonable(value.model_dump(mode="python", by_alias=True), depth + 1)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -1274,6 +1282,12 @@ def _digits_problem(found: re.Match[str], what: str) -> str | None:
             f"{what} has the format {form!r}, and integer takes no digits: it is number:1.0-0 "
             "already, so write integer, or number with the digits you want, such as "
             "number:+1.0-0 for whole numbers signed."
+        )
+    if base == "duration":
+        return (
+            f"{what} has the format {form!r}, and duration takes no digits and no sign: write "
+            "duration, which writes a number of seconds as its two largest units, such as "
+            "1 h 35 min."
         )
     read = _DIGITS.fullmatch(digits)
     if read is None or int(read[3]) > int(read[4]):
