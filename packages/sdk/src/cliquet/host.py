@@ -251,15 +251,15 @@ async function rpc(method, params) {
 function textOf(result) {
   return (result.content || []).map((c) => c.text || "").join("\\n");
 }
-// Only a web or mail address opens. A `javascript:` one would run in this page.
-const OPENS = ["http:", "https:", "mailto:"];
+// Only a web, mail or phone address opens. A `javascript:` one would run in this page.
+const OPENS = ["http:", "https:", "mailto:", "tel:"];
 // Open a link from the screen in a new tab, with no way back to this page.
 function openLink(url) {
   let address = null;
   try { address = new URL(url); } catch {}
   if (!address || !OPENS.includes(address.protocol)) {
-    throw new Error(`the screen asked to open ${url}, but only a web or mail address opens. ` +
-                    "Link to an http, https or mailto address.");
+    throw new Error(`the screen asked to open ${url}, but only a web, mail or phone address ` +
+                    "opens. Link to an http, https, mailto or tel address.");
   }
   log("opening " + address.href);
   // A page for a picture or a script opens no tab: nobody would see it.

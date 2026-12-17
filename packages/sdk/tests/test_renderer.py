@@ -472,6 +472,26 @@ def test_a_link_tab_keeps_its_role_and_is_followed(browser: Browser, host: str) 
     assert calls_since(browser, 1) == [{"note": "two"}, {"note": "one"}]
 
 
+def test_a_link_opens_a_web_mail_or_phone_address_through_the_host(
+    browser: Browser, host: str
+) -> None:
+    addresses = {
+        "web": "https://example.com/films",
+        "mail": "mailto:sam@example.com",
+        "phone": "tel:+33612345678",
+        "script": "javascript:alert(1)",
+    }
+    links = [["a", {"id": name, "href": href}, name] for name, href in addresses.items()]
+    show(browser, host, {"board": screen("board", [["p", {}, *links]])}, "board")
+    for name in ("web", "mail", "phone", "script"):
+        browser.evaluate(f"{DOC}.getElementById('{name}').click()")
+    press_enter(browser, "#phone")
+    wait_for(browser, "window.links.length === 4")
+    # A link that would run in the page opens nothing, and keeps no role of a link.
+    assert browser.evaluate("window.links") == [*list(addresses.values())[:3], addresses["phone"]]
+    assert browser.evaluate(f"{DOC}.getElementById('script').getAttribute('role')") is None
+
+
 def press_enter(browser: Browser, selector: str) -> None:
     """Press Enter in the field `selector` finds, as a person's keyboard does."""
     browser.evaluate(f"{DOC}.querySelector({json.dumps(selector)}).focus()")

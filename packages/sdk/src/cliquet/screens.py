@@ -1795,8 +1795,8 @@ def _link_problems(link: list[Any], checking: _Checking) -> None:
         href = attributes["href"].strip()
         if not href.lower().startswith(vocabulary.LINK_SCHEMES):
             problems.append(
-                f'<a href="{href[:60]}">: a link opens a web or mail address, starting with '
-                "https://, http:// or mailto:. To open one of the app's views, write "
+                f'<a href="{href[:60]}">: a link opens a web, mail or phone address, starting '
+                "with https://, http://, mailto: or tel:. To open one of the app's views, write "
                 'data-view="its_name".'
             )
     if "data-view" in attributes:

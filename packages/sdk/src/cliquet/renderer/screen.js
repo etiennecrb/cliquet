@@ -25,7 +25,7 @@
   const GLOBAL = new Set(VOCABULARY.global);
   const VOID = new Set(VOCABULARY.void);
   const SCHEMES = VOCABULARY.link_schemes;
-  const OPENS = new Set(["http:", "https:", "mailto:"]);
+  const OPENS = new Set(["http:", "https:", "mailto:", "tel:"]);
   // Never set, whatever the vocabulary says: they load, run or send something.
   const NEVER = new Set([
     "style", "src", "srcset", "srcdoc", "href", "action", "formaction", "formtarget",
@@ -891,7 +891,7 @@
     element.setAttribute("tabindex", "0");
   }
 
-  // A web or mail address a link may open, or null.
+  // A web, mail or phone address a link may open, or null.
   function linkAddress(value) {
     const address = value.trim();
     if (!SCHEMES.some((scheme) => address.toLowerCase().startsWith(scheme))) return null;

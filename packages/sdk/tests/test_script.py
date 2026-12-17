@@ -323,7 +323,7 @@ def test_the_screen_s_links_open_in_a_new_tab(
         hrefs = "[...document.getElementById('frame').contentDocument.querySelectorAll('[href]')]"
         assert browser.evaluate(f"{hrefs}.length") == 0
         # Any other address is refused by the host page, should a screen ever ask for one.
-        assert "only a web or mail address opens" in browser.evaluate(
+        assert "only a web, mail or phone address opens" in browser.evaluate(
             "(() => { try { openLink('javascript:alert(1)'); } catch (e) { return e.message; } })()"
         )
         assert opened.empty()

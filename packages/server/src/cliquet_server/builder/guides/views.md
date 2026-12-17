@@ -155,7 +155,7 @@ Forms make every call. Nothing happens until the person clicks or submits: no ca
 | `<form data-view>` | Submitting it lays this view out again, its current arguments changed by the fields and `data-args`. |
 | `<form data-view="takings">` | Submitting it opens the view `takings` afresh, with only the fields and `data-args` as its arguments. Naming the view it is on starts it over. |
 | `<a data-view="takings" data-args='{"month": "2026-10"}'>` | A link to a view of the app, opened afresh. With `data-view` alone, it lays this view out again, its arguments changed by `data-args`. |
-| `<a href="https://…">` | A link to a web or mail address, which opens in a new tab. |
+| `<a href="https://…">` | A link to a web, mail or phone address, starting with `https://`, `http://`, `mailto:` or `tel:`, which opens in a new tab. |
 
 What the renderer does, in every app:
 
@@ -320,7 +320,7 @@ A chart, or a table people sort, search and filter, is drawn from Cliquet's own 
 - a field whose `name` isn't an argument of the form's tool, or a required argument that neither a field nor `data-args` gives;
 - a table of more than three columns that isn't straight in a `layout-scroll-x`, or whose rows don't start with a `<th>`;
 - a form calling an action the role may not use, a query or a built-in in `data-call`, a view in `data-call`, or an action in `data-view`;
-- `{{ }}` inside a tag outside quotes, a tool named by a value, `style`, `on…` attributes, `<script>`, `<img>`, `<svg>`, and a link that isn't to a web or mail address;
+- `{{ }}` inside a tag outside quotes, a tool named by a value, `style`, `on…` attributes, `<script>`, `<img>`, `<svg>`, and a link that isn't to a web, mail or phone address;
 - an icon whose name isn't one of Lucide's, a `<span data-icon>` with something inside, and a button or a link that shows only an icon without `aria-label`;
 - a chart whose series don't have one value per label;
 - a grid with a cell that doesn't fit its column, such as text in a number column or a date not written as `YYYY-MM-DD`, a row with a field no column shows, other than a grouped grid's group and `indent`, or a tool or a density it doesn't know;
