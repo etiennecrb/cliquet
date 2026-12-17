@@ -97,10 +97,10 @@ _HOLDS = {"number": "numbers", "date": "dates", "text": "text"}
 _CELL_TONES = ("signed", "negative")
 _GRID_COLUMNS = 30
 _GRID_ROWS = 5000
-# What one of a grid's actions takes: the action it calls, its words and icon, the fields of
-# the row it reads, and the question it asks first, if any. A grid has a few, each with a short
-# label and a short question.
-_ACTION_KEYS = frozenset({"call", "label", "icon", "args", "when", "confirm"})
+# What one of a grid's actions takes: the action it calls or the view it opens, its words and
+# icon, the fields of the row it reads, and the question an action asks first, if any. A grid
+# has a few, each with a short label and a short question.
+_ACTION_KEYS = frozenset({"call", "view", "label", "icon", "args", "when", "confirm"})
 _GRID_ACTIONS = 8
 _ACTION_LABEL = 40
 _CONFIRM = 200
@@ -879,8 +879,9 @@ def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
 
 
 def _actions_problem(actions: object) -> str | None:
-    """What is wrong with the shape of a grid's actions, or None: what each calls, its words,
-    its icon and the fields of the row it reads. What it calls is checked with the rows."""
+    """What is wrong with the shape of a grid's actions, or None: what each calls or opens, its
+    words, its icon and the fields of the row it reads. What it names is checked with the
+    rows."""
     if not isinstance(actions, list) or len(actions) > _GRID_ACTIONS:
         return (
             f"a grid's actions are a list of at most {_GRID_ACTIONS}, each "
@@ -888,20 +889,27 @@ def _actions_problem(actions: object) -> str | None:
         )
     labels: set[str] = set()
     for entry in actions:
-        if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "call" not in entry:
+        if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "label" not in entry:
             return (
                 'each of a grid\'s actions is {"call": "mark_paid", "label": "Paid", "args": '
-                '{"invoice": "number"}}, with an optional "icon", "when" and "confirm", and '
-                "nothing else."
+                '{"invoice": "number"}}, or "view" in place of "call" to open a view, with an '
+                'optional "icon", "when" and "confirm", and nothing else.'
             )
-        name = entry["call"]
+        if ("call" in entry) == ("view" in entry):
+            return (
+                f"the grid's action {entry['label']!r} needs call, the action it calls, or view, "
+                "the view it opens, and only one of them."
+            )
+        name = entry["call"] if "call" in entry else entry["view"]
         if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
-            return f"a grid's action calls an action by its name, such as mark_paid, not {name!r}."
-        label = entry.get("label")
+            return (
+                f"a grid's action names the action it calls or the view it opens, such as "
+                f"mark_paid, not {name!r}."
+            )
+        label = entry["label"]
         if not isinstance(label, str) or not label.strip() or "\n" in label:
             return (
-                f"the grid's action that calls {name} needs a label: the words of its button, "
-                'such as "Paid".'
+                f'the grid\'s action {name} needs a label: the words of its button, such as "Paid".'
             )
         where = f"the grid's action {label!r}"
         if len(label) > _ACTION_LABEL:
@@ -932,6 +940,11 @@ def _actions_problem(actions: object) -> str | None:
                 'the action shows, such as "when": "unpaid".'
             )
         confirm = entry.get("confirm")
+        if "confirm" in entry and "view" in entry:
+            return (
+                f"{where} opens a view, which changes nothing: only an action asks a question "
+                "before it calls. Take confirm out."
+            )
         if "confirm" in entry and not (isinstance(confirm, str) and confirm.strip()):
             return (
                 f"{where} has the confirm {confirm!r}: give the question it asks before it "
@@ -948,22 +961,25 @@ def _actions_problem(actions: object) -> str | None:
 def _row_actions_problem(
     actions: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
 ) -> str | None:
-    """What is wrong with what a grid's actions call, and with the values each row gives them,
-    or None. Each action the role may call becomes one of the screen's tools, and an action
-    the app has but the role may not call is left out of its screen, not refused: one view
-    serves several roles, and the call is held to the role anyway."""
+    """What is wrong with what a grid's actions call or open, and with the values each row
+    gives them, or None. Each action the role may call, and each view it may open, becomes one
+    of the screen's tools, and one the app has but the role may not use is left out of its
+    screen, not refused: one view serves several roles, and the call is held to the role
+    anyway."""
     shown = 0
     for entry in actions:
-        name, where = entry["call"], f"the grid's action {entry['label']!r}"
-        tool = checking.usable_action(name)
+        calls = "call" in entry
+        name = entry["call" if calls else "view"]
+        where = f"the grid's action {entry['label']!r}"
+        tool = checking.usable_action(name) if calls else checking.usable_view(name)
         if tool is None:
-            if name in checking.actions:
+            if name in (checking.actions if calls else checking.views):
                 continue
-            return f"{where}: {_no_action(name, checking)}"
+            return f"{where}: {_no_action(name, checking) if calls else _no_view(name, checking)}"
         schema = tool["input"]
         takes, required = _schema(schema)
         args: dict[str, str] = entry.get("args", {})
-        upload = checking.usable.actions[name].get("file_argument")
+        upload = checking.usable.actions[name].get("file_argument") if calls else None
         if upload is not None and (upload in required or upload in args):
             return (
                 f"{where}: {name}'s argument {upload} is a file the person uploads, which a row "
@@ -982,7 +998,7 @@ def _row_actions_problem(
                 f'field of the row that holds it, such as {{"{missing[0]}": "{missing[0]}"}}.'
             )
         for number, row in enumerate(rows, 1):
-            if wrong := _row_arguments_problem(entry, row, number, schema, required):
+            if wrong := _row_arguments_problem(entry, name, row, number, schema, required):
                 return f"{where}: {wrong}"
         checking.called[name] = tool
         if "icon" in entry:
@@ -996,7 +1012,7 @@ def _row_actions_problem(
 def _no_action(name: str, checking: _Checking) -> str:
     """Why a grid's action can't call `name`, which no role may call as an action."""
     if name in checking.views:
-        return f"{name} is a view, and a grid's action calls an action."
+        return f'{name} is a view: open it with "view": "{name}".'
     if name in checking.queries:
         return (
             f"{name} is a query, and what a click calls shows nobody its answer. Call the "
@@ -1011,12 +1027,24 @@ def _no_action(name: str, checking: _Checking) -> str:
     return f"the app has no action {name}. This role may call {choices}."
 
 
+def _no_view(name: str, checking: _Checking) -> str:
+    """Why a grid's action can't open `name`, which no role may open as a view."""
+    if name in checking.actions:
+        return f'{name} is an action: call it with "call": "{name}".'
+    return f"the app has no view {name}. Its views are {tools.listed(sorted(checking.views))}."
+
+
 def _row_arguments_problem(
-    entry: dict[str, Any], row: dict[str, Any], number: int, schema: Any, required: set[str]
+    entry: dict[str, Any],
+    name: str,
+    row: dict[str, Any],
+    number: int,
+    schema: Any,
+    required: set[str],
 ) -> str | None:
-    """What is wrong with the values the row `number` gives an action of its grid, where the
-    action shows, or None. A row without a value leaves its argument out, so that its default
-    applies."""
+    """What is wrong with the values the row `number` gives the action or the view `name` of
+    one of its grid's actions, where it shows, or None. A row without a value leaves its
+    argument out, so that its default applies."""
     if "when" in entry and row.get(entry["when"]) is not True:
         return None
     properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -1026,7 +1054,7 @@ def _row_arguments_problem(
         if value is None:
             if argument in required:
                 return (
-                    f"the row {number} has no {field}, which {entry['call']} needs as "
+                    f"the row {number} has no {field}, which {name} needs as "
                     f"{argument}. Give every row a value, or hide the action where it has none "
                     "with when."
                 )
@@ -1035,7 +1063,7 @@ def _row_arguments_problem(
         if not tools.fits(value, expected, schema):
             return (
                 f"the row {number} has {json.dumps(value, ensure_ascii=False)[:60]} in {field}, "
-                f"which {entry['call']} can't take as {argument}: it takes "
+                f"which {name} can't take as {argument}: it takes "
                 f"{_described(expected, schema)}."
             )
     return None
@@ -1675,10 +1703,15 @@ class _Checking:
         self.problems.append(f'data-call="{name}": {why}')
         return None
 
+    def usable_view(self, name: str) -> dict[str, Any] | None:
+        """The view `name` as the screen's tools list it, if the role may open it, else None."""
+        spec = self.usable.views.get(name)
+        return None if spec is None else {"kind": "view", "input": spec["input_schema"]}
+
     def open_view(self, name: str) -> dict[str, Any] | None:
         """The view `name` as a form or a link may lay it out, or None with a problem."""
-        if name in self.usable.views:
-            entry = {"kind": "view", "input": self.usable.views[name]["input_schema"]}
+        entry = self.usable_view(name)
+        if entry is not None:
             self.called[name] = entry
             return entry
         if name in self.views:
