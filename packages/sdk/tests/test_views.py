@@ -1394,12 +1394,13 @@ def test_a_grid_s_rows_call_the_actions_the_role_may_call() -> None:
         ({**MARK, "call": "nope"}, "the app has no action nope. This role may call attach, "),
         ({**MARK, "call": "stock"}, "stock is a query, and what a click calls shows nobody"),
         ({**MARK, "call": "history"}, "history is one of the built-ins every app gives an agent"),
-        ({**MARK, "call": "takings"}, "takings is a view, and a grid's action calls an action"),
+        ({**MARK, "call": "takings"}, 'takings is a view: open it with "view": "takings".'),
         ({**MARK, "call": "attach"}, "attach's argument poster is a file the person uploads"),
         ({**MARK, "args": {}}, "mark needs title: give each in args, from the field of the row"),
         ({**MARK, "args": {"title": "title", "colour": "title"}}, "args gives colour, which mark"),
-        ({**MARK, "call": "a-b"}, "calls an action by its name, such as mark_paid, not 'a-b'"),
-        ({"call": "mark", "args": {"title": "title"}}, "that calls mark needs a label"),
+        ({**MARK, "call": "a-b"}, "or the view it opens, such as mark_paid, not 'a-b'"),
+        ({"call": "mark", "args": {"title": "title"}}, 'each of a grid\'s actions is {"call"'),
+        ({**MARK, "label": " "}, "the grid's action mark needs a label: the words of its"),
         ({**MARK, "label": "x" * 41}, "has a label of 41 characters: keep to 40"),
         ({**MARK, "icon": "chek"}, "the icon 'chek', which isn't one of Cliquet's icons. Did"),
         ({**MARK, "icon": ["check"]}, "the icon \"['check']\", which isn't one of Cliquet's"),
@@ -1412,13 +1413,37 @@ def test_a_grid_s_rows_call_the_actions_the_role_may_call() -> None:
         ({**MARK, "confirm": " "}, "has the confirm ' ': give the question it asks before it"),
         ({**MARK, "confirm": True}, "has the confirm True: give the question it asks before"),
         ({**MARK, "confirm": "?" * 201}, "asks a question of 201 characters: keep to 200"),
-        ({"label": "Seen"}, 'each of a grid\'s actions is {"call": "mark_paid"'),
+        ({"label": "Seen"}, "needs call, the action it calls, or view, the view it opens, and"),
     ],
 )
 def test_the_check_reads_a_grid_s_action_as_it_reads_a_form_s(
     entry: dict[str, Any], wanted: str
 ) -> None:
     assert wanted in found(films_grid(entry), "owner")
+
+
+def test_a_grid_s_row_opens_a_view_with_its_fields() -> None:
+    receipt = {"view": "till", "label": "Open", "icon": "file-text", "args": {"receipt": "title"}}
+    takings = {"view": "takings", "label": "Takings", "icon": "coins"}
+    body, _ = parse(films_grid(receipt, takings))
+    # Each view the role may open is one of the screen's tools, as a link's view is.
+    staff = finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")
+    assert staff["tools"]["till"] == {"kind": "view", "input": MANIFEST["views"][0]["input_schema"]}
+    assert "takings" not in staff["tools"]
+    assert {"file-text", "coins", "ellipsis"} & set(staff["icons"]) == {"file-text"}
+    owner = finish({"arguments": {}, "body": body}, MANIFEST, "owner", "till")
+    assert owner["tools"]["takings"]["kind"] == "view"
+    assert {"file-text", "coins", "ellipsis"} <= set(owner["icons"])
+    # The check reads it as it reads a data-view form.
+    for entry, wanted in [
+        ({**receipt, "view": "record"}, 'record is an action: call it with "call": "record".'),
+        ({**receipt, "view": "stock"}, "the app has no view stock. Its views are takings and"),
+        ({**receipt, "args": {"colour": "title"}}, "args gives colour, which till doesn't take"),
+        ({**receipt, "call": "mark"}, "needs call, the action it calls, or view, the view it"),
+        ({**receipt, "confirm": "Open?"}, "opens a view, which changes nothing: only an action"),
+        ({**receipt, "args": {"lines": "title"}}, 'the row 1 has "Chinatown" in title, which '),
+    ]:
+        assert wanted in found(films_grid(entry)), entry
 
 
 def test_a_grid_has_a_few_actions_each_with_its_own_label() -> None:

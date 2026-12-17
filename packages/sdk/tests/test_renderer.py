@@ -3123,6 +3123,43 @@ def test_a_grid_s_rows_call_the_actions_their_fields_show(browser: Browser, host
     assert browser.evaluate(f"{menu}.matches(':popover-open')") is False
 
 
+def test_a_grid_s_row_opens_a_view_with_its_fields(browser: Browser, host: str) -> None:
+    # Open is a view the screen's tools list, Only lays the board itself out again; Remove is
+    # listed as a view, not as the action the entry calls, so it isn't drawn.
+    receipt = {"view": "receipt", "label": "Open", "args": {"note": "paid_to"}}
+    only = {"view": "board", "label": "Only", "args": {"note": "paid_to"}}
+    board = paying_screen(2, actions=[receipt, only, PAYING[2]])
+    board["tools"]["receipt"] = {"kind": "view", "input": board["tools"]["board"]["input"]}
+    board["tools"]["remove"]["kind"] = "view"
+    board["arguments"] = {"day": "2026-12-01"}
+    link = {"id": "same", "data-view": "board", "data-args": '{"note": "Shop 1"}'}
+    board["body"].append(["a", link, "Shop 1 only"])
+    there = screen("receipt", [["p", {"id": "there"}, "The receipt"]])
+    show(browser, host, {"board": board, "receipt": there}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(ROW_ACTIONS) == [
+        [["Open", "Open: Shop 0"], ["", "More: Shop 0"], ["Only", "Only: Shop 0"]],
+        [["Open", "Open: Shop 1"], ["", "More: Shop 1"], ["Only", "Only: Shop 1"]],
+    ]
+    # A click lays the view out with the row's fields, as a data-view link that names it
+    # does, the view's own arguments left behind: no action is called.
+    calls = browser.evaluate("window.calls.length")
+    browser.evaluate(f"{GRID}.dataset.drawn = 'before'; {DOC}.getElementById('same').click()")
+    wait_for(browser, f"window.calls.length === {calls + 1} && {GRID}.dataset.drawn !== 'before'")
+    press(browser, "More: Shop 1")
+    press(browser, "Only: Shop 1")
+    wait_for(browser, f"window.calls.length === {calls + 2}")
+    linked, pressed = browser.evaluate(f"window.calls.slice({calls})")
+    assert linked == pressed == {"tool": "board", "arguments": {"note": "Shop 1"}}
+    press(browser, "Open: Shop 1")
+    wait_for(browser, f"{DOC}.getElementById('there') !== null")
+    assert browser.evaluate("window.calls")[-1] == {
+        "tool": "receipt",
+        "arguments": {"note": "Shop 1"},
+    }
+    assert browser.evaluate(ACTION_CALLS) == []
+
+
 def test_a_row_s_refused_action_shows_why_above_the_grid_s_table(
     browser: Browser, host: str
 ) -> None:

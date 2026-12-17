@@ -2525,21 +2525,24 @@
     renderGrid(grid, context.scrolled === grid.key);
   }
 
-  // The actions of a grid's rows that the screen lists among its tools, each with the words of
-  // its button, its icon, its arguments, each from a field of the row, the field that shows it
-  // on a row, and the question it asks first, if any. One the screen doesn't list, as one the
-  // role may not call, isn't drawn.
+  // The actions of a grid's rows that the screen lists among its tools, each with its kind,
+  // action or view, the words of its button, its icon, its arguments, each from a field of the
+  // row, the field that shows it on a row, and the question an action asks first, if any. One
+  // the screen doesn't list as of its kind, as one the role may not use, isn't drawn.
   function gridActions(actions, screen) {
     if (!Array.isArray(actions)) return [];
+    const kindOf = (action) => (isText(action.call) ? "action" : "view");
+    const nameOf = (action) => (isText(action.call) ? action.call : action.view);
     return actions.filter((action) => isObject(action) && isText(action.label)
-      && isText(action.call) && toolOf(screen, action.call).kind === "action")
+      && isText(nameOf(action)) && toolOf(screen, nameOf(action)).kind === kindOf(action))
       .map((action) => ({
-        name: action.call,
+        kind: kindOf(action),
+        name: nameOf(action),
         label: action.label,
         icon: isText(action.icon) ? action.icon : null,
         args: isObject(action.args) ? action.args : {},
         when: isText(action.when) ? action.when : null,
-        confirm: isText(action.confirm) ? action.confirm : null,
+        confirm: isText(action.confirm) && kindOf(action) === "action" ? action.confirm : null,
       }));
   }
 
@@ -3335,13 +3338,19 @@
   // A click on one of a row's actions: call it with the row's values, then lay the view out
   // again, the grid keeping its sort, search, filters, page and scroll; or show the refusal in
   // the grid, above its table. Once laid out, the focus goes back to the same row's first
-  // action, wherever the row now sits, if it is in sight.
+  // action, wherever the row now sits, if it is in sight. One that opens a view lays it out
+  // afresh with the row's values, as a `data-view` form does.
   async function runAction(grid, row, action, control) {
     clearGridProblem(grid);
+    const args = rowArguments(action, row.record);
     const done = pressing(control);
     let drawn = false;
     try {
-      drawn = await callThenLayOut(action.name, rowArguments(action, row.record), {
+      if (action.kind === "view") {
+        await layOut(action.name, args);
+        return;
+      }
+      drawn = await callThenLayOut(action.name, args, {
         scrolled: grid.key,
         refused: (text) => showGridProblem(grid, text),
       });

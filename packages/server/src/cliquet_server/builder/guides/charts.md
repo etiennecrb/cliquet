@@ -201,7 +201,7 @@ grid = {
 
 ### Row actions
 
-A list people act on row by row, such as invoices to pay or films to mark seen, gives its grid `actions`: a last column of buttons that call the app's actions with each row's values. The grid keeps its sort, search, filters and pages, so a grid with actions needs no `<table>` of your own and no form per row.
+A list people act on row by row, such as invoices to pay or films to mark seen, gives its grid `actions`: a last column of buttons that call the app's actions, or open its views, with each row's values. The grid keeps its sort, search, filters and pages, so a grid with actions needs no `<table>` of your own and no form per row.
 
 ```python
 grid = {
@@ -238,13 +238,14 @@ grid = {
 }
 ```
 
-- Each entry calls one of the app's actions, `call`, under a `label`: its button's words, at most 40 characters, its own in the grid. `icon` is one of Cliquet's icons, as `data-icon` takes it. A grid has at most 8 entries.
-- `args` maps each argument of the action to the field of the row that gives it: `{"title": "title"}` calls `mark_seen` with the row's `title` as its `title`. It gives every argument the action requires. A row without a value, `null` or missing, leaves its argument out, so the argument's default applies.
+- Each entry calls one of the app's actions, `call`, or opens one of its views, `view`, under a `label`: its button's words, at most 40 characters, its own in the grid. `icon` is one of Cliquet's icons, as `data-icon` takes it. A grid has at most 8 entries.
+- `args` maps each argument of the action or view to the field of the row that gives it: `{"title": "title"}` calls `mark_seen` with the row's `title` as its `title`. It gives every argument the action requires. A row without a value, `null` or missing, leaves its argument out, so the argument's default applies.
 - `when` names a field of the rows that is `true` where the entry shows, and `false` or `null` where it doesn't: a film to see shows Seen, and a film seen shows Not seen. Without `when`, an entry shows on every row.
+- An entry with `view` opens the view with the row's values, as a `data-view` link does: `{"view": "film", "label": "Open", "args": {"title": "title"}}` opens each film's own screen. It changes nothing, so it takes no `confirm`.
 - The fields `args` and `when` name need no column: put them in the rows, as `to_see` and `seen` above.
 - `confirm` asks a question before the call, of at most 200 characters: the click opens it by the button, with a button under the entry's label that calls, and Cancel, which doesn't. Give it to what is hard to undo by hand, such as removing a record; an entry without it calls at once, and the app's history can undo any change.
 - Each row shows the first entry it has as a button, and the others in a menu behind a ⋯ button: put first the one people press most. The column has no header, and stays in sight on the right as the table scrolls sideways. On a phone, the button shows only its icon.
 - A click calls the action, as a form's button does: the button shows that it works, and a refusal shows above the table, in the action's own words. Once the action is done, the view is laid out again: the grid keeps its sort, search, filters, page and scroll, and the row moves to where its new values sort it.
 - Each control is named for screen readers by its label and the row's first cell, such as "Seen: Chinatown", and its ⋯ button "More: Chinatown".
-- The check reads each entry as it reads a `data-call` form: the action exists, `args` names only arguments it takes and gives each one it requires, none is a file, and each row's values fit their arguments' types where the entry shows. A query, a built-in or a view in `call` is refused.
-- `when` and the menu only decide what a row shows. What may happen is the role's and the action's rule: an entry whose action the role may not call is left out of that role's screen, not refused, and the action still refuses what its own checks refuse. So one grid serves every role, with no `{% if %}` around it.
+- The check reads each entry as it reads a form: the action or view exists, `args` names only arguments it takes and gives each one it requires, none of an action's is a file, and each row's values fit their arguments' types where the entry shows. A query or a built-in is refused, as is a view in `call` or an action in `view`.
+- `when` and the menu only decide what a row shows. What may happen is the role's and the action's rule: an entry whose action or view the role may not use is left out of that role's screen, not refused, and the action still refuses what its own checks refuse. So one grid serves every role, with no `{% if %}` around it.
