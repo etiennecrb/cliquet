@@ -107,6 +107,8 @@ _GRID_ROWS = 5000
 # has a few, each with a short label and a short question.
 _ACTION_KEYS = frozenset({"call", "view", "label", "icon", "args", "when", "confirm"})
 _GRID_ACTIONS = 8
+# How many of a grid's bulk actions its bar shows as buttons: the rest wait in a menu.
+_BULK_SHOWN = 3
 _ACTION_LABEL = 40
 _CONFIRM = 200
 # The field of a grouped grid's rows that sits a row in under the one above it, and how far.
@@ -897,7 +899,6 @@ def _actions_problem(actions: object) -> str | None:
             f"a grid's actions are a list of at most {_GRID_ACTIONS}, each "
             '{"call": "mark_paid", "label": "Paid", "args": {"invoice": "number"}}.'
         )
-    labels: set[str] = set()
     for entry in actions:
         if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "label" not in entry:
             return (
@@ -924,12 +925,6 @@ def _actions_problem(actions: object) -> str | None:
         where = f"the grid's action {label!r}"
         if len(label) > _ACTION_LABEL:
             return f"{where} has a label of {len(label)} characters: keep to {_ACTION_LABEL}."
-        if label in labels:
-            return (
-                f"two of the grid's actions read {label!r}: give each its own label, which a "
-                "screen reader and a script's click tell them apart by."
-            )
-        labels.add(label)
         icon = entry.get("icon")
         if icon is not None and not (isinstance(icon, str) and icon in icons.tags()):
             return (
@@ -975,8 +970,11 @@ def _row_actions_problem(
     gives them, or None. Each action the role may call, and each view it may open, becomes one
     of the screen's tools, and one the app has but the role may not use is left out of its
     screen, not refused: one view serves several roles, and the call is held to the role
-    anyway."""
-    shown = 0
+    anyway. An entry whose one argument is a list acts on the rows the person selects, at
+    once: see `_bulk_problem`."""
+    if wrong := _labels_problem(actions, checking):
+        return wrong
+    shown = bulk = 0
     for entry in actions:
         calls = "call" in entry
         name = entry["call" if calls else "view"]
@@ -989,18 +987,99 @@ def _row_actions_problem(
         schema = tool["input"]
         takes, required = _schema(schema)
         args: dict[str, str] = entry.get("args", {})
-        upload = checking.usable.actions[name].get("file_argument") if calls else None
-        if wrong := _args_problem(name, set(args), takes, required, upload):
-            return f"{where}: {wrong}"
-        for number, row in enumerate(rows, 1):
-            if wrong := _row_arguments_problem(entry, name, row, number, schema, required):
+        items = _bulk_items(args, schema)
+        if items is not None:
+            if wrong := _bulk_problem(entry, name, calls, items, rows, schema, required):
                 return f"{where}: {wrong}"
+            bulk += 1
+        else:
+            upload = checking.usable.actions[name].get("file_argument") if calls else None
+            if wrong := _args_problem(name, set(args), takes, required, upload):
+                return f"{where}: {wrong}"
+            for number, row in enumerate(rows, 1):
+                if wrong := _row_arguments_problem(entry, name, row, number, schema, required):
+                    return f"{where}: {wrong}"
+            shown += 1
         checking.called[name] = tool
         if "icon" in entry:
             checking.drawn.add(entry["icon"])
-        shown += 1
-    if shown > 1:
+    if shown > 1 or bulk > _BULK_SHOWN:
         checking.drawn.add(_MORE_ICON)
+    return None
+
+
+def _labels_problem(actions: list[dict[str, Any]], checking: _Checking) -> str | None:
+    """What is wrong with the labels of a grid's actions, or None: each row action's is its
+    own among the rows', and each bulk action's among the bar's. A row's and a bulk action's
+    may be the same, as they sit apart under other names: "Seen" on the bar, "Seen:
+    Chinatown" on a row. An action is bulk by its own type, for every role alike."""
+    labels: set[tuple[bool, str]] = set()
+    for entry in actions:
+        schema = checking.inputs.get(entry["call"]) if "call" in entry else None
+        bulk = schema is not None and _bulk_items(entry.get("args", {}), schema) is not None
+        if (bulk, entry["label"]) in labels:
+            kind = "bulk actions" if bulk else "row actions"
+            return (
+                f"two of the grid's {kind} read {entry['label']!r}: give each its own label, "
+                "which a screen reader and a script's click tell them apart by."
+            )
+        labels.add((bulk, entry["label"]))
+    return None
+
+
+def _bulk_items(args: dict[str, str], schema: Any) -> object | None:
+    """The schema of each item of the list an entry's one argument takes, which makes it a
+    bulk entry, or None for an entry of each row."""
+    if len(args) != 1:
+        return None
+    return tools.items_of(_property(schema, next(iter(args))), schema)
+
+
+def _property(schema: Any, name: str) -> object:
+    """The schema of the argument `name` of a function's input schema, or None."""
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    return properties.get(name) if isinstance(properties, dict) else None
+
+
+def _bulk_problem(
+    entry: dict[str, Any],
+    name: str,
+    calls: bool,
+    items: object,
+    rows: list[dict[str, Any]],
+    schema: Any,
+    required: set[str],
+) -> str | None:
+    """What is wrong with a bulk entry, or None: one whose `args` gives a list, which takes
+    the field of each row the person selects, where its `when` is true, in one call. So it
+    calls an action, which needs no other argument, and each row's value fits the list's
+    items."""
+    [(argument, field)] = entry["args"].items()
+    if not calls:
+        return (
+            f"{name} takes {argument} as a list, which a grid gives from the rows the person "
+            "selects, and a view opens for one row. Call an action that takes the list, or open "
+            "the view with one row's values."
+        )
+    missing = sorted(required - {argument})
+    if missing:
+        return (
+            f"{name} needs {tools.listed(missing)} beside {argument}, the list of the rows "
+            f"selected, and nothing gives {'it' if len(missing) == 1 else 'them'}: a bulk "
+            f"action takes only that list. Give {missing[0]} a default, or call an action "
+            "that takes the list alone."
+        )
+    for number, row in enumerate(rows, 1):
+        if "when" in entry and row.get(entry["when"]) is not True:
+            continue
+        value = row.get(field)
+        if value is None:
+            return (
+                f"the row {number} has no {field}, which {name} takes in its list {argument}. "
+                "Give every row a value, or leave the row out of the action with when."
+            )
+        if not tools.fits(value, items, schema):
+            return _unfit(number, value, field, name, f"an item of {argument}", items, schema)
     return None
 
 
@@ -1059,8 +1138,7 @@ def _row_edits_problem(
         upload = checking.usable.actions[name].get("file_argument")
         if wrong := _args_problem(name, {*args, arg}, takes, required, upload):
             return f"{where}: {wrong}"
-        properties = schema.get("properties") if isinstance(schema, dict) else None
-        expected = properties.get(arg) if isinstance(properties, dict) else None
+        expected = _property(schema, arg)
         edited = tools.edited(expected, schema)
         if edited is None:
             return (
@@ -1778,6 +1856,8 @@ class _Checking:
         # A kind's handler is no caller's: a form naming it names an action the app lacks.
         self.actions = {spec["name"] for spec in manifest["actions"]} - tools.handlers(manifest)
         self.queries = {spec["name"] for spec in manifest["queries"]}
+        # Each action's input schema, whichever role may call it.
+        self.inputs = {spec["name"]: spec["input_schema"] for spec in manifest["actions"]}
         self.problems: list[str] = []
         self.called: dict[str, dict[str, Any]] = {}
         # The icons the screen's grids draw for their actions, beside those its tree names.

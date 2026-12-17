@@ -193,6 +193,28 @@ def edited(schema: object, root: object) -> Literal["choice", "yes/no"] | None:
     """How a grid's cell edits an argument of this schema: a choice, a `Literal` or an enum
     with a value other than null, or a yes/no, a bool. None for any other type. An optional
     one, `| None`, is the same. `root` holds the `$defs` a `$ref` names."""
+    node = _unwrapped(schema, root)
+    if node is None:
+        return None
+    enum = node.get("enum")
+    if isinstance(enum, list):
+        return "choice" if any(value is not None for value in enum) else None
+    return "yes/no" if node.get("type") == "boolean" else None
+
+
+def items_of(schema: object, root: object) -> object | None:
+    """The schema of each item of a list argument of this schema, such as `list[str]`, or
+    None when it takes no list. An optional one, `| None`, is the same, and a list of anything
+    gives `{}`. `root` holds the `$defs` a `$ref` names."""
+    node = _unwrapped(schema, root)
+    if node is None or node.get("type") != "array":
+        return None
+    return node.get("items", {})
+
+
+def _unwrapped(schema: object, root: object) -> dict[str, Any] | None:
+    """The object schema `schema` is, its `$ref`s followed and its `| None` taken off, or
+    None when it is several types."""
     node = _followed(schema, root)
     branches = node.get("anyOf") if node else None
     if isinstance(branches, list):
@@ -200,12 +222,7 @@ def edited(schema: object, root: object) -> Literal["choice", "yes/no"] | None:
             one for one in branches if not (isinstance(one, dict) and one.get("type") == "null")
         ]
         node = _followed(others[0], root) if len(others) == 1 else None
-    if node is None:
-        return None
-    enum = node.get("enum")
-    if isinstance(enum, list):
-        return "choice" if any(value is not None for value in enum) else None
-    return "yes/no" if node.get("type") == "boolean" else None
+    return node
 
 
 def _followed(schema: object, root: object) -> dict[str, Any] | None:

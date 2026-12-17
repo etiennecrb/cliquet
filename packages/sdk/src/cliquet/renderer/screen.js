@@ -2336,6 +2336,8 @@
         none: "No rows", noMatch: "No row matches. ", yes: "Yes", no: "No",
         total: "Total", avg: "Avg", min: "Min", max: "Max", count: "Count",
         series: "Series", label: "Label", actions: "Actions", more: "More", cancel: "Cancel",
+        select: "Select", selectAll: "Select all", unselect: "Clear the selection",
+        selected: (count) => `${count} selected`,
         units: { day: "d", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2356,6 +2358,9 @@
         none: "Aucune ligne", noMatch: "Aucune ligne ne correspond. ", yes: "Oui", no: "Non",
         total: "Total", avg: "Moy.", min: "Min", max: "Max", count: "Nombre",
         series: "Série", label: "Libellé", actions: "Actions", more: "Plus", cancel: "Annuler",
+        select: "Sélectionner", selectAll: "Tout sélectionner",
+        unselect: "Effacer la sélection",
+        selected: (count) => `${count} ${count > 1 ? "sélectionnés" : "sélectionné"}`,
         units: { day: "j", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2445,6 +2450,8 @@
   const GRID_SMALL = 10;
   const GRID_TOOLS = ["sort", "search", "filters", "pages"];
   const GRID_CHOICES = 12;
+  // How many of a grid's bulk actions its bar shows as buttons: the rest wait in a ⋯ menu.
+  const BULK_SHOWN = 3;
   // The title of the group of a grouped grid's rows that have no value of the field.
   const GRID_NONE = "—";
   const GRID_NO_GROUP = Symbol("no group");
@@ -2504,11 +2511,31 @@
       return made;
     });
     for (const column of columns) column.filter = gridFilter(column, rows);
+    const actions = gridActions(spec.actions, context.screen);
+    const bulk = actions.filter((action) => action.list !== null);
+    // A row is selected only where a bulk action takes it: where its `when` allows it and the
+    // row has the value. It is known by the values the bulk actions take of it, and its place
+    // among the rows that share them, so that it stays selected as the rows move and once the
+    // view is laid out again, and two rows that share them are still two. Any other has none.
+    const keyed = [...new Set(bulk.map((action) => action.args[action.list]))];
+    const valueOf = (record, field) => (has(record, field) ? record[field] : null);
+    const shared = new Map();
+    for (const row of rows) {
+      const taken = bulk.some((action) =>
+        shows(action, row) && has(rowArguments(action, row.record), action.list));
+      const values = JSON.stringify(keyed.map((field) => valueOf(row.record, field)));
+      const place = shared.get(values) || 0;
+      if (taken) shared.set(values, place + 1);
+      row.key = taken ? `${values}#${place}` : null;
+    }
     const grid = {
       key: `${context.grids.length}:${columns.map((c) => c.field).join(",")}`,
       id: `s-grid-${++grids}`,
       columns,
-      actions: gridActions(spec.actions, context.screen),
+      actions: actions.filter((action) => action.list === null), // each row's own
+      bulk, // those of the rows the person selects, in the bar above the table
+      selected: new Set(), // the keys of the rows selected
+      matching: [], // the rows that pass its search and filters, as last drawn
       rows,
       groups: [...groups.values()],
       tools: gridTools(spec.tools, rows.length),
@@ -2533,8 +2560,10 @@
 
   // The actions of a grid's rows that the screen lists among its tools, each with its kind,
   // action or view, the words of its button, its icon, its arguments, each from a field of the
-  // row, the field that shows it on a row, and the question an action asks first, if any. One
-  // the screen doesn't list as of its kind, as one the role may not use, isn't drawn.
+  // row, the field that shows it on a row, the question an action asks first, if any, and the
+  // argument of a bulk action: an action whose one argument is a list, of the field of each
+  // row selected. One the screen doesn't list as of its kind, as one the role may not use,
+  // isn't drawn.
   function gridActions(actions, screen) {
     if (!Array.isArray(actions)) return [];
     const kindOf = (action) => (isText(action.call) ? "action" : "view");
@@ -2549,7 +2578,18 @@
         args: isObject(action.args) ? action.args : {},
         when: isText(action.when) ? action.when : null,
         confirm: isText(action.confirm) && kindOf(action) === "action" ? action.confirm : null,
+        list: kindOf(action) === "action" ? listArgument(action.args, toolOf(screen, action.call))
+          : null,
       }));
+  }
+
+  // The argument a bulk action takes the selected rows' values in, as the check reads it: the
+  // one its `args` names, when it takes a list, or null.
+  function listArgument(args, tool) {
+    const names = isObject(args) ? Object.keys(args) : [];
+    if (names.length !== 1 || !isObject(tool.input)) return null;
+    const node = plainProperty(tool.input, names[0]);
+    return node && node.type === "array" ? names[0] : null;
   }
 
   // The tools a grid shows: those it lists, or, when it lists none, every tool past a few
@@ -2624,17 +2664,22 @@
   // {options} for a Literal or an enum, its values with null left out, {options: null} for a
   // bool, or null for any other type. An optional one, `| None`, is the same.
   function editedValues(schema, name) {
-    let node = propertyOf(schema, name);
-    if (node && Array.isArray(node.anyOf)) {
-      const others = node.anyOf.filter((part) => !(isObject(part) && part.type === "null"));
-      node = others.length === 1 ? resolve(schema, others[0]) : null;
-    }
+    const node = plainProperty(schema, name);
     if (!node) return null;
     if (Array.isArray(node.enum)) {
       const options = node.enum.filter((value) => value !== null);
       return options.length ? { options } : null;
     }
     return node.type === "boolean" ? { options: null } : null;
+  }
+
+  // The schema of one property of a tool's input without its `| None`, or null when it is
+  // several types.
+  function plainProperty(schema, name) {
+    const node = propertyOf(schema, name);
+    if (!node || !Array.isArray(node.anyOf)) return node;
+    const others = node.anyOf.filter((part) => !(isObject(part) && part.type === "null"));
+    return others.length === 1 ? resolve(schema, others[0]) : null;
   }
 
   // A text with its first letter in capitals.
@@ -2715,13 +2760,19 @@
     }
     const { sort, search, page, open, showing } = grid;
     const { scrollTop: top, scrollLeft: left } = grid.parts.scroll;
-    return { sort, search, filters, page, open, showing, top, left };
+    const selected = new Set(grid.selected);
+    return { sort, search, filters, page, open, showing, top, left, selected };
   }
 
   // Give a grid what the person did to the one in its place before, where it still has the
-  // tool and its columns still filter the same way.
+  // tool and its columns still filter the same way, and the rows they selected that it still
+  // has.
   function restoreGrid(grid, kept) {
     if (!kept) return;
+    if (grid.bulk.length) {
+      const keys = new Set(grid.rows.map((row) => row.key));
+      grid.selected = new Set([...kept.selected].filter((key) => keys.has(key)));
+    }
     const tools = grid.tools;
     if (tools.has("sort")) grid.sort = kept.sort;
     if (tools.has("search")) grid.search = kept.search;
@@ -2815,6 +2866,7 @@
       parts.panel = filterPanel(grid, filtered);
       box.append(parts.chips, parts.panel);
     }
+    if (grid.bulk.length) box.append(selectionBar(grid));
     const scroll = make("div", "layout-scroll-x s-grid-scroll");
     // A box that scrolls is reached by the keyboard, to scroll it with the arrows.
     scroll.tabIndex = 0;
@@ -2843,6 +2895,19 @@
     parts.headers = grid.columns.map((column) => {
       const th = make("th", column.kind === "number" ? "layout-end" : "");
       th.setAttribute("scope", "col");
+      // The first header ticks every row the search and the filters leave, on every page.
+      if (column.index === 0 && grid.bulk.length) {
+        parts.all = tick(words.selectAll, () => {
+          const matching = grid.matching.filter((row) => row.key !== null);
+          const all = matching.every((row) => grid.selected.has(row.key));
+          for (const row of matching) {
+            if (all) grid.selected.delete(row.key);
+            else grid.selected.add(row.key);
+          }
+          renderSelection(grid);
+        });
+        th.append(parts.all);
+      }
       if (tools.has("sort")) {
         const sort = pageButton("s-grid-sort", column.header, () => sortBy(grid, column.index));
         const arrow = make("span", "s-grid-arrow");
@@ -2919,6 +2984,68 @@
   // The drawing of an icon a grid shows, as a list to append: none when the screen lacks it.
   function gridIcon(grid, name) {
     return has(grid.icons, name) ? [drawIcon(grid.icons[name])] : [];
+  }
+
+  // A checkbox that selects rows, named for screen readers and a script's click.
+  function tick(name, onChange) {
+    const box = make("input", "s-grid-tick");
+    box.type = "checkbox";
+    box.setAttribute("aria-label", name);
+    box.addEventListener("change", onChange);
+    return box;
+  }
+
+  // The bar of a grid's selected rows, over its table while it has some: how many, a button
+  // that clears them, and the bulk actions, a few as buttons and the rest in a ⋯ menu.
+  function selectionBar(grid) {
+    const { parts } = grid;
+    const bar = make("div", "s-grid-selection");
+    parts.selected = make("span", "s-grid-selected");
+    parts.selected.setAttribute("aria-live", "polite");
+    const clear = pageButton("ghost small icon", "", () => {
+      grid.selected.clear();
+      renderSelection(grid);
+      parts.all.focus();
+    });
+    clear.setAttribute("aria-label", words.unselect);
+    clear.title = words.unselect;
+    clear.append(...gridIcon(grid, "x"));
+    const acts = actionControls(grid, grid.bulk, {
+      buttons: BULK_SHOWN,
+      id: `${grid.id}-bulk`,
+      named: (text) => text,
+      run: (action, control) => runBulk(grid, action, control),
+    });
+    parts.bulk = acts.shown;
+    parts.bulkMore = acts.more;
+    bar.append(parts.selected, clear, acts.element);
+    bar.hidden = true;
+    parts.selection = bar;
+    return bar;
+  }
+
+  // Show how many of a grid's rows are selected, on its bar and in every box that ticks them,
+  // the bulk actions that at least one of them allows, and the header's box: ticked when
+  // every row that passes the search and the filters is, and neither when some are.
+  function renderSelection(grid) {
+    const { parts } = grid;
+    if (!grid.bulk.length) return;
+    const selected = grid.rows.filter((row) => grid.selected.has(row.key));
+    for (const row of grid.rows) if (row.tick) row.tick.checked = grid.selected.has(row.key);
+    const matching = grid.matching.filter((row) => row.key !== null);
+    const ticked = matching.filter((row) => grid.selected.has(row.key)).length;
+    parts.all.checked = ticked > 0 && ticked === matching.length;
+    parts.all.indeterminate = ticked > 0 && ticked < matching.length;
+    parts.all.disabled = !matching.length;
+    parts.selection.hidden = !selected.length;
+    parts.selected.textContent = words.selected(selected.length);
+    for (const [action, control] of parts.bulk) {
+      control.hidden = !selected.some((row) => shows(action, row));
+    }
+    if (parts.bulkMore) {
+      const others = grid.bulk.slice(BULK_SHOWN);
+      parts.bulkMore.hidden = others.every((action) => parts.bulk.get(action).hidden);
+    }
   }
 
   // The panel of a grid's filters, behind its Filters button: one for each column that has one.
@@ -3280,6 +3407,19 @@
       if (sign) cell.setAttribute("data-variant", sign);
       if (first) cell.setAttribute("scope", "row");
       if (first && row.indent) cell.classList.add(`s-grid-indent-${row.indent}`);
+      // A row is selected by a box before its first cell's content, so no column is added. A
+      // row no bulk action takes keeps the box's room, empty, so the names line up.
+      if (first && grid.bulk.length && row.key === null) {
+        cell.prepend(make("span", "s-grid-no-tick"));
+      } else if (first && grid.bulk.length) {
+        row.tick = tick(rowName(row, words.select), () => {
+          if (row.tick.checked) grid.selected.add(row.key);
+          else grid.selected.delete(row.key);
+          renderSelection(grid);
+        });
+        row.tick.checked = grid.selected.has(row.key);
+        cell.prepend(row.tick);
+      }
       if (long) cell.setAttribute("title", whole);
       tr.append(cell);
     }
@@ -3290,47 +3430,76 @@
 
   // The cell of a row's actions, pinned on the right: the first its `when` shows is a button,
   // and the others sit in a menu behind a ⋯ button. Each control is named by its words and the
-  // row's first cell, such as "Seen: Chinatown", so that a screen reader and a script's click
-  // tell the rows apart. The colon is a plain one in every language, as a script types it.
+  // row's first cell: see `rowName`.
   function actionsCell(grid, row) {
     const cell = make("td", "s-grid-actions");
-    const shown = grid.actions.filter((action) =>
-      action.when === null || (has(row.record, action.when) && row.record[action.when] === true));
+    const shown = grid.actions.filter((action) => shows(action, row));
     if (!shown.length) return cell;
-    const named = (text) => rowName(row, text);
-    // `pressed` gives the control that shows the click works: the button, or a menu's ⋯.
+    const { element } = actionControls(grid, shown, {
+      buttons: 1,
+      id: `${grid.id}-row-${row.index}`,
+      named: (text) => rowName(row, text),
+      run: (action, control) => runAction(grid, row, action, control),
+    });
+    // On a phone, the first shows its icon alone: its words are its title too.
+    element.firstChild.title = shown[0].label;
+    cell.append(element);
+    return cell;
+  }
+
+  // Whether a row shows an action, or a bulk one takes it: where its `when` is true.
+  function shows(action, row) {
+    const { when } = action;
+    return when === null || (has(row.record, when) && row.record[when] === true);
+  }
+
+  // The controls of a few actions: the first `buttons` are buttons, and the others sit in a
+  // menu behind a ⋯ button, each named for screen readers by `named` of its words. A click
+  // asks the action's question first, if it has one, by an id of its own from `id`, then
+  // `run`s it with the control that shows it works: its button, or the ⋯ of a menu, which
+  // closes. Gives the element, each action's control, its button or its menu's item, and the
+  // ⋯ button, if any.
+  function actionControls(grid, actions, { buttons, id, named, run }) {
     const control = (action, className, pressed) => {
+      const asks = `${id}-confirm-${actions.indexOf(action)}`;
       const button = pageButton(className, "", () => {
-        const shows = pressed(button);
-        if (action.confirm) confirmAction(grid, row, action, shows);
-        else runAction(grid, row, action, shows);
+        const works = pressed(button);
+        if (action.confirm) confirmAction(grid, action, works, asks, run);
+        else run(action, works);
       });
       button.append(...gridIcon(grid, action.icon), make("span", "s-grid-label", action.label));
       button.setAttribute("aria-label", named(action.label));
       return button;
     };
-    const [first, ...others] = shown;
-    const button = control(first, "outline small s-grid-act", (itself) => itself);
-    // On a phone it shows its icon alone: its words are its title too.
-    button.title = first.label;
-    const controls = make("div", "s-grid-acts", button);
+    const element = make("div", "s-grid-acts");
+    const shown = new Map();
+    let more = null;
+    for (const action of actions.slice(0, buttons)) {
+      const button = control(action, "outline small s-grid-act", (itself) => itself);
+      shown.set(action, button);
+      element.append(button);
+    }
+    const others = actions.slice(buttons);
     if (others.length) {
-      const more = make("button", "ghost small icon s-grid-menu");
+      more = make("button", "ghost small icon s-grid-menu");
       more.type = "button";
       more.setAttribute("aria-label", named(words.more));
       more.title = words.more;
       more.append(...gridIcon(grid, "ellipsis"));
-      const menu = rowMenu(more, `${grid.id}-menu-${row.index}`);
+      const menu = rowMenu(more, `${id}-menu`);
       // A choice closes the menu: its ⋯ button shows that the call works.
       const closing = () => {
         menu.hidePopover();
         return more;
       };
-      for (const action of others) menu.append(make("li", "", control(action, "", closing)));
-      controls.append(more, menu);
+      for (const action of others) {
+        const item = make("li", "", control(action, "", closing));
+        shown.set(action, item);
+        menu.append(item);
+      }
+      element.append(more, menu);
     }
-    cell.append(controls);
-    return cell;
+    return { element, shown, more };
   }
 
   // The name a row's control gives screen readers: its words and the row's first cell, such
@@ -3364,7 +3533,8 @@
     const name = rowName(row, column.header);
     const key = (one) => JSON.stringify(rowArguments(edit, one.record));
     const same = Object.keys(edit.args).length ? (one) => key(one) === key(row) : null;
-    const again = (tr) => tr.children[column.index].querySelector("button, input");
+    const again = (tr) =>
+      tr.children[column.index].querySelector(":is(button, input):not(.s-grid-tick)");
     const call = (value, control, undo) =>
       runAction(grid, row, edit, control, { set: { [edit.arg]: value }, same, again, undo });
     if (edit.options) return choiceMenu(grid, row, column, content, { current, name, call });
@@ -3419,11 +3589,11 @@
   }
 
   // Ask before an action that is hard to undo by hand: a popover by the control, with the
-  // action's question, a button that calls it, and one that doesn't, which has the focus.
+  // action's question, a button that `run`s it, and one that doesn't, which has the focus.
   // Escape and a click elsewhere close it too, calling nothing.
-  function confirmAction(grid, row, action, control) {
+  function confirmAction(grid, action, control, id, run) {
     const ask = make("div", "s-grid-confirm");
-    ask.id = `${grid.id}-confirm-${row.index}`;
+    ask.id = id;
     ask.setAttribute("popover", "");
     ask.setAttribute("role", "dialog");
     ask.setAttribute("aria-label", action.confirm);
@@ -3438,7 +3608,7 @@
     const cancel = pageButton("outline small", words.cancel, () => ask.hidePopover());
     const confirm = pageButton("small", action.label, () => {
       ask.hidePopover();
-      runAction(grid, row, action, control);
+      run(action, control);
     });
     const buttons = make("div", "s-grid-confirm-buttons");
     buttons.append(cancel, confirm);
@@ -3446,7 +3616,7 @@
     ask.addEventListener("toggle", (event) => {
       if (event.newState === "closed") ask.remove();
     });
-    control.closest("td").append(ask);
+    control.parentElement.append(ask);
     ask.showPopover();
     cancel.focus();
   }
@@ -3486,6 +3656,41 @@
     const now = laid && laid.rows.find((one) => one.tr && found(one));
     const target = now && now.tr.isConnected && again(now.tr);
     if (target) target.focus({ preventScroll: true });
+  }
+
+  // A click on a bulk action: call it once, with the list of the values it takes of every row
+  // selected that it allows, shown or not, in the view's order; then lay the view out again,
+  // the grid keeping its sort, search, filters, page and scroll, the selection cleared and the
+  // focus on the header's box. A refusal keeps the selection, and shows in the grid.
+  async function runBulk(grid, action, control) {
+    clearGridProblem(grid);
+    const values = grid.rows
+      .filter((row) => grid.selected.has(row.key) && shows(action, row))
+      .map((row) => rowArguments(action, row.record)[action.list])
+      .filter((value) => value !== undefined);
+    const done = pressing(control);
+    let kept = false;
+    let drawn = false;
+    try {
+      drawn = await callThenLayOut(action.name, { [action.list]: values }, {
+        scrolled: grid.key,
+        refused: (text) => showGridProblem(grid, text),
+        // The grid laid out now, which a layout during the call may have put in its place.
+        kept: (screen) => {
+          kept = true;
+          for (const one of [grid, ...state.grids]) if (one.key === grid.key) one.selected.clear();
+          return screen.arguments;
+        },
+      });
+    } finally {
+      done();
+    }
+    // A change kept whose view wasn't laid out again still clears its selection.
+    if (kept && !drawn) renderSelection(grid);
+    const focused = document.activeElement;
+    if (!drawn || (focused && focused !== document.body)) return;
+    const laid = state.grids.find((one) => one.key === grid.key);
+    if (laid && laid.parts.all) laid.parts.all.focus({ preventScroll: true });
   }
 
   // A row's first action, the control a click on one of its actions gives the focus back to.
@@ -3538,6 +3743,7 @@
       .map((group) => ({ group, rows: sorted(grid, group.rows).filter((r) => passes(grid, r)) }))
       .filter((part) => part.rows.length);
     const matching = groups.flatMap((part) => part.rows);
+    grid.matching = matching; // the rows that pass, on every page, which the header ticks
     const paged = Boolean(parts.next);
     const pages = Math.max(1, Math.ceil(matching.length / GRID_PAGE));
     grid.page = Math.max(0, Math.min(grid.page, pages - 1));
@@ -3625,6 +3831,7 @@
         parts.next.focus();
       }
     }
+    renderSelection(grid);
   }
 
   // How many cells a row of the grid holds: its columns', and its actions'.

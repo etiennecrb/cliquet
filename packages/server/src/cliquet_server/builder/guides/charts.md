@@ -238,7 +238,7 @@ grid = {
 }
 ```
 
-- Each entry calls one of the app's actions, `call`, or opens one of its views, `view`, under a `label`: its button's words, at most 40 characters, its own in the grid. `icon` is one of Cliquet's icons, as `data-icon` takes it. A grid has at most 8 entries.
+- Each entry calls one of the app's actions, `call`, or opens one of its views, `view`, under a `label`: its button's words, at most 40 characters, its own among the rows' entries. `icon` is one of Cliquet's icons, as `data-icon` takes it. A grid has at most 8 entries.
 - `args` maps each argument of the action or view to the field of the row that gives it: `{"title": "title"}` calls `mark_seen` with the row's `title` as its `title`. It gives every argument the action requires. A row without a value, `null` or missing, leaves its argument out, so the argument's default applies.
 - `when` names a field of the rows that is `true` where the entry shows, and `false` or `null` where it doesn't: a film to see shows Seen, and a film seen shows Not seen. Without `when`, an entry shows on every row.
 - An entry with `view` opens the view with the row's values, as a `data-view` link does: `{"view": "film", "label": "Open", "args": {"title": "title"}}` opens each film's own screen. It changes nothing, so it takes no `confirm`.
@@ -249,6 +249,33 @@ grid = {
 - Each control is named for screen readers by its label and the row's first cell, such as "Seen: Chinatown", and its ⋯ button "More: Chinatown". The ⋯ button's word is in the app's language: "Plus: Chinatown" in French. `builder.click` takes these names to reach the one row's: `{"click": "Seen: Chinatown"}`.
 - The check reads each entry as it reads a form: the action or view exists, `args` names only arguments it takes and gives each one it requires, none of an action's is a file, and each row's values fit their arguments' types where the entry shows. A query or a built-in is refused, as is a view in `call` or an action in `view`.
 - `when` and the menu only decide what a row shows. What may happen is the role's and the action's rule: an entry whose action or view the role may not use is left out of that role's screen, not refused, and the action still refuses what its own checks refuse. So one grid serves every role, with no `{% if %}` around it.
+
+### Bulk actions on the rows ticked
+
+What people do to many rows at once, such as marking five films seen or settling a month of expenses, is one action that takes a list, never a loop of calls. Give its entry in `actions` the list as its one argument: it is then a bulk action, and the person ticks the rows it acts on.
+
+```python
+"actions": [
+    {
+        "call": "mark_seen_all",
+        "label": "Seen",
+        "icon": "check",
+        "args": {"titles": "title"},
+        "when": "to_see",
+        "confirm": "Mark these films seen?",
+    },
+]
+```
+
+Here the app's action `mark_seen_all` takes `titles: list[str]`, and marks each film seen in one change. Its label is its own among the bulk actions, and may be a row action's too, as here: the bar's button reads "Seen", and a row's is named "Seen: Chinatown".
+
+- An entry whose `args` maps one argument, a list, takes that field of each row ticked: `{"titles": "title"}` calls `mark_seen_all` with the titles of the rows ticked, in the order you sent them. Its other arguments need defaults: nothing else gives them. A `view` takes no list.
+- One call is one change: the action keeps it or refuses it whole, and the app's history holds it as one entry, which one undo reverts. A loop of calls can stop halfway.
+- Each row a bulk action takes, where its `when` is true, starts its first cell with a box that ticks it, that row alone, even beside a row with the same values. The first header's box ticks every such row the search and the filters leave, on every page. Once rows are ticked, a bar above the table says how many, such as "3 selected", with the bulk actions as buttons, the others past three in a ⋯ menu, and a cross that clears the ticks. A grid with no bulk action the role may call has no boxes.
+- The ticks stay as the person sorts, searches, filters and turns pages, and the action takes every row ticked, shown or not. `when` narrows it: the action takes only the rows ticked where its field is `true`, and its button shows while one of them is.
+- `confirm` asks first, as a row action's does. A refusal keeps the ticks and shows above the table. Once the change is kept, the ticks clear and the view is laid out again, the grid keeping its sort, search, filters, page and scroll.
+- Each box is named for screen readers by the row's first cell, such as "Select: Chinatown" ("Sélectionner: Chinatown" in French), and the header's "Select all". `builder.click` ticks rows by these names, then presses the bar's button by its label: `[{"click": "Select: Chinatown"}, {"click": "Select: Carnage"}, {"click": "Seen"}]`. Once rows are ticked, the bar comes first, so `{"click": "Seen"}` presses its button, not the first row's.
+- The check reads a bulk action as a row's, and holds each row's value to the type of the list's items where its `when` is true, `null` included: it needs a value in every row it may take.
 
 ### Cells people change
 

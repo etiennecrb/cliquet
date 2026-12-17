@@ -547,6 +547,13 @@ MANIFEST: dict[str, Any] = {
             "input_schema": arguments_schema(title=str, stars=Literal[1, 2, 3, 4, 5]),
             "output_schema": None,
         },
+        # Marks many films seen at once, as only the owner may: a grid's bulk action.
+        {
+            "name": "mark_all",
+            "roles": ["owner"],
+            "input_schema": arguments_schema(titles=list[str]),
+            "output_schema": None,
+        },
     ],
     "queries": [{"name": "stock", "roles": ["owner", "staff"], "input_schema": {}}],
     "views": [
@@ -1459,7 +1466,9 @@ def test_a_grid_s_row_opens_a_view_with_its_fields() -> None:
         ({**receipt, "args": {"colour": "title"}}, "args gives colour, which till doesn't take"),
         ({**receipt, "call": "mark"}, "needs call, the action it calls, or view, the view it"),
         ({**receipt, "confirm": "Open?"}, "opens a view, which changes nothing: only an action"),
-        ({**receipt, "args": {"lines": "title"}}, 'the row 1 has "Chinatown" in title, which '),
+        ({**receipt, "args": {"receipt": "stars"}}, "the row 1 has 4 in stars, which till can"),
+        # A view opens for one row: it takes no list of the rows selected.
+        ({**receipt, "args": {"lines": "title"}}, "till takes lines as a list, which a grid "),
     ]:
         assert wanted in found(films_grid(entry)), entry
 
@@ -1470,14 +1479,14 @@ def test_a_grid_has_a_few_actions_each_with_its_own_label() -> None:
     # One may ask a question before it calls.
     assert found(films_grid({**REMOVE, "confirm": "Remove this film?"}), "owner") == ""
     assert "a grid's actions are a list of at most 8" in found(films_grid(*eight, MARK))
-    assert "two of the grid's actions read 'Seen'" in found(films_grid(MARK, MARK))
+    assert "two of the grid's row actions read 'Seen'" in found(films_grid(MARK, MARK))
     # An inbox's handler is nobody's to call: a row can't call it either.
     inbox = {**MANIFEST, "inbox": [{"name": "ticket", "handler": "remove", "add": [], "roles": []}]}
     body, _ = parse(films_grid(REMOVE))
     problems, called = check(body, {}, inbox, "owner", "till")
     assert problems == [
         "the grid's action 'Remove': the app has no action remove. This role may call attach, "
-        "count, find, mark, price, rate and record."
+        "count, find, mark, mark_all, price, rate and record."
     ]
     assert "remove" not in called
 
@@ -1544,6 +1553,86 @@ def test_each_row_gives_its_actions_values_they_take() -> None:
     # The rows are the same for every role: a field only an action it can't call reads is
     # still the rows' to hold.
     assert found(films_grid({**REMOVE, "when": "to_see"}), "staff") == ""
+
+
+# A bulk action: it takes the title of each film the person selects, as one list.
+MARK_ALL = {"call": "mark_all", "label": "Seen", "icon": "check", "args": {"titles": "title"}}
+
+
+def test_a_grid_s_bulk_action_calls_once_with_the_selected_rows_values() -> None:
+    def screen(*entries: dict[str, Any], role: str = "owner") -> dict[str, Any]:
+        """The screen of a grid of films with these actions, as `role` gets it."""
+        body, _ = parse(films_grid(*entries))
+        return finish({"arguments": {}, "body": body}, MANIFEST, role, "till")
+
+    # An entry whose one argument is a list is one of the screen's tools, as a row's is.
+    owner = screen({**MARK_ALL, "confirm": "Mark these films seen?"}, REMOVE)
+    assert owner["tools"]["mark_all"] == {
+        "kind": "action",
+        "input": MANIFEST["actions"][-1]["input_schema"],
+        "result": None,
+    }
+    # It isn't one of a row's: one row action draws no ⋯ button, and nor does a bar of three
+    # bulk actions. Past three, the bar's others wait behind one.
+    assert {"check", "trash"} <= set(owner["icons"]) and "ellipsis" not in owner["icons"]
+    three = [{**MARK_ALL, "label": f"Seen {n}"} for n in range(3)]
+    assert "ellipsis" not in screen(*three, MARK)["icons"]
+    assert "ellipsis" in screen(*three, {**MARK_ALL, "label": "Seen 3"})["icons"]
+    # A role that may not call it doesn't get it, and isn't refused.
+    staff = screen(MARK_ALL, role="staff")
+    assert "mark_all" not in staff["tools"] and "check" not in staff["icons"]
+    # An optional list, | None, is one too, and its field needs no column.
+    tag_all = {
+        "name": "tag_all",
+        "roles": ["owner"],
+        "input_schema": arguments_schema(tags=(list[str] | None, None)),
+        "output_schema": None,
+    }
+    tagging = {**MANIFEST, "actions": [*MANIFEST["actions"], tag_all]}
+    tags = {**MARK_ALL, "call": "tag_all", "args": {"tags": "key"}}
+    body, _ = parse(films_grid(tags, rows=[{"title": "Up", "key": "up"}]))
+    problems, called = check(body, {}, tagging, "owner", "till")
+    assert problems == [] and "tag_all" in called
+
+
+def test_the_check_reads_a_bulk_action_s_list_and_each_row_s_value() -> None:
+    # Nothing gives another required argument: the list is all a bulk action takes.
+    wrong = found(films_grid({**MARK_ALL, "call": "mark", "args": {"tags": "title"}}), "owner")
+    assert wrong == (
+        "the grid's action 'Seen': mark needs title beside tags, the list of the rows "
+        "selected, and nothing gives it: a bulk action takes only that list. Give title a "
+        "default, or call an action that takes the list alone."
+    )
+    # A list beside another argument is a row's own list, as before.
+    tags = {**MARK, "args": {"title": "title", "tags": "tags"}}
+    assert found(films_grid(tags, rows=[{"title": "Up", "tags": ["drama"]}]), "owner") == ""
+    # A view opens for one row.
+    lines = {"view": "till", "label": "Open", "args": {"lines": "title"}}
+    assert "till takes lines as a list, which a grid gives from the rows the person" in found(
+        films_grid(lines)
+    )
+    # Each row's value fits the list's items, where the entry's when is true.
+    wrong = found(films_grid(MARK_ALL, rows=[{"title": "Up"}, {"title": 1974}]), "owner")
+    assert wrong == (
+        "the grid's action 'Seen': the row 2 has 1974 in title, which mark_all can't take as an "
+        'item of titles: it takes {"type": "string"}.'
+    )
+    missing = found(films_grid(MARK_ALL, rows=[{"title": None}]), "owner")
+    assert missing == (
+        "the grid's action 'Seen': the row 1 has no title, which mark_all takes in its list "
+        "titles. Give every row a value, or leave the row out of the action with when."
+    )
+    hidden = {**MARK_ALL, "when": "to_see"}
+    rows = [{"title": 1974, "to_see": False}, {"title": None, "to_see": None}]
+    assert found(films_grid(hidden, rows=rows), "owner") == ""
+    # Its label is its own among the bar's, for every role, and may be a row action's: they
+    # sit apart, under other names.
+    assert found(films_grid(MARK, MARK_ALL), "owner") == ""
+    for role in ("owner", "staff"):
+        wanted = "two of the grid's bulk actions read 'Seen'"
+        assert wanted in found(films_grid(MARK_ALL, {**MARK_ALL, "icon": "x"}), role)
+    # The role it is hidden from isn't held to its rows.
+    assert found(films_grid(MARK_ALL, rows=[{"title": 1974}]), "staff") == ""
 
 
 # A column that changes a film's state, which mark takes as a Literal, and the films.

@@ -245,7 +245,7 @@ Arguments:
   People = Annotated[int, Field(gt=0, le=500, description="How many people will attend")]
   ```
 
-- Arguments may be `str`, `int`, `Decimal`, `bool`, `date`, `datetime`, `Literal`, a `BaseModel` such as `lines: list[ImportLine]`, and `| None` of these. Agents send them as JSON, dates as ISO 8601. An action may also take one `File`: see `docs("app", "A file the person uploads")`. No `*args` or `**kwargs`.
+- Arguments may be `str`, `int`, `Decimal`, `bool`, `date`, `datetime`, `Literal`, a `BaseModel` such as `lines: list[ImportLine]`, a list such as `titles: list[str]`, which a data grid's bulk action passes from the rows ticked, and `| None` of these. Agents send them as JSON, dates as ISO 8601. An action may also take one `File`: see `docs("app", "A file the person uploads")`. No `*args` or `**kwargs`.
 - If a description says "as listed by `rooms`", the app needs that query: agents look values up before calling.
 - Times from another system, such as when an email was sent, arrive as `datetime` arguments with a time zone. Store them as ISO 8601 in UTC.
 - If an argument's natural name hides something, such as `date`, which hides the `date` type, give it a public name: `date_: Annotated[date, Field(alias="date")]`. Agents send `date`. Tests and Python code use the Python name: `call(add, date_=...)`.

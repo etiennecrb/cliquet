@@ -3639,6 +3639,403 @@ def test_a_cell_whose_action_the_role_may_not_call_shows_its_value(
     assert browser.evaluate(f"{GRID}.querySelectorAll('tbody :is(button, input)').length") == 0
 
 
+# The bulk actions of a grid of expenses: each takes the shops of the rows selected, as one
+# list. Settle only those due, and Drop every one; each row pays itself too.
+SETTLE_ALL = {
+    "call": "settle_all",
+    "label": "Settle",
+    "icon": "check",
+    "args": {"shops": "paid_to"},
+    "when": "due",
+}
+DROP_ALL = {"call": "drop_all", "label": "Drop", "icon": "trash", "args": {"shops": "paid_to"}}
+SHOPS = create_model("arguments", shops=(list[str], ...)).model_json_schema()
+
+
+def settling_screen(
+    count: int = 42, *, paid: frozenset[int] = frozenset(), actions: list[Any] | None = None
+) -> dict[str, Any]:
+    """A screen of `count` expenses, those numbered in `paid` paid, whose rows the person
+    selects for these actions: by default Settle and Drop, and each row's Pay."""
+    actions = [SETTLE_ALL, DROP_ALL, PAYING[0]] if actions is None else actions
+    board = paying_screen(count, paid=paid, actions=actions)
+    for name in ("settle_all", "drop_all"):
+        board["tools"][name] = {"kind": "action", "input": SHOPS}
+    return board
+
+
+SELECTION = f"{GRID}.querySelector('.s-grid-selection')"
+# What the bar of the rows selected shows: whether it is hidden, its count, and the bulk
+# actions it offers.
+SELECTION_BAR = f"""[{SELECTION}.hidden, {SELECTION}.querySelector('.s-grid-selected').textContent,
+  [...{SELECTION}.querySelectorAll('.s-grid-acts > button:not([hidden])')]
+    .map((b) => b.textContent)]"""
+# The names of the rows' boxes ticked, of the rows shown.
+TICKED = (
+    f"[...{GRID}.querySelectorAll('tbody .s-grid-tick')].filter((b) => b.checked)"
+    ".map((b) => b.getAttribute('aria-label'))"
+)
+# The header's box: whether it is ticked, and whether it is neither.
+ALL = f"{GRID}.querySelector('thead .s-grid-tick')"
+ALL_TICKED = f"[{ALL}.checked, {ALL}.indeterminate]"
+
+
+def tick(browser: Browser, name: str) -> None:
+    """Tick or untick the grid's box named `name` for screen readers."""
+    browser.evaluate(f"{control(name)}.click()")
+
+
+def test_a_grid_s_rows_are_ticked_for_the_bulk_actions_on_its_bar(
+    browser: Browser, host: str
+) -> None:
+    board = settling_screen(3, paid=frozenset({1}))
+    plain = settling_screen(3)
+    plain["view"] = "plain"
+    del plain["tools"]["settle_all"], plain["tools"]["drop_all"]
+    french = {**settling_screen(3), "view": "french", "language": "fr"}
+    show(browser, host, {"board": board, "plain": plain, "french": french}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # Each row's box sits before its first cell's text, and the header's before its words: no
+    # column is added. Each is named by the row's first cell.
+    boxes = f"""[...{GRID}.querySelectorAll('tr')].map((row) => {{
+      const first = row.firstElementChild.firstChild;
+      return first.classList?.contains('s-grid-tick') === true && first.getAttribute('aria-label');
+    }})"""
+    assert browser.evaluate(boxes) == [
+        "Select all",
+        "Select: Shop 0",
+        "Select: Shop 1",
+        "Select: Shop 2",
+        False,
+    ]
+    assert [len(row) for row in browser.evaluate(GRID_ROWS)] == [5, 5, 5]
+    assert browser.evaluate(f"{GRID}.querySelector('thead th:first-child').textContent") == (
+        "Paid to"
+    )
+    assert browser.evaluate(SELECTION_BAR) == [True, "0 selected", []]
+    # A row ticked shows the bar: how many, and the bulk actions, those its when allows.
+    tick(browser, "Select: Shop 0")
+    assert browser.evaluate(SELECTION_BAR) == [False, "1 selected", ["Settle", "Drop"]]
+    assert browser.evaluate(ALL_TICKED) == [False, True]
+    tick(browser, "Select: Shop 1")
+    assert browser.evaluate(SELECTION_BAR) == [False, "2 selected", ["Settle", "Drop"]]
+    # Shop 1 is paid: no row selected is due, so Settle has none to take.
+    tick(browser, "Select: Shop 0")
+    assert browser.evaluate(SELECTION_BAR) == [False, "1 selected", ["Drop"]]
+    # The header's box selects every row, and then none.
+    tick(browser, "Select all")
+    assert browser.evaluate(ALL_TICKED) == [True, False]
+    assert browser.evaluate(TICKED) == ["Select: Shop 0", "Select: Shop 1", "Select: Shop 2"]
+    assert browser.evaluate(SELECTION_BAR)[1] == "3 selected"
+    tick(browser, "Select all")
+    assert browser.evaluate(f"[{TICKED}, {SELECTION}.hidden, ...{ALL_TICKED}]") == [
+        [],
+        True,
+        False,
+        False,
+    ]
+    # The bar's cross clears the selection.
+    tick(browser, "Select: Shop 2")
+    click(browser, control("Clear the selection"))
+    assert browser.evaluate(f"[{TICKED}, {SELECTION}.hidden]") == [[], True]
+    assert browser.evaluate(FOCUSED_NAME) == "Select all"
+    # A grid whose bulk actions the role may not call has no boxes and no bar.
+    show(browser, host, {"board": board, "plain": plain, "french": french}, "plain")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(f"[{GRID}.querySelectorAll('.s-grid-tick').length, !{SELECTION}]") == [
+        0,
+        True,
+    ]
+    # The bar speaks the app's language, with its own plural.
+    show(browser, host, {"board": board, "plain": plain, "french": french}, "french")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(f"{ALL}.getAttribute('aria-label')") == "Tout sélectionner"
+    tick(browser, "Sélectionner: Shop 0")
+    assert browser.evaluate(SELECTION_BAR)[1] == "1 sélectionné"
+    tick(browser, "Sélectionner: Shop 1")
+    assert browser.evaluate(SELECTION_BAR)[1] == "2 sélectionnés"
+
+
+def test_the_header_s_box_selects_every_matching_row_and_the_selection_stays(
+    browser: Browser, host: str
+) -> None:
+    show(browser, host, {"board": settling_screen(42)}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # The header's box selects every row the search leaves, on every page.
+    enter(browser, "Shop 1")
+    assert browser.evaluate(GRID_SHOWN) == shown(1, 11, 11)
+    tick(browser, "Select all")
+    assert browser.evaluate(ALL_TICKED) == [True, False]
+    eleven = ["Select: Shop 1", *[f"Select: Shop {n}" for n in range(10, 20)]]
+    assert browser.evaluate(TICKED) == eleven
+    # The search cleared, the same rows stay selected, and the header's box shows some are.
+    enter(browser, "")
+    assert browser.evaluate(ALL_TICKED) == [False, True]
+    assert browser.evaluate(TICKED) == eleven
+    assert browser.evaluate(SELECTION_BAR)[1] == "11 selected"
+    # On another page, by sort and by filter, the bar counts every row selected.
+    press(browser, "Next")
+    assert browser.evaluate(TICKED) == []
+    tick(browser, "Select: Shop 30")
+    assert browser.evaluate(SELECTION_BAR)[1] == "12 selected"
+    press(browser, "Amount")
+    press(browser, "Amount")
+    assert browser.evaluate(SELECTION_BAR)[1] == "12 selected"
+    press(browser, "Filters")
+    press(browser, "Food")
+    # Food is every third shop: four of its 14 are selected.
+    assert browser.evaluate(GRID_SHOWN) == shown(1, 14, 14)
+    assert browser.evaluate(ALL_TICKED) == [False, True]
+    assert browser.evaluate(TICKED) == [f"Select: Shop {n}" for n in (30, 18, 15, 12)]
+    tick(browser, "Select all")
+    assert browser.evaluate(SELECTION_BAR)[1] == "22 selected"
+    # Unticked, it clears only the rows that match.
+    tick(browser, "Select all")
+    assert browser.evaluate(SELECTION_BAR)[1] == "8 selected"
+    # Once the view is laid out again, the rows it still has stay selected: Shop 10 is gone.
+    changed = settling_screen(42)
+    spec = json.loads(changed["body"][0][1]["data-grid"])
+    del spec["rows"][10]
+    changed["body"][0][1]["data-grid"] = json.dumps(spec)
+    browser.evaluate(f"window.screens.board = {json.dumps(changed)}")
+    press(browser, "Pay: Shop 39")
+    wait_for(browser, "window.calls.length === 3")
+    wait_for(browser, f"{SELECTION_BAR}[1] === '7 selected'")
+    assert browser.evaluate(GRID_SORT)[3] == "descending"
+    assert browser.evaluate(f"{GRID}.querySelectorAll('.s-grid-chip').length") == 1
+
+
+def test_a_bulk_action_calls_once_with_the_values_of_the_rows_selected(
+    browser: Browser, host: str
+) -> None:
+    show(browser, host, {"board": settling_screen(80, paid=frozenset({3}))}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    for n in (7, 3, 5):
+        tick(browser, f"Select: Shop {n}")
+    press(browser, "Amount")
+    press(browser, "Amount")
+    press(browser, "Next")
+    tick(browser, "Select: Shop 54")
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    browser.evaluate(f"{box}.scrollTop = 120")
+    wait_for(browser, f"{box}.scrollTop === 120")
+    assert browser.evaluate(GRID_SHOWN) == shown(26, 50, 80)
+    # Laid out again, the view has lost Shop 0, so each row is another of its rows.
+    changed = settling_screen(80, paid=frozenset({3}))
+    spec = json.loads(changed["body"][0][1]["data-grid"])
+    del spec["rows"][0]
+    changed["body"][0][1]["data-grid"] = json.dumps(spec)
+    browser.evaluate(f"window.screens.board = {json.dumps(changed)}")
+    # One call, with the list of the shops of the rows selected that are due, in the view's
+    # order, and a fresh request id: Shop 3 is paid already.
+    click(
+        browser,
+        f"[...{SELECTION}.querySelectorAll('button')].find((b) => b.textContent === 'Settle')",
+    )
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert {key: sent[0][key] for key in ("kind", "name", "arguments")} == {
+        "kind": "action",
+        "name": "settle_all",
+        "arguments": {"shops": ["Shop 5", "Shop 7", "Shop 54"]},
+    }
+    assert len(sent[0]["request_id"]) == 36
+    # Once it is kept, the view is laid out again: the selection is cleared, and the grid keeps
+    # its sort, page and scroll, the focus on the header's box.
+    wait_for(browser, "window.calls.length === 3")
+    wait_for(browser, f"{SELECTION}.hidden")
+    assert browser.evaluate(f"[...{GRID}.querySelectorAll('.s-grid-tick:checked')].length") == 0
+    assert browser.evaluate(GRID_SORT)[3] == "descending"
+    assert browser.evaluate(GRID_SHOWN) == shown(26, 50, 79)
+    assert browser.evaluate(f"{box}.scrollTop") == 120
+    assert wait_for(browser, f"{FOCUSED_NAME} === 'Select all' && {FOCUSED_NAME}")
+    assert browser.evaluate(ACTION_CALLS)[1:] == []
+
+
+def test_a_bulk_action_asks_first_and_a_refusal_keeps_the_selection(
+    browser: Browser, host: str
+) -> None:
+    settle = {**SETTLE_ALL, "confirm": "Settle these expenses?"}
+    drop = {**DROP_ALL, "confirm": "Drop these expenses?"}
+    show(browser, host, {"board": settling_screen(3, actions=[settle, drop])}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    tick(browser, "Select: Shop 0")
+    tick(browser, "Select: Shop 2")
+    # Each question opens by its own button of the bar, under it at one of its ends, and
+    # Cancel calls nothing.
+    asked = f"[{ASKING}.firstChild.textContent, ...[...{ASKING}.querySelectorAll('button')]"
+    asked += ".map((b) => b.textContent)]"
+    bar_button = f"[...{SELECTION}.querySelectorAll('button')].find((b) => b.textContent === "
+    near = f"""((words) => {{
+      const ask = {ASKING}.getBoundingClientRect();
+      const button = {bar_button}words).getBoundingClientRect();
+      const end = Math.abs(ask.left - button.left) < 6 || Math.abs(ask.right - button.right) < 6;
+      return Math.abs(ask.top - button.bottom) < 12 && end;
+    }})"""
+    for words, question in [
+        ("Drop", "Drop these expenses?"),
+        ("Settle", "Settle these expenses?"),
+        ("Drop", "Drop these expenses?"),
+    ]:
+        press(browser, words)
+        assert wait_for(browser, f"{ASKING} && {asked}") == [question, "Cancel", words]
+        assert browser.evaluate(f"{near}({json.dumps(words)})") is True
+        browser.evaluate(f"{ASKING}.querySelector('button').click()")
+        wait_for(browser, f"!{ASKING}")
+    assert browser.evaluate(ACTION_CALLS) == []
+    # Its button calls, busy while the call runs; the refusal shows above the table, and the
+    # rows stay selected.
+    browser.evaluate(
+        "window.holding = true; window.answers.drop_all = {isError: true, "
+        "content: [{type: 'text', text: 'Refused: Shop 2 is in a closed month'}]}"
+    )
+    press(browser, "Drop")
+    wait_for(browser, f"!!{ASKING}")
+    browser.evaluate(f"{ASKING}.querySelector('button:last-child').click()")
+    wait_for(browser, "window.calls.length === 2")
+    button = f"{bar_button}'Drop')"
+    wait_for(browser, f"{button}.getAttribute('aria-busy') === 'true' && {button}.disabled")
+    browser.evaluate(f"window.holding = false; {release(1)}")
+    alert = f"{GRID}.querySelector('.s-problem[role=alert]')"
+    assert wait_for(browser, f"{alert}?.textContent") == "Shop 2 is in a closed month"
+    assert browser.evaluate(f"{alert}.nextElementSibling.classList.contains('s-grid-scroll')")
+    assert browser.evaluate(ACTION_CALLS)[0]["arguments"] == {"shops": ["Shop 0", "Shop 2"]}
+    assert browser.evaluate(f"{button}.disabled || {button}.hasAttribute('aria-busy')") is False
+    assert browser.evaluate(SELECTION_BAR) == [False, "2 selected", ["Settle", "Drop"]]
+    assert browser.evaluate(TICKED) == ["Select: Shop 0", "Select: Shop 2"]
+    assert [call["tool"] for call in browser.evaluate("window.calls")] == ["board", "drop_all"]
+
+
+def test_a_row_s_box_stays_in_its_pinned_first_cell_on_a_phone(browser: Browser, host: str) -> None:
+    spec = expenses_grid(30, wide=True)
+    for row in spec["rows"]:
+        row.update(due=True, paid=False)
+    spec["actions"] = [SETTLE_ALL]
+    board = settling_screen(1)
+    board["body"] = [["div", {"data-grid": json.dumps(spec)}]]
+    show(browser, host, {"board": board}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(f"{DOC}.documentElement.scrollWidth") <= 390
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    # Each box's left and its first cell's, from the scrolling box's, of the header and the
+    # first rows: inside the cell, with room for the row's name after it.
+    places = f"""(() => {{
+      const left = {box}.getBoundingClientRect().left;
+      return [...{box}.querySelectorAll('tr')].slice(0, 3).map((row) => {{
+        const cell = row.firstElementChild.getBoundingClientRect();
+        const tick = row.querySelector('.s-grid-tick').getBoundingClientRect();
+        return [Math.round(cell.left - left), Math.round(tick.left - left),
+          tick.right < cell.right - 20 && tick.width > 0];
+      }});
+    }})()"""
+    pinned = browser.evaluate(places)
+    assert all(inside for _, _, inside in pinned)
+    browser.evaluate(f"{box}.scrollLeft = 150")
+    wait_for(browser, f"{box}.classList.contains('s-grid-scrolled')")
+    assert browser.evaluate(places) == pinned
+    # The bar's actions keep their words.
+    tick(browser, "Select: Shop 1")
+    settle = f"{SELECTION}.querySelector('.s-grid-label')"
+    assert browser.evaluate(f"{settle}.getBoundingClientRect().width") > 10
+    assert browser.evaluate(f"{SELECTION}.scrollWidth") <= 390
+
+
+def with_rows(board: dict[str, Any], change: Any) -> dict[str, Any]:
+    """The screen `board` with its grid's rows each given to `change`, by their place."""
+    spec = json.loads(board["body"][0][1]["data-grid"])
+    for n, row in enumerate(spec["rows"]):
+        change(n, row)
+    board["body"][0][1]["data-grid"] = json.dumps(spec)
+    return board
+
+
+# The state of each row's box shown, by its place: ticked or not, or None for a row with none.
+BOXES = (
+    f"[...{GRID}.querySelectorAll('tbody tr')].map((r) => "
+    "r.querySelector('.s-grid-tick')?.checked ?? null)"
+)
+
+
+def test_a_row_is_ticked_alone_whatever_values_it_shares(browser: Browser, host: str) -> None:
+    # Filing takes the ids of the expenses due: a paid one has none, so it has no box.
+    file_all = {"call": "file_all", "label": "File", "args": {"ids": "id"}, "when": "due"}
+    filing = settling_screen(6, paid=frozenset({1, 3, 5}), actions=[file_all])
+    filing["tools"]["file_all"] = {
+        "kind": "action",
+        "input": create_model("arguments", ids=(list[int], ...)).model_json_schema(),
+    }
+    with_rows(filing, lambda n, row: row.update(id=None if n % 2 else n))
+    # Two expenses paid to the same shop, which Drop takes by its name.
+    dropping = settling_screen(4, actions=[DROP_ALL, PAYING[0]])
+    dropping["view"] = "dropping"
+    with_rows(dropping, lambda n, row: row.update(paid_to="Shop 0") if n == 1 else None)
+    screens = {"board": filing, "dropping": dropping}
+    show(browser, host, screens, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(BOXES) == [False, None, False, None, False, None]
+    tick(browser, "Select: Shop 0")
+    assert browser.evaluate(SELECTION_BAR) == [False, "1 selected", ["File"]]
+    tick(browser, "Select all")
+    assert browser.evaluate(f"[{BOXES}, {SELECTION_BAR}[1], {ALL_TICKED}]") == [
+        [True, None, True, None, True, None],
+        "3 selected",
+        [True, False],
+    ]
+    press(browser, "File")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert sent[0]["arguments"] == {"ids": [0, 2, 4]}
+    # One box ticks one row, among rows that share their values, through a sort and a new
+    # layout.
+    show(browser, host, screens, "dropping")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    browser.evaluate(f"{GRID}.querySelectorAll('tbody .s-grid-tick')[1].click()")
+    assert browser.evaluate(f"[{BOXES}, {SELECTION_BAR}[1]]") == [
+        [False, True, False, False],
+        "1 selected",
+    ]
+    press(browser, "Amount")
+    press(browser, "Amount")
+    assert browser.evaluate(BOXES) == [False, False, True, False]
+    press(browser, "Pay: Shop 3")
+    wait_for(browser, "window.calls.length === 3")
+    assert browser.evaluate(f"[{BOXES}, {SELECTION_BAR}[1]]") == [
+        [False, False, True, False],
+        "1 selected",
+    ]
+    press(browser, "Drop")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 2 && {ACTION_CALLS}")
+    assert sent[1]["arguments"] == {"shops": ["Shop 0"]}
+    # Both ticked, the action takes each: they are two rows.
+    wait_for(browser, f"window.calls.length === 5 && {SELECTION}.hidden")
+    for box in (2, 3):
+        browser.evaluate(f"{GRID}.querySelectorAll('tbody .s-grid-tick')[{box}].click()")
+    assert browser.evaluate(SELECTION_BAR)[1] == "2 selected"
+    press(browser, "Drop")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 3 && {ACTION_CALLS}")
+    assert sent[2]["arguments"] == {"shops": ["Shop 0", "Shop 0"]}
+
+
+def test_a_bar_of_many_bulk_actions_keeps_the_rest_in_a_menu(browser: Browser, host: str) -> None:
+    named = [{**DROP_ALL, "label": f"Drop {n}"} for n in range(3)]
+    board = settling_screen(3, paid=frozenset({1}), actions=[*named, SETTLE_ALL])
+    show(browser, host, {"board": board}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    more = f"{SELECTION}.querySelector('.s-grid-menu')"
+    # Past three, the bar's actions wait behind its ⋯ button, which a row ticked that Settle
+    # allows shows.
+    tick(browser, "Select: Shop 0")
+    assert browser.evaluate(SELECTION_BAR)[2] == ["Drop 0", "Drop 1", "Drop 2", ""]
+    assert browser.evaluate(f"{more}.getAttribute('aria-label')") == "More"
+    press(browser, "More")
+    wait_for(browser, f"!!{GRID}.querySelector('ul.menu:popover-open')")
+    press(browser, "Settle")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert (sent[0]["name"], sent[0]["arguments"]) == ("settle_all", {"shops": ["Shop 0"]})
+    wait_for(browser, f"window.calls.length === 3 && {SELECTION}.hidden")
+    # With none it allows, the ⋯ button is hidden.
+    tick(browser, "Select: Shop 1")
+    assert browser.evaluate(SELECTION_BAR)[2] == ["Drop 0", "Drop 1", "Drop 2"]
+
+
 # What Chart.js drew for the screen's scatter: its type, each axis's title, span and ticks, and
 # what the tooltip says of its first point.
 SCATTER_LAYOUT = f"""(() => {{{FIND_CHART}

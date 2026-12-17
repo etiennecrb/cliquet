@@ -530,8 +530,10 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
    readers and a script's click, which reads the button's words. */
 @media (width < 480px) {
   /* So does a row's first action, by its icon, when it has one. */
-  .s-screen .s-grid-act:has(> .s-icon) { width: 2rem; aspect-ratio: 1; padding: 0; }
-  .s-grid-word, .s-grid-act:has(> .s-icon) > .s-grid-label {
+  .s-screen .s-grid-actions .s-grid-act:has(> .s-icon) {
+    width: 2rem; aspect-ratio: 1; padding: 0;
+  }
+  .s-grid-word, .s-grid-actions .s-grid-act:has(> .s-icon) > .s-grid-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
     clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
   }
@@ -698,6 +700,20 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
 }
 .s-grid-edit > .s-icon { opacity: .6; }
 .s-grid-mark { display: inline-flex; width: 1rem; flex: none; }
+/* A row's box, which selects it for the bulk actions, sits before its first cell's content,
+   in the pinned column, and the header's before its words. */
+.s-screen .s-grid-tick { margin: 0 .5rem 0 0; vertical-align: -.125em; }
+/* A row no bulk action takes has no box, and keeps its room. */
+.s-grid-no-tick { display: inline-block; width: calc(1rem + .5rem); }
+/* The bar of the rows selected, over the table: how many, a cross that clears them, and the
+   bulk actions on the other side. */
+.s-grid-selection {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem;
+  padding: .25rem .25rem .25rem .75rem; border-radius: var(--radius-large);
+  background-color: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+.s-grid-selected { font-weight: 600; }
+.s-grid-selection > .s-grid-acts { margin-inline-start: auto; flex-wrap: wrap; }
 /* The question a row's action asks before it calls, by its button: its words wrap. */
 .s-grid-confirm {
   max-width: min(20rem, calc(100vw - 1rem)); padding: .75rem; white-space: normal;
