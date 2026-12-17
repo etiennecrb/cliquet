@@ -79,7 +79,10 @@ _GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by"})
 # The tools a grid can show, and how close its rows sit.
 _GRID_TOOLS = ("sort", "search", "filters", "pages")
 _GRID_DENSITIES = ("normal", "compact")
-_COLUMN_KEYS = frozenset({"field", "header", "format", "total", "tone", "tones"})
+_COLUMN_KEYS = frozenset({"field", "header", "format", "total", "tone", "tones", "link", "detail"})
+# What a column's link and detail name: a field of the rows, which no column needs to show, as a
+# refusal says it with an example.
+_SIDE_KEYS = {"link": ("the address its cells open", "page"), "detail": ("its detail", "about")}
 # What a column of each kind holds, as a refusal says it.
 _HOLDS = {"number": "numbers", "date": "dates", "text": "text"}
 # How a number column colours its cells by their sign: both signs, or the negatives only.
@@ -804,6 +807,7 @@ def grid_problem(value: str) -> str | None:
     for column in columns:
         if wrong := _column_problem(column, kinds):
             return wrong
+    side = _side_fields(grid)
     group = grid.get("group_by")
     if wrong := _group_problem(group, kinds):
         return wrong
@@ -827,9 +831,21 @@ def grid_problem(value: str) -> str | None:
             f'of its group, such as {{"{group}": "Income"}}, or group by a field the rows have.'
         )
     for number, row in enumerate(rows, 1):
-        if wrong := _row_problem(row, number, kinds, group):
+        if wrong := _row_problem(row, number, kinds, side, group):
             return wrong
     return None
+
+
+def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
+    """The fields a grid's rows may hold beside those its columns show, each with the key that
+    names it: a column's link, the address its cells open, or its detail, the line under
+    them. A field named both ways holds a link. The grid's columns are checked already."""
+    side: dict[str, str] = {}
+    for column in grid["columns"]:
+        for key in _SIDE_KEYS:
+            if key in column and side.get(column[key]) != "link":
+                side[column[key]] = key
+    return side
 
 
 def _group_problem(group: object, kinds: dict[str, str]) -> str | None:
@@ -880,11 +896,18 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     if not isinstance(column, dict) or "field" not in column or set(column) - _COLUMN_KEYS:
         return (
             'each column of a grid is {"field": "amount"}, with an optional "header", '
-            '"format", "total", and "tone" or "tones", and nothing else.'
+            '"format", "total", "tone" or "tones", "link" and "detail", and nothing else.'
         )
     field = column["field"]
     if not isinstance(field, str) or not _IDENTIFIER.fullmatch(field):
         return f"a grid's field is a name of letters, digits and _, such as paid_to, not {field!r}."
+    for key, (holds, example) in _SIDE_KEYS.items():
+        named = column.get(key)
+        if key in column and not (isinstance(named, str) and _IDENTIFIER.fullmatch(named)):
+            return (
+                f"the column {field!r} has the {key} {named!r}: give the field of the rows that "
+                f'holds {holds}, such as "{key}": "{example}".'
+            )
     if field in kinds:
         return f"two columns of a grid show the field {field!r}: give each field one column."
     header = column.get("header", field)
@@ -972,15 +995,18 @@ def _tone_problem(column: dict[str, object], field: str, kind: str) -> str | Non
     return None
 
 
-def _row_problem(row: object, number: int, kinds: dict[str, str], group: str | None) -> str | None:
-    """What is wrong with the row `number` of a grid, counted from 1, or None. `group` is the
-    field the grid groups its rows by, if any."""
+def _row_problem(
+    row: object, number: int, kinds: dict[str, str], side: dict[str, str], group: str | None
+) -> str | None:
+    """What is wrong with the row `number` of a grid, counted from 1, or None. `side` holds the
+    fields its columns name besides their own, and `group` is the field the grid groups its
+    rows by, if any."""
     if not isinstance(row, dict):
         return (
             f"the row {number} of a grid isn't an object: give each row its cells by field, "
             'such as {"day": "2026-11-09", "amount": 12.5}.'
         )
-    unknown = set(row) - set(kinds)
+    unknown = set(row) - set(kinds) - set(side)
     if group is not None:
         if wrong := _grouped_problem(row, number, group):
             return wrong
@@ -992,9 +1018,12 @@ def _row_problem(row: object, number: int, kinds: dict[str, str], group: str | N
         )
     if unknown:
         return (
-            f"the row {number} of a grid has the field {min(unknown)!r}, which no column shows: "
-            "add a column for it, or leave it out of the rows."
+            f"the row {number} of a grid has the field {min(unknown)!r}, which no column shows "
+            "or names: add a column for it, name it in a column's link or detail, or leave it "
+            "out of the rows."
         )
+    if wrong := _side_problem(row, number, side):
+        return wrong
     for field, cell in row.items():
         if cell is None or field not in kinds:
             continue
@@ -1016,6 +1045,29 @@ def _row_problem(row: object, number: int, kinds: dict[str, str], group: str | N
             return (
                 f"the row {number} has a {type(cell).__name__} in {field}: a cell is text, a "
                 "number, true, false or null."
+            )
+    return None
+
+
+def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> str | None:
+    """What is wrong with the fields of the row `number` that its grid's columns name, or
+    None: an address is text, and a detail text or a number."""
+    for field, key in side.items():
+        cell = row.get(field)
+        if cell is None:
+            continue
+        shown = (
+            repr(cell) if isinstance(cell, bool | int | float | str) else f"a {type(cell).__name__}"
+        )
+        if key == "link" and not isinstance(cell, str):
+            return (
+                f"the row {number} has {shown} in {field}, the address a column opens: give it "
+                'as text, such as "https://…", "mailto:…" or "tel:…", or null for none.'
+            )
+        if key != "link" and not (isinstance(cell, str) or _is_number(cell)):
+            return (
+                f"the row {number} has {shown} in {field}, the {key} a column shows: give text "
+                "or a number, or null for none."
             )
     return None
 

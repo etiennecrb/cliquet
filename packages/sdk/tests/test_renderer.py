@@ -2263,6 +2263,128 @@ def spaced(value: Any) -> Any:
     return value
 
 
+# A long line about a film, cut short on a phone.
+AMELIE = "2001 · Jean-Pierre Jeunet · Audrey Tautou, Mathieu Kassovitz · Prime Video"
+# Films with their pages, a line about each, and their reviews: an address that is no link, or
+# none, shows its text alone.
+FILMS: dict[str, Any] = {
+    "columns": [
+        {"field": "title", "header": "Film", "link": "page", "detail": "about"},
+        {"field": "status"},
+        {"field": "rating", "format": "number:1.1-1", "link": "reviews"},
+    ],
+    "rows": [
+        {
+            "title": "Carnage",
+            "page": "https://films.example/carnage",
+            "about": "2011 · Polanski · Canal+",
+            "status": "Seen",
+            "rating": 3.6,
+            "reviews": "https://reviews.example/carnage",
+        },
+        {
+            "title": "Zodiac",
+            "page": "not an address",
+            "about": "2007",
+            "status": "To see",
+            "rating": 4.2,
+            "reviews": None,
+        },
+        {"title": "Alien", "page": "javascript:alert(1)", "about": "", "status": "To see"},
+        {
+            "title": "Amélie",
+            "page": None,
+            "about": AMELIE,
+            "status": "Seen",
+            "rating": 4.1,
+            "reviews": "mailto:critic@example.com",
+        },
+    ],
+    "tools": ["sort", "search", "filters"],
+}
+# The film of each row of the grid, as its first cell writes it above its detail.
+GRID_FILMS = (
+    f"[...{GRID}.querySelectorAll('tbody tr')].map((r) => r.children[0].firstChild.textContent)"
+)
+
+
+def test_a_grid_cell_opens_its_link_and_shows_its_detail_under_it(
+    browser: Browser, host: str
+) -> None:
+    body = [["div", {"data-grid": json.dumps(FILMS)}]]
+    show(browser, host, {"board": screen("board", body)}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # A cell links to its row's address, in any format; one that isn't a link shows its text.
+    links = f"[...{GRID}.querySelectorAll('tbody a')]"
+    assert browser.evaluate(f"{links}.map((a) => [a.textContent, a.getAttribute('role')])") == [
+        ["Carnage", "link"],
+        ["3.6", "link"],
+        ["4.1", "link"],
+    ]
+    assert browser.evaluate(GRID_FILMS) == ["Carnage", "Zodiac", "Alien", "Amélie"]
+    # It opens through the host, by a click or by Enter.
+    browser.evaluate(f"{links}[0].click()")
+    browser.evaluate(f"{links}[2].focus()")
+    browser.evaluate(
+        f"{links}[2].dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', bubbles: true}}))"
+    )
+    wait_for(browser, "window.links.length === 2")
+    assert browser.evaluate("window.links") == [
+        "https://films.example/carnage",
+        "mailto:critic@example.com",
+    ]
+    # The detail is a small muted line under the text, cut short on a phone, and the cell's
+    # title holds both whole. A link's title says where it goes.
+    details = f"[...{GRID}.querySelectorAll('tbody small.muted.s-grid-detail')]"
+    assert browser.evaluate(f"{details}.map((d) => d.textContent)") == [
+        "2011 · Polanski · Canal+",
+        "2007",
+        AMELIE,
+    ]
+    # Whether a detail of middling length fits depends on the font: a short one never is cut.
+    cut = f"{details}.map((d) => d.scrollWidth > d.clientWidth)"
+    assert browser.evaluate(cut)[1:] == [False, True]
+    titles = f"[...{GRID}.querySelectorAll('tbody th')].map((th) => th.getAttribute('title'))"
+    assert browser.evaluate(titles) == [None, None, None, f"Amélie\n{AMELIE}"]
+    assert browser.evaluate(f"{links}.map((a) => a.title)") == [
+        "https://films.example/carnage",
+        "https://reviews.example/carnage",
+        "mailto:critic@example.com",
+    ]
+    # The search reads the details...
+    enter(browser, "polanski")
+    assert browser.evaluate(GRID_FILMS) == ["Carnage"]
+    enter(browser, "")
+    # ...but a filter reads its cells alone, and the sort too.
+    press(browser, "Filters")
+    enter(browser, "polanski", "Film", "Contains")
+    assert browser.evaluate(f"{GRID}.querySelector('.s-grid-empty') !== null")
+    enter(browser, "", "Film", "Contains")
+    press(browser, "Film")
+    assert browser.evaluate(GRID_FILMS) == ["Alien", "Amélie", "Carnage", "Zodiac"]
+
+
+def test_a_linked_cell_with_a_long_text_titles_its_link_with_both(
+    browser: Browser, host: str
+) -> None:
+    long = "The Discreet Charm of the Bourgeoisie"
+    grid = {
+        "columns": [{"field": "title", "link": "page", "detail": "about"}],
+        "rows": [{"title": long, "page": "https://films.example/charm", "about": "1972"}],
+    }
+    show(
+        browser,
+        host,
+        {"board": screen("board", [["div", {"data-grid": json.dumps(grid)}]])},
+        "board",
+    )
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody a'))")
+    cell = f"{GRID}.querySelector('tbody th')"
+    assert browser.evaluate(f"{cell}.title") == f"{long}\n1972"
+    link = f"{cell}.querySelector('a').title"
+    assert browser.evaluate(link) == f"{long}\n1972\nhttps://films.example/charm"
+
+
 # Films and their lengths in seconds, as tojson writes a timedelta.
 LENGTHS = {
     "Short": 45,
