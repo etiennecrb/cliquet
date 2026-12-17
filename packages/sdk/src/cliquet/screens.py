@@ -79,7 +79,12 @@ _GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by", "acti
 # The tools a grid can show, and how close its rows sit.
 _GRID_TOOLS = ("sort", "search", "filters", "pages")
 _GRID_DENSITIES = ("normal", "compact")
-_COLUMN_KEYS = frozenset({"field", "header", "format", "total", "tone", "tones", "link", "detail"})
+_COLUMN_KEYS = frozenset(
+    {"field", "header", "format", "total", "tone", "tones", "link", "detail", "edit"}
+)
+# What a column's edit takes: the action that changes its value, the argument that takes the
+# new one, and the others, from the row's fields, as a grid's action takes them.
+_EDIT_KEYS = frozenset({"call", "arg", "args"})
 # What a column's link and detail name: a field of the rows, which no column needs to show, as a
 # refusal says it with an example.
 _SIDE_KEYS = {"link": ("the address its cells open", "page"), "detail": ("its detail", "about")}
@@ -801,8 +806,8 @@ def _series_problem(chart: dict[str, Any], kind: str) -> str | None:
 
 def grid_problem(value: str, checking: _Checking) -> str | None:
     """What is wrong with a grid's `data-grid`, by Cliquet's grid format and for the role
-    `checking` checks the screen for, or None. Each action of its rows that the role may call
-    becomes one of the screen's tools."""
+    `checking` checks the screen for, or None. Each action of its rows and its cells that the
+    role may call becomes one of the screen's tools."""
     grid, wrong = _json_object(value, "data-grid")
     if grid is None:
         return wrong
@@ -852,15 +857,18 @@ def grid_problem(value: str, checking: _Checking) -> str | None:
     for number, row in enumerate(rows, 1):
         if wrong := _row_problem(row, number, kinds, side, group):
             return wrong
-    return _row_actions_problem(grid["actions"], rows, checking)
+    return _row_actions_problem(grid["actions"], rows, checking) or _row_edits_problem(
+        columns, rows, checking
+    )
 
 
 def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
     """The fields a grid's rows may hold beside those its columns show, each with the key that
     names it: a column's link, the address its cells open, its detail, the line under them, or
-    custom, the text a custom: column shows; or an action's when, which shows it on a row, or
-    arg, a value it calls with. A field named both ways holds a link, and a column's names win
-    over an action's. The grid's columns and actions are checked already."""
+    custom, the text a custom: column shows; or arg, a value a column's edit or an action
+    calls with, or an action's when, which shows it on a row. A field named both ways holds a
+    link, and a column's names win over a call's. The grid's columns and actions are checked
+    already."""
     side: dict[str, str] = {}
     for column in grid["columns"]:
         named = {key: column[key] for key in _SIDE_KEYS if key in column}
@@ -870,6 +878,8 @@ def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
         for key, field in named.items():
             if side.get(field) != "link":
                 side[field] = key
+        for field in column.get("edit", {}).get("args", {}).values():
+            side.setdefault(field, "arg")
     for entry in grid["actions"]:
         if "when" in entry:
             side.setdefault(entry["when"], "when")
@@ -980,23 +990,8 @@ def _row_actions_problem(
         takes, required = _schema(schema)
         args: dict[str, str] = entry.get("args", {})
         upload = checking.usable.actions[name].get("file_argument") if calls else None
-        if upload is not None and (upload in required or upload in args):
-            return (
-                f"{where}: {name}'s argument {upload} is a file the person uploads, which a row "
-                "can't give. Leave the action to agents, who ask for the file with ask_for_file."
-            )
-        unknown = sorted(set(args) - takes)
-        if unknown:
-            return (
-                f"{where}: args gives {tools.listed(unknown)}, which {name} doesn't take. It "
-                f"takes {tools.listed(sorted(takes)) or 'no arguments'}."
-            )
-        missing = sorted(required - set(args))
-        if missing:
-            return (
-                f"{where}: {name} needs {tools.listed(missing)}: give each in args, from the "
-                f'field of the row that holds it, such as {{"{missing[0]}": "{missing[0]}"}}.'
-            )
+        if wrong := _args_problem(name, set(args), takes, required, upload):
+            return f"{where}: {wrong}"
         for number, row in enumerate(rows, 1):
             if wrong := _row_arguments_problem(entry, name, row, number, schema, required):
                 return f"{where}: {wrong}"
@@ -1009,9 +1004,92 @@ def _row_actions_problem(
     return None
 
 
-def _no_action(name: str, checking: _Checking) -> str:
-    """Why a grid's action can't call `name`, which no role may call as an action."""
+def _args_problem(
+    name: str, given: set[str], takes: set[str], required: set[str], upload: str | None
+) -> str | None:
+    """What is wrong with the arguments a grid's row gives the action or the view `name`, by
+    their names, or None: it takes them, they hold every one it requires, and none is the
+    file an action's `upload` argument takes."""
+    if upload is not None and (upload in required or upload in given):
+        return (
+            f"{name}'s argument {upload} is a file the person uploads, which a row can't give. "
+            "Leave the action to agents, who ask for the file with ask_for_file."
+        )
+    unknown = sorted(given - takes)
+    if unknown:
+        return (
+            f"args gives {tools.listed(unknown)}, which {name} doesn't take. It takes "
+            f"{tools.listed(sorted(takes)) or 'no arguments'}."
+        )
+    missing = sorted(required - given)
+    if missing:
+        return (
+            f"{name} needs {tools.listed(missing)}: give each in args, from the field of the "
+            f'row that holds it, such as {{"{missing[0]}": "{missing[0]}"}}.'
+        )
+    return None
+
+
+def _row_edits_problem(
+    columns: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
+) -> str | None:
+    """What is wrong with what a grid's columns' edits call, and with the values each row
+    gives them, or None. Each edit's action the role may call becomes one of the screen's
+    tools; one the role may not call leaves its cells plain, as a grid's action is left out."""
+    for column in columns:
+        edit = column.get("edit")
+        if edit is None:
+            continue
+        field, name, arg = column["field"], edit["call"], edit["arg"]
+        where = f"the grid's column {field!r}"
+        tool = checking.usable_action(name)
+        if tool is None:
+            if name in checking.actions:
+                continue
+            return f"{where}: {_no_action(name, checking, edit=True)}"
+        schema = tool["input"]
+        takes, required = _schema(schema)
+        if arg not in takes:
+            return (
+                f"{where}: its edit's arg is {arg}, which {name} doesn't take. It takes "
+                f"{tools.listed(sorted(takes)) or 'no arguments'}: give the one that takes the "
+                "cell's new value."
+            )
+        args: dict[str, str] = edit.get("args", {})
+        upload = checking.usable.actions[name].get("file_argument")
+        if wrong := _args_problem(name, {*args, arg}, takes, required, upload):
+            return f"{where}: {wrong}"
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        expected = properties.get(arg) if isinstance(properties, dict) else None
+        edited = tools.edited(expected, schema)
+        if edited is None:
+            return (
+                f"{where}: {name} takes {arg} as {_described(expected, schema)}, and an edit in "
+                "a cell takes a choice, a Literal or an enum, or a yes/no, a bool. Change "
+                "other values through a view's form."
+            )
+        for number, row in enumerate(rows, 1):
+            value = row.get(field)
+            # A yes/no is ticked by true alone: its cells are true, false or null.
+            yes_no = edited == "yes/no" and value is not None and not isinstance(value, bool)
+            if yes_no or not tools.fits(value, expected, schema):
+                return f"{where}: {_unfit(number, value, field, name, arg, expected, schema)}"
+            if wrong := _row_arguments_problem(
+                {"args": args}, name, row, number, schema, required, "Give every row a value."
+            ):
+                return f"{where}: {wrong}"
+        checking.called[name] = tool
+        if edited == "choice":
+            checking.drawn.update(_EDIT_ICONS)
+    return None
+
+
+def _no_action(name: str, checking: _Checking, edit: bool = False) -> str:
+    """Why a grid's action, or a column's `edit`, can't call `name`, which no role may call
+    as an action."""
     if name in checking.views:
+        if edit:
+            return f"{name} is a view, and an edit calls an action."
         return f'{name} is a view: open it with "view": "{name}".'
     if name in checking.queries:
         return (
@@ -1041,10 +1119,12 @@ def _row_arguments_problem(
     number: int,
     schema: Any,
     required: set[str],
+    fix: str = "Give every row a value, or hide the action where it has none with when.",
 ) -> str | None:
     """What is wrong with the values the row `number` gives the action or the view `name` of
     one of its grid's actions, where it shows, or None. A row without a value leaves its
-    argument out, so that its default applies."""
+    argument out, so that its default applies, and one without a required value is refused
+    with `fix`."""
     if "when" in entry and row.get(entry["when"]) is not True:
         return None
     properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -1053,20 +1133,22 @@ def _row_arguments_problem(
         value = row.get(field)
         if value is None:
             if argument in required:
-                return (
-                    f"the row {number} has no {field}, which {name} needs as "
-                    f"{argument}. Give every row a value, or hide the action where it has none "
-                    "with when."
-                )
+                return f"the row {number} has no {field}, which {name} needs as {argument}. {fix}"
             continue
         expected = properties.get(argument)
         if not tools.fits(value, expected, schema):
-            return (
-                f"the row {number} has {json.dumps(value, ensure_ascii=False)[:60]} in {field}, "
-                f"which {name} can't take as {argument}: it takes "
-                f"{_described(expected, schema)}."
-            )
+            return _unfit(number, value, field, name, argument, expected, schema)
     return None
+
+
+def _unfit(
+    number: int, value: object, field: str, name: str, argument: str, expected: object, root: Any
+) -> str:
+    """Why the row `number` can't give its `value` of `field` to `name` as `argument`."""
+    return (
+        f"the row {number} has {json.dumps(value, ensure_ascii=False)[:60]} in {field}, which "
+        f"{name} can't take as {argument}: it takes {_described(expected, root)}."
+    )
 
 
 def _described(expected: object, schema: Any) -> str:
@@ -1128,7 +1210,8 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     if not isinstance(column, dict) or "field" not in column or set(column) - _COLUMN_KEYS:
         return (
             'each column of a grid is {"field": "amount"}, with an optional "header", '
-            '"format", "total", "tone" or "tones", "link" and "detail", and nothing else.'
+            '"format", "total", "tone" or "tones", "link", "detail" and "edit", and nothing '
+            "else."
         )
     field = column["field"]
     if not isinstance(field, str) or not _IDENTIFIER.fullmatch(field):
@@ -1181,7 +1264,52 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
             )
     if wrong := _tone_problem(column, field, kind):
         return wrong
+    if "edit" in column and (wrong := _edit_problem(column, field)):
+        return wrong
     kinds[field] = kind
+    return None
+
+
+def _edit_problem(column: dict[str, Any], field: str) -> str | None:
+    """What is wrong with the shape of a column's edit, the action that changes its value, or
+    None. What it calls is checked with the rows."""
+    edit = column["edit"]
+    if (
+        not isinstance(edit, dict)
+        or set(edit) - _EDIT_KEYS
+        or not {"call", "arg"} <= set(edit)
+        or not all(
+            isinstance(edit[key], str) and _IDENTIFIER.fullmatch(edit[key])
+            for key in ("call", "arg")
+        )
+    ):
+        return (
+            f"the column {field!r} has the edit {json.dumps(edit, ensure_ascii=False)[:80]}: "
+            "give the action that changes its value, the argument that takes the new one, and "
+            'the others from the row\'s fields, such as {"call": "set_state", "arg": "state", '
+            '"args": {"task": "id"}}.'
+        )
+    args = edit.get("args", {})
+    named = [*args, *args.values()] if isinstance(args, dict) else [None]
+    if not all(isinstance(one, str) and _IDENTIFIER.fullmatch(one) for one in named):
+        return (
+            f"the column {field!r} has an edit whose args are {args!r}: map each other "
+            f"argument of {edit['call']} to the field of the row that gives it, such as "
+            '{"task": "id"}.'
+        )
+    if edit["arg"] in args:
+        return (
+            f"the column {field!r} gives {edit['arg']} in its edit's args, and its cell gives "
+            "it already, as the new value: take it out of args."
+        )
+    form = column.get("format", "text")
+    if "link" in column or (isinstance(form, str) and form.startswith(_CUSTOM)):
+        taken = "a link" if "link" in column else "a custom: format"
+        return (
+            f"the column {field!r} has an edit and {taken}: its cell is the control that "
+            "changes its value, and shows the value itself. Put the link or the text on "
+            "another column."
+        )
     return None
 
 
@@ -1274,8 +1402,8 @@ def _row_problem(
     if unknown:
         return (
             f"the row {number} of a grid has the field {min(unknown)!r}, which no column shows "
-            "or names: add a column for it, name it in a column's link, detail or custom: "
-            "format, or in an action's args or when, or leave it out of the rows."
+            "or names: add a column for it, name it in a column's link, detail, custom: "
+            "format or edit's args, or in an action's args or when, or leave it out of the rows."
         )
     if wrong := _side_problem(row, number, side):
         return wrong
@@ -2447,6 +2575,9 @@ def _named(node: list[Any]) -> bool:
 _GRID_ICONS = frozenset({"funnel", "search", "x"})
 # The icon of the button that opens a row's other actions, past its first.
 _MORE_ICON = "ellipsis"
+# The icons of a cell that edits a choice: its button's, and the mark of the current value in
+# its menu.
+_EDIT_ICONS = ("chevron-down", "check")
 
 
 def _drawings(body: list[Any], drawn: set[str]) -> dict[str, list[list[Any]]]:
