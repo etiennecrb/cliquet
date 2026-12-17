@@ -144,7 +144,7 @@ Jinja, with Cliquet's settings:
 
 ## How a screen calls the app
 
-Forms make every call. Nothing happens until the person clicks or submits: no call when the screen opens, no message to the assistant.
+Forms and data grids make every call. Nothing happens until the person clicks or submits: no call when the screen opens, no message to the assistant. A form names its tool in its template, as a literal; a data grid names the actions of its rows in its data, and the check finds and checks each one.
 
 | Write | It does |
 | --- | --- |
@@ -155,6 +155,7 @@ Forms make every call. Nothing happens until the person clicks or submits: no ca
 | `<form data-view>` | Submitting it lays this view out again, its current arguments changed by the fields and `data-args`. |
 | `<form data-view="takings">` | Submitting it opens the view `takings` afresh, with only the fields and `data-args` as its arguments. Naming the view it is on starts it over. |
 | `<a data-view="takings" data-args='{"month": "2026-10"}'>` | A link to a view of the app, opened afresh. With `data-view` alone, it lays this view out again, its arguments changed by `data-args`. |
+| `"actions": [{"call": "pay", …}]` in a `data-grid` | A button on each row of a data grid calls the action `pay` with the row's fields: see `docs("charts", "Row actions")`. |
 | `<a href="https://…">` | A link to a web, mail or phone address, starting with `https://`, `http://`, `mailto:` or `tel:`, which opens in a new tab. |
 
 What the renderer does, in every app:
@@ -167,7 +168,7 @@ What the renderer does, in every app:
 - **Every layout keeps what the person changed,** after a call or a `data-view`: the open tab, ticked boxes, open `<details>`, a data grid's sort, search and filters, and what they typed in other forms, unless the new layout changed it. So tabs need no argument of their own.
 - **Only actions.** A form calls an action. What a query answers, the view calls itself and lays out: to show another month or another search, lay the view out again with `data-view`. The built-in functions, such as `cliquet.history()`, are for agents' programs. A screen gets only the fields of an action's result it names in `data-then-result`, as the view's arguments: after a call, the view is laid out again from the data.
 - **No file.** A form can't send a file: an action whose argument is a `File` is for agents, who ask the person for it with `ask_for_file` (see `docs("app", "A file the person uploads")`). The check refuses a form that calls one whose file is required, or that names its file in a field or in `data-args`. A form may call one whose file is optional, `File | None = None`, without it.
-- **Roles.** Lay out a form only for the roles that may use its tool, with `{% if %}`. A screen that offers a role a tool it may not use is refused for that role.
+- **Roles.** Lay out a form only for the roles that may use its tool, with `{% if %}`. A screen that offers a role a tool it may not use is refused for that role. A data grid's action that the role may not call is left out of its screen instead, so a grid needs no `{% if %}`.
 
 **State lives in the view's arguments.** A screen that builds something before saving it, such as a receipt, keeps it in its arguments. Pressing "Add to receipt" lays the view out again with the product; the view adds the line and returns the lines as `args`:
 
@@ -206,7 +207,7 @@ The same holds for a chosen week (`week` in the meeting rooms), a year and a per
 </tr></thead>
 ```
 
-**A button on each row** is a small form per row, with the row's own value in `data-args`:
+**A button on each row** of a list of records is a data grid's action, with the grid's sort, search and pages: see `docs("charts", "Row actions")`. In a short list that is no grid, such as a `list`, it is a small form per row, with the row's own value in `data-args`:
 
 ```html
 {% for tool in tools %}
@@ -320,10 +321,11 @@ A chart, or a table people sort, search and filter, is drawn from Cliquet's own 
 - a field whose `name` isn't an argument of the form's tool, or a required argument that neither a field nor `data-args` gives;
 - a table of more than three columns that isn't straight in a `layout-scroll-x`, or whose rows don't start with a `<th>`;
 - a form calling an action the role may not use, a query or a built-in in `data-call`, a view in `data-call`, or an action in `data-view`;
+- a grid's action that calls a query, a built-in, a view or an action the app lacks, whose `args` name an argument it doesn't take, leave out one it requires or give a file, or that a row gives a value that doesn't fit its argument's type, where the action shows;
 - `{{ }}` inside a tag outside quotes, a tool named by a value, `style`, `on…` attributes, `<script>`, `<img>`, `<svg>`, and a link that isn't to a web, mail or phone address;
 - an icon whose name isn't one of Lucide's, a `<span data-icon>` with something inside, and a button or a link that shows only an icon without `aria-label`;
 - a chart whose series don't have one value per label;
-- a grid with a cell that doesn't fit its column, such as text in a number column or a date not written as `YYYY-MM-DD`, a row with a field no column shows or names in its `link`, `detail` or `custom:` format, other than a grouped grid's group and `indent`, or a tool or a density it doesn't know;
+- a grid with a cell that doesn't fit its column, such as text in a number column or a date not written as `YYYY-MM-DD`, a row with a field no column shows or names in its `link`, `detail` or `custom:` format and no action in its `args` or `when`, other than a grouped grid's group and `indent`, a `when` that isn't `true`, `false` or `null`, or a tool or a density it doesn't know;
 - a column with a `tone` that isn't a number column, `tones` on one that isn't text, a tone it doesn't know, or both on one column, and a `custom:` column with a `total`, a `tone` or `tones`;
 - a grouped grid whose `group_by` field no row has, or a column shows, a group that isn't text or `null`, and an `indent` other than 0, 1 or 2, or in a grid without `group_by`.
 

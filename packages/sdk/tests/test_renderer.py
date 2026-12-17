@@ -3032,6 +3032,211 @@ def test_a_grid_keeps_its_sort_and_search_when_the_view_is_laid_out_again(
     assert before[0][0] == "Shop 19"
 
 
+# The actions of a grid of expenses: the first two by turns, as each row says it is paid or
+# not, and Remove on every row. A role that may not call Archive has no tool for it.
+PAYING = [
+    {"call": "pay", "label": "Pay", "icon": "check", "args": {"shop": "paid_to"}, "when": "due"},
+    {"call": "unpay", "label": "Unpay", "args": {"shop": "paid_to"}, "when": "paid"},
+    {
+        "call": "remove",
+        "label": "Remove",
+        "icon": "trash",
+        "args": {"shop": "paid_to", "amount": "amount", "note": "note"},
+    },
+    {"call": "archive", "label": "Archive", "args": {"shop": "paid_to"}},
+]
+PAYING_ICONS = {name: icons.drawings()[name] for name in ("check", "trash", "ellipsis")}
+
+
+def paying_screen(count: int = 42, *, paid: frozenset[int] = frozenset()) -> dict[str, Any]:
+    """A screen of `count` expenses, each with its actions, those numbered in `paid` paid."""
+    spec = expenses_grid(count)
+    for n, row in enumerate(spec["rows"]):
+        row.update(due=n not in paid, paid=n in paid)
+    spec["actions"] = PAYING
+    body = [["div", {"data-grid": json.dumps(spec), "aria-label": "Expenses"}]]
+    board = screen("board", body, icons={**GRID_ICONS, **PAYING_ICONS})
+    takes = {"shop": {"type": "string"}, "amount": {"type": "number"}, "note": {"type": "string"}}
+    for name in ("pay", "unpay", "remove"):
+        board["tools"][name] = {"kind": "action", "input": {"type": "object", "properties": takes}}
+    return board
+
+
+# The controls of each row's actions: the button's words and name, and those of its menu.
+ROW_ACTIONS = f"""[...{GRID}.querySelectorAll('tbody tr')].map((row) => {{
+  const cell = row.querySelector('td.s-grid-actions');
+  if (!cell) return null;
+  const named = (b) => [b.textContent, b.getAttribute('aria-label')];
+  return [...cell.querySelectorAll(':scope > div > button')].map(named)
+    .concat([...cell.querySelectorAll('[popover] button')].map(named));
+}})"""
+# The screen's calls of the app's actions, as it sent them to screen_call.
+ACTION_CALLS = "window.sent.map((s) => s.arguments).filter((a) => a.kind === 'action')"
+
+
+def test_a_grid_s_rows_call_the_actions_their_fields_show(browser: Browser, host: str) -> None:
+    show(browser, host, {"board": paying_screen(3, paid=frozenset({1}))}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # A column of its own, last, with no header's words, sort or filter: a name for screen
+    # readers. The action no tool lists isn't drawn.
+    last = f"{GRID}.querySelector('thead th:last-child')"
+    assert browser.evaluate(f"[{last}.textContent, {last}.getAttribute('aria-label')]") == [
+        "",
+        "Actions",
+    ]
+    assert browser.evaluate(f"{last}.hasAttribute('aria-sort')") is False
+    # Each row's first action is a button, the others are in a menu behind ⋯, each named by
+    # its words and the row's.
+    assert browser.evaluate(ROW_ACTIONS) == [
+        [["Pay", "Pay: Shop 0"], ["", "More: Shop 0"], ["Remove", "Remove: Shop 0"]],
+        [["Unpay", "Unpay: Shop 1"], ["", "More: Shop 1"], ["Remove", "Remove: Shop 1"]],
+        [["Pay", "Pay: Shop 2"], ["", "More: Shop 2"], ["Remove", "Remove: Shop 2"]],
+    ]
+    # The footer of totals has an empty cell under them.
+    assert browser.evaluate(GRID_TOTALS) == ["Total", "", "", euros(7.5), ""]
+    # A click calls the action with the row's fields and a fresh request id, then lays the
+    # view out again, and the focus goes back to the row's first action.
+    click(browser, f"{GRID}.querySelectorAll('.s-grid-act')[2]")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert {key: sent[0][key] for key in ("kind", "name", "arguments")} == {
+        "kind": "action",
+        "name": "pay",
+        "arguments": {"shop": "Shop 2"},
+    }
+    assert len(sent[0]["request_id"]) == 36
+    wait_for(browser, "window.calls.length === 3")
+    focused = f"{DOC}.activeElement.getAttribute('aria-label')"
+    assert wait_for(browser, f"{focused} === 'Pay: Shop 2' && {focused}")
+    # One in the menu: the menu opens by its ⋯ button, and closes as one is chosen. A field
+    # without a value is left out, so that its default applies.
+    more = f"{GRID}.querySelectorAll('.s-grid-menu')[1]"
+    menu = f"{DOC}.getElementById({more}.getAttribute('popovertarget'))"
+    press(browser, "More: Shop 1")
+    wait_for(browser, f"{menu}.matches(':popover-open')")
+    press(browser, "Remove: Shop 1")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 2 && {ACTION_CALLS}")
+    assert sent[1]["arguments"] == {"shop": "Shop 1", "amount": 2.5}
+    assert sent[1]["request_id"] != sent[0]["request_id"]
+    wait_for(browser, "window.calls.length === 5")
+    assert browser.evaluate(f"{menu}.matches(':popover-open')") is False
+
+
+def test_a_row_s_refused_action_shows_why_above_the_grid_s_table(
+    browser: Browser, host: str
+) -> None:
+    show(browser, host, {"board": paying_screen(3)}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    browser.evaluate(
+        "window.holding = true; window.answers.pay = {isError: true, "
+        "content: [{type: 'text', text: 'Refused: Shop 0 was paid on 9 November'}]}"
+    )
+    press(browser, "Pay: Shop 0")
+    # While it works, the button pressed is busy.
+    pay = f"{GRID}.querySelector('.s-grid-act')"
+    wait_for(browser, f"{pay}.getAttribute('aria-busy') === 'true' && {pay}.disabled")
+    # The host holds the call once it has it, and only then lets it answer.
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(f"window.holding = false; {release(1)}")
+    alert = f"{GRID}.querySelector('.s-problem[role=alert]')"
+    assert wait_for(browser, f"{alert}?.textContent") == "Shop 0 was paid on 9 November"
+    # In the grid's box, above its table; the view isn't laid out again.
+    assert browser.evaluate(f"{alert}.nextElementSibling.classList.contains('s-grid-scroll')")
+    assert browser.evaluate(f"{pay}.disabled || {pay}.hasAttribute('aria-busy')") is False
+    assert [call["tool"] for call in browser.evaluate("window.calls")] == ["board", "pay"]
+    # The next call clears it.
+    browser.evaluate("delete window.answers.pay")
+    press(browser, "Pay: Shop 2")
+    wait_for(browser, f"window.calls.length === 4 && !{alert}")
+
+
+def test_a_grid_keeps_its_place_once_a_row_s_action_is_done(browser: Browser, host: str) -> None:
+    show(browser, host, {"board": paying_screen(80)}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    press(browser, "Amount")
+    press(browser, "Amount")
+    enter(browser, "shop")
+    press(browser, "Filters")
+    press(browser, "Food")
+    press(browser, "Rent")
+    press(browser, "Next")
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    browser.evaluate(f"{box}.scrollTop = 120")
+    wait_for(browser, f"{box}.scrollTop === 120")
+    before = [row[0] for row in browser.evaluate(GRID_ROWS)]
+    shown_before = browser.evaluate(GRID_SHOWN)
+    assert shown_before == shown(26, 50, 54)
+    # Paying the page's first expense makes it the least: laid out again, it takes its sorted
+    # place, on the last page.
+    paid = int(before[0].removeprefix("Shop "))
+    changed = paying_screen(80, paid=frozenset({paid}))
+    spec = json.loads(changed["body"][0][1]["data-grid"])
+    spec["rows"][paid]["amount"] = 0.5
+    changed["body"][0][1]["data-grid"] = json.dumps(spec)
+    december = ["a", {"id": "december", "data-view": ""}, "December"]
+    changed["body"].append(december)
+    browser.evaluate(f"window.screens.board = {json.dumps(changed)}")
+    press(browser, f"Pay: {before[0]}")
+    wait_for(browser, "window.calls.length === 3")
+    wait_for(browser, f"{GRID}.querySelector('tbody th').textContent !== {json.dumps(before[0])}")
+    # Its sort, search, filters, page and scroll are kept.
+    assert browser.evaluate(GRID_SORT)[3] == "descending"
+    assert browser.evaluate(f"{GRID}.querySelector('input[type=search]').value") == "shop"
+    assert browser.evaluate(f"{GRID}.querySelectorAll('.s-grid-chip').length") == 1
+    assert browser.evaluate(GRID_SHOWN) == shown_before
+    assert browser.evaluate(f"{box}.scrollTop") == 120
+    after = [row[0] for row in browser.evaluate(GRID_ROWS)]
+    assert after[:-1] == before[1:] and before[0] not in after
+    # Any other layout that shows other rows, such as a picker's or a link's to another
+    # month, shows them from their top.
+    other = paying_screen(80)
+    spec = json.loads(other["body"][0][1]["data-grid"])
+    for n, row in enumerate(spec["rows"]):
+        row["amount"] = 81.5 - n
+    other["body"][0][1]["data-grid"] = json.dumps(spec)
+    other["body"].append(december)
+    browser.evaluate(f"window.screens.board = {json.dumps(other)}")
+    browser.evaluate(f"{DOC}.getElementById('december').click()")
+    wait_for(browser, "window.calls.length === 4")
+    wait_for(browser, f"{GRID}.querySelector('tbody th').textContent !== {json.dumps(after[0])}")
+    assert browser.evaluate(GRID_SHOWN) == shown_before
+    assert browser.evaluate(f"{box}.scrollTop") == 0
+
+
+def test_a_row_s_actions_stay_in_sight_on_a_phone(browser: Browser, host: str) -> None:
+    spec = expenses_grid(30, wide=True)
+    for row in spec["rows"]:
+        row.update(due=True, paid=False)
+    spec["actions"] = PAYING
+    board = paying_screen(1)
+    board["body"] = [["div", {"data-grid": json.dumps(spec)}]]
+    show(browser, host, {"board": board}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    places = f"""(() => {{
+      const box = {box}.getBoundingClientRect();
+      const right = (cell) => Math.round(box.right - cell.getBoundingClientRect().right);
+      return [...{box}.querySelectorAll('tr')].slice(0, 3).map((row) => right(row.lastChild));
+    }})()"""
+    pinned = browser.evaluate(places)
+    browser.evaluate(f"{box}.scrollLeft = 150")
+    wait_for(browser, f"{box}.scrollLeft === 150")
+    # The actions' column stays at the box's right edge as the columns scroll under it.
+    assert browser.evaluate(places) == pinned and max(pinned) <= 2
+    # The first action shows its icon alone, square; its words stay for screen readers.
+    pay = f"{GRID}.querySelector('.s-grid-act')"
+    width, height = browser.evaluate(
+        f"[{pay}.getBoundingClientRect().width, {pay}.getBoundingClientRect().height]"
+    )
+    assert width == height < 40
+    assert browser.evaluate(f"[{pay}.textContent, {pay}.title]") == ["Pay", "Pay"]
+    assert (
+        browser.evaluate(f"{pay}.querySelector('.s-grid-label').getBoundingClientRect().width") <= 1
+    )
+    # A row's closed menu is out of the page, not over the rows under it, taking their clicks.
+    menus = f"[...{GRID}.querySelectorAll('ul.menu')].map((m) => getComputedStyle(m).display)"
+    assert set(browser.evaluate(menus)) == {"none"}
+
+
 # What Chart.js drew for the screen's scatter: its type, each axis's title, span and ticks, and
 # what the tooltip says of its first point.
 SCATTER_LAYOUT = f"""(() => {{{FIND_CHART}

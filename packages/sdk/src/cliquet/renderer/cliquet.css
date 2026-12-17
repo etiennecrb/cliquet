@@ -248,6 +248,9 @@
 
   /* Links or buttons in a column, such as in a popover: each takes the whole width. */
   :is(ul, ol).menu { display: flex; flex-direction: column; gap: 1px; }
+  /* A closed popover stays out of the page, as the browser's own style has it: a menu's
+     display would leave it there, unseen yet over what is under it, taking its clicks. */
+  [popover]:not(:popover-open) { display: none; }
   .menu > li > :is(a, button), .menu > li > form > button {
     display: flex;
     align-items: center;
@@ -526,7 +529,9 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
 /* On a phone, the Filters button shows its icon and its count: its word stays for screen
    readers and a script's click, which reads the button's words. */
 @media (width < 480px) {
-  .s-grid-word {
+  /* So does a row's first action, by its icon, when it has one. */
+  .s-screen .s-grid-act:has(> .s-icon) { width: 2rem; aspect-ratio: 1; padding: 0; }
+  .s-grid-word, .s-grid-act:has(> .s-icon) > .s-grid-label {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
     clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
   }
@@ -669,3 +674,17 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
 }
 .s-grid-first::after { order: -1; }
 .s-grid-shown { font-size: .875rem; color: var(--s-grid-muted); }
+/* A row's actions sit in a last column pinned on the right, as the first one is on the left,
+   on every width: its first action is a button, and the others wait in a menu behind ⋯. Its
+   edge shows while columns wait under it. The header's and the totals' cells pass over it. */
+.s-grid table :is(th, td).s-grid-actions {
+  position: sticky; right: 0; z-index: 1; max-width: none; overflow: visible;
+  background-color: var(--background); text-align: end;
+}
+.s-grid table :is(thead, tfoot) :is(th, td).s-grid-actions { z-index: 5; }
+.s-grid-more table :is(th, td).s-grid-actions { box-shadow: inset 1px 0 0 var(--s-grid-line); }
+.s-grid-more table thead th.s-grid-actions {
+  box-shadow: inset 1px 0 0 var(--s-grid-line), inset 0 -1px 0 var(--s-grid-line);
+}
+.s-grid-acts { display: inline-flex; align-items: center; gap: .25rem; vertical-align: middle; }
+.s-grid table :is(th, td).s-grid-actions:not(:empty) { padding-block: .25rem; }

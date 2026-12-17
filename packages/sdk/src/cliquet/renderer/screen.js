@@ -251,9 +251,11 @@
 
   // Lay a view out with these arguments and draw the screen it returns. True if it was drawn.
   // `before` runs just before the new screen replaces the old one. A `quiet` layout shows no
-  // problem when the host can't make the call. `kind` and `role` are the bar's: see
+  // problem when the host can't make the call. `scrolled` is the key of a grid that keeps its
+  // scroll, whatever rows it shows: see `draw`. `kind` and `role` are the bar's: see
   // `callTool`.
-  async function layOut(view, args, { before = null, quiet = false, ...how } = {}) {
+  async function layOut(view, args, options = {}) {
+    const { before = null, quiet = false, scrolled = null, ...how } = options;
     const ticket = ++state.ticket;
     let result;
     try {
@@ -275,7 +277,7 @@
     }
     if (before) before();
     takeBar(result);
-    draw(result.structuredContent);
+    draw(result.structuredContent, scrolled);
     return true;
   }
 
@@ -321,24 +323,38 @@
     const args = { ...info.args, ...readFields(form, submitter, inputSchema(info.call)) };
     const done = setBusy(form, submitter);
     try {
-      let result;
-      try {
-        result = await callTool(info.call, args);
-      } catch (error) {
-        showFormProblem(form, `The call couldn't be made: ${error.message}`);
-        return;
-      }
-      if (!isObject(result) || result.isError) {
-        showFormProblem(form, problemText(result));
-        return;
-      }
-      clearFormProblem(form);
-      on(FORM.reset, form);
-      const screen = state.screen;
-      await layOut(screen.view, afterCall(screen, info, result));
+      await callThenLayOut(info.call, args, {
+        refused: (text) => showFormProblem(form, text),
+        kept: (screen, result) => {
+          clearFormProblem(form);
+          on(FORM.reset, form);
+          return afterCall(screen, info, result);
+        },
+      });
     } finally {
       done();
     }
+  }
+
+  // Call one of the screen's actions, then lay the view out again, with the arguments `kept`
+  // makes of the screen and the call's result, or with the view's own; or hand the refusal's
+  // words to `refused`. A form calls so, and a grid, whose key `scrolled` is: it keeps its
+  // scroll. True once the view is laid out.
+  async function callThenLayOut(name, args, { refused, kept = null, scrolled = null }) {
+    let result;
+    try {
+      result = await callTool(name, args);
+    } catch (error) {
+      refused(`The call couldn't be made: ${error.message}`);
+      return false;
+    }
+    if (!isObject(result) || result.isError) {
+      refused(problemText(result));
+      return false;
+    }
+    const screen = state.screen;
+    const after = kept ? kept(screen, result) : screen.arguments;
+    return layOut(screen.view, after, { scrolled });
   }
 
   // The view's arguments after a form's call: changed by `data-then`, then by the fields of
@@ -389,21 +405,27 @@
   // sent it shows a spinner, by the fork's spinner.css: a picker, with no button, shows none.
   function setBusy(form, submitter) {
     busy.add(form);
-    const ended = working();
+    const pressed = pressing(submitter);
     on(ELEMENT.setAttribute, form, "aria-busy", "true");
-    const wasDisabled = submitter ? submitter.disabled : false;
-    if (submitter) {
-      submitter.disabled = true;
-      submitter.setAttribute("aria-busy", "true");
-    }
     return () => {
-      ended();
+      pressed();
       busy.delete(form);
       on(ELEMENT.removeAttribute, form, "aria-busy");
-      if (submitter) {
-        submitter.disabled = wasDisabled;
-        submitter.removeAttribute("aria-busy");
-      }
+    };
+  }
+
+  // Show that a click works on the control pressed, if any, which is disabled and shows a
+  // spinner, and return what undoes it: see `working`.
+  function pressing(control) {
+    const ended = working();
+    if (!control) return ended;
+    const wasDisabled = control.disabled;
+    control.disabled = true;
+    control.setAttribute("aria-busy", "true");
+    return () => {
+      ended();
+      control.disabled = wasDisabled;
+      control.removeAttribute("aria-busy");
     };
   }
 
@@ -677,7 +699,9 @@
   // ---------------------------------------------------------------- Drawing
 
   // Draw a screen in place of the one shown, keeping what the person typed, chose and opened.
-  function draw(screen) {
+  // The grid whose key is `scrolled`, laid out after its own call, keeps its scroll too, even
+  // where its rows changed; any other grid that shows other rows is read from its top.
+  function draw(screen, scrolled = null) {
     const kept = captureState();
     const context = {
       charts: [],
@@ -687,8 +711,10 @@
       tablists: [], // the elements with role="tablist", in the screen's order
       popoverButtons: [], // the buttons with popovertarget, in the screen's order
       icons: isObject(screen.icons) ? screen.icons : {},
+      screen, // the screen being drawn: a grid draws the actions its tools list
       // What the person did to each grid, kept for the grid laid out in its place.
       kept: new Map(state.grids.map((grid) => [grid.key, gridState(grid)])),
+      scrolled,
     };
     // The grids and charts are built in the screen's language.
     applyLanguage(screen.language);
@@ -2303,7 +2329,7 @@
         shown: (from, to, all) => `${from}–${to} of ${all}`,
         none: "No rows", noMatch: "No row matches. ", yes: "Yes", no: "No",
         total: "Total", avg: "Avg", min: "Min", max: "Max", count: "Count",
-        series: "Series", label: "Label",
+        series: "Series", label: "Label", actions: "Actions", more: "More",
         units: { day: "d", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2323,7 +2349,7 @@
         shown: (from, to, all) => `${from}–${to} sur ${all}`,
         none: "Aucune ligne", noMatch: "Aucune ligne ne correspond. ", yes: "Oui", no: "Non",
         total: "Total", avg: "Moy.", min: "Min", max: "Max", count: "Nombre",
-        series: "Série", label: "Libellé",
+        series: "Série", label: "Libellé", actions: "Actions", more: "Plus",
         units: { day: "j", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2476,6 +2502,7 @@
       key: `${context.grids.length}:${columns.map((c) => c.field).join(",")}`,
       id: `s-grid-${++grids}`,
       columns,
+      actions: gridActions(spec.actions, context.screen),
       rows,
       groups: [...groups.values()],
       tools: gridTools(spec.tools, rows.length),
@@ -2495,7 +2522,23 @@
     restoreGrid(grid, context.kept.get(grid.key));
     element.append(buildGrid(grid, element.getAttribute("aria-label")));
     context.grids.push(grid);
-    renderGrid(grid);
+    renderGrid(grid, context.scrolled === grid.key);
+  }
+
+  // The actions of a grid's rows that the screen lists among its tools, each with the words of
+  // its button, its icon, its arguments, each from a field of the row, and the field that
+  // shows it on a row. One the screen doesn't list, as one the role may not call, isn't drawn.
+  function gridActions(actions, screen) {
+    if (!Array.isArray(actions)) return [];
+    return actions.filter((action) => isObject(action) && isText(action.label)
+      && isText(action.call) && toolOf(screen, action.call).kind === "action")
+      .map((action) => ({
+        name: action.call,
+        label: action.label,
+        icon: isText(action.icon) ? action.icon : null,
+        args: isObject(action.args) ? action.args : {},
+        when: isText(action.when) ? action.when : null,
+      }));
   }
 
   // The tools a grid shows: those it lists, or, when it lists none, every tool past a few
@@ -2768,6 +2811,13 @@
       head.append(th);
       return th;
     });
+    // The actions' column has no header of its own, and no sort: its name is for screen readers.
+    if (grid.actions.length) {
+      const th = make("th", "s-grid-actions");
+      th.setAttribute("scope", "col");
+      th.setAttribute("aria-label", words.actions);
+      head.append(th);
+    }
     thead.append(head);
     table.append(thead);
     parts.head = thead;
@@ -3155,7 +3205,7 @@
         if (label.length > LONG_TEXT) cell.setAttribute("title", label);
       }
       return cell;
-    });
+    }).concat(grid.actions.length ? [make("td", "s-grid-actions")] : []);
   }
 
   // A row of a grid's body, its first cell naming it and staying in sight as the table scrolls
@@ -3188,7 +3238,104 @@
       if (long) cell.setAttribute("title", whole);
       tr.append(cell);
     }
+    if (grid.actions.length) tr.append(actionsCell(grid, row));
+    row.tr = tr;
     return tr;
+  }
+
+  // The cell of a row's actions, pinned on the right: the first its `when` shows is a button,
+  // and the others sit in a menu behind a ⋯ button. Each control is named by its words and the
+  // row's first cell, such as "Seen: Chinatown", so that a screen reader and a script's click
+  // tell the rows apart. The colon is a plain one in every language, as a script types it.
+  function actionsCell(grid, row) {
+    const cell = make("td", "s-grid-actions");
+    const shown = grid.actions.filter((action) =>
+      action.when === null || (has(row.record, action.when) && row.record[action.when] === true));
+    if (!shown.length) return cell;
+    const name = row.shown[0];
+    const named = (text) => (name ? `${text}: ${name}` : text);
+    const control = (action, className, busyOn) => {
+      const button = pageButton(className, "", () => runAction(grid, row, action, busyOn(button)));
+      button.append(...gridIcon(grid, action.icon), make("span", "s-grid-label", action.label));
+      button.setAttribute("aria-label", named(action.label));
+      return button;
+    };
+    const [first, ...others] = shown;
+    const button = control(first, "outline small s-grid-act", (pressed) => pressed);
+    // On a phone it shows its icon alone: its words are its title too.
+    button.title = first.label;
+    const controls = make("div", "s-grid-acts", button);
+    if (others.length) {
+      // Each menu has its id and its anchor, the grid's and the row's: the rows are drawn again
+      // at each sort, search or page. See `aimPopover` and `placePopover`.
+      const id = `${grid.id}-menu-${row.index}`;
+      const more = make("button", "ghost small icon s-grid-menu");
+      more.type = "button";
+      more.setAttribute("popovertarget", id);
+      more.setAttribute("aria-label", named(words.more));
+      more.title = words.more;
+      more.append(...gridIcon(grid, "ellipsis"));
+      more.style.setProperty("anchor-name", `--${id}`);
+      const menu = make("ul", "menu");
+      menu.id = id;
+      menu.setAttribute("popover", "");
+      menu.style.setProperty("position-anchor", `--${id}`);
+      // A choice closes the menu: its ⋯ button shows that the call works.
+      const closing = () => {
+        menu.hidePopover();
+        return more;
+      };
+      for (const action of others) menu.append(make("li", "", control(action, "", closing)));
+      controls.append(more, menu);
+    }
+    cell.append(controls);
+    return cell;
+  }
+
+  // A click on one of a row's actions: call it with the row's values, then lay the view out
+  // again, the grid keeping its sort, search, filters, page and scroll; or show the refusal in
+  // the grid, above its table. Once laid out, the focus goes back to the same row's first
+  // action, wherever the row now sits, if it is in sight.
+  async function runAction(grid, row, action, control) {
+    clearGridProblem(grid);
+    const done = pressing(control);
+    let drawn = false;
+    try {
+      drawn = await callThenLayOut(action.name, rowArguments(action, row.record), {
+        scrolled: grid.key,
+        refused: (text) => showGridProblem(grid, text),
+      });
+    } finally {
+      done();
+    }
+    const focused = document.activeElement;
+    if (!drawn || (focused && focused !== document.body)) return;
+    const again = state.grids.find((one) => one.key === grid.key);
+    const same = again && again.rows.find((one) => one.shown[0] === row.shown[0] && one.tr);
+    const first = same && same.tr.isConnected && same.tr.querySelector(".s-grid-actions button");
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  // The arguments a row gives an action, each from its field. A field without a value leaves
+  // its argument out, so that its default applies: the check refused a row without one for a
+  // required argument.
+  function rowArguments(action, record) {
+    return Object.fromEntries(Object.entries(action.args)
+      .map(([name, field]) => [name, isText(field) && has(record, field) ? record[field] : null])
+      .filter(([, value]) => value !== null && value !== undefined));
+  }
+
+  // Show a refusal in a grid, above its table, in place of an earlier one.
+  function showGridProblem(grid, text) {
+    clearGridProblem(grid);
+    grid.parts.problem = problemAlert(text);
+    grid.parts.scroll.before(grid.parts.problem);
+  }
+
+  // Remove a grid's refusal, if it shows one.
+  function clearGridProblem(grid) {
+    if (grid.parts.problem) grid.parts.problem.remove();
+    grid.parts.problem = null;
   }
 
   // The row that titles a group, pinned under the header row while the group's rows scroll:
@@ -3196,7 +3343,7 @@
   function titleRow(grid, title) {
     const tr = make("tr", "s-grid-title");
     const th = make("th", "", make("span", "", title));
-    th.colSpan = grid.columns.length;
+    th.colSpan = gridSpan(grid);
     th.setAttribute("scope", "rowgroup");
     if (title.length > LONG_TEXT) th.setAttribute("title", title);
     tr.append(th);
@@ -3205,8 +3352,10 @@
 
   // Draw a grid's rows as its sort, search, filters and page say, with its totals and its
   // place among the pages. Each group is a body of its own: its title, its rows on this page,
-  // and its subtotal where it ends, over all of its rows that pass.
-  function renderGrid(grid) {
+  // and its subtotal where it ends, over all of its rows that pass. A grid `laidOut` again
+  // after its own call, such as one of its actions, keeps its scroll, whatever rows it shows
+  // now.
+  function renderGrid(grid, laidOut = false) {
     const parts = grid.parts;
     const groups = grid.groups
       .map((group) => ({ group, rows: sorted(grid, group.rows).filter((r) => passes(grid, r)) }))
@@ -3243,7 +3392,7 @@
     parts.bodies = bodies;
     // Other rows, from another page, sort or filter, are read from their top.
     const showing = shown.map((row) => row.index).join(",");
-    if (showing !== grid.showing) {
+    if (showing !== grid.showing && !laidOut) {
       parts.scroll.scrollTop = 0;
       grid.top = 0;
     }
@@ -3301,6 +3450,11 @@
     }
   }
 
+  // How many cells a row of the grid holds: its columns', and its actions'.
+  function gridSpan(grid) {
+    return grid.columns.length + (grid.actions.length ? 1 : 0);
+  }
+
   // The classes of a column's cells: numbers at the end, numbers and dates on one line.
   function cellClass(column) {
     if (column.kind === "number") return "layout-end layout-nowrap";
@@ -3311,7 +3465,7 @@
   // clear the filters.
   function emptyRow(grid, active) {
     const cell = make("td", "s-grid-empty");
-    cell.colSpan = grid.columns.length;
+    cell.colSpan = gridSpan(grid);
     if (!grid.rows.length || !active) {
       cell.append(words.none);
     } else {

@@ -15,6 +15,7 @@ gives an action's or a query's beside its arguments, never among them.
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, time
 from typing import Any, Final, get_args
 
 from pydantic_core.core_schema import ErrorType
@@ -127,6 +128,139 @@ def _model_of(schema: object, root: dict[str, Any]) -> dict[str, Any] | None:
     if isinstance(schema, dict) and schema.get("type") == "object":
         return schema
     return None
+
+
+# The text pydantic reads as a boolean, in any case.
+_BOOLEAN_TEXT = frozenset({"0", "off", "f", "false", "n", "no", "1", "on", "t", "true", "y", "yes"})
+# How deep `fits` follows a schema: one a sandbox answered may refer to itself.
+_FIT_DEPTH = 32
+
+
+def fits(value: object, schema: object, root: object = None) -> bool:
+    """Whether a JSON value fits one of an app's argument schemas, as pydantic's lax mode
+    takes a value a view sends: an int for a float, ISO text for a date, seconds for a length
+    of time. `root` holds the `$defs` a `$ref` names: the schema itself without it.
+
+    It reads `type`, `enum`, `const`, `anyOf`, `oneOf`, `allOf`, `$ref`, `items`,
+    `properties`, `required` and `additionalProperties`, and the formats date and date-time,
+    and accepts whatever else the schema says: it may pass what the call then refuses, never
+    the reverse. The schema comes from a sandbox: read defensively.
+    """
+    return _fits(value, schema, schema if root is None else root, 0)
+
+
+def _fits(value: object, schema: object, root: object, depth: int) -> bool:
+    if depth > _FIT_DEPTH or not isinstance(schema, dict):
+        return True
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and not _fits(value, defined(ref, root), root, depth + 1):
+        return False
+    if "const" in schema and value != schema["const"]:
+        return False
+    # Python's == mirrors pydantic's Literal: 1.0 and True are 1, never "1".
+    enum = schema.get("enum")
+    if isinstance(enum, list) and value not in enum:
+        return False
+
+    def each(key: str) -> list[bool]:
+        branches = schema.get(key)
+        branches = branches if isinstance(branches, list) else []
+        return [_fits(value, one, root, depth + 1) for one in branches]
+
+    # oneOf as anyOf: a value that fits two of its branches isn't refused here.
+    for key in ("anyOf", "oneOf"):
+        fitting = each(key)
+        if fitting and not any(fitting):
+            return False
+    if not all(each("allOf")):
+        return False
+    kinds = schema.get("type")
+    if isinstance(kinds, str):
+        kinds = [kinds]
+    if not isinstance(kinds, list) or not kinds:
+        return True
+    return any(_fits_type(value, kind, schema, root, depth) for kind in kinds)
+
+
+def defined(ref: str, root: object) -> object:
+    """The schema a `$ref` names in the root's `$defs`, or None, which fits anything."""
+    defs = root.get("$defs") if isinstance(root, dict) else None
+    name = ref.removeprefix("#/$defs/")
+    return defs.get(name) if isinstance(defs, dict) and name != ref else None
+
+
+def _fits_type(
+    value: object, kind: object, schema: dict[str, Any], root: object, depth: int
+) -> bool:
+    """Whether a value is of one JSON type, as pydantic's lax mode reads it."""
+    number = isinstance(value, int | float)  # True and False included, as pydantic takes them
+    if kind == "null":
+        return value is None
+    if kind == "boolean":
+        if isinstance(value, str):
+            return value.strip().lower() in _BOOLEAN_TEXT
+        return number and value in (0, 1)
+    if kind == "integer":
+        read = _number(value) if isinstance(value, str) else value if number else None
+        return isinstance(read, int | float) and float(read).is_integer()
+    if kind == "number":
+        return number or (isinstance(value, str) and _number(value) is not None)
+    if kind == "string":
+        return _fits_text(value, schema.get("format"))
+    if kind == "array":
+        if not isinstance(value, list):
+            return False
+        items = schema.get("items")
+        return all(_fits(one, items, root, depth + 1) for one in value)
+    if kind == "object":
+        if not isinstance(value, dict):
+            return False
+        properties = schema.get("properties")
+        properties = properties if isinstance(properties, dict) else {}
+        required = schema.get("required")
+        if isinstance(required, list) and any(name not in value for name in required):
+            return False
+        # A dict's values fit `additionalProperties`; a model's other keys are left to the call.
+        others = schema.get("additionalProperties")
+        return all(
+            _fits(one, properties.get(name, others), root, depth + 1) for name, one in value.items()
+        )
+    return True
+
+
+def _fits_text(value: object, form: object) -> bool:
+    """Whether a value fits a string of this format: a date as ISO text, a moment as ISO text
+    or seconds, a length of time as ISO text or seconds. Any other format is accepted."""
+    seconds = isinstance(value, int | float)
+    if form == "date":
+        if not isinstance(value, str):
+            return seconds  # pydantic takes a moment at midnight, as its seconds
+        try:
+            moment = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return False
+        # A date, or a moment at midnight, as pydantic reads it.
+        return moment.time() == time()
+    if form == "date-time":
+        if not isinstance(value, str):
+            return seconds
+        try:
+            datetime.fromisoformat(value.strip())
+        except ValueError:
+            return _number(value) is not None
+        return True
+    if form is None:
+        return isinstance(value, str)
+    # Another format, such as a length of time's, which pydantic also takes as its seconds.
+    return isinstance(value, str | int | float)
+
+
+def _number(text: str) -> float | None:
+    """The number a text writes, as pydantic reads one, or None."""
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
 
 
 # The names a program reaches the app's own functions by, and Cliquet's built-ins.

@@ -75,7 +75,7 @@ _SERIES_SHAPE = (
 # What a series' colour can mean: the tones of Cliquet's tokens, in tokens.css, and a grey.
 _CHART_TONES = ("success", "error", "warning", "info", "neutral")
 # A grid's columns: a field each, shown in the charts' formats, as text or as a date.
-_GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by"})
+_GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by", "actions"})
 # The tools a grid can show, and how close its rows sit.
 _GRID_TOOLS = ("sort", "search", "filters", "pages")
 _GRID_DENSITIES = ("normal", "compact")
@@ -97,6 +97,11 @@ _HOLDS = {"number": "numbers", "date": "dates", "text": "text"}
 _CELL_TONES = ("signed", "negative")
 _GRID_COLUMNS = 30
 _GRID_ROWS = 5000
+# What one of a grid's actions takes: the action it calls, its words and icon, and the fields
+# of the row it reads. A grid has a few, each with a short label.
+_ACTION_KEYS = frozenset({"call", "label", "icon", "args", "when"})
+_GRID_ACTIONS = 8
+_ACTION_LABEL = 40
 # The field of a grouped grid's rows that sits a row in under the one above it, and how far.
 _INDENT = "indent"
 _INDENTS = (0, 1, 2)
@@ -792,16 +797,18 @@ def _series_problem(chart: dict[str, Any], kind: str) -> str | None:
     return None
 
 
-def grid_problem(value: str) -> str | None:
-    """What is wrong with a grid's `data-grid`, by Cliquet's grid format, or None."""
+def grid_problem(value: str, checking: _Checking) -> str | None:
+    """What is wrong with a grid's `data-grid`, by Cliquet's grid format and for the role
+    `checking` checks the screen for, or None. Each action of its rows that the role may call
+    becomes one of the screen's tools."""
     grid, wrong = _json_object(value, "data-grid")
     if grid is None:
         return wrong
     unknown = sorted(set(grid) - _GRID_KEYS)
     if unknown:
         return (
-            f"a grid takes columns and rows, and optional tools, density and group_by, not "
-            f"{', '.join(unknown)}."
+            f"a grid takes columns and rows, and optional tools, density, group_by and "
+            f"actions, not {', '.join(unknown)}."
         )
     if wrong := _tools_problem(grid):
         return wrong
@@ -815,6 +822,8 @@ def grid_problem(value: str) -> str | None:
     for column in columns:
         if wrong := _column_problem(column, kinds):
             return wrong
+    if wrong := _actions_problem(grid.setdefault("actions", [])):
+        return wrong
     side = _side_fields(grid)
     group = grid.get("group_by")
     if wrong := _group_problem(group, kinds):
@@ -841,14 +850,15 @@ def grid_problem(value: str) -> str | None:
     for number, row in enumerate(rows, 1):
         if wrong := _row_problem(row, number, kinds, side, group):
             return wrong
-    return None
+    return _row_actions_problem(grid["actions"], rows, checking)
 
 
 def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
     """The fields a grid's rows may hold beside those its columns show, each with the key that
     names it: a column's link, the address its cells open, its detail, the line under them, or
-    custom, the text a custom: column shows. A field named both ways holds a link. The grid's
-    columns are checked already."""
+    custom, the text a custom: column shows; or an action's when, which shows it on a row, or
+    arg, a value it calls with. A field named both ways holds a link, and a column's names win
+    over an action's. The grid's columns and actions are checked already."""
     side: dict[str, str] = {}
     for column in grid["columns"]:
         named = {key: column[key] for key in _SIDE_KEYS if key in column}
@@ -858,7 +868,174 @@ def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
         for key, field in named.items():
             if side.get(field) != "link":
                 side[field] = key
+    for entry in grid["actions"]:
+        if "when" in entry:
+            side.setdefault(entry["when"], "when")
+        for field in entry.get("args", {}).values():
+            side.setdefault(field, "arg")
     return side
+
+
+def _actions_problem(actions: object) -> str | None:
+    """What is wrong with the shape of a grid's actions, or None: what each calls, its words,
+    its icon and the fields of the row it reads. What it calls is checked with the rows."""
+    if not isinstance(actions, list) or len(actions) > _GRID_ACTIONS:
+        return (
+            f"a grid's actions are a list of at most {_GRID_ACTIONS}, each "
+            '{"call": "mark_paid", "label": "Paid", "args": {"invoice": "number"}}.'
+        )
+    labels: set[str] = set()
+    for entry in actions:
+        if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "call" not in entry:
+            return (
+                'each of a grid\'s actions is {"call": "mark_paid", "label": "Paid", "args": '
+                '{"invoice": "number"}}, with an optional "icon" and "when", and nothing else.'
+            )
+        name = entry["call"]
+        if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+            return f"a grid's action calls an action by its name, such as mark_paid, not {name!r}."
+        label = entry.get("label")
+        if not isinstance(label, str) or not label.strip() or "\n" in label:
+            return (
+                f"the grid's action that calls {name} needs a label: the words of its button, "
+                'such as "Paid".'
+            )
+        where = f"the grid's action {label!r}"
+        if len(label) > _ACTION_LABEL:
+            return f"{where} has a label of {len(label)} characters: keep to {_ACTION_LABEL}."
+        if label in labels:
+            return (
+                f"two of the grid's actions read {label!r}: give each its own label, which a "
+                "screen reader and a script's click tell them apart by."
+            )
+        labels.add(label)
+        icon = entry.get("icon")
+        if icon is not None and not (isinstance(icon, str) and icon in icons.tags()):
+            return (
+                f"{where} has the icon {str(icon)[:60]!r}, which isn't one of Cliquet's icons."
+                f"{icons.suggestion(icon)} Find one with builder.find_icons(text)."
+            )
+        args = entry.get("args", {})
+        named = [*args, *args.values()] if isinstance(args, dict) else [None]
+        if not all(isinstance(one, str) and _IDENTIFIER.fullmatch(one) for one in named):
+            return (
+                f"{where} has the args {args!r}: map each argument of {name} to the field of "
+                'the row that gives it, such as {"invoice": "number"}.'
+            )
+        when = entry.get("when")
+        if "when" in entry and not (isinstance(when, str) and _IDENTIFIER.fullmatch(when)):
+            return (
+                f"{where} has the when {when!r}: give the field of the rows that is true where "
+                'the action shows, such as "when": "unpaid".'
+            )
+    return None
+
+
+def _row_actions_problem(
+    actions: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
+) -> str | None:
+    """What is wrong with what a grid's actions call, and with the values each row gives them,
+    or None. Each action the role may call becomes one of the screen's tools, and an action
+    the app has but the role may not call is left out of its screen, not refused: one view
+    serves several roles, and the call is held to the role anyway."""
+    shown = 0
+    for entry in actions:
+        name, where = entry["call"], f"the grid's action {entry['label']!r}"
+        tool = checking.usable_action(name)
+        if tool is None:
+            if name in checking.actions:
+                continue
+            return f"{where}: {_no_action(name, checking)}"
+        schema = tool["input"]
+        takes, required = _schema(schema)
+        args: dict[str, str] = entry.get("args", {})
+        upload = checking.usable.actions[name].get("file_argument")
+        if upload is not None and (upload in required or upload in args):
+            return (
+                f"{where}: {name}'s argument {upload} is a file the person uploads, which a row "
+                "can't give. Leave the action to agents, who ask for the file with ask_for_file."
+            )
+        unknown = sorted(set(args) - takes)
+        if unknown:
+            return (
+                f"{where}: args gives {tools.listed(unknown)}, which {name} doesn't take. It "
+                f"takes {tools.listed(sorted(takes)) or 'no arguments'}."
+            )
+        missing = sorted(required - set(args))
+        if missing:
+            return (
+                f"{where}: {name} needs {tools.listed(missing)}: give each in args, from the "
+                f'field of the row that holds it, such as {{"{missing[0]}": "{missing[0]}"}}.'
+            )
+        for number, row in enumerate(rows, 1):
+            if wrong := _row_arguments_problem(entry, row, number, schema, required):
+                return f"{where}: {wrong}"
+        checking.called[name] = tool
+        if "icon" in entry:
+            checking.drawn.add(entry["icon"])
+        shown += 1
+    if shown > 1:
+        checking.drawn.add(_MORE_ICON)
+    return None
+
+
+def _no_action(name: str, checking: _Checking) -> str:
+    """Why a grid's action can't call `name`, which no role may call as an action."""
+    if name in checking.views:
+        return f"{name} is a view, and a grid's action calls an action."
+    if name in checking.queries:
+        return (
+            f"{name} is a query, and what a click calls shows nobody its answer. Call the "
+            "query in the view and lay its answer out."
+        )
+    if name in tools.BUILT_IN:
+        return (
+            f"a grid calls the actions of its own app only. {name} is one of the built-ins "
+            "every app gives an agent."
+        )
+    choices = tools.listed(sorted(checking.usable.actions)) or "no action"
+    return f"the app has no action {name}. This role may call {choices}."
+
+
+def _row_arguments_problem(
+    entry: dict[str, Any], row: dict[str, Any], number: int, schema: Any, required: set[str]
+) -> str | None:
+    """What is wrong with the values the row `number` gives an action of its grid, where the
+    action shows, or None. A row without a value leaves its argument out, so that its default
+    applies."""
+    if "when" in entry and row.get(entry["when"]) is not True:
+        return None
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    properties = properties if isinstance(properties, dict) else {}
+    for argument, field in entry.get("args", {}).items():
+        value = row.get(field)
+        if value is None:
+            if argument in required:
+                return (
+                    f"the row {number} has no {field}, which {entry['call']} needs as "
+                    f"{argument}. Give every row a value, or hide the action where it has none "
+                    "with when."
+                )
+            continue
+        expected = properties.get(argument)
+        if not tools.fits(value, expected, schema):
+            return (
+                f"the row {number} has {json.dumps(value, ensure_ascii=False)[:60]} in {field}, "
+                f"which {entry['call']} can't take as {argument}: it takes "
+                f"{_described(expected, schema)}."
+            )
+    return None
+
+
+def _described(expected: object, schema: Any) -> str:
+    """A schema as a refusal shows it: its JSON, without its title and description, the
+    definition it refers to followed."""
+    if isinstance(expected, dict) and isinstance(expected.get("$ref"), str):
+        expected = tools.defined(expected["$ref"], schema) or expected
+    if not isinstance(expected, dict):
+        return "anything"
+    shown = {key: one for key, one in expected.items() if key not in ("title", "description")}
+    return json.dumps(shown, ensure_ascii=False)[:160]
 
 
 def _group_problem(group: object, kinds: dict[str, str]) -> str | None:
@@ -1056,7 +1233,7 @@ def _row_problem(
         return (
             f"the row {number} of a grid has the field {min(unknown)!r}, which no column shows "
             "or names: add a column for it, name it in a column's link, detail or custom: "
-            "format, or leave it out of the rows."
+            "format, or in an action's args or when, or leave it out of the rows."
         )
     if wrong := _side_problem(row, number, side):
         return wrong
@@ -1086,11 +1263,21 @@ def _row_problem(
 
 
 def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> str | None:
-    """What is wrong with the fields of the row `number` that its grid's columns name, or
-    None: an address is text, and a detail or a custom: column's text is text or a number."""
+    """What is wrong with the fields of the row `number` that its grid's columns and actions
+    name, or None: an address is text, a detail or a custom: column's text is text or a
+    number, and an action's when is true or false. An action's arguments are checked against
+    what it takes."""
     for field, key in side.items():
         cell = row.get(field)
-        if cell is None:
+        if cell is None or key == "arg":
+            continue
+        if key == "when":
+            if not isinstance(cell, bool):
+                return (
+                    f"the row {number} has {json.dumps(cell, ensure_ascii=False)[:60]} in "
+                    f"{field}, which says where an action of the grid shows: give true, false "
+                    "or null."
+                )
             continue
         shown = (
             repr(cell) if isinstance(cell, bool | int | float | str) else f"a {type(cell).__name__}"
@@ -1423,20 +1610,29 @@ class _Checking:
         self.queries = {spec["name"] for spec in manifest["queries"]}
         self.problems: list[str] = []
         self.called: dict[str, dict[str, Any]] = {}
+        # The icons the screen's grids draw for their actions, beside those its tree names.
+        self.drawn: set[str] = set()
         self._classes: dict[str, str | None] = {}
         self._icons: dict[str, str] = {}
         self._hinted = 0
 
+    def usable_action(self, name: str) -> dict[str, Any] | None:
+        """The action `name` as the screen's tools list it, if the role may call it, else
+        None."""
+        spec = self.usable.actions.get(name)
+        if spec is None:
+            return None
+        # What the renderer reads of the result for data-then-result: its fields, or the whole
+        # value as `result`. It never guesses from the value.
+        offers = tools.result_fields(spec.get("output_schema"))
+        shape = None if offers is None else "value" if offers[1] else "fields"
+        return {"kind": "action", "input": spec["input_schema"], "result": shape}
+
     def action(self, name: str) -> dict[str, Any] | None:
         """The action `name` as a form may call it, or None with a problem. A form calls
         actions only: what a query answers, the view itself lays out."""
-        if name in self.usable.actions:
-            spec = self.usable.actions[name]
-            # What the renderer reads of the result for data-then-result: its fields, or the
-            # whole value as `result`. It never guesses from the value.
-            offers = tools.result_fields(spec.get("output_schema"))
-            shape = None if offers is None else "value" if offers[1] else "fields"
-            entry = {"kind": "action", "input": spec["input_schema"], "result": shape}
+        entry = self.usable_action(name)
+        if entry is not None:
             self.called[name] = entry
             return entry
         if name in self.views:
@@ -1509,17 +1705,27 @@ def check(
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """What breaks a screen's rules for a caller with `role`, and the tools it calls.
 
-    The tools are each action a form calls and each view a form or a link lays out, the view
-    itself included, each with its kind and its input schema.
+    The tools are each action a form or a grid's row calls and each view a form or a link lays
+    out, the view itself included, each with its kind and its input schema.
     """
-    shape = _shape_problem(body)
-    if shape is not None:
-        return [shape], {}
-    assert isinstance(body, list)
-    if not isinstance(arguments, dict):
-        return ["the screen's arguments aren't a JSON object"], {}
+    checking = _checked(body, arguments, manifest, role, view)
+    return checking.problems, checking.called
+
+
+def _checked(
+    body: object, arguments: object, manifest: dict[str, Any], role: str | None, view: str
+) -> _Checking:
+    """The check of a screen for a caller with `role`: see `check`."""
     checking = _Checking(manifest, role, view)
     problems = checking.problems
+    shape = _shape_problem(body)
+    if shape is not None:
+        problems.append(shape)
+        return checking
+    assert isinstance(body, list)
+    if not isinstance(arguments, dict):
+        problems.append("the screen's arguments aren't a JSON object")
+        return checking
     checking.open_view(view)
     ids: dict[str, int] = {}
     labelled_for: set[str] = set()
@@ -1627,7 +1833,7 @@ def check(
                     "an element takes data-chart or data-grid, not both: put the chart and the "
                     "grid in a <div> each."
                 )
-            wrong = grid_problem(attributes["data-grid"])
+            wrong = grid_problem(attributes["data-grid"], checking)
             if wrong is not None:
                 problems.append(wrong)
             if len(node) > 2:
@@ -1656,7 +1862,8 @@ def check(
                 "placeholder isn't a label: it goes away as soon as the person types, and a "
                 "<legend> names a group of choices, not one field."
             )
-    return list(dict.fromkeys(problems)), checking.called
+    checking.problems = list(dict.fromkeys(problems))
+    return checking
 
 
 def _attribute_problem(node: list[Any], name: str) -> str:
@@ -2191,13 +2398,15 @@ def _named(node: list[Any]) -> bool:
 # The icons a data grid draws itself: its search's magnifier, its Filters button's funnel, and
 # the cross that clears its search or removes one of its filters.
 _GRID_ICONS = frozenset({"funnel", "search", "x"})
+# The icon of the button that opens a row's other actions, past its first.
+_MORE_ICON = "ellipsis"
 
 
-def _drawings(body: list[Any]) -> dict[str, list[list[Any]]]:
+def _drawings(body: list[Any], drawn: set[str]) -> dict[str, list[list[Any]]]:
     """The drawings of the icons a checked tree names, and of those its grids draw, from
-    Cliquet's own copy."""
+    Cliquet's own copy: their tools' and `drawn`, their actions'."""
     drawings = icons.drawings()
-    names: set[str] = set()
+    names = set(drawn)
     for one, _ in _elements(body):
         if "data-icon" in one[1]:
             names.add(one[1]["data-icon"])
@@ -2218,9 +2427,9 @@ def finish(raw: object, manifest: dict[str, Any], role: str | None, view: str) -
     if not isinstance(raw, dict):
         raise AppError([Problem(where, "the screen isn't a JSON object")])
     body, arguments = raw.get("body"), raw.get("arguments")
-    problems, called = check(body, arguments, manifest, role, view)
-    if problems:
-        raise AppError([Problem(where, p) for p in problems])
+    checking = _checked(body, arguments, manifest, role, view)
+    if checking.problems:
+        raise AppError([Problem(where, p) for p in checking.problems])
     assert isinstance(body, list)
     accent = manifest.get("accent")
     language = manifest.get("language")
@@ -2230,8 +2439,8 @@ def finish(raw: object, manifest: dict[str, Any], role: str | None, view: str) -
         "view": view,
         "arguments": arguments,
         "body": body,
-        "tools": called,
-        "icons": _drawings(body),
+        "tools": checking.called,
+        "icons": _drawings(body, checking.drawn),
         "accent": accent if isinstance(accent, str) and _ACCENT.fullmatch(accent) else None,
         "language": language if language in vocabulary.LANGUAGES else "en",
         "transaction": None,

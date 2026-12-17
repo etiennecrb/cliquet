@@ -16,6 +16,7 @@ from cliquet_server.executor import SandboxError, Scripted
 
 from .server_helpers import (
     MIGRATION,
+    OWNER,
     STAFF,
     example_data,
     failing_build,
@@ -354,6 +355,52 @@ def test_try_view_sorts_filters_and_pages_a_grid_in_the_browser(shop, builder: B
     # The grid's clicks call nothing: the screen was only laid out.
     assert {call["tool"] for call in screen.calls} == {"shelf_grid"}
     assert screen.png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+PRICE_LIST = """
+
+@shop.view(roles=["owner", "staff"])
+def price_list(ctx: QueryContext) -> Screen:
+    \"\"\"The products' prices, each raised a euro by a click on its row.\"\"\"
+    rows = [
+        {"name": p["name"], "price": Decimal(p["price"]), "sku": p["sku"]}
+        for p in _read(PRODUCTS)
+    ]
+    grid = {
+        "columns": [
+            {"field": "name", "header": "Product"},
+            {"field": "price", "header": "Price", "format": "currency:EUR"},
+        ],
+        "rows": [{**row, "raised": row["price"] + 1} for row in rows],
+        "actions": [
+            {"call": "set_price", "label": "Raise", "icon": "plus",
+             "args": {"sku": "sku", "price": "raised"}},
+        ],
+    }
+    return Screen("<div data-grid='{{ grid | tojson }}' aria-label='Prices'></div>", grid=grid)
+"""
+
+
+@needs_browser
+def test_try_view_calls_an_action_from_a_grid_s_row(shop, builder: Builder) -> None:
+    source = builder.read_file("etienne", "shop", "app.py")["text"]
+    builder.write_file("etienne", "shop", "app.py", source + PRICE_LIST)
+    builder.start_preview("etienne", "shop")
+
+    screen = builder.try_view("etienne", "shop", "price_list", [{"click": "Raise"}], role="owner")
+
+    assert screen.error is None
+    # The first row's button calls set_price through screen_call, with the row's fields, and
+    # the view is laid out again.
+    first = shop.runtime.query_json(OWNER, "products", {})[0]
+    assert [call["tool"] for call in screen.calls] == ["price_list", "set_price", "price_list"]
+    raised = screen.calls[1]["arguments"]
+    assert raised["sku"] == first["sku"]
+    assert float(raised["price"]) == float(first["price"]) + 1
+    assert screen.calls[1]["error"] is None
+    # The staff may not set a price: their screen has no such button.
+    staff = builder.try_view("etienne", "shop", "price_list", [{"click": "Raise"}], role="staff")
+    assert staff.error is not None and 'nothing on the screen reads "Raise"' in staff.error
 
 
 def scripted(*calls: dict) -> list[dict]:
