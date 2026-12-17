@@ -1319,18 +1319,24 @@
   // In the menu, the arrows, Home and End move between its items, Escape closes it, and Tab
   // leaves it closed.
   function onMenuKey(event) {
-    const items = menuItems();
-    const at = items.indexOf(document.activeElement);
-    const moves = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
-    if (has(moves, event.key) && items.length) {
-      event.preventDefault();
-      items[(moves[event.key] + items.length) % items.length].focus();
-    } else if (event.key === "Escape") {
+    if (moveAlong(menuItems(), event)) return;
+    if (event.key === "Escape") {
       event.preventDefault();
       closeMenu(true);
     } else if (event.key === "Tab") {
       closeMenu(false);
     }
+  }
+
+  // Move the focus along a menu's `items` as the arrows, Home and End say, around its ends:
+  // whether the key was one of them.
+  function moveAlong(items, event) {
+    const at = items.indexOf(document.activeElement);
+    const moves = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
+    if (!has(moves, event.key) || !items.length) return false;
+    event.preventDefault();
+    items[(moves[event.key] + items.length) % items.length].focus();
+    return true;
   }
 
   // In the browser on a narrow frame, scrolling down tucks the bar's first line away, the logo
@@ -2463,7 +2469,7 @@
     if (!Array.isArray(spec.columns) || !Array.isArray(spec.rows)) return;
     const columns = spec.columns
       .filter((column) => isObject(column) && typeof column.field === "string")
-      .map(gridColumn);
+      .map((column, index) => gridColumn(column, index, context.screen));
     if (!columns.length) return;
     const grouped = typeof spec.group_by === "string";
     // A grid's groups, by their value of the field it groups by, in the order each first
@@ -2553,9 +2559,10 @@
     return new Set(count <= GRID_SMALL ? ["sort"] : GRID_TOOLS);
   }
 
-  // A column of a grid as the script uses it: its kind (number, date or text) and how it
-  // writes a cell. A custom: column is text that shows another field: see prepareGrid.
-  function gridColumn(spec, index) {
+  // A column of a grid as the script uses it: its kind (number, date or text), how it
+  // writes a cell, and how its cells change their value, if they do. A custom: column is text
+  // that shows another field: see prepareGrid.
+  function gridColumn(spec, index, screen) {
     const format = typeof spec.format === "string" ? spec.format : "text";
     const custom = format.startsWith(CUSTOM) ? format.slice(CUSTOM.length) || null : null;
     // A label's format is a date column, however much of the date it shows: its cells are the
@@ -2594,8 +2601,40 @@
       custom, // the field of the text a custom: column shows, or null
       link: isText(spec.link) ? spec.link : null, // the field of the address a cell opens
       detail: isText(spec.detail) ? spec.detail : null, // the field of the line under a cell
+      edit: gridEdit(spec.edit, screen), // the action that changes a cell's value, or null
       filter: null,
     };
+  }
+
+  // The action that changes the value of a column's cells, its argument that takes the new
+  // value, the others from the row's fields, and the values it may set: a choice's, from the
+  // action's own type, or null for a yes or no. Null when the screen lists no such action, as
+  // for a role that may not call it, or its argument is neither: the cells show their values.
+  function gridEdit(edit, screen) {
+    if (!isObject(edit) || !isText(edit.call) || !isText(edit.arg)) return null;
+    const tool = toolOf(screen, edit.call);
+    const takes = tool.kind === "action" && isObject(tool.input) ? tool.input : null;
+    const edited = takes && editedValues(takes, edit.arg);
+    if (!edited) return null;
+    const args = isObject(edit.args) ? edit.args : {};
+    return { kind: "action", name: edit.call, arg: edit.arg, args, ...edited };
+  }
+
+  // What a cell may set the argument `name` of a tool's input to, as the check reads it:
+  // {options} for a Literal or an enum, its values with null left out, {options: null} for a
+  // bool, or null for any other type. An optional one, `| None`, is the same.
+  function editedValues(schema, name) {
+    let node = propertyOf(schema, name);
+    if (node && Array.isArray(node.anyOf)) {
+      const others = node.anyOf.filter((part) => !(isObject(part) && part.type === "null"));
+      node = others.length === 1 ? resolve(schema, others[0]) : null;
+    }
+    if (!node) return null;
+    if (Array.isArray(node.enum)) {
+      const options = node.enum.filter((value) => value !== null);
+      return options.length ? { options } : null;
+    }
+    return node.type === "boolean" ? { options: null } : null;
   }
 
   // A text with its first letter in capitals.
@@ -3227,7 +3266,8 @@
       const whole = detail ? `${text}\n${detail}` : text;
       const long = text.length > LONG_TEXT || detail.length > LONG_TEXT;
       let content = cellContent(column, value, text);
-      if (row.links[at] && text) {
+      if (column.edit) content = editControl(grid, row, column, content);
+      else if (row.links[at] && text) {
         content = make("a", "", content);
         wireLink(content, null, null, row.links[at]);
         // The link's own title, which its hover shows over the cell's, says where it goes.
@@ -3257,8 +3297,7 @@
     const shown = grid.actions.filter((action) =>
       action.when === null || (has(row.record, action.when) && row.record[action.when] === true));
     if (!shown.length) return cell;
-    const name = row.shown[0];
-    const named = (text) => (name ? `${text}: ${name}` : text);
+    const named = (text) => rowName(row, text);
     // `pressed` gives the control that shows the click works: the button, or a menu's ⋯.
     const control = (action, className, pressed) => {
       const button = pageButton(className, "", () => {
@@ -3276,20 +3315,12 @@
     button.title = first.label;
     const controls = make("div", "s-grid-acts", button);
     if (others.length) {
-      // Each menu has its id and its anchor, the grid's and the row's: the rows are drawn again
-      // at each sort, search or page. See `aimPopover` and `placePopover`.
-      const id = `${grid.id}-menu-${row.index}`;
       const more = make("button", "ghost small icon s-grid-menu");
       more.type = "button";
-      more.setAttribute("popovertarget", id);
       more.setAttribute("aria-label", named(words.more));
       more.title = words.more;
       more.append(...gridIcon(grid, "ellipsis"));
-      more.style.setProperty("anchor-name", `--${id}`);
-      const menu = make("ul", "menu");
-      menu.id = id;
-      menu.setAttribute("popover", "");
-      menu.style.setProperty("position-anchor", `--${id}`);
+      const menu = rowMenu(more, `${grid.id}-menu-${row.index}`);
       // A choice closes the menu: its ⋯ button shows that the call works.
       const closing = () => {
         menu.hidePopover();
@@ -3300,6 +3331,91 @@
     }
     cell.append(controls);
     return cell;
+  }
+
+  // The name a row's control gives screen readers: its words and the row's first cell, such
+  // as "Seen: Chinatown", so that a screen reader and a script's click tell the rows apart.
+  // The colon is a plain one in every language, as a script types it.
+  function rowName(row, text) {
+    return row.shown[0] ? `${text}: ${row.shown[0]}` : text;
+  }
+
+  // A menu of a row's, behind its button `opener`. Each has its id and its anchor, the grid's,
+  // the row's and the cell's, given in `id`: the rows are drawn again at each sort, search or
+  // page. See `aimPopover` and `placePopover`.
+  function rowMenu(opener, id) {
+    opener.setAttribute("popovertarget", id);
+    opener.style.setProperty("anchor-name", `--${id}`);
+    const menu = make("ul", "menu");
+    menu.id = id;
+    menu.setAttribute("popover", "");
+    menu.style.setProperty("position-anchor", `--${id}`);
+    return menu;
+  }
+
+  // The control of a cell whose column edits its value, named as a row's action is, by the
+  // column's header: "For: Chinatown". A yes or no is a checkbox, which calls as it is
+  // clicked; a choice, a button that opens a menu of the values the action takes. Once the
+  // change is kept, the focus goes back to the same row's control, the row found by its
+  // arguments, which name its record, as the first cell may be the one that changed.
+  function editControl(grid, row, column, content) {
+    const { edit } = column;
+    const current = has(row.record, column.field) ? row.record[column.field] : null;
+    const name = rowName(row, column.header);
+    const key = (one) => JSON.stringify(rowArguments(edit, one.record));
+    const same = Object.keys(edit.args).length ? (one) => key(one) === key(row) : null;
+    const again = (tr) => tr.children[column.index].querySelector("button, input");
+    const call = (value, control, undo) =>
+      runAction(grid, row, edit, control, { set: { [edit.arg]: value }, same, again, undo });
+    if (edit.options) return choiceMenu(grid, row, column, content, { current, name, call });
+    const box = make("input");
+    box.type = "checkbox";
+    box.checked = current === true;
+    box.setAttribute("aria-label", name);
+    box.addEventListener("change", () => {
+      const now = box.checked;
+      call(now, box, () => { box.checked = !now; });
+    });
+    return box;
+  }
+
+  // A cell's choice: a button that shows its value and opens a menu of the values the action
+  // takes, the current one checked, written as the column writes its cells. Picking another
+  // calls; the current one only closes the menu. Nothing changes the value but a click: the
+  // arrows, Home and End only move in the menu, which opens on the current value.
+  function choiceMenu(grid, row, column, content, { current, name, call }) {
+    const button = make("button", "ghost small s-grid-edit", content);
+    button.type = "button";
+    button.setAttribute("aria-label", name);
+    button.append(...gridIcon(grid, "chevron-down"));
+    const menu = rowMenu(button, `${grid.id}-edit-${column.index}-${row.index}`);
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", name);
+    for (const value of column.edit.options) {
+      const chosen = value === current;
+      const mark = make("span", "s-grid-mark");
+      if (chosen) mark.append(...gridIcon(grid, "check"));
+      const item = pageButton("", mark, () => {
+        menu.hidePopover();
+        if (!chosen) call(value, button, null);
+      });
+      item.append(cellContent(column, value, column.write(cellValue(column, value))));
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(chosen));
+      const li = make("li", "", item);
+      li.setAttribute("role", "none");
+      menu.append(li);
+    }
+    const items = () => [...menu.querySelectorAll("button")];
+    menu.addEventListener("toggle", (event) => {
+      if (event.newState !== "open") return;
+      (items().find((item) => item.getAttribute("aria-checked") === "true") || items()[0])
+        .focus();
+    });
+    menu.addEventListener("keydown", (event) => moveAlong(items(), event));
+    const control = make("span", "s-grid-acts", button);
+    control.append(menu);
+    return control;
   }
 
   // Ask before an action that is hard to undo by hand: a popover by the control, with the
@@ -3335,14 +3451,17 @@
     cancel.focus();
   }
 
-  // A click on one of a row's actions: call it with the row's values, then lay the view out
-  // again, the grid keeping its sort, search, filters, page and scroll; or show the refusal in
-  // the grid, above its table. Once laid out, the focus goes back to the same row's first
-  // action, wherever the row now sits, if it is in sight. One that opens a view lays it out
+  // A click on one of a row's actions, or a cell's new value: call the action with the row's
+  // values, and `set`, the cell's, then lay the view out again, the grid keeping its sort,
+  // search, filters, page and scroll; or `undo` what the click changed and show the refusal in
+  // the grid, above its table. Once laid out, the focus goes back to the same row, found by
+  // `same`, else by its first cell, wherever it now sits, if it is in sight: to the control
+  // `again` finds in it, by default its first action. One that opens a view lays it out
   // afresh with the row's values, as a `data-view` form does.
-  async function runAction(grid, row, action, control) {
+  async function runAction(grid, row, action, control, options = {}) {
+    const { set = {}, same = null, again = firstAction, undo = null } = options;
     clearGridProblem(grid);
-    const args = rowArguments(action, row.record);
+    const args = { ...rowArguments(action, row.record), ...set };
     const done = pressing(control);
     let drawn = false;
     try {
@@ -3352,17 +3471,26 @@
       }
       drawn = await callThenLayOut(action.name, args, {
         scrolled: grid.key,
-        refused: (text) => showGridProblem(grid, text),
+        refused: (text) => {
+          if (undo) undo();
+          showGridProblem(grid, text);
+        },
       });
     } finally {
       done();
     }
     const focused = document.activeElement;
     if (!drawn || (focused && focused !== document.body)) return;
-    const again = state.grids.find((one) => one.key === grid.key);
-    const same = again && again.rows.find((one) => one.shown[0] === row.shown[0] && one.tr);
-    const first = same && same.tr.isConnected && same.tr.querySelector(".s-grid-actions button");
-    if (first) first.focus({ preventScroll: true });
+    const laid = state.grids.find((one) => one.key === grid.key);
+    const found = same || ((one) => one.shown[0] === row.shown[0]);
+    const now = laid && laid.rows.find((one) => one.tr && found(one));
+    const target = now && now.tr.isConnected && again(now.tr);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  // A row's first action, the control a click on one of its actions gives the focus back to.
+  function firstAction(tr) {
+    return tr.querySelector(".s-grid-actions button");
   }
 
   // The arguments a row gives an action, each from its field. A field without a value leaves

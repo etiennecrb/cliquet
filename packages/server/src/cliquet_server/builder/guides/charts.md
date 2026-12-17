@@ -154,7 +154,7 @@ grid = {
 - `link` names a field of the rows that holds the address a cell opens, whole, with its scheme: `https://`, `http://`, `mailto:` or `tel:`. `{"field": "title", "link": "page"}` with `"page": "https://films.example/carnage"` makes each film's title open its page, through the assistant. Write an email or a phone number's address in Python, as `f"mailto:{email}"`, even for a cell that shows the email itself. A row whose address is empty, `null` or not a link shows its text alone. It goes with any format. Use it to reach a record's page, or to write or call someone, rather than showing a column of addresses.
 - `detail` names a field of the rows whose text shows on a second line under the cell's, small and muted, as a list's detail: `{"field": "title", "detail": "about"}` with `"about": "2011 · Polanski · Canal+"`. A long one is cut short on its line, and shows whole, with the cell's text, on hover. The search reads it, but sorting and filters read the cell alone. Use it for what helps tell rows apart but deserves no column of its own.
 - `custom:` and a field is the format of a text column that shows that field's text and sorts by its own value, for what no format writes yet: `{"field": "rank", "header": "Priority", "format": "custom:priority"}` with `"rank": 1, "priority": "High"` shows `High` and sorts by 1, so High, Medium and Low keep their order. It sorts numbers as numbers and `YYYY-MM-DD` dates as dates, with empty values last. Otherwise it is a text column: the search and the filters read the text it shows, and it takes no `total`, `tone` or `tones`. It goes with `link` and `detail`. Use it only when no format fits: a currency or a date written through `custom:` loses its total, its range filter and its place on the right, so give a number or a date its own format.
-- A row holds the fields its columns show, and those their `link`, `detail` or `custom:` name, or its actions' `args` and `when`, below, which need no column of their own. An address is text, and a detail or a `custom:` column's text is text or a number. Any other field is refused, so a misspelled one is caught.
+- A row holds the fields its columns show, and those their `link`, `detail`, `custom:` or `edit`'s `args` name, or its actions' `args` and `when`, below, which need no column of their own. An address is text, and a detail or a `custom:` column's text is text or a number. Any other field is refused, so a misspelled one is caught.
 - `total` adds a footer row: `sum`, `avg`, `min`, `max` or `count`. `sum` and `avg` are for numbers, `min` and `max` for numbers and dates. A total counts the column's values, of the rows that pass the search and the filters, on every page. `sum`, `avg`, `min` and `max` are written in the column's own format, so a `min` or `max` on a column that shows only a month or a weekday reads `Nov`, not the date it came from: give that column `date:short`, or leave the total out, when the footer must say which day it is. `count` is always a whole number. An `avg` is in the column's digits when it has some; without, an `avg` of whole numbers has decimals too.
 - A column can colour its cells, each case with one look. An amount is coloured by its text: a number column takes `"tone": "signed"`, a positive in green and a negative in red, for a result or a transaction that is income or spending, or `"tone": "negative"`, only the negatives in red, for a balance that must not fall below zero. Zero stays plain, the number keeps its minus, and the total takes the same tone. A state is a soft badge: a text column takes `"tones"`, a map from a cell's value to a tone, `success`, `error`, `warning`, `info` or `neutral`, as a chart's series takes it: `{"field": "status", "tones": {"Paid": "success", "Late": "error"}}`. Other values stay plain text, and sorting, search and filters still read the value. A column takes one or the other, never both.
 - A long grid scrolls in its own box, with its header row and its totals always in sight. The first column stays in sight as the table scrolls sideways: make it the one that names a row, such as a day or a name. Put the column people look at most, such as an amount, right after it: a phone shows two or three columns at once.
@@ -249,3 +249,38 @@ grid = {
 - Each control is named for screen readers by its label and the row's first cell, such as "Seen: Chinatown", and its ⋯ button "More: Chinatown". The ⋯ button's word is in the app's language: "Plus: Chinatown" in French. `builder.click` takes these names to reach the one row's: `{"click": "Seen: Chinatown"}`.
 - The check reads each entry as it reads a form: the action or view exists, `args` names only arguments it takes and gives each one it requires, none of an action's is a file, and each row's values fit their arguments' types where the entry shows. A query or a built-in is refused, as is a view in `call` or an action in `view`.
 - `when` and the menu only decide what a row shows. What may happen is the role's and the action's rule: an entry whose action or view the role may not use is left out of that role's screen, not refused, and the action still refuses what its own checks refuse. So one grid serves every role, with no `{% if %}` around it.
+
+### Cells people change
+
+One value of one row that people change by hand, such as who a film is for, a task's state, or whether an invoice is paid, is a column's `edit`: its cell calls one of the app's actions with the new value. It takes no menu entry per value and no form per row.
+
+```python
+grid = {
+    "columns": [
+        {"field": "title", "header": "Film"},
+        {
+            "field": "who",
+            "header": "For",
+            "edit": {"call": "set_who", "arg": "who", "args": {"title": "title"}},
+        },
+        {
+            "field": "seen",
+            "header": "Seen",
+            "edit": {"call": "set_seen", "arg": "seen", "args": {"title": "title"}},
+        },
+    ],
+    "rows": [{"title": f.title, "who": f.who, "seen": f.seen} for f in films],
+}
+```
+
+Here the app's action `set_who` takes `title: str` and `who: Literal["Marion", "Etienne", "Both"]`, and `set_seen` takes `title: str` and `seen: bool`.
+
+- `call` names the action, `arg` its argument that takes the cell's new value, and `args` its other arguments, each from a field of the row, as a row action's `args` does. The fields `args` names need no column.
+- The argument's type makes the cell. A choice, a `Literal` or an enum, is a button that shows the cell's value: a click opens a menu of the values the type allows, the current one checked, and picking another calls the action. A `bool` is a checkbox, which calls as it is clicked. The values come from the action's own type, so you never list them twice.
+- An optional choice, `Literal[...] | None`, may hold `null`: its cell shows no value, and its menu offers only the type's other values, so a cell can't be set back to `null`.
+- Only a choice or a `bool` changes in a cell. Text, numbers and dates are refused: change them through a view's form, which a row action with `view` can open.
+- Each row's value fits the argument's type: one of the choice's values, or `true` or `false`, and `null` only where the argument is optional.
+- The column keeps its sort, search and filters, by its values. `tones` colour them, in the cell and in its menu, and `detail` shows under the cell. It takes no `link` and no `custom:` format: its cell is the control.
+- A change calls the action as a row action does: the control shows that it works, and a refusal puts the old value back and shows above the table, in the action's own words. Once the change is kept, the view is laid out again: the grid keeps its sort, search, filters, page and scroll, the row moves to where its new value sorts it, and the focus goes back to its cell.
+- Each control is named for screen readers by the column's header and the row's first cell, such as "For: Chinatown". `builder.click` takes this name: `{"click": "For: Chinatown"}` opens the menu, then `{"click": "Marion"}` picks a value. An edit may be the first column, but its controls are then named by their own values, which rows share: keep a column that tells the rows apart, such as a title, first.
+- The check reads the edit as it reads a row action: the action exists, `arg` is one of its arguments and a choice or a `bool`, `args` gives each other argument it requires, none is a file, and each row's values fit. A role that may not call the action sees the cell's value, with no control, and the action still refuses what its own checks refuse.

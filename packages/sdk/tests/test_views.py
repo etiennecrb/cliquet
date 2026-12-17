@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.request
 from datetime import date, datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -456,6 +457,13 @@ def arguments_schema(**arguments: Any) -> dict[str, Any]:
     return create_model("arguments", **fields).model_json_schema()
 
 
+class Shelf(Enum):
+    """Where a film sits, as an app's enum: its schema refers to it in $defs."""
+
+    TOP = "top"
+    BOTTOM = "bottom"
+
+
 MANIFEST: dict[str, Any] = {
     "name": "shop",
     "accent": None,
@@ -515,6 +523,7 @@ MANIFEST: dict[str, Any] = {
                 again=(bool, False),
                 weight=(float, 1.0),
                 tags=(list[str], []),
+                shelf=(Shelf | None, None),
             ),
             "output_schema": None,
         },
@@ -530,6 +539,13 @@ MANIFEST: dict[str, Any] = {
             "input_schema": arguments_schema(title=str, poster=str),
             "output_schema": None,
             "file_argument": "poster",
+        },
+        # A choice of whole numbers, which only the owner may make.
+        {
+            "name": "rate",
+            "roles": ["owner"],
+            "input_schema": arguments_schema(title=str, stars=Literal[1, 2, 3, 4, 5]),
+            "output_schema": None,
         },
     ],
     "queries": [{"name": "stock", "roles": ["owner", "staff"], "input_schema": {}}],
@@ -1089,13 +1105,15 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "from 1 to 30 columns" in grid(columns=many, rows=[])
     assert grid(columns=many[:30], rows=[]) == ""
     # Its columns.
-    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(
+    assert '"tone" or "tones", "link", "detail" and "edit", and nothing else' in grid(
         columns=[{"header": "Day"}]
     )
-    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(
+    assert '"tone" or "tones", "link", "detail" and "edit", and nothing else' in grid(
         columns=[{"field": "a", "width": 80}]
     )
-    assert '"tone" or "tones", "link" and "detail", and nothing else' in grid(columns=["day"])
+    assert '"tone" or "tones", "link", "detail" and "edit", and nothing else' in grid(
+        columns=["day"]
+    )
     assert "letters, digits and _, such as paid_to, not 'paid to'" in grid(
         columns=[{"field": "paid to"}]
     )
@@ -1186,7 +1204,7 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "the row 2 of a grid isn't an object" in grid(rows=[row, ["Green Basket"]])
     unknown = grid(rows=[{"colour": "red"}])
     assert "the row 1 of a grid has the field 'colour', which no column shows or names" in unknown
-    assert "name it in a column's link, detail or custom: format" in unknown
+    assert "name it in a column's link, detail, custom: format or edit's args" in unknown
     assert "the column 'amount' holds numbers, and the row 1 has '41.30'" in grid(
         rows=[{"amount": "41.30"}]
     )
@@ -1383,8 +1401,8 @@ def test_a_grid_s_rows_call_the_actions_the_role_may_call() -> None:
     assert found(films_grid({**MARK, "args": {"title": "title", "on": "day"}}, rows=seen)) == ""
     assert found(films_grid(MARK, rows=[{"title": "Up", "seen": True}])) == (
         "the row 1 of a grid has the field 'seen', which no column shows or names: add a column "
-        "for it, name it in a column's link, detail or custom: format, or in an action's args or "
-        "when, or leave it out of the rows."
+        "for it, name it in a column's link, detail, custom: format or edit's args, or in an "
+        "action's args or when, or leave it out of the rows."
     )
 
 
@@ -1459,7 +1477,7 @@ def test_a_grid_has_a_few_actions_each_with_its_own_label() -> None:
     problems, called = check(body, {}, inbox, "owner", "till")
     assert problems == [
         "the grid's action 'Remove': the app has no action remove. This role may call attach, "
-        "count, find, mark, price and record."
+        "count, find, mark, price, rate and record."
     ]
     assert "remove" not in called
 
@@ -1526,6 +1544,153 @@ def test_each_row_gives_its_actions_values_they_take() -> None:
     # The rows are the same for every role: a field only an action it can't call reads is
     # still the rows' to hold.
     assert found(films_grid({**REMOVE, "when": "to_see"}), "staff") == ""
+
+
+# A column that changes a film's state, which mark takes as a Literal, and the films.
+STATE = {"call": "mark", "arg": "state", "args": {"title": "title"}}
+STATES = [{"title": "Chinatown", "state": "seen"}, {"title": "Carnage", "state": "to_see"}]
+RATE = {"call": "rate", "arg": "stars", "args": {"title": "title"}}
+
+
+def edit_grid(
+    edit: object, rows: list[dict[str, Any]] = STATES, field: str = "state", **column: Any
+) -> str:
+    """A grid of films whose column `field` changes its value through `edit`."""
+    columns = [{"field": "title"}, {"field": field, "edit": edit, **column}]
+    return grid_html({"columns": columns, "rows": rows})
+
+
+def test_a_grid_s_column_edits_a_choice_or_a_yes_no_the_role_may_call() -> None:
+    columns = [
+        {"field": "title"},
+        {"field": "state", "edit": STATE},
+        {"field": "again", "edit": {"call": "mark", "arg": "again", "args": {"title": "title"}}},
+        {"field": "shelf", "edit": {"call": "mark", "arg": "shelf", "args": {"title": "id"}}},
+        {"field": "stars", "format": "integer", "edit": RATE},
+    ]
+    rows = [
+        {"title": "Chinatown", "id": "Chinatown", "state": "seen", "again": True, "shelf": "top"},
+        # An optional choice may hold null, as its argument takes it.
+        {"title": "Carnage", "id": "Carnage", "state": "to_see", "again": False, "shelf": None},
+    ]
+    html = grid_html({"columns": columns, "rows": [{**row, "stars": 4} for row in rows]})
+    assert found(html, "owner") == found(html, "staff") == ""
+    body, _ = parse(html)
+    # The action is one of the screen's tools, so the renderer reads the choices from its own
+    # type; its button's chevron and the check of the current value are drawn.
+    owner = finish({"arguments": {}, "body": body}, MANIFEST, "owner", "till")
+    assert owner["tools"]["mark"] == {
+        "kind": "action",
+        "input": MANIFEST["actions"][4]["input_schema"],
+        "result": None,
+    }
+    assert owner["tools"]["rate"]["input"] == MANIFEST["actions"][7]["input_schema"]
+    assert {"chevron-down", "check"} <= set(owner["icons"])
+    # One the role may not call leaves its cells plain, not refused: the call is held to the
+    # role anyway.
+    staff = finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")
+    assert set(staff["tools"]) == {"till", "mark"}
+    # A yes/no alone is a checkbox, with no icon.
+    body, _ = parse(edit_grid(columns[2]["edit"], [{"title": "Up", "again": False}], "again"))
+    alone = finish({"arguments": {}, "body": body}, MANIFEST, "owner", "till")
+    assert "mark" in alone["tools"] and not {"chevron-down", "check"} & set(alone["icons"])
+
+
+@pytest.mark.parametrize(
+    ("edit", "wanted"),
+    [
+        (
+            {**STATE, "arg": "colour"},
+            "the grid's column 'state': its edit's arg is colour, which mark doesn't take. It "
+            "takes again, on, shelf, ",
+        ),
+        (
+            {"call": "mark", "arg": "title"},
+            'the grid\'s column \'state\': mark takes title as {"type": "string"}, and an edit in '
+            "a cell takes a choice, a Literal or an enum, or a yes/no, a bool. Change other "
+            "values through a view's form.",
+        ),
+        ({**STATE, "arg": "weight"}, 'mark takes weight as {"default": 1.0, "type": "number"}'),
+        ({**STATE, "arg": "stars"}, 'mark takes stars as {"anyOf": [{"type": "integer"}'),
+        ({**STATE, "arg": "on"}, 'mark takes on as {"anyOf": [{"format": "date", "type"'),
+        ({**STATE, "arg": "tags"}, "mark takes tags as"),
+        ({"call": "mark", "arg": "state"}, "mark needs title: give each in args, from the field"),
+        ({**STATE, "args": {"title": "title", "x": "title"}}, "args gives x, which mark doesn't"),
+        ({"call": "attach", "arg": "title"}, "attach's argument poster is a file the person"),
+        ({**STATE, "call": "nope"}, "the grid's column 'state': the app has no action nope."),
+        ({**STATE, "call": "takings"}, "takings is a view, and an edit calls an action."),
+        ({**STATE, "call": "stock"}, "stock is a query, and what a click calls shows nobody"),
+        ("mark", "the column 'state' has the edit \"mark\": give the action that changes"),
+        ({"call": "mark"}, 'the column \'state\' has the edit {"call": "mark"}: give'),
+        ({**STATE, "label": "Pour"}, "give the action that changes its value, the argument"),
+        ({**STATE, "arg": "a b"}, "give the action that changes its value, the argument"),
+        ({**STATE, "args": ["title"]}, "has an edit whose args are ['title']: map each other"),
+        ({**STATE, "args": {"title": "title", "state": "state"}}, "gives state in its edit's args"),
+    ],
+)
+def test_the_check_reads_a_column_s_edit_as_it_reads_a_row_s_action(
+    edit: object, wanted: str
+) -> None:
+    assert wanted in found(edit_grid(edit), "owner")
+
+
+def test_an_edit_s_cell_is_its_control_and_shows_its_value() -> None:
+    with_link = edit_grid(STATE, link="page")
+    assert "the column 'state' has an edit and a link: its cell is the control" in found(with_link)
+    custom = edit_grid(STATE, format="custom:label")
+    assert "the column 'state' has an edit and a custom: format" in found(custom)
+    # It may colour its values, show a detail under its control, and be the first column.
+    rows = [{**row, "when": "Monday"} for row in STATES]
+    assert found(edit_grid(STATE, rows, tones={"seen": "success"}, detail="when")) == ""
+    first = grid_html({"columns": [{"field": "state", "edit": STATE}], "rows": STATES})
+    assert found(first) == ""
+
+
+def test_each_row_gives_its_edit_a_value_it_takes() -> None:
+    def rows(**fields: Any) -> list[dict[str, Any]]:
+        return [STATES[0], {**STATES[1], **fields}]
+
+    # The cell's value fits the argument, as the call would take it.
+    wrong = found(edit_grid(STATE, rows(state="later")))
+    assert wrong == (
+        "the grid's column 'state': the row 2 has \"later\" in state, which mark can't take as "
+        'state: it takes {"default": "seen", "enum": ["to_see", "seen"], "type": "string"}.'
+    )
+    # Null only where the argument takes it: an optional choice.
+    assert "the row 2 has null in state, which mark can't take as state" in found(
+        edit_grid(STATE, rows(state=None))
+    )
+    shelf = {**STATE, "arg": "shelf"}
+    shelved = [{"title": "Chinatown", "shelf": "top"}, {"title": "Carnage", "shelf": None}]
+    assert found(edit_grid(shelf, shelved, "shelf")) == ""
+    assert found(edit_grid(shelf, [{"title": "Up"}], "shelf")) == ""
+    wrong = found(edit_grid(shelf, [{"title": "Up", "shelf": "middle"}], "shelf"))
+    assert 'the row 1 has "middle" in shelf, which mark can\'t take as shelf: it takes ' in wrong
+    # A yes/no is true or false, as its checkbox shows it, and null only where it may be.
+    again = {**STATE, "arg": "again"}
+    for value in ("yes", 1, None):
+        wrong = found(edit_grid(again, [{"title": "Up", "again": value}], "again"))
+        assert f"the row 1 has {json.dumps(value)} in again, which mark can't take as again" in (
+            wrong
+        )
+    assert found(edit_grid(again, [{"title": "Up", "again": True}], "again")) == ""
+    # A choice of whole numbers holds them.
+    stars = [{"title": "Up", "stars": 4}]
+    assert found(edit_grid(RATE, stars, "stars", format="integer"), "owner") == ""
+    wrong = found(
+        edit_grid(RATE, [{"title": "Up", "stars": 6}], "stars", format="integer"), "owner"
+    )
+    assert "the row 1 has 6 in stars, which rate can't take as stars" in wrong
+    # Its args fit theirs, and give each required one.
+    wrong = found(edit_grid(STATE, rows(title=1974)))
+    assert "the grid's column 'state': the row 2 has 1974 in title, which mark can't take" in wrong
+    assert found(edit_grid(STATE, rows(title=None))) == (
+        "the grid's column 'state': the row 2 has no title, which mark needs as title. Give "
+        "every row a value."
+    )
+    # The fields its args name need no column.
+    renamed = {**STATE, "args": {"title": "id"}}
+    assert found(edit_grid(renamed, [{"title": "Up", "id": "up", "state": "seen"}])) == ""
 
 
 # Values a view may send, and the types an action may take them as.

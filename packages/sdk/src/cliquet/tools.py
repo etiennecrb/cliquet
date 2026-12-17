@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Any, Final, get_args
+from typing import Any, Final, Literal, get_args
 
 from pydantic_core.core_schema import ErrorType
 
@@ -187,6 +187,34 @@ def defined(ref: str, root: object) -> object:
     defs = root.get("$defs") if isinstance(root, dict) else None
     name = ref.removeprefix("#/$defs/")
     return defs.get(name) if isinstance(defs, dict) and name != ref else None
+
+
+def edited(schema: object, root: object) -> Literal["choice", "yes/no"] | None:
+    """How a grid's cell edits an argument of this schema: a choice, a `Literal` or an enum
+    with a value other than null, or a yes/no, a bool. None for any other type. An optional
+    one, `| None`, is the same. `root` holds the `$defs` a `$ref` names."""
+    node = _followed(schema, root)
+    branches = node.get("anyOf") if node else None
+    if isinstance(branches, list):
+        others = [
+            one for one in branches if not (isinstance(one, dict) and one.get("type") == "null")
+        ]
+        node = _followed(others[0], root) if len(others) == 1 else None
+    if node is None:
+        return None
+    enum = node.get("enum")
+    if isinstance(enum, list):
+        return "choice" if any(value is not None for value in enum) else None
+    return "yes/no" if node.get("type") == "boolean" else None
+
+
+def _followed(schema: object, root: object) -> dict[str, Any] | None:
+    """The object schema `schema` is, its `$ref`s followed within `root`, or None."""
+    for _ in range(_FIT_DEPTH):
+        if not (isinstance(schema, dict) and isinstance(ref := schema.get("$ref"), str)):
+            break
+        schema = defined(ref, root)
+    return schema if isinstance(schema, dict) and "$ref" not in schema else None
 
 
 def _fits_type(

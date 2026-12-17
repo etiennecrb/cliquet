@@ -410,6 +410,88 @@ def test_try_view_calls_an_action_from_a_grid_s_row(shop, builder: Builder) -> N
     assert staff.error is not None and 'nothing on the screen reads "Raise"' in staff.error
 
 
+# A price picked from a few, in a menu in each product's cell, as only the owner may set one.
+PRICE_BANDS = """
+
+def _band(sku: str, price: str) -> None:
+    products = _read(PRODUCTS)
+    with open(PRODUCTS, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[PRODUCTS], lineterminator="\\n")
+        writer.writeheader()
+        writer.writerows({**p, "price": price} if p["sku"] == sku else p for p in products)
+
+
+@shop.action(roles=["owner"])
+def band_price(ctx: ActionContext, sku: Sku, price: Literal["5.00", "20.00"]) -> None:
+    \"\"\"Price a product at one of the shop's two prices.\"\"\"
+    _band(sku, price)
+
+
+@shop.action(roles=["owner"])
+def price_dear(ctx: ActionContext, sku: Sku, dear: bool) -> None:
+    \"\"\"Price a product at the shop's dear price, or its cheap one.\"\"\"
+    _band(sku, "20.00" if dear else "5.00")
+
+
+@shop.view(roles=["owner", "staff"])
+def price_bands(ctx: QueryContext) -> Screen:
+    \"\"\"Each product's price, picked from the shop's two, or ticked dear.\"\"\"
+    products = _read(PRODUCTS)
+    bands = {p["sku"]: "20.00" if Decimal(p["price"]) > 10 else "5.00" for p in products}
+    rows = [
+        {"name": p["name"], "sku": sku, "price": bands[sku], "dear": bands[sku] == "20.00"}
+        for p in products
+        for sku in [p["sku"]]
+    ]
+    grid = {
+        "columns": [
+            {"field": "name", "header": "Product"},
+            {
+                "field": "price",
+                "header": "Price",
+                "edit": {"call": "band_price", "arg": "price", "args": {"sku": "sku"}},
+            },
+            {
+                "field": "dear",
+                "header": "Dear",
+                "edit": {"call": "price_dear", "arg": "dear", "args": {"sku": "sku"}},
+            },
+        ],
+        "rows": rows,
+    }
+    return Screen("<div data-grid='{{ grid | tojson }}' aria-label='Prices'></div>", grid=grid)
+"""
+
+
+@needs_browser
+def test_try_view_picks_a_value_in_a_grid_s_cell(shop, builder: Builder) -> None:
+    source = builder.read_file("etienne", "shop", "app.py")["text"]
+    builder.write_file("etienne", "shop", "app.py", source + PRICE_BANDS)
+    builder.start_preview("etienne", "shop")
+    first = shop.runtime.query_json(OWNER, "products", {})[0]
+    other = "20.00" if float(first["price"]) < 10 else "5.00"
+
+    # The cell is reached by its column's header and its row's first cell, and its menu offers
+    # the values the action's type takes.
+    steps = [{"click": f"Price: {first['name']}"}, {"click": other}]
+    screen = builder.try_view("etienne", "shop", "price_bands", steps, role="owner", width=390)
+
+    assert screen.error is None
+    assert [call["tool"] for call in screen.calls] == ["price_bands", "band_price", "price_bands"]
+    assert screen.calls[1]["arguments"] == {"sku": first["sku"], "price": other}
+    assert screen.calls[1]["error"] is None
+    # A yes/no's checkbox is ticked by its name too, and calls with its new value.
+    steps = [{"click": f"Dear: {first['name']}"}]
+    screen = builder.try_view("etienne", "shop", "price_bands", steps, role="owner")
+    assert screen.error is None
+    assert screen.calls[1]["tool"] == "price_dear" and screen.calls[1]["error"] is None
+    assert screen.calls[1]["arguments"] == {"sku": first["sku"], "dear": other != "20.00"}
+    # The staff may not set a price: their cell shows it, with no menu.
+    steps = [{"click": f"Price: {first['name']}"}]
+    staff = builder.try_view("etienne", "shop", "price_bands", steps, role="staff")
+    assert staff.error is not None and "Step 1" in staff.error
+
+
 def scripted(*calls: dict) -> list[dict]:
     """The calls a script's answer lists, done unless they say their error."""
     return [{"error": None, "result": None, **call} for call in calls]

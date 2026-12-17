@@ -688,6 +688,16 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
 }
 .s-grid-acts { display: inline-flex; align-items: center; gap: .25rem; vertical-align: middle; }
 .s-grid table :is(th, td).s-grid-actions:not(:empty) { padding-block: .25rem; }
+/* A cell that edits a choice is a button with its value, in the cell's own words and in line
+   with its header, as tall as a row's actions, and a menu of the values, the current one
+   checked. */
+.s-grid table :is(th, td):has(> .s-grid-acts > .s-grid-edit) { padding-block: .25rem; }
+.s-screen .s-grid-edit {
+  gap: .25rem; margin-inline: -.5rem; padding-inline: .5rem; font-size: inherit;
+  font-weight: inherit;
+}
+.s-grid-edit > .s-icon { opacity: .6; }
+.s-grid-mark { display: inline-flex; width: 1rem; flex: none; }
 /* The question a row's action asks before it calls, by its button: its words wrap. */
 .s-grid-confirm {
   max-width: min(20rem, calc(100vw - 1rem)); padding: .75rem; white-space: normal;

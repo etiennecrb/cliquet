@@ -8,11 +8,13 @@ import json
 import threading
 from collections.abc import Iterator
 from contextlib import closing
+from enum import Enum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
 from conftest import needs_browser
+from pydantic import create_model
 from test_script import wait_for
 
 from cliquet import icons, vocabulary
@@ -3367,6 +3369,274 @@ def test_a_row_s_actions_stay_in_sight_on_a_phone(browser: Browser, host: str) -
     # A row's closed menu is out of the page, not over the rows under it, taking their clicks.
     menus = f"[...{GRID}.querySelectorAll('ul.menu')].map((m) => getComputedStyle(m).display)"
     assert set(browser.evaluate(menus)) == {"none"}
+
+
+class Category(Enum):
+    """An expense's category, as an app's enum: its schema refers to it in $defs."""
+
+    FOOD = "Food"
+    RENT = "Rent"
+    LEISURE = "Leisure"
+
+
+# What an action that files an expense, or settles it, takes, as the server sends its schema.
+FILING = create_model(
+    "arguments", shop=(str, ...), category=(Category | None, None), paid=(bool, False)
+).model_json_schema()
+EDIT_ICONS = {name: icons.drawings()[name] for name in ("chevron-down", "check")}
+
+
+def editing_screen(count: int = 3, *, filed: str | None = "Food") -> dict[str, Any]:
+    """A screen of `count` expenses whose category and paid columns call actions as they
+    change: the first expense filed under `filed`, and the odd ones paid."""
+    spec = expenses_grid(count)
+    for n, row in enumerate(spec["rows"]):
+        row["paid"] = n % 2 == 1
+    spec["rows"][0]["category"] = filed
+    spec["columns"][2]["edit"] = {"call": "file", "arg": "category", "args": {"shop": "paid_to"}}
+    pay = {"call": "settle", "arg": "paid", "args": {"shop": "paid_to"}}
+    spec["columns"].append({"field": "paid", "header": "Paid", "edit": pay})
+    body = [["div", {"data-grid": json.dumps(spec), "aria-label": "Expenses"}]]
+    board = screen("board", body, icons={**GRID_ICONS, **EDIT_ICONS})
+    for name in ("file", "settle"):
+        board["tools"][name] = {"kind": "action", "input": FILING}
+    return board
+
+
+# The menu of a cell's choices while it is open, and the words of each with whether it is
+# checked.
+CHOOSING = f"{GRID}.querySelector('ul.menu:popover-open')"
+CHOICES = (
+    f"[...{CHOOSING}.querySelectorAll('button')]"
+    ".map((b) => [b.textContent, b.getAttribute('aria-checked')])"
+)
+# The text of each cell of the grid's body, row by row, as a person reads it: without the
+# words of the closed menus in its cells.
+GRID_READ = (
+    f"[...{GRID}.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.innerText))"
+)
+# The name of the control that has the focus, for screen readers.
+FOCUSED_NAME = f"{DOC}.activeElement.getAttribute('aria-label')"
+
+
+def control(name: str) -> str:
+    """The script that finds the grid's control named `name` for screen readers."""
+    return f"{GRID}.querySelector('[aria-label={json.dumps(name)}]')"
+
+
+def pick(browser: Browser, words: str) -> None:
+    """Pick the value that reads `words` in the cell's menu that is open, as a person would."""
+    wait_for(browser, f"!!{CHOOSING}")
+    click(
+        browser,
+        f"[...{CHOOSING}.querySelectorAll('button')].find((b) => "
+        f"b.textContent === {json.dumps(words)})",
+    )
+
+
+def test_a_cell_s_menu_offers_its_action_s_choices_and_calls_with_one(
+    browser: Browser, host: str
+) -> None:
+    show(browser, host, {"board": editing_screen()}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # A cell that edits a choice is a button with its value and a chevron, named by the
+    # column's header and the row's first cell.
+    food = control("Category: Shop 0")
+    assert browser.evaluate(f"[{food}.tagName, {food}.textContent]") == ["BUTTON", "Food"]
+    assert browser.evaluate(f"{food}.querySelectorAll('svg').length") == 1
+    # A click opens the menu of the values the action's own type takes, the current one
+    # checked and focused; null is no choice.
+    click(browser, food)
+    assert wait_for(browser, f"!!{CHOOSING} && {CHOICES}") == [
+        ["Food", "true"],
+        ["Rent", "false"],
+        ["Leisure", "false"],
+    ]
+    checked = f"{DOC}.activeElement.getAttribute('aria-checked')"
+    wait_for(browser, f"{checked} === 'true' && {DOC}.activeElement.textContent === 'Food'")
+    # The arrows move along it, and change nothing.
+    browser.evaluate(
+        f"{DOC}.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
+        "{key: 'ArrowDown', bubbles: true}))"
+    )
+    assert browser.evaluate(f"{DOC}.activeElement.textContent") == "Rent"
+    # Picking the current one only closes the menu.
+    pick(browser, "Food")
+    wait_for(browser, f"!{CHOOSING}")
+    assert browser.evaluate(ACTION_CALLS) == []
+    # Another calls the action with it and the row's fields, then lays the view out again, the
+    # focus back on the cell's control.
+    click(browser, food)
+    pick(browser, "Rent")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert {key: sent[0][key] for key in ("kind", "name", "arguments")} == {
+        "kind": "action",
+        "name": "file",
+        "arguments": {"shop": "Shop 0", "category": "Rent"},
+    }
+    assert len(sent[0]["request_id"]) == 36
+    wait_for(browser, "window.calls.length === 3")
+    assert wait_for(browser, f"{FOCUSED_NAME} === 'Category: Shop 0' && {FOCUSED_NAME}")
+    # A yes/no is a checkbox, which calls with its new value as it is clicked.
+    paid = [control(f"Paid: Shop {n}") for n in range(3)]
+    assert browser.evaluate(f"[{', '.join(paid)}].map((box) => [box.type, box.checked])") == [
+        ["checkbox", False],
+        ["checkbox", True],
+        ["checkbox", False],
+    ]
+    click(browser, paid[1])
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 2 && {ACTION_CALLS}")
+    assert (sent[1]["name"], sent[1]["arguments"]) == ("settle", {"shop": "Shop 1", "paid": False})
+    wait_for(browser, "window.calls.length === 5")
+    assert wait_for(browser, f"{FOCUSED_NAME} === 'Paid: Shop 1' && {FOCUSED_NAME}")
+
+
+def test_a_refused_change_puts_the_cell_s_value_back(browser: Browser, host: str) -> None:
+    show(browser, host, {"board": editing_screen()}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    browser.evaluate(
+        "window.holding = true; window.answers.file = window.answers.settle = {isError: true, "
+        "content: [{type: 'text', text: 'Refused: Shop 0 is closed for the year'}]}"
+    )
+    food = control("Category: Shop 0")
+    click(browser, food)
+    pick(browser, "Leisure")
+    # While it works, the cell's control is busy, and still shows its value.
+    wait_for(browser, f"{food}.getAttribute('aria-busy') === 'true' && {food}.disabled")
+    assert browser.evaluate(f"{food}.textContent") == "Food"
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(release(1))
+    alert = f"{GRID}.querySelector('.s-problem[role=alert]')"
+    assert wait_for(browser, f"{alert}?.textContent") == "Shop 0 is closed for the year"
+    assert browser.evaluate(f"{alert}.nextElementSibling.classList.contains('s-grid-scroll')")
+    assert browser.evaluate(f"[{food}.textContent, {food}.disabled, {food}.ariaBusy]") == [
+        "Food",
+        False,
+        None,
+    ]
+    # A box ticks as it is clicked, and unticks once refused.
+    box = control("Paid: Shop 0")
+    click(browser, box)
+    wait_for(browser, f"{box}.checked && {box}.disabled && window.calls.length === 3")
+    browser.evaluate(release(2))
+    wait_for(browser, f"!{box}.checked && !{box}.disabled && !{box}.hasAttribute('aria-busy')")
+    assert browser.evaluate(f"{alert}.textContent") == "Shop 0 is closed for the year"
+    assert [call["tool"] for call in browser.evaluate("window.calls")] == [
+        "board",
+        "file",
+        "settle",
+    ]
+
+
+def test_a_grid_keeps_its_place_once_a_cell_s_change_is_kept(browser: Browser, host: str) -> None:
+    show(browser, host, {"board": editing_screen(80)}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    press(browser, "Amount")
+    press(browser, "Amount")
+    enter(browser, "shop")
+    press(browser, "Filters")
+    press(browser, "Food")
+    press(browser, "Rent")
+    press(browser, "Next")
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    browser.evaluate(f"{box}.scrollTop = 120")
+    wait_for(browser, f"{box}.scrollTop === 120")
+    before = browser.evaluate(GRID_READ)
+    shown_before = browser.evaluate(GRID_SHOWN)
+    # The row in sight, filed under Food, is filed under Rent: laid out again, it shows so.
+    row = next(n for n, cells in enumerate(before) if cells[2] == "Food" and n > 3)
+    name = before[row][0]
+    changed = editing_screen(80)
+    spec = json.loads(changed["body"][0][1]["data-grid"])
+    spec["rows"][int(name.removeprefix("Shop "))]["category"] = "Rent"
+    changed["body"][0][1]["data-grid"] = json.dumps(spec)
+    browser.evaluate(f"window.screens.board = {json.dumps(changed)}")
+    click(browser, control(f"Category: {name}"))
+    pick(browser, "Rent")
+    wait_for(browser, "window.calls.length === 3")
+    wait_for(browser, f"{control(f'Category: {name}')}.textContent === 'Rent'")
+    # Its sort, search, filters, page and scroll are kept, and the focus is back on the cell.
+    assert browser.evaluate(GRID_SORT)[3] == "descending"
+    assert browser.evaluate(f"{GRID}.querySelector('input[type=search]').value") == "shop"
+    assert browser.evaluate(f"{GRID}.querySelectorAll('.s-grid-chip').length") == 1
+    assert browser.evaluate(GRID_SHOWN) == shown_before
+    assert browser.evaluate(f"{box}.scrollTop") == 120
+    after = browser.evaluate(GRID_READ)
+    assert [cells[0] for cells in after] == [cells[0] for cells in before]
+    assert after[row][2] == "Rent"
+    assert wait_for(browser, f"{FOCUSED_NAME} === 'Category: {name}' && {FOCUSED_NAME}")
+
+
+def test_a_row_moves_once_its_cell_s_change_is_kept_and_the_focus_follows(
+    browser: Browser, host: str
+) -> None:
+    def board(filed: str) -> dict[str, Any]:
+        spec = json.loads(editing_screen(filed=filed)["body"][0][1]["data-grid"])
+        spec["columns"].insert(0, spec["columns"].pop(2))
+        shown = editing_screen()
+        shown["body"][0][1]["data-grid"] = json.dumps(spec)
+        return shown
+
+    show(browser, host, {"board": board("Food")}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    press(browser, "Category")
+    first = f"{GRID}.querySelector('tbody th button')"
+    assert browser.evaluate(f"{first}.getAttribute('aria-label')") == "Category: Food"
+    # Filed under Rent, the first row takes its sorted place, after Leisure. The pinned first
+    # column names its controls by their value, and the focus finds the row again by the shop
+    # it gives the action, though its name changed.
+    browser.evaluate(f"window.screens.board = {json.dumps(board('Rent'))}")
+    click(browser, first)
+    pick(browser, "Rent")
+    wait_for(browser, "window.calls.length === 3")
+    shops = f"[...{GRID}.querySelectorAll('tbody tr')].map((r) => r.children[1].textContent)"
+    assert wait_for(browser, f"{shops}[0] === 'Shop 2' && {shops}") == [
+        "Shop 2",
+        "Shop 0",
+        "Shop 1",
+    ]
+    assert wait_for(browser, f"{FOCUSED_NAME} === 'Category: Rent' && {FOCUSED_NAME}")
+    assert browser.evaluate(f"{DOC}.activeElement.closest('tr').children[1].textContent") == (
+        "Shop 0"
+    )
+
+
+def test_a_cell_without_a_value_offers_every_choice(browser: Browser, host: str) -> None:
+    show(browser, host, {"board": editing_screen(filed=None)}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # An optional choice without a value shows its chevron alone, and its menu checks none:
+    # null is no choice.
+    empty = control("Category: Shop 0")
+    assert browser.evaluate(
+        f"[{empty}.textContent, {empty}.getBoundingClientRect().width > 20]"
+    ) == [
+        "",
+        True,
+    ]
+    click(browser, empty)
+    assert wait_for(browser, f"!!{CHOOSING} && {CHOICES}") == [
+        ["Food", "false"],
+        ["Rent", "false"],
+        ["Leisure", "false"],
+    ]
+    wait_for(browser, f"{DOC}.activeElement.textContent === 'Food'")
+    pick(browser, "Food")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert sent[0]["arguments"] == {"shop": "Shop 0", "category": "Food"}
+
+
+def test_a_cell_whose_action_the_role_may_not_call_shows_its_value(
+    browser: Browser, host: str
+) -> None:
+    board = editing_screen()
+    del board["tools"]["file"], board["tools"]["settle"]
+    show(browser, host, {"board": board}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    assert browser.evaluate(GRID_ROWS)[:2] == [
+        ["Shop 0", "1 Jan 2026", "Food", euros(1.5), "No"],
+        ["Shop 1", "2 Feb 2026", "Rent", euros(2.5), "Yes"],
+    ]
+    assert browser.evaluate(f"{GRID}.querySelectorAll('tbody :is(button, input)').length") == 0
 
 
 # What Chart.js drew for the screen's scatter: its type, each axis's title, span and ticks, and
