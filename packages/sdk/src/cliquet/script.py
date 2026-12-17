@@ -65,14 +65,20 @@ function (kind, text, pickers) {
   } else {
     const selector = 'button, a[role="link"], [role="button"], [role="tab"], ' +
       '[role="menuitem"], summary, input[type="radio"], input[type="checkbox"], label';
+    // A control is found by its words, or else by the name it gives screen readers: "Seen"
+    // finds the first row's button of a grid's action, "Seen: Chinatown" the one row's.
+    const named = [];
     for (const el of doc.querySelectorAll(selector)) {
       if (!shown(el)) continue;
       // A label is named by its own words, not by the options of a select it wraps.
       const text = el.tagName === "LABEL" ? own(el) : el.innerText;
-      const name = norm(text) || norm(el.getAttribute("aria-label"));
+      const label = norm(el.getAttribute("aria-label"));
+      const name = norm(text) || label;
       seen.push(name);
       if (name === want) found.push(el);
+      else if (label === want) named.push(el);
     }
+    if (!found.length) found.push(...named);
     // A label of a choice clicks its radio or checkbox; prefer the control itself. What sits
     // in an open popover, such as a question that asks before a call, covers the rest.
     const over = (el) => Boolean(el.closest(":popover-open"));

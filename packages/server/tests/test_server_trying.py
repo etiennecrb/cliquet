@@ -398,6 +398,13 @@ def test_try_view_calls_an_action_from_a_grid_s_row(shop, builder: Builder) -> N
     assert raised["sku"] == first["sku"]
     assert float(raised["price"]) == float(first["price"]) + 1
     assert screen.calls[1]["error"] is None
+    # Another row's button is reached by its name for screen readers: its label and the row's
+    # first cell.
+    second = shop.runtime.query_json(OWNER, "products", {})[1]
+    steps = [{"click": f"Raise: {second['name']}"}]
+    screen = builder.try_view("etienne", "shop", "price_list", steps, role="owner")
+    assert screen.error is None
+    assert screen.calls[1]["arguments"]["sku"] == second["sku"]
     # The staff may not set a price: their screen has no such button.
     staff = builder.try_view("etienne", "shop", "price_list", [{"click": "Raise"}], role="staff")
     assert staff.error is not None and 'nothing on the screen reads "Raise"' in staff.error
