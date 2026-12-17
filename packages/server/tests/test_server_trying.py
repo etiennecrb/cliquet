@@ -492,6 +492,72 @@ def test_try_view_picks_a_value_in_a_grid_s_cell(shop, builder: Builder) -> None
     assert staff.error is not None and "Step 1" in staff.error
 
 
+# Every product ticked is raised a euro, in one change, as only the owner may, or one by its
+# row's button of the same words.
+RAISING = """
+
+@shop.action(roles=["owner"])
+def raise_prices(ctx: ActionContext, skus: list[Sku]) -> None:
+    \"\"\"Raise these products' prices by a euro each, in one change.\"\"\"
+    products = _read(PRODUCTS)
+    with open(PRODUCTS, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=COLUMNS[PRODUCTS], lineterminator="\\n")
+        writer.writeheader()
+        writer.writerows(
+            {**p, "price": f"{Decimal(p['price']) + 1:.2f}"} if p["sku"] in skus else p
+            for p in products
+        )
+
+
+@shop.view(roles=["owner", "staff"])
+def raising(ctx: QueryContext) -> Screen:
+    \"\"\"The products, to raise one by one, or ticked and at once.\"\"\"
+    grid = {
+        "columns": [{"field": "name", "header": "Product"}],
+        "rows": [
+            {"name": p["name"], "sku": p["sku"], "raised": Decimal(p["price"]) + 1}
+            for p in _read(PRODUCTS)
+        ],
+        "actions": [
+            {"call": "raise_prices", "label": "Raise", "args": {"skus": "sku"}},
+            {"call": "set_price", "label": "Raise", "args": {"sku": "sku", "price": "raised"}},
+        ],
+    }
+    return Screen("<div data-grid='{{ grid | tojson }}' aria-label='Prices'></div>", grid=grid)
+"""
+
+
+@needs_browser
+def test_try_view_ticks_a_grid_s_rows_and_calls_a_bulk_action(shop, builder: Builder) -> None:
+    source = builder.read_file("etienne", "shop", "app.py")["text"]
+    builder.write_file("etienne", "shop", "app.py", source + RAISING)
+    builder.start_preview("etienne", "shop")
+    first, second = shop.runtime.query_json(OWNER, "products", {})[:2]
+
+    # Each row's box is named by the row's first cell, and the bar's button calls once with
+    # the list of the rows ticked.
+    steps = [
+        {"click": f"Select: {first['name']}"},
+        {"click": f"Select: {second['name']}"},
+        {"click": "Raise"},
+    ]
+    screen = builder.try_view("etienne", "shop", "raising", steps, role="owner", width=390)
+
+    assert screen.error is None
+    assert [call["tool"] for call in screen.calls] == ["raising", "raise_prices", "raising"]
+    assert screen.calls[1]["arguments"] == {"skus": [first["sku"], second["sku"]]}
+    assert screen.calls[1]["error"] is None
+    # With no row ticked, the bar is hidden, and the same words reach the first row's button.
+    screen = builder.try_view("etienne", "shop", "raising", [{"click": "Raise"}], role="owner")
+    assert screen.error is None
+    assert screen.calls[1]["tool"] == "set_price"
+    assert screen.calls[1]["arguments"]["sku"] == first["sku"]
+    # The staff may not raise a price: their rows have no box.
+    steps = [{"click": f"Select: {first['name']}"}]
+    staff = builder.try_view("etienne", "shop", "raising", steps, role="staff")
+    assert staff.error is not None and "Step 1" in staff.error
+
+
 def scripted(*calls: dict) -> list[dict]:
     """The calls a script's answer lists, done unless they say their error."""
     return [{"error": None, "result": None, **call} for call in calls]

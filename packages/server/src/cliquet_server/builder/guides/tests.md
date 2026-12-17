@@ -134,7 +134,7 @@ When the app declares kinds of claim, show that a second run is refused. `given(
 
 ## Testing views
 
-`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default. `screen["tools"]` names each action and view it calls that the caller's role may use, a data grid's row actions and its cells' edits included. `str(screen)` holds them and the data of its charts and grids, but pytest shortens its failures. Check what it shows with `text(screen)`, from `cliquet.testing`: the text a person reads on it.
+`view` lays out a view for a caller, with the same checks as when it is served, and returns the screen as the browser gets it, as a dict. `screen["arguments"]` are the arguments that draw it again, except those left at their default. `screen["tools"]` names each action and view it calls that the caller's role may use, a data grid's row actions, its bulk actions and its cells' edits included. `str(screen)` holds them and the data of its charts and grids, but pytest shortens its failures. Check what it shows with `text(screen)`, from `cliquet.testing`: the text a person reads on it.
 
 ```python
 def test_the_week_opens_on_this_week() -> None:
