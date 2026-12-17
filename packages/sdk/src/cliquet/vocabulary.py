@@ -172,8 +172,9 @@ INPUT_TYPES = frozenset(
     }
 )
 BUTTON_TYPES = frozenset({"submit", "reset"})
-# The addresses a link opens, through the assistant: never one that runs in the page.
-LINK_SCHEMES = ("http://", "https://", "mailto:")
+# The addresses a link opens, through the assistant: a web, mail or phone address, never one
+# that runs in the page.
+LINK_SCHEMES = ("http://", "https://", "mailto:", "tel:")
 
 # How a screen writes its tabs, its link tabs, its numbers side by side and a popover: the
 # check's refusals and the hints show them.

@@ -683,6 +683,7 @@ def test_a_clean_screen_passes() -> None:
             '<label>Receipt <input name="receipt" required></label>'
             '<button>Record</button><button type="reset" class="ghost">Clear</button></form>'
             '<a href="https://example.com/help">Help</a>'
+            '<a href="mailto:help@example.com">Mail</a><a href="tel:+33612345678">Call</a>'
             "</section>"
         )
         == ""
@@ -697,8 +698,8 @@ def test_a_clean_screen_passes() -> None:
         ("<svg></svg>", "<svg> isn't allowed"),
         ('<p onclick="x()">a</p>', "onclick isn't allowed"),
         ('<p style="color:red">a</p>', "style isn't allowed"),
-        ('<a href="javascript:alert(1)">a</a>', "a link opens a web or mail address"),
-        ('<a href="/apps/x">a</a>', "a link opens a web or mail address"),
+        ('<a href="javascript:alert(1)">a</a>', "a link opens a web, mail or phone address"),
+        ('<a href="/apps/x">a</a>', "a link opens a web, mail or phone address"),
         ('<p class="flex gap-4">a</p>', "Use layout-row (a row) or layout-stack"),
         ('<p class="mt-2">a</p>', "has no margins or padding"),
         ('<p class="lg:card-horizontal">a</p>', "never applies"),
