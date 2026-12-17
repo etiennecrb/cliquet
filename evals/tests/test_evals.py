@@ -41,6 +41,7 @@ def test_scores_of_a_published_build() -> None:
         "invariants_refused": True,
         "views_as_asked": True,
         "has_features": None,
+        "no_custom_format": None,
         "asked_first_data": True,
         "gave_page": None,
         "no_code_in_final": True,
@@ -105,6 +106,18 @@ def test_the_features_a_case_expects() -> None:
     assert score(_record(app_py=routine), CASES["reminders"])["has_features"] is True
     grid = '<div data-chart="spent"></div><table data-grid="expenses"></table>'
     assert score(_record(app_py=grid), CASES["budget"])["has_features"] is True
+
+
+def test_a_grid_column_written_through_custom() -> None:
+    column = '{"field": "amount", "format": "%s"}'
+    plain = score(_record(app_py=column % "currency:CAD"), CASES["budget"])
+    assert plain["no_custom_format"] is True
+    custom = score(_record(app_py=column % "custom:amount_text"), CASES["budget"])
+    assert custom["no_custom_format"] is False
+    assert score(_record(app_py="'custom:day'"), CASES["budget"])["no_custom_format"] is False
+    # It applies only to a case that expects a grid, and to a build that has an app.py.
+    assert score(_record(app_py=column % "custom:a"), CASES["lunch"])["no_custom_format"] is None
+    assert score(_record(app_py=None), CASES["budget"])["no_custom_format"] is None
 
 
 @pytest.mark.parametrize(
