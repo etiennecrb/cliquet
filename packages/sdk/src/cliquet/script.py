@@ -73,8 +73,10 @@ function (kind, text, pickers) {
       seen.push(name);
       if (name === want) found.push(el);
     }
-    // A label of a choice clicks its radio or checkbox; prefer the control itself.
-    found.sort((a, b) => (a.tagName === "LABEL") - (b.tagName === "LABEL"));
+    // A label of a choice clicks its radio or checkbox; prefer the control itself. What sits
+    // in an open popover, such as a question that asks before a call, covers the rest.
+    const over = (el) => Boolean(el.closest(":popover-open"));
+    found.sort((a, b) => over(b) - over(a) || (a.tagName === "LABEL") - (b.tagName === "LABEL"));
   }
   if (!found.length) return {found: false, seen: seen.filter(Boolean).slice(0, 40)};
   const el = found[0];

@@ -688,3 +688,9 @@ form[aria-busy="true"] :is(button, input, select, textarea, a) { pointer-events:
 }
 .s-grid-acts { display: inline-flex; align-items: center; gap: .25rem; vertical-align: middle; }
 .s-grid table :is(th, td).s-grid-actions:not(:empty) { padding-block: .25rem; }
+/* The question a row's action asks before it calls, by its button: its words wrap. */
+.s-grid-confirm {
+  max-width: min(20rem, calc(100vw - 1rem)); padding: .75rem; white-space: normal;
+}
+.s-grid-confirm > p { margin: 0 0 .75rem; text-align: start; }
+.s-grid-confirm-buttons { display: flex; justify-content: flex-end; gap: .5rem; }

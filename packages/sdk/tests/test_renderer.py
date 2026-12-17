@@ -3048,12 +3048,14 @@ PAYING = [
 PAYING_ICONS = {name: icons.drawings()[name] for name in ("check", "trash", "ellipsis")}
 
 
-def paying_screen(count: int = 42, *, paid: frozenset[int] = frozenset()) -> dict[str, Any]:
-    """A screen of `count` expenses, each with its actions, those numbered in `paid` paid."""
+def paying_screen(
+    count: int = 42, *, paid: frozenset[int] = frozenset(), actions: list[Any] = PAYING
+) -> dict[str, Any]:
+    """A screen of `count` expenses, each with these actions, those numbered in `paid` paid."""
     spec = expenses_grid(count)
     for n, row in enumerate(spec["rows"]):
         row.update(due=n not in paid, paid=n in paid)
-    spec["actions"] = PAYING
+    spec["actions"] = actions
     body = [["div", {"data-grid": json.dumps(spec), "aria-label": "Expenses"}]]
     board = screen("board", body, icons={**GRID_ICONS, **PAYING_ICONS})
     takes = {"shop": {"type": "string"}, "amount": {"type": "number"}, "note": {"type": "string"}}
@@ -3147,6 +3149,99 @@ def test_a_row_s_refused_action_shows_why_above_the_grid_s_table(
     browser.evaluate("delete window.answers.pay")
     press(browser, "Pay: Shop 2")
     wait_for(browser, f"window.calls.length === 4 && !{alert}")
+
+
+# The question a row's action asks before it calls, while it shows.
+ASKING = f"{GRID}.querySelector('.s-grid-confirm:popover-open')"
+
+
+def test_a_row_s_action_asks_its_question_before_it_calls(browser: Browser, host: str) -> None:
+    pay, unpay, remove = PAYING[:3]
+    actions = [{**pay, "confirm": "Pay this expense?"}, unpay, {**remove, "confirm": "Remove?"}]
+    show(browser, host, {"board": paying_screen(3, actions=actions)}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # A click asks, by the button, with a button that calls and one that doesn't, which has
+    # the focus.
+    click(browser, f"{GRID}.querySelector('.s-grid-act')")
+    asked = f"[{ASKING}.firstChild.textContent, ...[...{ASKING}.querySelectorAll('button')]"
+    asked += ".map((b) => b.textContent)]"
+    assert wait_for(browser, f"{ASKING} && {asked}") == ["Pay this expense?", "Cancel", "Pay"]
+    assert browser.evaluate(f"{DOC}.activeElement.textContent") == "Cancel"
+    near = f"""(() => {{
+      const ask = {ASKING}.getBoundingClientRect();
+      const button = {GRID}.querySelector('.s-grid-act').getBoundingClientRect();
+      return Math.abs(ask.top - button.bottom) < 12;
+    }})()"""
+    assert browser.evaluate(near) is True
+    # Cancel calls nothing.
+    browser.evaluate(f"{ASKING}.querySelector('button').click()")
+    wait_for(browser, f"!{ASKING}")
+    assert browser.evaluate(ACTION_CALLS) == []
+    # The other button calls.
+    press(browser, "Pay: Shop 0")
+    wait_for(browser, f"!!{ASKING}")
+    browser.evaluate(f"{ASKING}.querySelector('button:last-child').click()")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 1 && {ACTION_CALLS}")
+    assert (sent[0]["name"], sent[0]["arguments"]) == ("pay", {"shop": "Shop 0"})
+    wait_for(browser, f"window.calls.length === 3 && !{ASKING}")
+    # One in a menu asks by the menu's ⋯ button, which shows that its call works.
+    press(browser, "More: Shop 1")
+    press(browser, "Remove: Shop 1")
+    assert wait_for(browser, f"{ASKING} && {ASKING}.firstChild.textContent") == "Remove?"
+    browser.evaluate("window.holding = true")
+    browser.evaluate(f"{ASKING}.querySelector('button:last-child').click()")
+    more = f"{GRID}.querySelectorAll('.s-grid-menu')[1]"
+    wait_for(browser, f"{more}.getAttribute('aria-busy') === 'true'")
+    wait_for(browser, "window.calls.length === 4")
+    browser.evaluate(f"window.holding = false; {release(3)}")
+    sent = wait_for(browser, f"{ACTION_CALLS}.length === 2 && {ACTION_CALLS}")
+    assert (sent[1]["name"], sent[1]["arguments"]) == ("remove", {"shop": "Shop 1", "amount": 2.5})
+    wait_for(browser, "window.calls.length === 5")
+
+
+# A browser without CSS anchor positioning, as the renderer sees one: it says so, and its
+# popovers sit where their styles put them, by no anchor.
+NO_ANCHORS = """const fetched = window.fetch;
+window.fetch = async (...args) => {
+  const answer = await fetched(...args);
+  const text = await answer.text();
+  const none = "position-anchor: none !important; position-area: none !important";
+  return new Response(text.replace("<head>", `<head>
+    <script>CSS.supports = () => false;</script><style>[popover] { ${none}; }</style>`));
+};"""
+
+
+def test_a_row_s_menu_and_question_open_by_their_button_without_anchor_positioning(
+    browser: Browser, host: str
+) -> None:
+    pay, unpay, remove = PAYING[:3]
+    board = paying_screen(25, actions=[pay, unpay, {**remove, "confirm": "Remove?"}])
+    setup = f"frame.style.height = '520px'; {NO_ANCHORS}"
+    show(browser, host, {"board": board}, "board", 390, setup=setup)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # The lowest row whose ⋯ is in sight, near the frame's end.
+    low = browser.evaluate(f"""(() => {{
+      const height = {DOC}.defaultView.innerHeight;
+      const shown = [...{GRID}.querySelectorAll('.s-grid-menu')]
+        .filter((b) => b.getBoundingClientRect().bottom < height);
+      return shown.at(-1).getAttribute('aria-label').replace('More: ', '');
+    }})()""")
+    more = f"{GRID}.querySelector('[aria-label=\"More: {low}\"]')"
+    # The popover open, by the button: under it, or above it, inside the frame, where the
+    # renderer placed it.
+    near = f"""((popover) => {{
+      const box = popover.getBoundingClientRect(), by = {more}.getBoundingClientRect();
+      const width = {DOC}.defaultView.innerWidth, height = {DOC}.defaultView.innerHeight;
+      const under = box.top >= by.bottom - 1 && box.top - by.bottom < 12;
+      const over = box.bottom <= by.top + 1 && by.top - box.bottom < 12;
+      return popover.style.top !== '' && (under || over) && box.left >= 0 &&
+        box.right <= width && box.top >= 0 && box.bottom <= height;
+    }})"""
+    press(browser, f"More: {low}")
+    menu = f"{GRID}.querySelector('ul.menu:popover-open')"
+    assert wait_for(browser, f"!!{menu} && {near}({menu})") is True
+    press(browser, f"Remove: {low}")
+    assert wait_for(browser, f"!!{ASKING} && {near}({ASKING})") is True
 
 
 def test_a_grid_keeps_its_place_once_a_row_s_action_is_done(browser: Browser, host: str) -> None:
