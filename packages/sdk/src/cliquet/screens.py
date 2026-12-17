@@ -83,6 +83,14 @@ _COLUMN_KEYS = frozenset({"field", "header", "format", "total", "tone", "tones",
 # What a column's link and detail name: a field of the rows, which no column needs to show, as a
 # refusal says it with an example.
 _SIDE_KEYS = {"link": ("the address its cells open", "page"), "detail": ("its detail", "about")}
+# What each field a column names beside its own holds, as a refusal says it.
+_SIDE_HOLDS = {
+    "link": "the address a column opens",
+    "detail": "the detail a column shows",
+    "custom": "the text a custom: column shows",
+}
+# The format of a text column that shows the text of another field and sorts by its own value.
+_CUSTOM = "custom:"
 # What a column of each kind holds, as a refusal says it.
 _HOLDS = {"number": "numbers", "date": "dates", "text": "text"}
 # How a number column colours its cells by their sign: both signs, or the negatives only.
@@ -838,13 +846,18 @@ def grid_problem(value: str) -> str | None:
 
 def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
     """The fields a grid's rows may hold beside those its columns show, each with the key that
-    names it: a column's link, the address its cells open, or its detail, the line under
-    them. A field named both ways holds a link. The grid's columns are checked already."""
+    names it: a column's link, the address its cells open, its detail, the line under them, or
+    custom, the text a custom: column shows. A field named both ways holds a link. The grid's
+    columns are checked already."""
     side: dict[str, str] = {}
     for column in grid["columns"]:
-        for key in _SIDE_KEYS:
-            if key in column and side.get(column[key]) != "link":
-                side[column[key]] = key
+        named = {key: column[key] for key in _SIDE_KEYS if key in column}
+        form = column.get("format")
+        if isinstance(form, str) and form.startswith(_CUSTOM):
+            named["custom"] = form.removeprefix(_CUSTOM)
+        for key, field in named.items():
+            if side.get(field) != "link":
+                side[field] = key
     return side
 
 
@@ -916,6 +929,10 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     form = column.get("format", "text")
     if form == "text":
         kind = "text"
+    elif isinstance(form, str) and form.startswith(_CUSTOM):
+        if wrong := _custom_problem(column, field, form.removeprefix(_CUSTOM)):
+            return wrong
+        kind = "text"
     elif _label_kind(form):
         # A date column, however much of the date it shows: a month column reads its cells as
         # the dates they are, so it sorts and filters by them.
@@ -926,8 +943,9 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
         kind = "number"
     else:
         return (
-            f"the column {field!r} has the format {form!r}: give text, {_NUMBER_FORMATS}, or a "
-            "label's format, such as date, month:short or weekday:long."
+            f"the column {field!r} has the format {form!r}: give text, {_NUMBER_FORMATS}, a "
+            "label's format, such as date, month:short or weekday:long, or custom: and the field "
+            "that holds the text to show, such as custom:priority."
         )
     total = column.get("total")
     if total is not None:
@@ -945,6 +963,24 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     if wrong := _tone_problem(column, field, kind):
         return wrong
     kinds[field] = kind
+    return None
+
+
+def _custom_problem(column: dict[str, object], field: str, shown: str) -> str | None:
+    """What is wrong with a custom: column, which shows the text of the field `shown` and sorts
+    by its own values, or None."""
+    if not _IDENTIFIER.fullmatch(shown):
+        return (
+            f"the column {field!r} has the format 'custom:{shown}': write custom: and the field "
+            "of the rows that holds the text to show, such as custom:priority."
+        )
+    taken = [key for key in ("total", "tone", "tones") if key in column]
+    if taken:
+        return (
+            f"the column {field!r} is custom:, and takes no {taken[0]}: no format writes its "
+            "total, and its colours would follow the text it shows, not its value. Give it a "
+            "number format, such as duration or currency:EUR, to total or colour it."
+        )
     return None
 
 
@@ -1019,8 +1055,8 @@ def _row_problem(
     if unknown:
         return (
             f"the row {number} of a grid has the field {min(unknown)!r}, which no column shows "
-            "or names: add a column for it, name it in a column's link or detail, or leave it "
-            "out of the rows."
+            "or names: add a column for it, name it in a column's link, detail or custom: "
+            "format, or leave it out of the rows."
         )
     if wrong := _side_problem(row, number, side):
         return wrong
@@ -1051,7 +1087,7 @@ def _row_problem(
 
 def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> str | None:
     """What is wrong with the fields of the row `number` that its grid's columns name, or
-    None: an address is text, and a detail text or a number."""
+    None: an address is text, and a detail or a custom: column's text is text or a number."""
     for field, key in side.items():
         cell = row.get(field)
         if cell is None:
@@ -1061,13 +1097,13 @@ def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> 
         )
         if key == "link" and not isinstance(cell, str):
             return (
-                f"the row {number} has {shown} in {field}, the address a column opens: give it "
-                'as text, such as "https://…", "mailto:…" or "tel:…", or null for none.'
+                f"the row {number} has {shown} in {field}, {_SIDE_HOLDS[key]}: give it as text, "
+                'such as "https://…", "mailto:…" or "tel:…", or null for none.'
             )
         if key != "link" and not (isinstance(cell, str) or _is_number(cell)):
             return (
-                f"the row {number} has {shown} in {field}, the {key} a column shows: give text "
-                "or a number, or null for none."
+                f"the row {number} has {shown} in {field}, {_SIDE_HOLDS[key]}: give text or a "
+                "number, or null for none."
             )
     return None
 

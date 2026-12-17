@@ -1148,7 +1148,7 @@ def test_a_grid_is_held_to_cliquet_s_format() -> None:
     assert "the row 2 of a grid isn't an object" in grid(rows=[row, ["Green Basket"]])
     unknown = grid(rows=[{"colour": "red"}])
     assert "the row 1 of a grid has the field 'colour', which no column shows or names" in unknown
-    assert "name it in a column's link or detail" in unknown
+    assert "name it in a column's link, detail or custom: format" in unknown
     assert "the column 'amount' holds numbers, and the row 1 has '41.30'" in grid(
         rows=[{"amount": "41.30"}]
     )
@@ -1223,6 +1223,43 @@ def test_a_grid_s_rows_hold_the_fields_its_columns_open_or_show_under_their_cell
     # Any other field is still refused.
     wrong = grid(rows=[{"title": "Carnage", "year": 2011}])
     assert "the row 1 of a grid has the field 'year', which no column shows or names" in wrong
+
+
+def test_a_custom_column_shows_one_field_and_sorts_by_its_own() -> None:
+    columns = [
+        {"field": "title", "link": "page"},
+        {"field": "minutes", "header": "Length", "format": "custom:length", "detail": "about"},
+    ]
+    rows = [
+        {"title": "Carnage", "minutes": 80, "length": "1 h 20", "about": "Short"},
+        {"title": "Zodiac", "minutes": "2026-03-01", "length": 157},
+        {"title": "Alien", "minutes": None, "length": None},
+        {"title": "Short", "minutes": True},
+    ]
+
+    def grid(**changes: Any) -> str:
+        return found(grid_html({"columns": columns, "rows": rows, **changes}))
+
+    # Its text sits in a field of its own, text or a number, and its value is any cell's.
+    assert grid() == ""
+    own = [{"field": "length", "format": "custom:length"}]
+    assert grid(columns=own, rows=[{"length": "1 h 20"}]) == ""
+    for wrong in ([1], {"h": 1}, True):
+        refused = grid(rows=[{"minutes": 80, "length": wrong}])
+        assert "in length, the text a custom: column shows: give text or a number" in refused
+    # It names one field.
+    for form in ("custom:", "custom:a b", "custom:1st", "custom:length:text"):
+        refused = grid(columns=[{"field": "minutes", "format": form}], rows=[])
+        assert f"the column 'minutes' has the format {form!r}: write custom: and the" in refused
+    # No format writes its total, and its colours would follow its text: it takes neither.
+    for key, value in (("total", "count"), ("total", "sum"), ("tone", "signed"), ("tones", {})):
+        custom = [{"field": "minutes", "format": "custom:length", key: value}]
+        refused = grid(columns=custom, rows=[])
+        assert f"the column 'minutes' is custom:, and takes no {key}" in refused
+        assert "such as duration or currency:EUR" in refused
+    # A format the check doesn't know names it.
+    refused = grid(columns=[{"field": "minutes", "format": "minutes"}], rows=[])
+    assert "or custom: and the field that holds the text to show" in refused
 
 
 def test_a_grid_groups_its_rows_by_a_field_no_column_shows() -> None:
