@@ -2385,6 +2385,64 @@ def test_a_linked_cell_with_a_long_text_titles_its_link_with_both(
     assert browser.evaluate(link) == f"{long}\n1972\nhttps://films.example/charm"
 
 
+def test_a_custom_column_shows_one_field_and_sorts_by_its_own(browser: Browser, host: str) -> None:
+    grid = {
+        "columns": [
+            {"field": "title", "header": "Film"},
+            {"field": "minutes", "header": "Length", "format": "custom:length"},
+            {"field": "seen", "header": "Seen", "format": "custom:seen_text", "total": "count"},
+        ],
+        "rows": [
+            {"title": "Carnage", "minutes": 80, "length": "1 h 20", "seen": "2026-03-01"},
+            {"title": "Zodiac", "minutes": 157, "length": "2 h 37", "seen": "2025-12-24"},
+            {"title": "Short", "minutes": 9, "length": "9 min", "seen": None},
+            {"title": "Alien", "minutes": None, "length": "", "seen": "2026-01-10"},
+        ],
+        "tools": ["sort", "search", "filters"],
+    }
+    seen = {"2026-03-01": "1 March", "2025-12-24": "Christmas", None: "Not yet"}
+    for row in grid["rows"]:
+        row["seen_text"] = seen.get(row["seen"], "10 Jan")
+    show(
+        browser,
+        host,
+        {"board": screen("board", [["div", {"data-grid": json.dumps(grid)}]])},
+        "board",
+    )
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # Its cells show the other field's text, as text: on the left, with no total.
+    assert browser.evaluate(GRID_ROWS) == [
+        ["Carnage", "1 h 20", "1 March"],
+        ["Zodiac", "2 h 37", "Christmas"],
+        ["Short", "9 min", "Not yet"],
+        ["Alien", "", "10 Jan"],
+    ]
+    ends = f"[...{GRID}.querySelectorAll('tbody td')].map((c) => c.className)"
+    assert set(browser.evaluate(ends)) == {""}
+    assert browser.evaluate(f"{GRID}.querySelector('tfoot')") is None
+
+    def films() -> list[str]:
+        return [row[0] for row in browser.evaluate(GRID_ROWS)]
+
+    # It sorts by its own value, numbers as numbers and dates as dates, and an empty value
+    # last either way: not by the words it shows.
+    press(browser, "Length")
+    assert films() == ["Short", "Carnage", "Zodiac", "Alien"]
+    press(browser, "Length")
+    assert films() == ["Zodiac", "Carnage", "Short", "Alien"]
+    press(browser, "Seen")
+    assert films() == ["Zodiac", "Alien", "Carnage", "Short"]
+    press(browser, "Seen")
+    assert films() == ["Carnage", "Alien", "Zodiac", "Short"]
+    # The search and the filters read the text it shows.
+    enter(browser, "christmas")
+    assert films() == ["Zodiac"]
+    enter(browser, "")
+    press(browser, "Filters")
+    enter(browser, "2 h", "Length", "Contains")
+    assert films() == ["Zodiac"]
+
+
 # Films and their lengths in seconds, as tojson writes a timedelta.
 LENGTHS = {
     "Short": 45,

@@ -2421,6 +2421,8 @@
   // A cell's text longer than this may be cut short, so it is given whole as a title too.
   const LONG_TEXT = 24;
   const TOTALS = new Set(["sum", "avg", "min", "max", "count"]);
+  // The format of a text column that shows another field's text and sorts by its own value.
+  const CUSTOM = "custom:";
   // How a number column colours its cells by their sign: signed colours both, negative only the
   // negatives.
   const CELL_TONES = new Set(["signed", "negative"]);
@@ -2442,10 +2444,12 @@
     // appears: one group of every row, with no title, when it groups none.
     const groups = new Map();
     const rows = spec.rows.filter(isObject).map((row, index) => {
-      const values = columns.map((c) => cellValue(c, has(row, c.field) ? row[c.field] : null));
-      const shown = columns.map((column, at) => column.write(values[at]));
-      // The address each cell opens, or null, and the detail under it, or "".
       const field = (name) => (name !== null && has(row, name) ? row[name] : null);
+      const values = columns.map((c) => cellValue(c, field(c.field)));
+      // A custom: column shows the text of another field, and sorts by its own value.
+      const shown = columns.map((c, at) =>
+        c.custom ? sideText(field(c.custom)) : c.write(values[at]));
+      // The address each cell opens, or null, and the detail under it, or "".
       const links = columns.map((c) => (isText(field(c.link)) ? linkAddress(field(c.link)) : null));
       const details = columns.map((c) => sideText(field(c.detail)));
       // Rows with no value of their own share one group, titled with a dash: its key is no
@@ -2502,9 +2506,10 @@
   }
 
   // A column of a grid as the script uses it: its kind (number, date or text) and how it
-  // writes a cell.
+  // writes a cell. A custom: column is text that shows another field: see prepareGrid.
   function gridColumn(spec, index) {
     const format = typeof spec.format === "string" ? spec.format : "text";
+    const custom = format.startsWith(CUSTOM) ? format.slice(CUSTOM.length) || null : null;
     // A label's format is a date column, however much of the date it shows: its cells are the
     // dates they are, so it still sorts and filters by them.
     const dates = labelFormat(format, "date");
@@ -2518,11 +2523,13 @@
     let write = cellText;
     if (kind === "number") write = cellNumbers(format);
     else if (dates) write = cellDates(dates);
-    const total = TOTALS.has(spec.total) ? spec.total : null;
+    // A custom: column has no total and no colours: no format writes its total, and its
+    // colours would follow its text, not its value.
+    const total = TOTALS.has(spec.total) && !custom ? spec.total : null;
     // An amount coloured by its sign, and a state by a soft badge of its tone.
     const tone = kind === "number" && CELL_TONES.has(spec.tone) ? spec.tone : null;
     const tones =
-      kind === "text" && isObject(spec.tones)
+      kind === "text" && !custom && isObject(spec.tones)
         ? new Map(Object.entries(spec.tones).filter(([, named]) => TONES.has(named)))
         : null;
     return {
@@ -2536,6 +2543,7 @@
       total,
       tone, // signed or negative: how a number column colours its text
       tones, // a text column's values -> the tone of their badge
+      custom, // the field of the text a custom: column shows, or null
       link: isText(spec.link) ? spec.link : null, // the field of the address a cell opens
       detail: isText(spec.detail) ? spec.detail : null, // the field of the line under a cell
       filter: null,
@@ -2591,11 +2599,13 @@
 
   // How a column is filtered, from its kind and its data: from–to for numbers and dates, the
   // values to tick for text with few of them, such as a category, and "contains" for other
-  // text. Null for a column with nothing to filter.
+  // text, which reads the text a cell shows. Null for a column with nothing to filter.
   function gridFilter(column, rows) {
-    const present = rows.filter((row) => row.values[column.index] !== null);
+    const text = column.kind === "text";
+    const present = rows.filter((row) =>
+      text ? row.shown[column.index] !== "" : row.values[column.index] !== null);
     if (!present.length) return null;
-    if (column.kind !== "text") {
+    if (!text) {
       const values = present.map((row) => row.values[column.index]);
       const low = values.reduce((a, b) => (b < a ? b : a));
       const high = values.reduce((a, b) => (b > a ? b : a));
@@ -3031,10 +3041,10 @@
     return true;
   }
 
-  // A group's rows in its grid's sort: numbers and dates by value, text as people sort words.
-  // Empty cells go last either way, and rows that tie keep the view's order. A row sits under
-  // the nearest row above it with a smaller indent: it sorts among the rows under that one,
-  // and moves with it.
+  // A group's rows in its grid's sort: numbers and dates by value, text as people sort words,
+  // and a custom: column by the value its text stands for. Empty cells go last either way,
+  // and rows that tie keep the view's order. A row sits under the nearest row above it with a
+  // smaller indent: it sorts among the rows under that one, and moves with it.
   function sorted(grid, rows) {
     if (!grid.sort) return rows;
     const at = grid.sort.column;
@@ -3048,6 +3058,7 @@
       let order;
       if (column.kind === "number") order = x - y;
       else if (column.kind === "date") order = x < y ? -1 : x > y ? 1 : 0;
+      else if (column.custom) order = byValue(x, y);
       else order = collator.compare(a.row.shown[at], b.row.shown[at]);
       return sign * order || index;
     };
@@ -3068,6 +3079,15 @@
     };
     walk(top.under);
     return order;
+  }
+
+  // How a custom: column sorts its values: numbers as numbers, before text, and text, such
+  // as a date written YYYY-MM-DD, as people sort words, so dates fall in their order.
+  function byValue(x, y) {
+    const number = (value) => typeof value === "number";
+    if (number(x) && number(y)) return x - y;
+    if (number(x) !== number(y)) return number(x) ? -1 : 1;
+    return collator.compare(String(x), String(y));
   }
 
   // A column's total over these rows, written as its cells are, and the value it writes: null
