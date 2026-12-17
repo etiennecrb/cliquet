@@ -1408,7 +1408,10 @@ def test_a_grid_s_rows_call_the_actions_the_role_may_call() -> None:
         ({**MARK, "args": {"title": 3}}, "map each argument of mark to the field of the row"),
         ({**MARK, "args": ["title"]}, "map each argument of mark to the field of the row"),
         ({**MARK, "when": "to see"}, "has the when 'to see': give the field of the rows"),
-        ({**MARK, "colour": "red"}, 'with an optional "icon" and "when", and nothing else'),
+        ({**MARK, "colour": "red"}, 'optional "icon", "when" and "confirm", and nothing else'),
+        ({**MARK, "confirm": " "}, "has the confirm ' ': give the question it asks before it"),
+        ({**MARK, "confirm": True}, "has the confirm True: give the question it asks before"),
+        ({**MARK, "confirm": "?" * 201}, "asks a question of 201 characters: keep to 200"),
         ({"label": "Seen"}, 'each of a grid\'s actions is {"call": "mark_paid"'),
     ],
 )
@@ -1421,6 +1424,8 @@ def test_the_check_reads_a_grid_s_action_as_it_reads_a_form_s(
 def test_a_grid_has_a_few_actions_each_with_its_own_label() -> None:
     eight = [{**MARK, "label": f"Seen {n}"} for n in range(8)]
     assert found(films_grid(*eight)) == ""
+    # One may ask a question before it calls.
+    assert found(films_grid({**REMOVE, "confirm": "Remove this film?"}), "owner") == ""
     assert "a grid's actions are a list of at most 8" in found(films_grid(*eight, MARK))
     assert "two of the grid's actions read 'Seen'" in found(films_grid(MARK, MARK))
     # An inbox's handler is nobody's to call: a row can't call it either.

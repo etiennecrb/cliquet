@@ -97,11 +97,13 @@ _HOLDS = {"number": "numbers", "date": "dates", "text": "text"}
 _CELL_TONES = ("signed", "negative")
 _GRID_COLUMNS = 30
 _GRID_ROWS = 5000
-# What one of a grid's actions takes: the action it calls, its words and icon, and the fields
-# of the row it reads. A grid has a few, each with a short label.
-_ACTION_KEYS = frozenset({"call", "label", "icon", "args", "when"})
+# What one of a grid's actions takes: the action it calls, its words and icon, the fields of
+# the row it reads, and the question it asks first, if any. A grid has a few, each with a short
+# label and a short question.
+_ACTION_KEYS = frozenset({"call", "label", "icon", "args", "when", "confirm"})
 _GRID_ACTIONS = 8
 _ACTION_LABEL = 40
+_CONFIRM = 200
 # The field of a grouped grid's rows that sits a row in under the one above it, and how far.
 _INDENT = "indent"
 _INDENTS = (0, 1, 2)
@@ -889,7 +891,8 @@ def _actions_problem(actions: object) -> str | None:
         if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "call" not in entry:
             return (
                 'each of a grid\'s actions is {"call": "mark_paid", "label": "Paid", "args": '
-                '{"invoice": "number"}}, with an optional "icon" and "when", and nothing else.'
+                '{"invoice": "number"}}, with an optional "icon", "when" and "confirm", and '
+                "nothing else."
             )
         name = entry["call"]
         if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
@@ -927,6 +930,17 @@ def _actions_problem(actions: object) -> str | None:
             return (
                 f"{where} has the when {when!r}: give the field of the rows that is true where "
                 'the action shows, such as "when": "unpaid".'
+            )
+        confirm = entry.get("confirm")
+        if "confirm" in entry and not (isinstance(confirm, str) and confirm.strip()):
+            return (
+                f"{where} has the confirm {confirm!r}: give the question it asks before it "
+                'calls, such as "Remove this film?".'
+            )
+        if isinstance(confirm, str) and len(confirm) > _CONFIRM:
+            return (
+                f"{where} asks a question of {len(confirm)} characters: keep to {_CONFIRM}, "
+                "a line or two."
             )
     return None
 

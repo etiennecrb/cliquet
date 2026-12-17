@@ -2329,7 +2329,7 @@
         shown: (from, to, all) => `${from}–${to} of ${all}`,
         none: "No rows", noMatch: "No row matches. ", yes: "Yes", no: "No",
         total: "Total", avg: "Avg", min: "Min", max: "Max", count: "Count",
-        series: "Series", label: "Label", actions: "Actions", more: "More",
+        series: "Series", label: "Label", actions: "Actions", more: "More", cancel: "Cancel",
         units: { day: "d", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2349,7 +2349,7 @@
         shown: (from, to, all) => `${from}–${to} sur ${all}`,
         none: "Aucune ligne", noMatch: "Aucune ligne ne correspond. ", yes: "Oui", no: "Non",
         total: "Total", avg: "Moy.", min: "Min", max: "Max", count: "Nombre",
-        series: "Série", label: "Libellé", actions: "Actions", more: "Plus",
+        series: "Série", label: "Libellé", actions: "Actions", more: "Plus", cancel: "Annuler",
         units: { day: "j", hour: "h", minute: "min", second: "s" },
       },
     },
@@ -2526,8 +2526,9 @@
   }
 
   // The actions of a grid's rows that the screen lists among its tools, each with the words of
-  // its button, its icon, its arguments, each from a field of the row, and the field that
-  // shows it on a row. One the screen doesn't list, as one the role may not call, isn't drawn.
+  // its button, its icon, its arguments, each from a field of the row, the field that shows it
+  // on a row, and the question it asks first, if any. One the screen doesn't list, as one the
+  // role may not call, isn't drawn.
   function gridActions(actions, screen) {
     if (!Array.isArray(actions)) return [];
     return actions.filter((action) => isObject(action) && isText(action.label)
@@ -2538,6 +2539,7 @@
         icon: isText(action.icon) ? action.icon : null,
         args: isObject(action.args) ? action.args : {},
         when: isText(action.when) ? action.when : null,
+        confirm: isText(action.confirm) ? action.confirm : null,
       }));
   }
 
@@ -3254,14 +3256,19 @@
     if (!shown.length) return cell;
     const name = row.shown[0];
     const named = (text) => (name ? `${text}: ${name}` : text);
-    const control = (action, className, busyOn) => {
-      const button = pageButton(className, "", () => runAction(grid, row, action, busyOn(button)));
+    // `pressed` gives the control that shows the click works: the button, or a menu's ⋯.
+    const control = (action, className, pressed) => {
+      const button = pageButton(className, "", () => {
+        const shows = pressed(button);
+        if (action.confirm) confirmAction(grid, row, action, shows);
+        else runAction(grid, row, action, shows);
+      });
       button.append(...gridIcon(grid, action.icon), make("span", "s-grid-label", action.label));
       button.setAttribute("aria-label", named(action.label));
       return button;
     };
     const [first, ...others] = shown;
-    const button = control(first, "outline small s-grid-act", (pressed) => pressed);
+    const button = control(first, "outline small s-grid-act", (itself) => itself);
     // On a phone it shows its icon alone: its words are its title too.
     button.title = first.label;
     const controls = make("div", "s-grid-acts", button);
@@ -3290,6 +3297,39 @@
     }
     cell.append(controls);
     return cell;
+  }
+
+  // Ask before an action that is hard to undo by hand: a popover by the control, with the
+  // action's question, a button that calls it, and one that doesn't, which has the focus.
+  // Escape and a click elsewhere close it too, calling nothing.
+  function confirmAction(grid, row, action, control) {
+    const ask = make("div", "s-grid-confirm");
+    ask.id = `${grid.id}-confirm-${row.index}`;
+    ask.setAttribute("popover", "");
+    ask.setAttribute("role", "dialog");
+    ask.setAttribute("aria-label", action.confirm);
+    // By the control's anchor, which a menu's ⋯ has already: see `placePopover` without one.
+    let anchor = control.style.getPropertyValue("anchor-name");
+    if (!anchor) {
+      anchor = `--${ask.id}`;
+      control.style.setProperty("anchor-name", anchor);
+    }
+    ask.style.setProperty("position-anchor", anchor);
+    openers.set(ask, control);
+    const cancel = pageButton("outline small", words.cancel, () => ask.hidePopover());
+    const confirm = pageButton("small", action.label, () => {
+      ask.hidePopover();
+      runAction(grid, row, action, control);
+    });
+    const buttons = make("div", "s-grid-confirm-buttons");
+    buttons.append(cancel, confirm);
+    ask.append(make("p", "", action.confirm), buttons);
+    ask.addEventListener("toggle", (event) => {
+      if (event.newState === "closed") ask.remove();
+    });
+    control.closest("td").append(ask);
+    ask.showPopover();
+    cancel.focus();
   }
 
   // A click on one of a row's actions: call it with the row's values, then lay the view out

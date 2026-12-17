@@ -625,6 +625,40 @@ def test_a_button_that_shows_only_an_icon_is_clicked_by_its_label(tmp_path: Path
         assert call["arguments"]["note"] == "Milk" and call["error"] is None
 
 
+# The notes in a data grid, each cleared from its row, once the person says so.
+GRID_NOTES = (
+    NOTES
+    + """
+
+@notes.view()
+def grid(ctx: QueryContext) -> Screen:
+    \"\"\"The notes in a grid.\"\"\"
+    grid = {
+        "columns": [{"field": "note"}],
+        "rows": [{"note": note} for note in Path("notes.txt").read_text().splitlines()],
+        "actions": [
+            {"call": "clear", "label": "Clear", "icon": "x", "args": {"note": "note"},
+             "confirm": "Clear this note?"},
+        ],
+    }
+    return Screen("<div data-grid='{{ grid | tojson }}' aria-label='Notes'></div>", grid=grid)
+"""
+)
+
+
+@needs_browser
+def test_a_click_reaches_the_question_a_row_s_action_asks(tmp_path: Path) -> None:
+    with (
+        closing(make_app(tmp_path / "notes", GRID_NOTES, {"notes.txt": "Tea\nMilk\n"})) as app,
+        preview_server(AppServer(app, OWNER), driver=True) as url,
+    ):
+        # The second Clear is the question's, which covers the rows' own.
+        result = run_script(url, "grid", [{"click": "Clear"}, {"click": "Clear"}], 390)
+        assert result.error is None
+        (call,) = [call for call in result.calls if call["tool"] == "clear"]
+        assert call["arguments"] == {"note": "Tea"} and call["error"] is None
+
+
 @needs_browser
 def test_a_field_is_found_by_its_placeholder_with_or_without_its_ellipsis(
     tmp_path: Path,
