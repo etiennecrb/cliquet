@@ -3639,6 +3639,69 @@ def test_a_cell_whose_action_the_role_may_not_call_shows_its_value(
     assert browser.evaluate(f"{GRID}.querySelectorAll('tbody :is(button, input)').length") == 0
 
 
+# The expenses filed under Food, of twelve.
+FOOD_SHOPS = [f"Shop {n}" for n in range(0, 12, 3)]
+
+
+def test_a_grid_in_a_form_of_pickers_leaves_the_form_to_its_pickers(
+    browser: Browser, host: str
+) -> None:
+    board = editing_screen(12)
+    spec = json.loads(board["body"][0][1]["data-grid"])
+    spec["tools"] = ["search", "filters"]
+    options = [["option", {}, "2026"], ["option", {}, "2025"]]
+    year = ["select", {"class": "select", "name": "note", "id": "year", "aria-label": "Year"}]
+    grid = ["div", {"data-grid": json.dumps(spec), "aria-label": "Expenses"}]
+    board["body"] = [["form", {"data-view": ""}, [*year, *options], grid]]
+    show(browser, host, {"board": board}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # The grid's own fields don't count: the form is still sent as its select changes, as the
+    # check, which doesn't see them, says.
+    assert browser.evaluate(f"{DOC}.querySelector('form').classList.contains('s-picker')")
+    # A filter's box, the search and a bound, even one past its range, only change the grid.
+    food = (
+        f"[...{GRID}.querySelectorAll('label.s-grid-choice')]"
+        ".find((label) => label.textContent === 'Food').firstChild"
+    )
+    browser.evaluate(f"{food}.click()")
+    browser.evaluate(
+        f"for (const [field, value] of [['input[type=search]', 'shop'], "
+        "['.s-grid-bound input[type=date]', '2030-01-01']]) {"
+        f" const input = [...{GRID}.querySelectorAll(field)].at(-1); input.value = value;"
+        " for (const kind of ['input', 'change'])"
+        " input.dispatchEvent(new Event(kind, {bubbles: true})); }"
+    )
+    invalid = f"{GRID}.querySelector('input:invalid') !== null"
+    shops = f"{GRID_READ}.map((row) => row[0])"
+    assert browser.evaluate(invalid)
+    assert browser.evaluate(shops) == FOOD_SHOPS
+    # A yes/no cell calls its action, then lays the view out as any kept change does: the
+    # form's layout isn't sent before it.
+    browser.evaluate(f"{GRID}.dataset.drawn = 'before'")
+    click(browser, control("Paid: Shop 0"))
+    wait_for(browser, f"window.calls.length === 3 && !{GRID}.dataset.drawn")
+    called = "window.calls.map((call) => [call.tool, call.arguments])"
+    assert browser.evaluate(called) == [
+        ["board", {}],
+        ["settle", {"shop": "Shop 0", "paid": True}],
+        ["board", {}],
+    ]
+    # The select still sends the form, with its own field alone. A refused choice gives the
+    # select back the screen's, and leaves the grid as the person made it.
+    browser.evaluate(
+        "delete window.screens.board; window.answers.board = "
+        "{isError: true, content: [{type: 'text', text: 'Refused: no such year.'}]}"
+    )
+    assert browser.evaluate(invalid)
+    browser.evaluate(fill("year", ["2025"]))
+    wait_for(browser, f"{DOC}.querySelector('.s-problem') !== null")
+    assert browser.evaluate(called)[3:] == [["board", {"note": "2025"}]]
+    assert browser.evaluate(f"{DOC}.getElementById('year').value") == "2026"
+    assert browser.evaluate(f"{food}.checked")
+    assert browser.evaluate(f"{GRID}.querySelector('input[type=search]').value") == "shop"
+    assert browser.evaluate(shops) == FOOD_SHOPS
+
+
 # The bulk actions of a grid of expenses: each takes the shops of the rows selected, as one
 # list. Settle only those due, and Drop every one; each row pays itself too.
 SETTLE_ALL = {

@@ -313,7 +313,7 @@
     const info = forms.get(form);
     // A picker's new choice goes as soon as it is made: the layout drawn is the latest.
     if (!info || (busy.has(form) && !info.picker) || !state.screen) return;
-    if (!form.noValidate && !on(FORM.reportValidity, form)) return;
+    if (!form.noValidate && !fieldsOf(form).every((field) => field.reportValidity())) return;
     if (info.call) await submitCall(form, info, submitter);
     else if (info.view !== null) await submitView(form, info, submitter);
   }
@@ -394,8 +394,9 @@
     try {
       const drawn = await layOut(view, args, { before: () => on(FORM.reset, form) });
       // Pickers have no button to press again: when their choice wasn't laid out, they show
-      // the one the screen does, so the person can make it again.
-      if (!drawn && info.picker && ticket === state.ticket) on(FORM.reset, form);
+      // the one the screen does, so the person can make it again. A grid in the form keeps
+      // what the person did to it.
+      if (!drawn && info.picker && ticket === state.ticket) unpick(form);
     } finally {
       done();
     }
@@ -475,7 +476,7 @@
     const field = event.target;
     const form = field.form;
     const info = forms.get(form);
-    if (!info?.picker) return;
+    if (!info?.picker || field.closest("[data-grid]")) return;
     clearTimeout(info.timer);
     if (field instanceof HTMLSelectElement) sendPickers(form);
     else dated(form, info, field);
@@ -501,7 +502,18 @@
   // Lay a form of pickers out, if all its fields are valid: a picker shows no bubble.
   function sendPickers(form) {
     forms.get(form).typed.clear();
-    if (on(FORM.checkValidity, form)) runForm(form, null);
+    if (fieldsOf(form).every((field) => field.checkValidity())) runForm(form, null);
+  }
+
+  // Give a form of pickers back the choices the screen shows.
+  function unpick(form) {
+    for (const field of fieldsOf(form)) {
+      if (field instanceof HTMLSelectElement) {
+        for (const option of field.options) option.selected = option.defaultSelected;
+      } else {
+        field.value = field.defaultValue;
+      }
+    }
   }
 
   // Enter on a focused link follows it, as it would a real one. A key that edits a date field
@@ -585,13 +597,19 @@
     return isObject(tool.input) ? tool.input : {};
   }
 
+  // A form's own fields: not those of a grid in it, which the grid reads itself.
+  function fieldsOf(form) {
+    return Array.from(on(ELEMENT.querySelectorAll, form, "input, select, textarea"))
+      .filter((field) => field.closest("form") === form && !field.closest("[data-grid]"));
+  }
+
   // The values of a form's named fields, and of its submitter, converted by the schema. The
   // names of the optional fields left empty go in `cleared`, when it is given.
   function readFields(form, submitter, schema, cleared = new Set()) {
     const values = {};
-    for (const field of on(ELEMENT.querySelectorAll, form, "input, select, textarea")) {
+    for (const field of fieldsOf(form)) {
       const name = field.name;
-      if (!name || field.matches(":disabled") || field.closest("form") !== form) continue;
+      if (!name || field.matches(":disabled")) continue;
       const property = propertyOf(schema, name);
       if (field.type === "checkbox") {
         readCheckbox(values, schema, property, field);
@@ -890,10 +908,11 @@
 
   // Whether a `data-view` form is sent as its fields change: it has no submit button, and
   // every field is a named picker, a select or a date. Not `month` or `week`: Firefox and
-  // Safari show them as text. The check refuses any other form without a submit button.
+  // Safari show them as text. The check refuses any other form without a submit button. A
+  // grid's own fields don't count: the check doesn't see them, and they don't send the form.
   function pickerOf(form) {
     if (on(ELEMENT.querySelector, form, "button:not([type]), button[type=submit]")) return false;
-    const fields = Array.from(on(ELEMENT.querySelectorAll, form, "input, select, textarea"));
+    const fields = fieldsOf(form);
     const picks = (field) => field.name && (field instanceof HTMLSelectElement
       || (field instanceof HTMLInputElement && field.type === "date"));
     return fields.length > 0 && fields.every(picks);
