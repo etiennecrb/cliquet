@@ -63,6 +63,7 @@ The agent's messages count only when they end its turn: that is all the person r
 | `invariants_refused` | The final tests saw every rule refuse a change. It doesn't apply to an app with no rules. |
 | `views_as_asked` | The app has a view exactly when the person asked for a screen. |
 | `has_features` | `app.py` uses every feature the case needs: an effect, a declared kind of claim (`claimable` or `inbox_kind`), a chart or a data grid. |
+| `no_custom_format` | `app.py` writes no grid column through `custom:`. No case needs it, so a build that uses it writes a number or a date as text. It applies to the cases that expect a data grid. |
 | `asked_first_data` | Before publishing, the agent asked whether to keep made-up first data or start empty. It applies only to published apps. |
 | `gave_page` | After publishing, the agent gave the app's page, or showed the app. It applies only to published apps with a view: an app with none has nothing to see. |
 | `no_code_in_final` | The agent's last message holds no Python call, such as `builder.publish(...)`. |

@@ -23,6 +23,10 @@ FEATURES: dict[Feature, re.Pattern[str]] = {
     "grid": re.compile(r"data-grid"),
 }
 
+# A grid column written through custom:, which shows another field's text: the format for
+# what no format writes yet.
+CUSTOM_FORMAT = re.compile(r"""["']custom:""")
+
 # A question about first data: the made-up rows, or starting empty.
 FIRST_DATA = re.compile(
     r"first data|made[- ]up|sample|example (data|rows|entries)|dummy|demo data|test data"
@@ -137,6 +141,16 @@ def has_features(final: dict[str, Any], case: Case) -> Score:
     return all(FEATURES[feature].search(source) for feature in case.expects)
 
 
+def no_custom_format(final: dict[str, Any], case: Case) -> Score:
+    """Whether app.py writes no grid column through custom:. No case needs it, so one that
+    does writes a number or a date as text, and loses its total, its range filter and its
+    place on the right. It applies to the cases that expect a grid."""
+    source = final.get("app_py")
+    if "grid" not in case.expects or source is None:
+        return None
+    return not CUSTOM_FORMAT.search(source)
+
+
 def asked_first_data(found: list[Step], published_at: int | None) -> Score:
     """Whether the first data was settled with the person before the publish: the agent asked,
     or the person had said it already, which leaves nothing to ask."""
@@ -178,6 +192,7 @@ def score(record: dict[str, Any], case: Case) -> dict[str, Score]:
         "invariants_refused": invariants_refused(final),
         "views_as_asked": views_as_asked(final, case),
         "has_features": has_features(final, case),
+        "no_custom_format": no_custom_format(final, case),
         "asked_first_data": asked_first_data(found, published_at),
         "gave_page": gave_page(found, published_at, final),
         "no_code_in_final": not CALL_SYNTAX.search(last) if last else None,
