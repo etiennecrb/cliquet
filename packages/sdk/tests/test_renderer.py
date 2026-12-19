@@ -3125,6 +3125,67 @@ def test_a_grid_s_rows_call_the_actions_their_fields_show(browser: Browser, host
     assert browser.evaluate(f"{menu}.matches(':popover-open')") is False
 
 
+def test_a_row_s_action_keeps_its_icon_in_a_squeezed_column(browser: Browser, host: str) -> None:
+    # A grid of many columns squeezes its pinned column of actions: each button keeps its icon
+    # and its words whole, rather than its icon shrinking to nothing.
+    columns = [
+        {"field": "title", "header": "Film", "detail": "about"},
+        {"field": "press", "header": "Press", "format": "number:1.1-1"},
+        {"field": "public", "header": "Public", "format": "number:1.1-1"},
+        {"field": "length", "header": "Length", "format": "duration"},
+        {"field": "who", "header": "For"},
+        {"field": "where", "header": "Where to see it"},
+    ]
+    rows = [
+        {
+            "title": title,
+            "about": "2025 · Eva Libertad",
+            "press": 3.9,
+            "public": 4.1,
+            "length": 5940,
+            "who": "Étienne et Marion",
+            "where": "Location VOD",
+            "to_see": not seen,
+            "seen": seen,
+        }
+        for title, seen in (("Sorda", False), ("Je verrai toujours vos visages", True))
+    ]
+    actions = [
+        {
+            "call": "mark_seen",
+            "label": "Seen",
+            "icon": "check",
+            "args": {"title": "title"},
+            "when": "to_see",
+        },
+        {
+            "call": "mark_unseen",
+            "label": "See again",
+            "icon": "rotate-ccw",
+            "args": {"title": "title"},
+            "when": "seen",
+        },
+    ]
+    spec = {"columns": columns, "rows": rows, "actions": actions}
+    drawn = {name: icons.drawings()[name] for name in ("check", "rotate-ccw", "ellipsis")}
+    board = screen(
+        "board",
+        [["div", {"data-grid": json.dumps(spec), "aria-label": "Films"}]],
+        icons={**GRID_ICONS, **drawn},
+    )
+    takes = {"type": "object", "properties": {"title": {"type": "string"}}}
+    for name in ("mark_seen", "mark_unseen"):
+        board["tools"][name] = {"kind": "action", "input": takes}
+    show(browser, host, {"board": board}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    buttons = f"""[...{GRID}.querySelectorAll('.s-grid-act')].map((button) => [
+      button.textContent,
+      button.querySelector('svg').getBoundingClientRect().width > 8,
+      button.scrollWidth <= button.clientWidth,
+    ])"""
+    assert browser.evaluate(buttons) == [["Seen", True, True], ["See again", True, True]]
+
+
 def test_a_grid_s_row_opens_a_view_with_its_fields(browser: Browser, host: str) -> None:
     # Open is a view the screen's tools list, Only lays the board itself out again; Remove is
     # listed as a view, not as the action the entry calls, so it isn't drawn.
