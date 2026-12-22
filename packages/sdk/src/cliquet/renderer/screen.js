@@ -1380,19 +1380,34 @@
 
   // ---------------------------------------------------------------- Keeping state
 
+  // Each form of the screen with a key that finds it again in the next layout: the action it
+  // calls and the record it is for, or the view it lays out, then its place among forms with the
+  // same key.
+  function formEntries() {
+    const counts = new Map();
+    return Array.from(root.querySelectorAll("form"), (form) => {
+      const info = forms.get(form) || {};
+      let base = info.view != null ? `view:${info.view}` : "form";
+      if (info.call) base = `call:${info.call} ${recordOf(form, info)}`;
+      const index = counts.get(base) || 0;
+      counts.set(base, index + 1);
+      return [`${base}#${index}`, form];
+    });
+  }
+
+  // The record a form's call is for, as the layout names it: the form's own arguments that are
+  // one value, and its hidden fields. What the person typed for one never goes to another. A
+  // list names none, so that a till's receipt is the same one as its lines grow.
+  function recordOf(form, info) {
+    const fixed = Object.entries(info.args).filter(([, value]) => typeof value !== "object");
+    const hidden = fieldsOf(form).filter((field) => field.type === "hidden");
+    return JSON.stringify([...fixed, ...hidden.map((field) => [field.name, field.value])]);
+  }
+
   // Each field of the screen with a key that finds it again in the next layout: its form, its
   // name and, for a choice, its value, then its place among fields with the same key.
   function fieldEntries() {
-    const formKeys = new Map();
-    const formCounts = new Map();
-    for (const form of root.querySelectorAll("form")) {
-      const info = forms.get(form) || {};
-      let kind = info.view != null ? `view:${info.view}` : "form";
-      if (info.call) kind = `call:${info.call}`;
-      const index = formCounts.get(kind) || 0;
-      formCounts.set(kind, index + 1);
-      formKeys.set(form, `${kind}#${index}`);
-    }
+    const formKeys = new Map(formEntries().map(([key, form]) => [form, key]));
     const entries = [];
     const counts = new Map();
     for (const field of root.querySelectorAll("input, select, textarea")) {

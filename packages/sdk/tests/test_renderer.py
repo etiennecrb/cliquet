@@ -609,6 +609,60 @@ def test_what_the_person_did_survives_a_new_layout(browser: Browser, host: str) 
     assert browser.evaluate(f"{DOC}.querySelector('details').open") is True
 
 
+# What each form's task field holds.
+TASKS = f"[...{DOC}.querySelectorAll('[name=task]')].map((field) => field.value)"
+
+
+@pytest.mark.parametrize("hidden", [False, True], ids=["in-its-arguments", "in-a-hidden-field"])
+def test_what_was_typed_for_a_record_never_goes_to_another(
+    browser: Browser, host: str, hidden: bool
+) -> None:
+    def record(count: int) -> list[Any]:
+        """A record's form, which names it in its arguments or in a hidden field."""
+        attributes = {"data-call": "add"}
+        fields = [["input", {"name": "task", "id": f"task-{count}", "aria-label": "Task"}]]
+        if hidden:
+            fields.append(["input", {"type": "hidden", "name": "count", "value": str(count)}])
+        else:
+            attributes["data-args"] = json.dumps({"count": count})
+        return ["form", attributes, *fields, ["button", {}, "Add"]]
+
+    def board(*counts: int) -> dict[str, Any]:
+        again = ["a", {"id": "again", "data-view": ""}, "Again"]
+        return screen("board", [again, *[record(count) for count in counts]])
+
+    show_laid_out(browser, host, {"board": board(1, 2, 3)}, "board", 390)
+    browser.evaluate(f"{DOC}.getElementById('task-2').value = 'Call back'")
+    # Once record 1 is gone, the text typed for record 2 is in its form still, now the first;
+    # and once record 2 is, it is gone with it.
+    for counts, typed in [((2, 3), ["Call back", ""]), ((3,), [""])]:
+        browser.evaluate(
+            f"window.screens.board = {json.dumps(board(*counts))}; "
+            f"{DOC}.getElementById('again').click()"
+        )
+        wait_for(browser, f"{TASKS}.length === {len(counts)}")
+        assert browser.evaluate(TASKS) == typed
+
+
+def test_a_form_whose_list_grows_keeps_what_was_typed(browser: Browser, host: str) -> None:
+    # A till adds a line to the receipt at each layout, and its form carries them all.
+    def till(*lines: str) -> dict[str, Any]:
+        args = json.dumps({"lines": [{"sku": sku, "quantity": 1} for sku in lines]})
+        field = ["input", {"name": "task", "aria-label": "Receipt"}]
+        receipt = ["form", {"data-call": "add", "data-args": args}, field, ["button", {}, "Record"]]
+        add = ["a", {"id": "again", "data-view": ""}, "Add to receipt"]
+        return screen("board", [add, receipt, ["p", {"id": "lines"}, str(len(lines))]])
+
+    show_laid_out(browser, host, {"board": till("TEA")}, "board", 390)
+    browser.evaluate(
+        f"{DOC}.querySelector('[name=task]').value = 'R-0012'; "
+        f"window.screens.board = {json.dumps(till('TEA', 'MILK'))}; "
+        f"{DOC}.getElementById('again').click()"
+    )
+    wait_for(browser, f"{DOC}.getElementById('lines').textContent === '2'")
+    assert browser.evaluate(TASKS) == ["R-0012"]
+
+
 def test_tabs_show_one_panel_at_a_time_by_click_and_by_key(browser: Browser, host: str) -> None:
     # A tablist of buttons, then its panels in order: the renderer pairs them by place, as the
     # check asks, and a panel's own display never shows it while its tab isn't selected.
