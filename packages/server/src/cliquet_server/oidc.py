@@ -3,10 +3,10 @@
 Cliquet reads the provider's discovery document, at the issuer's
 `/.well-known/openid-configuration`, for the addresses it signs people in at, the keys its
 access tokens are signed with, and whether it registers MCP clients. The document is read
-when it is first needed and kept for an hour. Its `issuer` must be the configured one
-exactly, or nothing it says is used. A provider such as Clerk says how it registers MCP
-clients only in its OAuth authorization server metadata (RFC 8414), which the check at start
-then reads too.
+when it is first needed and kept for an hour, then for as long as it can't be read again. Its
+`issuer` must be the configured one exactly, or nothing it says is used. A provider such as
+Clerk says how it registers MCP clients only in its OAuth authorization server metadata
+(RFC 8414), which the check at start then reads too.
 """
 
 import base64
@@ -30,8 +30,10 @@ logger = logging.getLogger(__name__)
 DISCOVERY = "/.well-known/openid-configuration"
 # Where an OAuth authorization server publishes its metadata, before the issuer's own path.
 METADATA = "/.well-known/oauth-authorization-server"
-# How long the discovery document is kept before it is read again.
+# How long the discovery document is kept before it is read again, and when that fails,
+# before the next try.
 DISCOVERY_AGE = 60 * 60
+DISCOVERY_RETRY = 60
 # The algorithms an access token may be signed with: only those with a published public key,
 # never a shared secret or none.
 ALGORITHMS = frozenset(
@@ -92,7 +94,7 @@ class Provider:
         self.audience = settings.oidc_audience or me_address(settings.base_url)
         self._transport = transport
         self._discovery: Discovery | None = None
-        self._read_at = 0.0
+        self._read_again_at = 0.0
         self._verifiers: dict[str, JWTVerifier] = {}
         # Set once the check at start is done, whatever it found.
         self.checked = threading.Event()
@@ -116,13 +118,23 @@ class Provider:
 
     async def discovery(self) -> Discovery:
         """What the discovery document says, read again once it is an hour old. Raises
-        `ProviderError` when it can't be read or names another issuer."""
-        if self._discovery is not None and time.monotonic() - self._read_at < DISCOVERY_AGE:
-            return self._discovery
-        document = await self.read(self.issuer.rstrip("/") + DISCOVERY)
-        self._discovery = self._parse(document)
-        self._read_at = time.monotonic()
-        return self._discovery
+        `ProviderError` when it was never read, and can't be or names another issuer."""
+        kept = self._discovery
+        if kept is not None and time.monotonic() < self._read_again_at:
+            return kept
+        try:
+            found = self._parse(await self.read(self.issuer.rstrip("/") + DISCOVERY))
+        except ProviderError as error:
+            if kept is None:
+                raise
+            logger.warning(
+                "%s Cliquet goes by what it said last, and asks again in a minute.", error.message
+            )
+            self._read_again_at = time.monotonic() + DISCOVERY_RETRY
+            return kept
+        self._discovery = found
+        self._read_again_at = time.monotonic() + DISCOVERY_AGE
+        return found
 
     def _parse(self, document: Any) -> Discovery:
         """The parts of a discovery document Cliquet uses, once its issuer is checked."""

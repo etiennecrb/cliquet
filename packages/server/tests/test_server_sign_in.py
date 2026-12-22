@@ -622,8 +622,38 @@ def test_keys_are_read_where_the_discovery_document_now_says(tmp_path: Path) -> 
     assert anyio.run(verify) is not None
     # The provider moves its keys, and the document is read again an hour later.
     provider.document["jwks_uri"] = f"{AUTH0_ISSUER}keys/moved"
-    checked._read_at -= 2 * 60 * 60
+    checked._read_again_at -= 2 * 60 * 60
     moved = len(provider.requests)
     assert anyio.run(verify) is not None
     assert str(provider.requests[-1].url) == f"{AUTH0_ISSUER}keys/moved"
     assert len(provider.requests) == moved + 2
+
+
+def test_a_document_that_can_t_be_read_again_holds_as_it_was(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = auth0_provider()
+    checked = Provider(oidc_settings(tmp_path), provider.transport)
+    token = provider.token("sam")
+
+    async def verify() -> object:
+        return await checked.verify(token)
+
+    assert anyio.run(verify) is not None
+    # The provider doesn't answer an hour later: nobody signed in is refused for that, and it
+    # is asked again only a minute after.
+    provider.down = True
+    checked._read_again_at -= 60 * 60
+    asked = len(provider.requests)
+    caplog.set_level(logging.WARNING, logger="cliquet_server")
+    assert anyio.run(verify) is not None
+    assert anyio.run(verify) is not None
+    assert len(provider.requests) == asked + 1
+    (logged,) = provider_said(caplog)
+    assert logged.startswith(f"The sign-in provider {AUTH0_ISSUER} did not answer at ")
+    assert logged.endswith("Cliquet goes by what it said last, and asks again in a minute.")
+    provider.down = False
+    provider.document["jwks_uri"] = f"{AUTH0_ISSUER}keys/moved"
+    checked._read_again_at -= 60
+    assert anyio.run(verify) is not None
+    assert str(provider.requests[-1].url) == f"{AUTH0_ISSUER}keys/moved"
