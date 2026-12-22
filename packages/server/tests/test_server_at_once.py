@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event
 
 from cliquet_server import sharing
-from cliquet_server.db import Database, GroupRefused, TokenLimit
+from cliquet_server.db import AppExists, Database, GroupRefused, TokenLimit
 
 from .server_helpers import NOW
 
@@ -242,3 +242,11 @@ def test_a_manager_who_steps_down_as_another_ends_their_role_is_one_no_more(
     meanwhile(lambda: database.set_manager("family", "ann", False, by=bob))
     with pytest.raises(GroupRefused, match="Only a manager of family may do that"):
         database.set_manager("family", "ann", False, by=ann)
+
+
+def test_an_app_made_twice_at_once_is_refused_as_one_that_exists(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    meanwhile(lambda: database.create_app("ann", "shop", NOW))
+    with pytest.raises(AppExists, match="ann already has an app called shop"):
+        database.create_app("ann", "shop", NOW)
