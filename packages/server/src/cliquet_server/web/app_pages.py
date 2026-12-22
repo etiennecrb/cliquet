@@ -21,7 +21,6 @@ from cliquet.mcp_server import AppServer
 from cliquet.tools import INBOX_PAGE, listed
 from cliquet_server.app_bar import app_bar
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path
-from cliquet_server.apps import Live
 from cliquet_server.db import PersonInfo, Right, may
 from cliquet_server.endpoints import (
     NoRole,
@@ -216,7 +215,6 @@ class AppPages:
     """The pages of an app, for each person who may open it."""
 
     def __init__(self, site: Site, registry: Registry) -> None:
-        self.apps = site.apps
         self.settings = site.settings
         self.auth = site.auth
         self.site = site
@@ -371,7 +369,10 @@ class AppPages:
         picked = pick_view(request, server)
         if isinstance(picked, Response):
             return picked
-        live, held = await self._made_from(person, opened)
+        try:
+            live, held = await self.registry.made_from(opened, person)
+        except Unopened as error:
+            return self._refusal(request, error, prompt=False)
         manifest = server.runtime.manifest
         identity = app_identity(live.info, manifest)
         here = f"/apps/{login}/{name}"
@@ -395,18 +396,6 @@ class AppPages:
             **addresses(self.site, live),
         }
         return render(request, "app.html", context)
-
-    async def _made_from(self, person: PersonInfo, opened: Opened) -> tuple[Live, list[str]]:
-        """The app the opened server was made from, and the roles the person holds there: the
-        app now live, if a publish just replaced the one the server was opened on."""
-        live, server = opened.live, opened.server
-        if live.runtime is server.runtime:
-            return live, opened.held
-        login, name = live.info.login, live.info.name
-        current = self.apps.current(login, name)
-        live = current if current is not None else await self.apps.started(login, name)
-        held = await anyio.to_thread.run_sync(self.apps.held_roles, person, live)
-        return live, held
 
     async def web_manifest(self, request: Request) -> Response:
         """The role's page as a web app a phone installs: its name, address, colours and
@@ -471,7 +460,10 @@ class AppPages:
         if "bar" not in request.query_params:
             return HTMLResponse(host_page())
         person, opened = found
-        live, held = await self._made_from(person, opened)
+        try:
+            live, held = await self.registry.made_from(opened, person)
+        except Unopened as error:
+            return self._refusal(request, error, prompt=False)
         # Its links are the site's own paths: the page opens them where it is served.
         bar = app_bar("browser", "", person, live.info, opened.server, role, held)
         return HTMLResponse(host_page(bar=bar))
