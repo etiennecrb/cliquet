@@ -182,7 +182,12 @@ class Records:
         path = self.folder / f"{transaction}.json"
         if path.is_symlink() or not path.is_file():
             return None
-        return Record(**json.loads(path.read_text()))
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            # Removed by a write since: a read takes no lock.
+            return None
+        return Record(**json.loads(text))
 
     def save(self, record: Record) -> None:
         """Write a record in one step, so a crash leaves the old one or the new one."""
