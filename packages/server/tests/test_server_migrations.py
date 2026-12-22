@@ -1,5 +1,6 @@
 import base64
 import subprocess
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -8,10 +9,10 @@ from cliquet.context import Caller
 from cliquet.sandbox import version_id
 from cliquet.transactions import TransactionEnded
 from cliquet.worker import Committed
-from cliquet_server.apps import PublishRefused
-from cliquet_server.builder import Builder
+from cliquet_server.apps import Apps, PublishRefused
+from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.publishing import Publishing
-from cliquet_server.executor import SandboxClient
+from cliquet_server.executor import SandboxAway, SandboxClient
 
 from .server_helpers import MIGRATION, draft_files, fail_first_end, names, published
 
@@ -74,6 +75,18 @@ def migrate() -> None:
     """Add an item with a long note."""
     with open("items.csv", "a") as f:
         f.write("bread," + "x" * 500 + "\\n")
+'''
+
+
+LOUDER = '''\
+from pathlib import Path
+
+
+def migrate() -> None:
+    """Add a mark to every item's name: a second run would add a second one."""
+    head, *rows = Path("items.csv").read_text().splitlines()
+    marked = [row.replace(",", "!,") for row in rows]
+    Path("items.csv").write_text("\\n".join([head, *marked, ""]))
 '''
 
 
@@ -381,6 +394,59 @@ def test_publishing_runs_the_migration_once(builder: Builder) -> None:
     assert names(builder) == ["MILK", "EGGS"]
     assert "migrate.py" not in draft_files(builder.drafts, "etienne", "tasks")
     assert builder.list_files("etienne", "tasks")["changed"] is False
+
+
+@pytest.mark.parametrize(
+    ("breaks", "error", "why"),
+    [
+        (
+            lambda apps: (apps, "_replace"),
+            SandboxAway("the sandbox can't be reached"),
+            "the sandbox can't be reached",
+        ),
+        (
+            lambda apps: (apps, "_replace"),
+            OSError("disk full"),
+            "the server failed to start it (OSError): try again in a minute",
+        ),
+        (
+            lambda apps: (apps.database, "mark_published"),
+            OSError("disk full"),
+            "the server failed to start it (OSError): try again in a minute",
+        ),
+    ],
+    ids=["the sandbox is away", "the version isn't served", "the registry misses it"],
+)
+def test_a_publish_that_fails_once_live_never_migrates_twice(
+    builder: Builder,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    breaks: Callable[[Apps], tuple[object, str]],
+    error: Exception,
+    why: str,
+) -> None:
+    published(builder)
+    builder.write_file("etienne", "tasks", "migrate.py", LOUDER)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    with monkeypatch.context() as broken, pytest.raises(BuilderError) as raised:
+        broken.setattr(*breaks(builder.apps), fail)
+        builder.publish_app("etienne", "tasks", "Louder")
+
+    assert str(raised.value) == (
+        f"tasks went live, but can't be started now: {why}. Don't publish again: call "
+        "builder.overview() for its addresses and its errors."
+    )
+    # A failure of Cliquet's own is an alert, and a sandbox that is away is none.
+    alerts = [one for one in caplog.records if "unexpected:" in one.getMessage()]
+    assert len(alerts) == (0 if isinstance(error, SandboxAway) else 1)
+    # The draft starts again from what is live: publishing again changes nothing.
+    assert "migrate.py" not in draft_files(builder.drafts, "etienne", "tasks")
+    assert builder.publish_app("etienne", "tasks", "Again")["published"] is True
+    assert names(builder) == ["milk!", "eggs!"]
+    assert len(builder.apps.repo("etienne", "tasks").migration_names()) == 1
 
 
 def test_a_migration_that_leaves_too_much_data_publishes_nothing(

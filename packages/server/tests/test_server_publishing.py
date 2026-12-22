@@ -525,6 +525,46 @@ def during_the_first_publish(builder: Builder, monkeypatch, write) -> list[Build
     return refused
 
 
+def test_a_first_publish_that_fails_once_live_is_not_made_again(
+    builder: Builder, monkeypatch
+) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.write_file("etienne", "tasks", "data/items.csv", "name,note\nMilk,one\n")
+
+    def away(*args, **kwargs):
+        raise SandboxError("the sandbox is away")
+
+    with monkeypatch.context() as broken, pytest.raises(BuilderError) as error:
+        broken.setattr(builder.apps, "_replace", away)
+        builder.publish_app("etienne", "tasks", "First version")
+
+    assert "tasks went live, but can't be started now: the sandbox is away" in str(error.value)
+    # Its first data is the live app's, no longer the draft's.
+    assert "data/items.csv" not in draft_files(builder.drafts, "etienne", "tasks")
+    live = builder.apps.live("etienne", "tasks").runtime
+    assert live.query_json(Caller("etienne", None), "items", {}) == [
+        {"name": "Milk", "note": "one"}
+    ]
+
+
+def test_a_first_publish_the_registry_misses_keeps_its_draft(builder: Builder, monkeypatch) -> None:
+    builder.create_app("etienne", "tasks")
+    builder.write_file("etienne", "tasks", "data/items.csv", "name,note\nMilk,one\n")
+
+    def lost(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as broken, pytest.raises(OSError, match="disk full"):
+        broken.setattr(builder.apps.database, "mark_published", lost)
+        builder.publish_app("etienne", "tasks", "First version")
+
+    # Nobody can use it yet, so it is published again, with its first data.
+    assert "data/items.csv" in draft_files(builder.drafts, "etienne", "tasks")
+    assert builder.publish_app("etienne", "tasks", "First version")["published"] is True
+    live = builder.apps.repo("etienne", "tasks").data(["items.csv"])
+    assert live == {"items.csv": b"name,note\nMilk,one\n"}
+
+
 def test_an_upload_during_the_first_publish_is_refused(builder: Builder, monkeypatch) -> None:
     content = b"name,note\nTea,two\n"
 
@@ -968,7 +1008,7 @@ def test_a_start_of_the_version_before_doesn_t_keep_its_manifest(
             raise SandboxError("the sandbox is away")
 
         monkeypatch.setattr(builder.apps, "_replace", replace)
-        with pytest.raises(SandboxError):
+        with pytest.raises(BuilderError, match="can't be started now: the sandbox is away"):
             builder.publish_app("etienne", "tasks", "Add a count")
 
     kept = builder.apps.database.kept_manifest("etienne", "tasks")
