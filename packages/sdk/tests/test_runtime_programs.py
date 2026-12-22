@@ -78,7 +78,7 @@ def test_a_program_is_kept_as_one_commit_that_one_undo_reverses(rt: Runtime) -> 
     def program(app: Any) -> Any:
         app.note(text="one")
         # The write lock isn't held between calls.
-        assert not rt._write_lock.locked()
+        assert not rt.app.write_lock.locked()
         app.note(text="two")
         return app.lines()
 
@@ -277,7 +277,7 @@ def test_read_only_refuses_actions_takes_no_lock_and_keeps_nothing(
     def no_lock() -> None:
         raise AssertionError("a read-only program took the write lock")
 
-    monkeypatch.setattr(rt, "_locked", no_lock)
+    monkeypatch.setattr(rt.app, "locked", no_lock)
 
     def program(app: Any, cliquet: Any, Denied: type[Exception]) -> Any:
         try:
@@ -308,7 +308,7 @@ def test_a_commit_made_between_two_calls_runs_the_program_again(rt: Runtime) -> 
     def program(app: Any) -> Any:
         app.append(line="mine")
         # The write lock isn't held between calls: another write goes through.
-        assert not rt._write_lock.locked()
+        assert not rt.app.write_lock.locked()
         if interpreter.runs == 1:
             assert isinstance(rt.call(OTHER, "append", {"line": "theirs"}), Committed)
         app.append(line="mine again")

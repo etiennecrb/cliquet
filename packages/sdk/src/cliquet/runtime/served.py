@@ -1,0 +1,137 @@
+"""The app a runtime serves: the version of it that runs, its data and what Cliquet keeps beside
+it, the clock and the write lock. Every part of the runtime shares it."""
+
+import hashlib
+import threading
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from datetime import UTC, datetime, tzinfo
+from enum import Enum
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from cliquet import claims as cl
+from cliquet import effects as fx
+from cliquet import inbox as ib
+from cliquet import transactions as tx
+from cliquet.context import Caller
+from cliquet.errors import Denied
+from cliquet.store import GitStore
+from cliquet.tools import Access, access
+from cliquet.worker import Engine, Worker
+
+from .declared import Declared
+
+
+class Everyone(Enum):
+    """The owner of a runtime where every caller is the owner: pass `EVERYONE` as `owner`."""
+
+    EVERYONE = "everyone"
+
+
+# For a runtime with one person behind it, who owns the app: `cliquet serve`, a preview and
+# the test harness. Never for a live app, where the owner's rights would be every member's.
+EVERYONE = Everyone.EVERYONE
+
+
+class ServedApp:
+    """The app one runtime serves.
+
+    It stays the same object while versions come and go: `serve` changes it in place, under the
+    write lock. So a part reads what it needs from it at each call, and never keeps a store or an
+    engine of its own: a write that waited for the lock while a version came runs on the new one.
+    """
+
+    def __init__(
+        self,
+        file: Path,
+        store: GitStore,
+        engine: Engine,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        owner: str | Everyone | None = None,
+    ) -> None:
+        self.file, self.store, self.owner = file, store, owner
+        self.clock = clock or (lambda: datetime.now().astimezone())
+        self.write_lock = threading.Lock()
+        self.serve(engine)
+
+    def serve(self, engine: Engine) -> None:
+        """Take the version of the app that `engine` runs: its manifest, and `app.py` as it
+        is now."""
+        self.engine: Engine = engine
+        self.manifest = engine.manifest
+        self.declared = Declared.of(self.manifest)
+        # The git blob id of app.py: which rules checked each commit.
+        self.code = _blob_id(self.file.read_bytes())
+        # The app's own zone, as a query's `ctx.now` is in.
+        zone = self.manifest.get("timezone") or "UTC"
+        self.zone: tzinfo = UTC if zone == "UTC" else ZoneInfo(zone)
+        git_dir = self.store.git_dir
+        self.transactions = tx.Transactions(self.store, self.code)
+        # A claim taken in a transaction ends with it.
+        self.claims = cl.Claims(git_dir, self.transactions.ended_at, self.declared.drops)
+        self.outbox = fx.Outbox(git_dir)
+        self.inbox = ib.Inbox(git_dir)
+
+    def is_owner(self, caller: Caller) -> bool:
+        """Whether the caller is the app's owner: the person whose app it is, never a role."""
+        return self.owner is EVERYONE or caller.id == self.owner
+
+    def access(self, caller: Caller) -> Access:
+        """What the caller may use of the app: as their role, and as its owner if they are."""
+        return access(self.manifest, caller.role, owner=self.is_owner(caller))
+
+    def authorize(self, caller: Caller, roles: list[str] | None, what: str) -> None:
+        """Raise `Denied` unless the caller's role is one of the app's and among `roles`, those
+        that may use `what`: None for whoever has a role."""
+        app_roles = self.manifest["roles"]
+        if not app_roles:
+            return
+        if caller.role not in app_roles:
+            raise Denied(f"{caller.role!r} is not a role of this app ({', '.join(app_roles)})")
+        if roles is not None and caller.role not in roles:
+            raise Denied(f"the role {caller.role!r} may not use {what}")
+
+    def writer_roles(self) -> list[str]:
+        """The roles that may call an action."""
+        actions = self.declared.actions.values()
+        return [r for r in self.manifest["roles"] if any(r in a["roles"] for a in actions)]
+
+    def state(self, caller: Caller, transaction: str | None) -> str | None:
+        """The commit a read sees: HEAD's, or the tip of the caller's open transaction. None
+        when there is no data yet."""
+        if transaction is None:
+            return self.store.head()
+        return self.transactions.read_tip(caller.id, transaction, self.now())
+
+    def zoned(self, moment: datetime) -> str:
+        """A time as an answer gives it: in the app's zone, to the second."""
+        return moment.astimezone(self.zone).isoformat(timespec="seconds")
+
+    def worker(self) -> Worker:
+        """The engine, for what needs the app's code in this process."""
+        if not isinstance(self.engine, Worker):
+            raise TypeError("this needs the app's code in this process")
+        return self.engine
+
+    def now(self) -> datetime:
+        """The time by the app's clock, with its zone."""
+        now = self.clock()
+        if now.tzinfo is None:
+            raise ValueError("the runtime's clock must return a timezone-aware datetime")
+        return now
+
+    @contextmanager
+    def locked(self) -> Generator[datetime]:
+        """The app's write lock, in this process and across processes, and the time once it is
+        held: a write is dated when it lands, since dated while it waited, it could land after
+        a check made since that date."""
+        with self.write_lock, self.store.write_lock():
+            # What the history said of keys never asked may be stale once another write ran.
+            self.outbox.forget()
+            yield self.now()
+
+
+def _blob_id(content: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()

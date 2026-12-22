@@ -1,29 +1,23 @@
-"""The runtime: the write path, queries and the history tools for one app.
+"""The runtime of one app: the one object the servers and the tests call.
 
-Every write is a transaction. The change runs on a working copy of the data, every
-invariant runs on the result, then the runtime commits it or refuses it. The app's code
-runs in an engine: the SDK's `Worker` in this process, or the server's engine
-in a sandbox. The runtime relies on the manifest, and otherwise only calls the engine.
+`Runtime` holds the app it serves (`ServedApp`), and hands each call to the part that does it
+(`parts.py`).
 """
 
 import base64
 import binascii
-import hashlib
 import json
 import re
 import secrets
 import threading
 import traceback
 from collections import Counter
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
-from datetime import UTC, datetime, timedelta, tzinfo
-from enum import Enum
+from datetime import UTC, datetime, timedelta
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from cliquet import claim_rules
 from cliquet import claims as cl
@@ -139,9 +133,7 @@ from cliquet.tools import (
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
-    Access,
     access,
-    handlers,
     listed,
     reserved,
 )
@@ -176,23 +168,20 @@ from .answers import (
     second,
 )
 from .call_keys import Asking, Claiming, Completing
+from .declared import (
+    claimable_roles,
+    completed_claimables,
+    completes_by_argument,
+    effect_key,
+    shown_claimables,
+)
 from .given import claim_ids, expected_version, parse_time, sent_trailers
+from .served import Everyone, ServedApp
 
 # A write's run on a copy of the data, at a time: what an action, an undo or an edit does.
 type _Run = Callable[[dict[str, bytes], datetime], Changes | Refusal]
 # How many times a write is tried when someone else commits at the same moment.
 _ATTEMPTS = 3
-
-
-class Everyone(Enum):
-    """The owner of a runtime where every caller is the owner: pass `EVERYONE` as `owner`."""
-
-    EVERYONE = "everyone"
-
-
-# For a runtime with one person behind it, who owns the app: `cliquet serve`, a preview and
-# the test harness. Never for a live app, where the owner's rights would be every member's.
-EVERYONE = Everyone.EVERYONE
 
 
 @dataclass(frozen=True)
@@ -606,64 +595,70 @@ class Runtime:
         """
         path = Path(app).resolve()
         app_py = path / "app.py" if path.is_dir() else path
-        self.app_file = app_py
-        self.store = GitStore(Path(data_dir) if data_dir is not None else app_py.parent / "data")
-        self._clock = clock or (lambda: datetime.now().astimezone())
-        self._write_lock = threading.Lock()
-        self.owner = owner
-        self._serve(engine if engine is not None else Worker(app_py, module_name))
+        store = GitStore(Path(data_dir) if data_dir is not None else app_py.parent / "data")
+        engine = engine if engine is not None else Worker(app_py, module_name)
+        self.app = ServedApp(app_py, store, engine, clock=clock, owner=owner)
         # A transaction begun with another version of app.py ends, as at a publish: so
         # does one of `cliquet serve` started again with new code.
-        if self.transactions.stale():
-            with self._locked() as now:
-                self.transactions.end_new_version(now)
-                self.claims.sweep(now)
+        if self.app.transactions.stale():
+            with self.app.locked() as now:
+                self.app.transactions.end_new_version(now)
+                self.app.claims.sweep(now)
         self._settle_effects()
+
+    # The app it serves, as it is now
+
+    @property
+    def app_file(self) -> Path:
+        """The app's module file, `app.py`."""
+        return self.app.file
+
+    @property
+    def owner(self) -> str | Everyone | None:
+        """The caller id of the app's owner, if it has one."""
+        return self.app.owner
+
+    @property
+    def engine(self) -> Engine:
+        """What runs the app's code."""
+        return self.app.engine
+
+    @property
+    def manifest(self) -> dict[str, Any]:
+        """The manifest of the version it serves."""
+        return self.app.manifest
+
+    @property
+    def store(self) -> GitStore:
+        """The app's data, in git."""
+        return self.app.store
+
+    @property
+    def transactions(self) -> tx.Transactions:
+        """The app's transactions, their branches and records."""
+        return self.app.transactions
+
+    @property
+    def claims(self) -> cl.Claims:
+        """The app's claims."""
+        return self.app.claims
+
+    @property
+    def outbox(self) -> fx.Outbox:
+        """The state of each effect the app asked for."""
+        return self.app.outbox
+
+    @property
+    def inbox(self) -> ib.Inbox:
+        """The items of the app's inbox."""
+        return self.app.inbox
 
     def _settle_effects(self) -> None:
         """Settle the outbox from the history: an effect whose commit was kept but whose state
         was never written is waiting (`Outbox.settle`). Only in an app with effects."""
-        if self._effects:
-            with self._locked():
-                self.outbox.settle(self.store)
-
-    def _serve(self, engine: Engine) -> None:
-        """Take the version of the app that `engine` runs: its manifest, and `app.py` as it
-        is now."""
-        self.engine: Engine = engine
-        self.manifest = engine.manifest
-        # The git blob id of app.py: which rules checked each commit.
-        self._app_blob = _blob_id(self.app_file.read_bytes())
-        self._files = tuple(self.manifest["files"])
-        self._actions = {m["name"]: m for m in self.manifest["actions"]}
-        # The kinds of item the app's inbox takes, by name, and their handlers, which the inbox
-        # alone calls, so they are none of the callers' actions.
-        self._inbox = {m["name"]: m for m in self.manifest.get("inbox", [])}
-        named = handlers(self.manifest)
-        self._handlers = {name: self._actions.pop(name) for name in named if name in self._actions}
-        self._queries = {m["name"]: m for m in self.manifest["queries"]}
-        self._views = {m["name"]: m for m in self.manifest["views"]}
-        self.transactions = tx.Transactions(self.store, self._app_blob)
-        # The kinds of keys the app's agents may claim, by name, as the manifest declares them.
-        self._kinds = {m["name"]: m for m in self.manifest.get("claimables", [])}
-        # The app's own zone, as a query's `ctx.now` is in.
-        zone = self.manifest.get("timezone") or "UTC"
-        self._zone: tzinfo = UTC if zone == "UTC" else ZoneInfo(zone)
-        # The claimables some action completes, whose keys a claim drops when it ends.
-        self._completes = frozenset(
-            claimable for spec in self._actions.values() for claimable in _completes(spec)
-        )
-        # The app's effects, by name: its actions that also ask for something outside.
-        self._effects = {name: spec for name, spec in self._actions.items() if _effect_key(spec)}
-        # The claimables claimed once, the effects': a key whose claim ended without a report is
-        # ambiguous, which the outbox lists, so it is never dropped too.
-        once = frozenset(name for name, kind in self._kinds.items() if kind.get("once"))
-        # A claim taken in a transaction ends with it.
-        self.claims = cl.Claims(
-            self.store.git_dir, self.transactions.ended_at, self._completes - once
-        )
-        self.outbox = fx.Outbox(self.store.git_dir)
-        self.inbox = ib.Inbox(self.store.git_dir)
+        if self.app.declared.effects:
+            with self.app.locked():
+                self.app.outbox.settle(self.app.store)
 
     def new_version(self, engine: Engine) -> None:
         """Serve the version of the app that `engine` runs, on the same data, as the builder's
@@ -676,15 +671,15 @@ class Runtime:
         a preview, where every caller is the owner, can accept. So the old engine isn't
         closed.
         """
-        with self._locked() as now:
-            self._serve(engine)
-            self.transactions.end_new_version(now, every=True)
-            self.claims.sweep(now)
+        with self.app.locked() as now:
+            self.app.serve(engine)
+            self.app.transactions.end_new_version(now, every=True)
+            self.app.claims.sweep(now)
         self._settle_effects()
 
     def is_owner(self, caller: Caller) -> bool:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""
-        return self.owner is EVERYONE or caller.id == self.owner
+        return self.app.is_owner(caller)
 
     def caller(
         self, id: str, role: str | None, token_id: str | None = None, *, limited: bool = False
@@ -692,12 +687,12 @@ class Runtime:
         """The caller `id` acting as `role`, with `owner` as the app's code reads it: the
         owner, unless they call with a token `limited` to the app, which is an agent with one
         role and never the owner."""
-        owner = not limited and self.is_owner(Caller(id, role))
+        owner = not limited and self.app.is_owner(Caller(id, role))
         return Caller(id, role, token_id, owner)
 
     def close(self) -> None:
         """Close the engine, which removes what it keeps."""
-        close = getattr(self.engine, "close", None)
+        close = getattr(self.app.engine, "close", None)
         if close is not None:
             close()
 
@@ -748,10 +743,10 @@ class Runtime:
         `claim_effects`, as the test harness asks, it is claimed for the caller, as a program
         claims it.
         """
-        spec = self._actions.get(action)
+        spec = self.app.declared.actions.get(action)
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
-        self._authorize(caller, spec["roles"], f"the action {action!r}")
+        self.app.authorize(caller, spec["roles"], f"the action {action!r}")
         self._check_items(spec, arguments)
         given = claim_ids(claims)
         claiming = self._claiming(action, arguments, given, given)
@@ -763,7 +758,7 @@ class Runtime:
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             given = uploads.take()
-            return self.engine.run_action(
+            return self.app.engine.run_action(
                 caller, now, action, arguments, files, inputs=given or None
             )
 
@@ -810,7 +805,7 @@ class Runtime:
         data it read, which `call` takes as `if_unchanged_since`: the id of the commit it read,
         the live one or the transaction's (see `data_version`)."""
         self._check_query(caller, query)
-        state = self._state(caller, transaction)
+        state = self.app.state(caller, transaction)
         return self._query_at(caller, query, arguments, state), data_version(state)
 
     def _query_at(
@@ -818,10 +813,10 @@ class Runtime:
     ) -> Any:
         """Run a query the caller may use on the data at `state`, as `query_json` does, with
         the live claims."""
-        files = self.store.read_declared(state, self._files)
-        now = self._now()
+        files = self.app.store.read_declared(state, self.app.declared.files)
+        now = self.app.now()
         shown = self._shown(caller, now, query, "queries")
-        data = self.engine.query_json(caller, now, query, arguments, files, state, **shown)
+        data = self.app.engine.query_json(caller, now, query, arguments, files, state, **shown)
         return bounded(query, data)
 
     def _shown(self, caller: Caller, now: datetime, name: str, kind: str) -> dict[str, Any]:
@@ -839,40 +834,47 @@ class Runtime:
 
     def _reads(self, name: str, kind: str) -> Collection[str]:
         """What the query or the view `name` reads of `SHOWN`, as the manifest lists it."""
-        return reads_of(self.manifest, (self._queries if kind == "queries" else self._views)[name])
+        return reads_of(
+            self.app.manifest,
+            (self.app.declared.queries if kind == "queries" else self.app.declared.views)[name],
+        )
 
     def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
         """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
         app that declares no kind of claim, which reads none."""
-        return self.live_claims(caller, now) if self._kinds else {}
+        return self.live_claims(caller, now) if self.app.declared.claimables else {}
 
     def _shown_needs_you(self, caller: Caller, now: datetime) -> NeedsYou | None:
         """What needs the caller, as a query or a view of theirs sees it as `ctx.needs_you`:
         the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing, with
         no effect and no inbox, which reads none."""
-        if not self._completes and not self._effects and not self._inbox:
+        if (
+            not self.app.declared.completes
+            and not self.app.declared.effects
+            and not self.app.declared.item_kinds
+        ):
             return None
         return needs_you_of(self.needs_you(caller, now, NEEDS_YOU_MOST))
 
     def _seen_effects(self, caller: Caller, now: datetime) -> tuple[EffectItem, ...] | None:
         """The effects a query or a view of the caller's sees as `ctx.effects`
         (`effects_for_view`). None in an app with no effect, which reads none."""
-        if not self._effects:
+        if not self.app.declared.effects:
             return None
         return effects_of(self.effects_for_view(caller, now))
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
         """The version of the data a read as `caller` sees now, live or in a `transaction`:
         what a program's answer gives as `data_version`."""
-        return data_version(self._state(caller, transaction))
+        return data_version(self.app.state(caller, transaction))
 
     def _check_query(self, caller: Caller, query: str) -> None:
         """Raise `InvalidArguments` if the app has no such query, and `Denied` if the caller's
         role may not use it."""
-        spec = self._queries.get(query)
+        spec = self.app.declared.queries.get(query)
         if spec is None:
             raise InvalidArguments(f"there is no query {query!r}")
-        self._authorize(caller, spec["roles"], f"the query {query!r}")
+        self.app.authorize(caller, spec["roles"], f"the query {query!r}")
 
     def view(
         self,
@@ -889,30 +891,23 @@ class Runtime:
         With a `transaction`, the view reads its data, and every call the screen makes carries
         its id, so it stays in the transaction.
         """
-        spec = self._views.get(view)
+        spec = self.app.declared.views.get(view)
         if spec is None:
             raise InvalidArguments(f"there is no view {view!r}")
-        self._authorize(caller, spec["roles"], f"the view {view!r}")
+        self.app.authorize(caller, spec["roles"], f"the view {view!r}")
         state, files = self._data(caller, transaction)
-        now = self._now()
+        now = self.app.now()
         shown = self._shown(caller, now, view, "views")
-        raw = self.engine.view(caller, now, view, dict(arguments or {}), files, state, **shown)
-        screen = finish(raw, self.manifest, caller.role, view)
+        raw = self.app.engine.view(caller, now, view, dict(arguments or {}), files, state, **shown)
+        screen = finish(raw, self.app.manifest, caller.role, view)
         if transaction is None:
             return screen
         return in_transaction(screen, transaction)
 
     def _data(self, caller: Caller, transaction: str | None) -> tuple[str | None, dict[str, bytes]]:
         """The commit a read sees, and the data files there: HEAD's, or the transaction's."""
-        state = self._state(caller, transaction)
-        return state, self.store.read_declared(state, self._files)
-
-    def _state(self, caller: Caller, transaction: str | None) -> str | None:
-        """The commit a read sees: HEAD's, or the tip of the caller's open transaction. None
-        when there is no data yet."""
-        if transaction is None:
-            return self.store.head()
-        return self.transactions.read_tip(caller.id, transaction, self._now())
+        state = self.app.state(caller, transaction)
+        return state, self.app.store.read_declared(state, self.app.declared.files)
 
     # Transactions
 
@@ -926,9 +921,9 @@ class Runtime:
     def begin_record(self, caller: Caller) -> tx.Record:
         """Begin a transaction as `begin` does, and return its record: its id, and `base`,
         the version of the data to ask `changes_since` what it changes since."""
-        self._authorize(caller, self._writer_roles(), "transactions")
-        with self._locked() as now:
-            return self.transactions.begin(caller.id, now)
+        self.app.authorize(caller, self.app.writer_roles(), "transactions")
+        with self.app.locked() as now:
+            return self.app.transactions.begin(caller.id, now)
 
     def commit_transaction(
         self, caller: Caller, transaction: str, agent: str | None = None
@@ -947,11 +942,11 @@ class Runtime:
         answer; a replay lists them as they are now. One asked by another change meanwhile,
         or no room for their claims, refuses it, keeping nothing, and leaves it open.
         """
-        self._authorize(caller, self._writer_roles(), "transactions")
-        with self._locked() as now:
-            if self._completes:
+        self.app.authorize(caller, self.app.writer_roles(), "transactions")
+        with self.app.locked() as now:
+            if self.app.declared.completes:
                 # Its claims still hold until it ends: what ended before is dropped first.
-                self.claims.sweep(now)
+                self.app.claims.sweep(now)
             refused = self._transaction_refused(caller, transaction, now)
             if refused is not None:
                 return refused
@@ -966,16 +961,16 @@ class Runtime:
                     return None
                 return self._claims_lost(caller, relied, unheld, own, now=now)
 
-            outcome = self.transactions.commit(caller.id, transaction, now, lost)
+            outcome = self.app.transactions.commit(caller.id, transaction, now, lost)
             # Its effects first, so one its calls complete too is done, and never claimed.
-            if self._effects and isinstance(outcome, Committed):
+            if self.app.declared.effects and isinstance(outcome, Committed):
                 effects = self._transaction_effects(caller, transaction, outcome, now, agent)
                 outcome = replace(outcome, effects=effects)
-            completes = self._completes or self._inbox
+            completes = self.app.declared.completes or self.app.declared.item_kinds
             if completes and isinstance(outcome, Committed) and outcome.commit is not None:
                 self._complete_transaction(caller, transaction, outcome.commit, now)
             # Its claims end with it.
-            self.claims.sweep(now)
+            self.app.claims.sweep(now)
             return outcome
 
     def _transaction_refused(
@@ -984,14 +979,14 @@ class Runtime:
         """The refusal of the caller's open transaction, whose calls asked for effects that
         can't be asked now (`_effects_refused`): None when it may be committed, and for one
         that isn't open, which answers as it ended. Only in an app with effects."""
-        if not self._effects:
+        if not self.app.declared.effects:
             return None
-        record = self.transactions.records.load(transaction)
+        record = self.app.transactions.records.load(transaction)
         if record is None or record.caller != caller.id or record.ended is not None:
             return None
-        if self.transactions.ended_at(record.id, now) is not None:
+        if self.app.transactions.ended_at(record.id, now) is not None:
             return None
-        entries = self.store.log(since=record.base, ref=tx.ref(record.id))
+        entries = self.app.store.log(since=record.base, ref=tx.ref(record.id))
         asked, freed = _branch_effects(entries)
         effects = [one for _, one in asked]
         completed = {key for entry in entries for key in entry.completed or []}
@@ -1010,13 +1005,13 @@ class Runtime:
         """Ask for the effects a transaction committed now asked for, each from the commit of
         the call that asked for it, and answer them: as they are now, for one committed
         before, with the claim of each the caller took."""
-        record = self.transactions.records.load(transaction)
+        record = self.app.transactions.records.load(transaction)
         if record is None or outcome.commit is None:
             return []
-        entries = self.store.log(since=record.base, ref=outcome.commit)
+        entries = self.app.store.log(since=record.base, ref=outcome.commit)
         asked, freed = _branch_effects(entries)
         if not outcome.replayed:
-            self.outbox.free(freed, now)
+            self.app.outbox.free(freed, now)
             completed = {key for entry in entries for key in entry.completed or []}
             return [
                 answer
@@ -1025,7 +1020,7 @@ class Runtime:
             ]
         found = []
         for commit, one in asked:
-            state = self.outbox.asked(self.store, one["key"])
+            state = self.app.outbox.asked(self.app.store, one["key"])
             if state is not None and state.commit == commit:
                 found.append(self._effect_now(caller, state, now))
         return found
@@ -1037,10 +1032,10 @@ class Runtime:
         commits, while the claims taken in it still hold, once: its record says when it was.
         The claims taken in it, and those its calls relied on or passed, are its caller's
         own."""
-        record = self.transactions.records.load(transaction)
+        record = self.app.transactions.records.load(transaction)
         if record is None or record.counted:
             return
-        entries = self.store.log(since=record.base, ref=commit)
+        entries = self.app.store.log(since=record.base, ref=commit)
         keys = list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
         ours = set(record.relied()) | record.passed()
         # Its items, call by call, oldest first: each done with the commit that completed it.
@@ -1053,17 +1048,17 @@ class Runtime:
             mine = claim.transaction == record.id or claim.id in ours
             return mine and claim.taken_by(caller.id, caller.token_id)
 
-        self.claims.complete(keys, own, now)
+        self.app.claims.complete(keys, own, now)
         self._effects_completed(keys, now)
         record.counted = True
-        self.transactions.records.save(record)
+        self.app.transactions.records.save(record)
 
     def rollback(self, caller: Caller, transaction: str) -> None:
         """Drop a transaction: nothing it did is kept."""
-        self._authorize(caller, self._writer_roles(), "transactions")
-        with self._locked() as now:
-            self.transactions.rollback(caller.id, transaction, now)
-            self.claims.sweep(now)
+        self.app.authorize(caller, self.app.writer_roles(), "transactions")
+        with self.app.locked() as now:
+            self.app.transactions.rollback(caller.id, transaction, now)
+            self.app.claims.sweep(now)
 
     def transaction_calls(self, caller: Caller, transaction: str) -> dict[str, Any]:
         """The calls of the caller's open transaction, oldest first: each one's action, its
@@ -1073,9 +1068,9 @@ class Runtime:
         It takes no lock and writes nothing. Anyone else's transaction is `NoSuchTransaction`,
         and one that ended `TransactionEnded`.
         """
-        self._authorize(caller, self._writer_roles(), "transactions")
-        record = self.transactions.calls(caller.id, transaction, self._now())
-        counts = self.store.counts([call["commit"] for call in record.calls])
+        self.app.authorize(caller, self.app.writer_roles(), "transactions")
+        record = self.app.transactions.calls(caller.id, transaction, self.app.now())
+        counts = self.app.store.counts([call["commit"] for call in record.calls])
         calls = []
         for call in record.calls:
             kept = call.get("arguments")
@@ -1095,7 +1090,7 @@ class Runtime:
 
         For a call that reads nothing, such as a view shown to a client that can't draw it.
         """
-        self._state(caller, transaction)
+        self.app.state(caller, transaction)
 
     def end_transactions(self, published: str | None = None) -> None:
         """End every open transaction, as a new version of the app does. The server calls it
@@ -1105,9 +1100,9 @@ class Runtime:
         before it: the server calls it so each time it starts the app, in case the end at the
         publish failed.
         """
-        with self._locked() as now:
-            self.transactions.end_new_version(now, every=published is None, published=published)
-            self.claims.sweep(now)
+        with self.app.locked() as now:
+            self.app.transactions.end_new_version(now, every=published is None, published=published)
+            self.app.claims.sweep(now)
 
     # Claims
 
@@ -1139,12 +1134,14 @@ class Runtime:
         Raises `InvalidArguments` for keys or minutes of the wrong form, and `Denied` for a
         kind the caller's role may not claim.
         """
-        self._authorize(caller, None, "claims")
+        self.app.authorize(caller, None, "claims")
         # The request id's form, checked as a write checks it.
         sent_trailers(request_id, None, None)
         wanted = self._claim_keys(caller, keys)
         length = self._claim_length(wanted, minutes)
-        effect = next((key for key in wanted if fx.effect_of(key) in self._effects), None)
+        effect = next(
+            (key for key in wanted if fx.effect_of(key) in self.app.declared.effects), None
+        )
         if effect is not None and len(wanted) > 1:
             raise InvalidArguments(
                 f"{effect} is an effect's key, which is claimed alone: take one claim per effect."
@@ -1155,19 +1152,19 @@ class Runtime:
                 f"{effect} is an effect's key, whose claim outlives any transaction: claim it "
                 f"without {TRANSACTION_ARGUMENT}."
             )
-        with self._locked() as now:
+        with self.app.locked() as now:
             if transaction is not None:
-                transaction = self.transactions.open(caller.id, transaction, now).id
-            state = None if effect is None else self.outbox.asked(self.store, effect)
+                transaction = self.app.transactions.open(caller.id, transaction, now).id
+            state = None if effect is None else self.app.outbox.asked(self.app.store, effect)
             if effect is not None:
-                refused = _unclaimable_effect(effect, state, self.claims.holds, now)
+                refused = _unclaimable_effect(effect, state, self.app.claims.holds, now)
                 if refused is not None:
                     return refused
             for key in wanted:
                 refused = self._unclaimable_item(key, now)
                 if refused is not None:
                     return refused
-            record = self.claims.take(
+            record = self.app.claims.take(
                 wanted,
                 now + length,
                 now,
@@ -1177,16 +1174,16 @@ class Runtime:
                 role=caller.role,
                 request_id=request_id,
                 transaction=transaction,
-                owner=self.is_owner(caller),
+                owner=self.app.is_owner(caller),
             )
             if isinstance(record, cl.Record):
                 # Claimed, an item dismissed from what needs you is no longer.
                 for key in filter(self._item_kind, wanted):
-                    self.inbox.dismiss(key, False)
+                    self.app.inbox.dismiss(key, False)
             if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
                 # Claimed again: its state names the claim, once the claim is written.
                 state.set(fx.CLAIMED, now, claim=record.id, until=record.until)
-                self.outbox.save(state)
+                self.app.outbox.save(state)
             return record
 
     def renew_claim(
@@ -1199,10 +1196,12 @@ class Runtime:
         time. Raises `NoSuchClaim` for anyone else's, `ClaimEnded` for one that ended, and as
         `take_claim` for minutes or kinds the caller may not claim.
         """
-        self._authorize(caller, None, "claims")
-        with self._locked() as now:
-            record = self.claims.open(caller.id, caller.token_id, claim, now)
-            dropped = sorted({key.partition(":")[0] for key in record.keys} - set(self._kinds))
+        self.app.authorize(caller, None, "claims")
+        with self.app.locked() as now:
+            record = self.app.claims.open(caller.id, caller.token_id, claim, now)
+            dropped = sorted(
+                {key.partition(":")[0] for key in record.keys} - set(self.app.declared.claimables)
+            )
             if dropped:
                 until = cl.clock(record.until_time(), now)
                 return Refusal(
@@ -1210,13 +1209,13 @@ class Runtime:
                     f"longer declares {listed(dropped)}. It ends at {until}."
                 )
             length = self._claim_length(self._claim_keys(caller, record.keys), minutes)
-            renewed = self.claims.renew(record, now + length)
+            renewed = self.app.claims.renew(record, now + length)
             for key in renewed.keys:
                 # An effect keeps when its claim ends, for when the claim is long forgotten.
                 state = self._effect_state(key)
                 if state is not None and state.claim == renewed.id:
                     state.until = renewed.until
-                    self.outbox.save(state)
+                    self.app.outbox.save(state)
             return renewed
 
     def release_claim(
@@ -1239,27 +1238,29 @@ class Runtime:
         transaction relied on, whose commit would then keep nothing, and `InvalidArguments`
         for a key no live claim holds.
         """
-        self._authorize(caller, None, "claims")
+        self.app.authorize(caller, None, "claims")
         if (claim is None) == (key is None):
             raise InvalidArguments("Give the claim's id, or for the app's owner a key it holds.")
-        owner = self.is_owner(caller)
+        owner = self.app.is_owner(caller)
         if key is not None and not owner:
             raise Denied("Only the app's owner may release a claim by its key: give its id.")
-        with self._locked() as now:
+        with self.app.locked() as now:
             if key is not None:
-                record = self.claims.holder(str(key), now)
+                record = self.app.claims.holder(str(key), now)
                 if record is None:
                     raise InvalidArguments(f"No live claim holds {cl.shown(key)}.")
             elif owner:
-                record = self.claims.find(claim, now)
+                record = self.app.claims.find(claim, now)
             else:
-                record = self.claims.mine(caller.id, caller.token_id, claim, now)
+                record = self.app.claims.mine(caller.id, caller.token_id, claim, now)
             if record.id in relied:
                 raise Denied(RELIED_FIRST.format(claim=record.id, name=RELEASE_CLAIM))
             if record.ended is None:
                 self._check_unrelied(caller, record, now)
             mine = record.taken_by(caller.id, caller.token_id)
-            return self.claims.release(record, cl.RELEASED if mine else cl.RELEASED_BY_OWNER, now)
+            return self.app.claims.release(
+                record, cl.RELEASED if mine else cl.RELEASED_BY_OWNER, now
+            )
 
     def release(self, caller: Caller, given: object, relied: Collection[str] = ()) -> cl.Record:
         """End a claim named as a program or an app's endpoint names it: by its id, or, for the
@@ -1271,11 +1272,11 @@ class Runtime:
     def _check_unrelied(self, caller: Caller, claim: cl.Record, now: datetime) -> None:
         """Raise `Denied` if calls of the caller's open transaction relied on `claim`: its
         commit would keep nothing once the claim ended."""
-        for record in self.transactions.records.every():
+        for record in self.app.transactions.records.every():
             if (
                 record.caller == caller.id
                 and claim.id in record.relied()
-                and self.transactions.ended_at(record.id, now) is None
+                and self.app.transactions.ended_at(record.id, now) is None
             ):
                 raise Denied(RELIED_IN_TRANSACTION.format(claim=claim.id, transaction=record.id))
 
@@ -1283,7 +1284,7 @@ class Runtime:
         """Each live key at `now`, by default the clock's, with who holds it, until when,
         and whether the caller took it, by the same person with the same token: what a
         query's `ctx.claims` holds. It takes no lock and writes nothing."""
-        at = now or self._now()
+        at = now or self.app.now()
         return {
             key: Claim(
                 key,
@@ -1292,22 +1293,22 @@ class Runtime:
                 record.until_time(),
                 record.taken_by(caller.id, caller.token_id),
             )
-            for record in self.claims.live(at)
+            for record in self.app.claims.live(at)
             for key in record.keys
         }
 
     def holder(self, key: str, now: datetime) -> cl.Record | None:
         """The live claim that holds `key` at `now`, if one does. It takes no lock."""
-        return self.claims.holder(key, now)
+        return self.app.claims.holder(key, now)
 
     def claim_holds(self, claim: object, key: str, now: datetime) -> bool:
         """Whether the claim of this id is live at `now` and holds `key`. It takes no lock."""
-        return self.claims.holds(claim, key, now)
+        return self.app.claims.holds(claim, key, now)
 
     def claims_of_request(self, caller: Caller, request_id: str) -> list[cl.Record]:
         """The claims, live or ended, that the caller's program of this request id took,
         oldest first: what a replayed answer gives back. It takes no lock."""
-        return self.claims.of_request(caller.id, request_id, self._now())
+        return self.app.claims.of_request(caller.id, request_id, self.app.now())
 
     def _claiming(
         self,
@@ -1318,10 +1319,10 @@ class Runtime:
     ) -> Claiming | None:
         """What a call of `action` claims, passing the claims `passed`, of which `given` came
         from earlier programs: None for an action that claims nothing."""
-        kinds = self._actions[action].get("claims")
+        kinds = self.app.declared.actions[action].get("claims")
         if not kinds:
             return None
-        keyed = claim_rules.key_arguments(self._actions[action])
+        keyed = claim_rules.key_arguments(self.app.declared.actions[action])
         return Claiming(kinds, keyed, arguments, passed, given)
 
     def _asking(
@@ -1333,8 +1334,8 @@ class Runtime:
     ) -> Asking | None:
         """What a call of `action` asks for, in a change where the keys `pending` are asked
         already, and those `freed` were freed: None for an action that isn't an effect."""
-        spec = self._effects.get(action)
-        argument = None if spec is None else _effect_key(spec)
+        spec = self.app.declared.effects.get(action)
+        argument = None if spec is None else effect_key(spec)
         if spec is None or argument is None:
             return None
         keyed = claim_rules.key_arguments(spec)
@@ -1356,20 +1357,20 @@ class Runtime:
 
         It takes no lock and writes nothing: a claim that ended but isn't swept yet counts as
         the next sweep keeps it. It runs no app code."""
-        self._authorize(caller, None, "what needs you")
-        at = now or self._now()
+        self.app.authorize(caller, None, "what needs you")
+        at = now or self.app.now()
         shown = self._shown_claimables(caller)
-        pending, counted = _unswept_drops(self.claims, at)
-        found = _dropped_items(self.claims.dropped, shown, pending)
+        pending, counted = _unswept_drops(self.app.claims, at)
+        found = _dropped_items(self.app.claims.dropped, shown, pending)
         dropped = ((item.since_time(), item.key, item) for item in found.values())
         effects = (
-            (_effect_since(state, status, self.claims), state.key, (state, status))
+            (_effect_since(state, status, self.app.claims), state.key, (state, status))
             for state, status in self._needing_effects(caller, at)
         )
         # An item a claim dropped is listed once, as dropped.
         waiting = (
             (item.since, item.key, item)
-            for item in self._inbox_needing(caller, at, _dropped(self.claims, at))
+            for item in self._inbox_needing(caller, at, _dropped(self.app.claims, at))
         )
         items = sorted([*dropped, *effects, *waiting], key=lambda item: item[:2])
         limit = max(1, min(limit, NEEDS_YOU_MOST))
@@ -1383,17 +1384,17 @@ class Runtime:
                 for since, _, item in items[:limit]
             ],
             "more": max(0, len(items) - limit),
-            "not_kept": _not_kept(self.claims, shown, counted),
+            "not_kept": _not_kept(self.app.claims, shown, counted),
         }
 
     def needs_you_count(self, caller: Caller, now: datetime | None = None) -> int:
         """How many items `needs_you` has for the caller, with those not kept, opening none of
         them. It takes no lock and writes nothing."""
-        self._authorize(caller, None, "what needs you")
-        at = now or self._now()
+        self.app.authorize(caller, None, "what needs you")
+        at = now or self.app.now()
         effects = len(self._needing_effects(caller, at))
-        items = len(self._inbox_needing(caller, at, _dropped(self.claims, at)))
-        return _count(self.claims, self._shown_claimables(caller), at) + effects + items
+        items = len(self._inbox_needing(caller, at, _dropped(self.app.claims, at)))
+        return _count(self.app.claims, self._shown_claimables(caller), at) + effects + items
 
     def _inbox_needing(
         self, caller: Caller, now: datetime, dropped: Callable[[str], bool]
@@ -1401,10 +1402,10 @@ class Runtime:
         """The inbox items that need the caller at `now`, of the kinds their role handles, or
         any for the owner (`_needing_items`), but those `dropped` lists, which a claim
         dropped."""
-        if not self._inbox:
+        if not self.app.declared.item_kinds:
             return []
-        kinds = {name: self._inbox[name] for name in self._inbox_kinds(caller)}
-        return _needing_items(self.inbox, kinds, self.claims, now, dropped)
+        kinds = {name: self.app.declared.item_kinds[name] for name in self._inbox_kinds(caller)}
+        return _needing_items(self.app.inbox, kinds, self.app.claims, now, dropped)
 
     def _inbox_entry(self, item: ib.Item) -> dict[str, Any]:
         """An inbox item as `needs_you` lists it: `since` it began to wait, in the app's own
@@ -1413,22 +1414,22 @@ class Runtime:
         return {
             "source": INBOX,
             "key": item.key,
-            "roles": list(self._inbox[item.kind]["roles"]),
-            "since": self._zoned(item.since),
+            "roles": list(self.app.declared.item_kinds[item.kind]["roles"]),
+            "since": self.app.zoned(item.since),
             "what": what,
         }
 
     def _needing_effects(self, caller: Caller, now: datetime) -> list[tuple[fx.State, str]]:
         """The effects that need the caller at `now`, each with its status, as `needs_you`
         lists them (`_needing`)."""
-        if not self._effects:
+        if not self.app.declared.effects:
             return []
-        return _needing(self._shown_effects(caller, done=False), self.claims.holds, now)
+        return _needing(self._shown_effects(caller, done=False), self.app.claims.holds, now)
 
     def _effect_item(self, state: fx.State, status: str, since: datetime) -> dict[str, Any]:
         """An effect as `needs_you` lists it, `since` its status began: its times in the app's
         own zone, as a query's `ctx.now`."""
-        when = since.astimezone(self._zone).isoformat(timespec="seconds")
+        when = since.astimezone(self.app.zone).isoformat(timespec="seconds")
         key = state.key
         what = {
             fx.WAITING: f"{key} was asked for at {when}, and nobody performs it: claim it with "
@@ -1440,7 +1441,9 @@ class Runtime:
             f"out: check whether it was performed, then report it with "
             f'{CLIQUET}.{EFFECT_DONE}(key="{key}") or {CLIQUET}.{EFFECT_FAILED}(key="{key}").',
         }[status]
-        roles = _claimable_roles(self._kinds, state.effect, self.manifest["roles"])
+        roles = claimable_roles(
+            self.app.declared.claimables, state.effect, self.app.manifest["roles"]
+        )
         return {"source": "effect", "key": key, "roles": roles, "since": when, "what": what}
 
     def dismiss(self, caller: Caller, key: object) -> bool:
@@ -1453,51 +1456,59 @@ class Runtime:
         an inbox item listed, or whose claim dropped it, waiting and claimed by nobody, past its
         kind's wait or not: until it is claimed or its status changes, and the key a claim
         dropped of it is forgotten."""
-        self._authorize(caller, None, "what needs you")
-        if not self.is_owner(caller):
+        self.app.authorize(caller, None, "what needs you")
+        if not self.app.is_owner(caller):
             raise Denied("Only the app's owner may dismiss what needs you.")
         if not isinstance(key, str):
             raise InvalidArguments("key must be the key of an item, such as investigation:r-12.")
-        if fx.effect_of(key) in self._effects:
-            with self._locked() as now:
-                state = self.outbox.load(key)
-                if state is None or not _needing([state], self.claims.holds, now):
+        if fx.effect_of(key) in self.app.declared.effects:
+            with self.app.locked() as now:
+                state = self.app.outbox.load(key)
+                if state is None or not _needing([state], self.app.claims.holds, now):
                     return False
                 state.dismissed = True
-                self.outbox.save(state)
+                self.app.outbox.save(state)
                 return True
         spec = self._item_kind(key)
         if spec is not None:
-            with self._locked() as now:
-                self.claims.sweep(now)
-                dropped = self.claims.dropped.remove(key, dismissed=True)
+            with self.app.locked() as now:
+                self.app.claims.sweep(now)
+                dropped = self.app.claims.dropped.remove(key, dismissed=True)
                 # An item what needs you lists now, or whose dropped key it listed, which
                 # would list it again once its wait has passed.
                 kind = {**spec, "wait_minutes": 0} if dropped else spec
                 kinds = {spec["name"]: kind}
-                listed = _needing_items(self.inbox, kinds, self.claims, now, lambda _: False)
+                listed = _needing_items(
+                    self.app.inbox, kinds, self.app.claims, now, lambda _: False
+                )
                 needing = any(item.key == key for item in listed)
-                return (needing and self.inbox.dismiss(key)) or dropped
-        if dr.claimable_of(key) not in self._completes:
+                return (needing and self.app.inbox.dismiss(key)) or dropped
+        if dr.claimable_of(key) not in self.app.declared.completes:
             return False
-        with self._locked() as now:
+        with self.app.locked() as now:
             # A claim that ended but isn't swept would drop it again.
-            self.claims.sweep(now)
-            return self.claims.dropped.remove(key, dismissed=True)
+            self.app.claims.sweep(now)
+            return self.app.claims.dropped.remove(key, dismissed=True)
 
     def _shown_claimables(self, caller: Caller) -> set[str]:
-        """The claimables whose dropped items the caller sees (`_shown_claimables`)."""
-        every = self.is_owner(caller) or not self.manifest["roles"]
-        return _shown_claimables(
-            self._completes, self._kinds, self.manifest["roles"], every, [caller.role]
+        """The claimables whose dropped items the caller sees (`shown_claimables`)."""
+        every = self.app.is_owner(caller) or not self.app.manifest["roles"]
+        return shown_claimables(
+            self.app.declared.completes,
+            self.app.declared.claimables,
+            self.app.manifest["roles"],
+            every,
+            [caller.role],
         )
 
     def _needs_you_item(self, item: dr.Item) -> dict[str, Any]:
         """A dropped item as `needs_you` lists it: its times in the app's own zone, as a
         query's `ctx.now`."""
-        when = item.since_time().astimezone(self._zone).isoformat(timespec="seconds")
+        when = item.since_time().astimezone(self.app.zone).isoformat(timespec="seconds")
         how = _DROPPED_HOW.get(item.how, "its claim ended")
-        roles = _claimable_roles(self._kinds, item.claimable, self.manifest["roles"])
+        roles = claimable_roles(
+            self.app.declared.claimables, item.claimable, self.app.manifest["roles"]
+        )
         return {
             "source": "claim",
             "key": item.key,
@@ -1512,8 +1523,8 @@ class Runtime:
     ) -> Completing | None:
         """What a call of `action` completes, passing the claims `passed`: None for an action
         that completes nothing."""
-        spec = self._actions[action]
-        claimables = _completes_by_argument(spec)
+        spec = self.app.declared.actions[action]
+        claimables = completes_by_argument(spec)
         if not claimables:
             return None
         return Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
@@ -1531,12 +1542,12 @@ class Runtime:
         `passed` that the caller took lets go of them."""
         if not keys:
             return
-        self.claims.sweep(now)
+        self.app.claims.sweep(now)
 
         def own(claim: cl.Record) -> bool:
             return claim.id in passed and claim.taken_by(caller.id, caller.token_id)
 
-        self.claims.complete(keys, own, now)
+        self.app.claims.complete(keys, own, now)
         self._effects_completed(keys, now)
         self._items_completed(keys, commit, now)
 
@@ -1544,17 +1555,17 @@ class Runtime:
         """Mark done the waiting inbox items of `keys`, of this version's kinds, that a kept
         change completed, as `commit`, under the write lock."""
         for key in filter(self._item_kind, keys):
-            self.inbox.complete(key, commit, now)
+            self.app.inbox.complete(key, commit, now)
 
     def _reopen_items(self, reverted: str, now: datetime) -> None:
         """Put back to waiting the inbox items, of this version's kinds, that `reverted`
         completed, once a kept undo reverses it: never one another commit completed, nor one
         done with no change. Under the write lock."""
-        entry = self.store.entry(reverted)
+        entry = self.app.store.entry(reverted)
         for key in filter(self._item_kind, [] if entry is None else entry.completed or []):
-            item = self.inbox.load(key)
+            item = self.app.inbox.load(key)
             if item is not None and item.done_commit == reverted:
-                self.inbox.reopen(key, now)
+                self.app.inbox.reopen(key, now)
 
     def _check_items(self, spec: Mapping[str, Any], arguments: Mapping[str, Any]) -> None:
         """Raise `InvalidArguments` for an argument the action of `spec` claims or completes as
@@ -1563,12 +1574,16 @@ class Runtime:
         colon, such as `i-41` for `ticket:i-41`."""
         claims = spec.get("claims") or {}
         kinds = {name: [kind] for name, kind in claims.items() if isinstance(kind, str)}
-        for name, completed in _completes_by_argument(spec).items():
+        for name, completed in completes_by_argument(spec).items():
             kinds[name] = [*kinds.get(name, []), *completed]
         for name, named in kinds.items():
             value = arguments.get(name)
             for kind in named:
-                if value is None or kind not in self._inbox or self._item_kind(f"{kind}:{value}"):
+                if (
+                    value is None
+                    or kind not in self.app.declared.item_kinds
+                    or self._item_kind(f"{kind}:{value}")
+                ):
                     continue
                 told = f"{name} names an item of {kind} by its key's part after the colon"
                 if isinstance(value, str) and ib.parse_key(value) is not None:
@@ -1581,18 +1596,18 @@ class Runtime:
         """The kind of item, of this version, whose item `key` names: None for anything else,
         such as a key of a kind a new version removed."""
         parsed = ib.parse_key(key) if isinstance(key, str) else None
-        return None if parsed is None else self._inbox.get(parsed[0])
+        return None if parsed is None else self.app.declared.item_kinds.get(parsed[0])
 
     def _unclaimable_item(self, key: str, now: datetime) -> Refusal | None:
         """Why the key of an item of this version's inbox can't be claimed at `now`: there is
         no such item, or it isn't due yet, which reads the same, or it is done. None for one
         waiting, and for a key of no inbox kind."""
         if self._item_kind(key) is None:
-            if key.partition(":")[0] in self._inbox:
+            if key.partition(":")[0] in self.app.declared.item_kinds:
                 told = "is no item of the inbox: an item's key is <kind>:i-<number>"
                 return Refusal(message=f"{key} {told}. Nothing was claimed.")
             return None
-        item = self.inbox.load(key)
+        item = self.app.inbox.load(key)
         if item is None or not item.is_due(now):
             told = f"is no item of the inbox waiting: see those that are with {CLIQUET}.{INBOX}()"
         elif item.status == ib.DONE:
@@ -1614,7 +1629,7 @@ class Runtime:
         live. A key nobody holds runs. Otherwise fill `claiming.relied` with the claims that
         hold its keys, and refuse nothing."""
         held = {key: record for record in live for key in record.keys}
-        owner = self.is_owner(caller)
+        owner = self.app.is_owner(caller)
         lines = []
         passed = claiming.passed
         for given in sorted(claiming.given):
@@ -1622,7 +1637,7 @@ class Runtime:
             if mine is None or not mine.taken_by(caller.id, caller.token_id):
                 # Not one it may pass: what it holds refuses the call as anyone's.
                 passed = passed - {given}
-                ended = None if mine is not None else self.claims.settled(given, now)
+                ended = None if mine is not None else self.app.claims.settled(given, now)
                 if ended is None or not ended.taken_by(caller.id, caller.token_id):
                     lines.append(f"You have no claim {cl.shown(given)}")
                 else:
@@ -1658,9 +1673,9 @@ class Runtime:
         which nobody held when they changed it, is held now by a claim not `allowed`. Who
         holds a key is named only to the app's owner. None while neither is so. It takes no
         lock: give it the time of the write lock held."""
-        live = {record.id: record for record in self.claims.live(now)}
+        live = {record.id: record for record in self.app.claims.live(now)}
         held = {key: record for record in live.values() for key in record.keys}
-        owner = self.is_owner(caller)
+        owner = self.app.is_owner(caller)
         taken = [
             key
             for key in unheld
@@ -1673,7 +1688,7 @@ class Runtime:
             record = live.get(claim)
             if record is not None and set(keys) <= set(record.keys):
                 continue
-            ended = self.claims.settled(claim, now)
+            ended = self.app.claims.settled(claim, now)
             lines = [f"Claim {claim} ended" if ended is None else cl.ended_phrase(ended, now)]
             lines += [
                 cl.held_text(key, held[key], now, owner).removesuffix(".")
@@ -1697,9 +1712,11 @@ class Runtime:
                 f"A claim holds at most {claim_rules.MAX_KEYS} keys, and these are {len(wanted)}: "
                 "claim fewer at once."
             )
-        roles = self.manifest["roles"]
+        roles = self.app.manifest["roles"]
         yours = [
-            name for name, kind in self._kinds.items() if not roles or caller.role in kind["roles"]
+            name
+            for name, kind in self.app.declared.claimables.items()
+            if not roles or caller.role in kind["roles"]
         ]
         for key in wanted:
             kind, colon, value = key.partition(":")
@@ -1710,8 +1727,14 @@ class Runtime:
                 )
             if kind in yours:
                 continue
-            if kind not in self._kinds and (self.is_owner(caller) or not roles):
-                known = listed(list(self._kinds)) if self._kinds else "none"
+            if kind not in self.app.declared.claimables and (
+                self.app.is_owner(caller) or not roles
+            ):
+                known = (
+                    listed(list(self.app.declared.claimables))
+                    if self.app.declared.claimables
+                    else "none"
+                )
                 raise InvalidArguments(f"This app has no kind {cl.shown(kind)} to claim: {known}.")
             raise Denied(
                 f"{cl.shown(kind)} is not a kind you may claim: {listed(yours) or 'none'}."
@@ -1722,7 +1745,7 @@ class Runtime:
         """How long a claim on `keys` lasts: `minutes`, or by default the shortest of their
         kinds' lengths, never more than the shortest of their longest. Raises
         `InvalidArguments` for any other minutes."""
-        kinds = [self._kinds[key.partition(":")[0]] for key in keys]
+        kinds = [self.app.declared.claimables[key.partition(":")[0]] for key in keys]
         longest = min(kind["max_minutes"] for kind in kinds)
         if minutes is None:
             return timedelta(minutes=min(kind["minutes"] for kind in kinds))
@@ -1741,7 +1764,7 @@ class Runtime:
         """An effect as a program's answer lists it: its status at `now`, and while it is
         claimed, until when, with `claim`, the id of its claim, only for the program that took
         it: two runs of one routine share a token, never a claim."""
-        status = fx.status(state, self.claims.holds, now)
+        status = fx.status(state, self.app.claims.holds, now)
         claimed = status == fx.CLAIMED and state.until is not None
         return {
             "effect": state.effect,
@@ -1759,13 +1782,13 @@ class Runtime:
         one for the app's owner, else those of the effects the caller's role may claim. With
         `status`, only those in it now. At most `limit`, itself at most `EFFECTS_MOST`. It
         takes no lock and writes nothing."""
-        self._authorize(caller, None, "effects")
+        self.app.authorize(caller, None, "effects")
         if status is not None and status not in fx.STATUSES:
             raise InvalidArguments(f"status must be one of {listed(list(fx.STATUSES))}.")
         whole = isinstance(limit, int) and not isinstance(limit, bool)
         if not whole or not 1 <= limit <= EFFECTS_MOST:
             raise InvalidArguments(f"limit must be a whole number from 1 to {EFFECTS_MOST}.")
-        now = self._now()
+        now = self.app.now()
         found = (
             self.effect_listed(state, now)
             for state in sorted(self._shown_effects(caller), key=_newest_first)
@@ -1778,7 +1801,7 @@ class Runtime:
         `EFFECTS_MOST` not done, by when asked, oldest first, then the latest `EFFECTS_MOST`
         done, by when done, newest first. It takes no lock, writes nothing and runs no app
         code."""
-        at = now or self._now()
+        at = now or self.app.now()
         states = self._shown_effects(caller)
         done = [state for state in states if state.status == fx.DONE]
         waiting = [state for state in states if state.status != fx.DONE]
@@ -1787,7 +1810,7 @@ class Runtime:
         listed = []
         for state in waiting[:EFFECTS_MOST] + done[::-1][:EFFECTS_MOST]:
             one = self.effect_listed(state, at)
-            one["since"] = _effect_began(state, one["status"], self.claims)
+            one["since"] = _effect_began(state, one["status"], self.app.claims)
             listed.append(one)
         return listed
 
@@ -1827,13 +1850,13 @@ class Runtime:
         for an effect the caller may not see, `Refused` for one its status can't take the
         report, and `InvalidArguments` for a result past `MAX_RESULT` or a reason that isn't
         one line within `MAX_REASON`."""
-        self._authorize(caller, None, "effects")
+        self.app.authorize(caller, None, "effects")
         if (claim is None) == (key is None):
             raise InvalidArguments(
                 "Give the claim the effect's change gave you, or once it is ambiguous, its key."
             )
         result, reason = _report(status, result, reason)
-        with self._locked() as now:
+        with self.app.locked() as now:
             if claim is not None:
                 record, state = self._reported_by_claim(caller, claim, now)
             else:
@@ -1847,9 +1870,9 @@ class Runtime:
                 state.set(status, now, result=result, reason=reason)
             # The report first: a stop before the claim ends leaves the effect reported. The
             # claim ends released, keeping its key, so a report again by it is told it ended.
-            self.outbox.save(state)
+            self.app.outbox.save(state)
             if record is not None:
-                self.claims.release(record, cl.RELEASED, now)
+                self.app.claims.release(record, cl.RELEASED, now)
             return self.effect_listed(state, now)
 
     def _reported_by_claim(
@@ -1857,7 +1880,7 @@ class Runtime:
     ) -> tuple[cl.Record, fx.State]:
         """The caller's live claim of this id, and the effect it holds, as a report names
         them, under the write lock."""
-        record = self.claims.mine(caller.id, caller.token_id, claim, now)
+        record = self.app.claims.mine(caller.id, caller.token_id, claim, now)
         state = next(filter(None, map(self._effect_state, record.keys)), None)
         if state is None or state.claim != record.id:
             raise InvalidArguments(
@@ -1879,10 +1902,14 @@ class Runtime:
         """The ambiguous effect of this key, as a report names it, under the write lock."""
         if not isinstance(key, str):
             raise InvalidArguments("key must be an effect's key, such as tell_customer:d-7.")
-        state = self.outbox.asked(self.store, key) if fx.effect_of(key) in self._effects else None
+        state = (
+            self.app.outbox.asked(self.app.store, key)
+            if fx.effect_of(key) in self.app.declared.effects
+            else None
+        )
         if state is None or not self._sees_effect(caller, state):
             raise Denied(f"{cl.shown(key)} is no effect you may report.")
-        status = fx.status(state, self.claims.holds, now)
+        status = fx.status(state, self.app.claims.holds, now)
         if status == fx.AMBIGUOUS:
             return state
         told = {
@@ -1895,26 +1922,28 @@ class Runtime:
 
     def _effect_state(self, key: str) -> fx.State | None:
         """The state of `key` if it is one of the app's effects' and has one."""
-        return self.outbox.load(key) if fx.effect_of(key) in self._effects else None
+        return self.app.outbox.load(key) if fx.effect_of(key) in self.app.declared.effects else None
 
     def _shown_effects(self, caller: Caller, done: bool = True) -> list[fx.State]:
         """The effects the caller may see: the open ones, and with `done`, the latest
         `RECENT` done of each effect, never every one kept. Those of an effect this version
         no longer has are hidden while it runs, and stay."""
-        seen = [effect for effect in self._effects if self._sees(caller, effect)]
-        states = self.outbox.open(seen) + (self.outbox.done(seen) if done else [])
+        seen = [effect for effect in self.app.declared.effects if self._sees(caller, effect)]
+        states = self.app.outbox.open(seen) + (self.app.outbox.done(seen) if done else [])
         return [state for state in states if state.status != fx.FREED]
 
     def _sees_effect(self, caller: Caller, state: fx.State) -> bool:
         """Whether the caller may see an effect, whose arguments quote the data (`_sees`)."""
-        return state.effect in self._effects and self._sees(caller, state.effect)
+        return state.effect in self.app.declared.effects and self._sees(caller, state.effect)
 
     def _sees(self, caller: Caller, effect: str) -> bool:
         """Whether the caller may see the effects of `effect`: the app's owner sees every one,
         and anyone else those of the effects their role may claim."""
-        if self.is_owner(caller) or not self.manifest["roles"]:
+        if self.app.is_owner(caller) or not self.app.manifest["roles"]:
             return True
-        return caller.role in _claimable_roles(self._kinds, effect, self.manifest["roles"])
+        return caller.role in claimable_roles(
+            self.app.declared.claimables, effect, self.app.manifest["roles"]
+        )
 
     def _effects_completed(self, keys: Collection[str], now: datetime) -> None:
         """Mark done the effects of `keys` that a kept change completed, under the write
@@ -1923,17 +1952,17 @@ class Runtime:
             state = self._effect_state(key)
             if state is not None and state.status not in (fx.DONE, fx.FREED):
                 state.set(fx.DONE, now)
-                self.outbox.save(state)
+                self.app.outbox.save(state)
 
     def effects_of_request(self, caller: Caller, request_id: str, commit: str) -> list[Any]:
         """The effects the caller's program of this request id asked for, kept as `commit`,
         as they are now: what a replayed answer gives back, with the claim of each the
         program took. It takes no lock and writes nothing."""
-        entry = self.store.entry(commit)
-        now = self._now()
+        entry = self.app.store.entry(commit)
+        now = self.app.now()
         found = []
         for one in [] if entry is None else entry.effects or []:
-            state = self.outbox.load(one["key"])
+            state = self.app.outbox.load(one["key"])
             # One undone since is no effect of it any more.
             if state is not None and state.commit == commit and state.status != fx.FREED:
                 found.append(self._effect_now(caller, state, now, request_id))
@@ -1944,7 +1973,7 @@ class Runtime:
     ) -> dict[str, Any]:
         """An effect as a replayed answer gives it, as `effect_answer` does, with its claim if
         the caller took it with the same token: with `request_id`, in that program."""
-        record = None if state.claim is None else self.claims.records.load(state.claim)
+        record = None if state.claim is None else self.app.claims.records.load(state.claim)
         mine = (
             record is not None
             and record.taken_by(caller.id, caller.token_id)
@@ -1958,12 +1987,12 @@ class Runtime:
         (`Outbox.asked`): hold the lock."""
         if key in asking.pending:
             return True
-        return key not in asking.freed and self.outbox.asked(self.store, key) is not None
+        return key not in asking.freed and self.app.outbox.asked(self.app.store, key) is not None
 
     def _answered_effect(self, key: str, ref: str, now: datetime) -> Committed:
         """What a call of an effect asked already answers, without running: on HEAD, the
         effect as it is now."""
-        state = self.outbox.load(key) if ref == "HEAD" else None
+        state = self.app.outbox.load(key) if ref == "HEAD" else None
         effects = (
             None if ref != "HEAD" else [] if state is None else [self.effect_answer(state, now)]
         )
@@ -1972,7 +2001,7 @@ class Runtime:
     def _branch_asked(self, record: tx.Record) -> tuple[set[str], set[str]]:
         """The keys of the effects an open transaction's calls asked for, and didn't undo, and
         those its undos freed."""
-        entries = self.store.log(since=record.base, ref=tx.ref(record.id))
+        entries = self.app.store.log(since=record.base, ref=tx.ref(record.id))
         asked, freed = _branch_effects(entries)
         return {one["key"] for _, one in asked}, set(freed)
 
@@ -1980,9 +2009,9 @@ class Runtime:
         """The keys an undo of `commit` frees, each with `commit`: those of the effects it
         asked for, but for one asked again since by another commit. It settles a state its
         write didn't write (`Outbox.asked`): hold the lock."""
-        entry = self.store.entry(commit)
+        entry = self.app.store.entry(commit)
         asked = [] if entry is None else entry.effects or []
-        found = {one["key"]: self.outbox.asked(self.store, one["key"]) for one in asked}
+        found = {one["key"]: self.app.outbox.asked(self.app.store, one["key"]) for one in asked}
         return {
             key: commit for key, state in found.items() if state is None or state.commit == commit
         }
@@ -1993,8 +2022,8 @@ class Runtime:
         `freed` holds each key with the commit that asked for it. None when it may be kept."""
         blocked = []
         for key, commit in freed.items():
-            state = self.outbox.asked(self.store, key)
-            status = None if state is None else fx.status(state, self.claims.holds, now)
+            state = self.app.outbox.asked(self.app.store, key)
+            status = None if state is None else fx.status(state, self.app.claims.holds, now)
             if state is not None and state.commit == commit and status not in fx.UNDOABLE:
                 blocked.append(f"{key}, which is {status}")
         if not blocked:
@@ -2021,7 +2050,7 @@ class Runtime:
         again = [
             key
             for key in keys
-            if key not in freed and self.outbox.asked(self.store, key) is not None
+            if key not in freed and self.app.outbox.asked(self.app.store, key) is not None
         ]
         if again:
             many = len(again) > 1
@@ -2036,12 +2065,12 @@ class Runtime:
         keys = [key for key in keys if key not in completed]
         if not keys or not claim:
             return None
-        live = self.claims.live(now)
+        live = self.app.claims.live(now)
         if len(live) + len(keys) > claim_rules.MAX_LIVE:
             return Refusal(message=NO_ROOM)
         held = {key: record for record in live for key in record.keys}
         lines = [
-            cl.held_text(key, held[key], now, self.is_owner(caller)).removesuffix(".")
+            cl.held_text(key, held[key], now, self.app.is_owner(caller)).removesuffix(".")
             for key in keys
             if key in held
         ]
@@ -2076,12 +2105,12 @@ class Runtime:
         for one in asked:
             key, effect = one["key"], one["effect"]
             state = fx.asked_state(key, effect, one["arguments"], commit, now)
-            kind = self._kinds.get(effect)
+            kind = self.app.declared.claimables.get(effect)
             taken = None
             if key in completed:
                 state.set(fx.DONE, now)
             elif kind is not None and claim:
-                taken = self.claims.take(
+                taken = self.app.claims.take(
                     [key],
                     now + timedelta(minutes=kind["minutes"]),
                     now,
@@ -2091,19 +2120,19 @@ class Runtime:
                     role=caller.role,
                     request_id=request_id,
                     transaction=None,
-                    owner=self.is_owner(caller),
+                    owner=self.app.is_owner(caller),
                 )
             held = taken.id if isinstance(taken, cl.Record) else None
             if isinstance(taken, cl.Record):
                 state.set(fx.CLAIMED, now, claim=taken.id, until=taken.until)
-            self.outbox.save(state)
+            self.app.outbox.save(state)
             answers.append(self.effect_answer(state, now, held))
         return answers
 
     def _listed_effects(self, keys: Collection[str], now: datetime) -> list[dict[str, Any]]:
         """The effects of `keys` as they are now, as a program's answer lists those it was
         answered without asking: with no claim."""
-        found = (self.outbox.load(key) for key in keys)
+        found = (self.app.outbox.load(key) for key in keys)
         return [
             self.effect_answer(state, now)
             for state in found
@@ -2148,14 +2177,14 @@ class Runtime:
         `InvalidArguments` for arguments of the wrong form, and `Refused` past a limit: the
         inbox's, or `MAX_INBOX_ADD` of `files`, each name with its bytes. Without `capped`,
         only the inbox's: for the server's own page, whose files come in no message."""
-        self._authorize(caller, None, "the inbox")
+        self.app.authorize(caller, None, "the inbox")
         spec = self._inbox_kind(caller, kind, "add")
         for word, value in {"source": source, "id": id}.items():
             if not isinstance(value, str):
                 raise InvalidArguments(f"{word} must be a string.")
         assert isinstance(source, str) and isinstance(id, str)
-        with self._locked() as now:
-            kept = self.inbox.find(spec["name"], source, id)
+        with self.app.locked() as now:
+            kept = self.app.inbox.find(spec["name"], source, id)
             if kept is not None:
                 status = self._item_status(kept.key, self._held(now))
                 return {"key": kept.key, "status": status, "new": False, "handler": None}
@@ -2169,11 +2198,11 @@ class Runtime:
             if capped and size > MAX_INBOX_ADD:
                 raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
             assert isinstance(subject, str) and isinstance(text, str)
-            item, new = self.inbox.add(
+            item, new = self.app.inbox.add(
                 spec["name"], source, id, subject, text, fields or {}, given, caller, now
             )
             handled = None
-            if new and spec.get("handler") in self._handlers:
+            if new and spec.get("handler") in self.app.declared.handlers:
                 asked = None if handling is None else handling.held
                 why = None if asked is None else asked(item.key)
                 if why is not None:
@@ -2221,16 +2250,16 @@ class Runtime:
         item keeps. One that fails is refused so too, with `HANDLER_FAILED`: the item stays
         waiting for an agent, the server's log has what failed, and `failed` keeps it for the
         app's owner, as `Handling` says."""
-        spec = self._handlers[handler]
+        spec = self.app.declared.handlers[handler]
         try:
-            self._authorize(caller, spec["roles"], f"the action {handler!r}")
+            self.app.authorize(caller, spec["roles"], f"the action {handler!r}")
         except Denied as error:
             return self._handler_refused(item, f"Denied: {error}.", now)
         argument = next(iter(spec["input_schema"].get("properties", {})))
         arguments = {argument: self._handed(item)}
 
         def run(files: dict[str, bytes], at: datetime) -> Changes | Refusal:
-            return self.engine.run_action(caller, at, handler, arguments, files)
+            return self.app.engine.run_action(caller, at, handler, arguments, files)
 
         # It completes the item it applies, whatever its arguments.
         completing = Completing({}, [], arguments, items=[item.key])
@@ -2255,8 +2284,8 @@ class Runtime:
 
         def take() -> Input:
             key, slash, name = reference.removeprefix(INBOX_FILE).partition("/")
-            item = self._readable_item(caller, key, self._now(), owner=False) if slash else None
-            path = None if item is None else self.inbox.file(item.key, name)
+            item = self._readable_item(caller, key, self.app.now(), owner=False) if slash else None
+            path = None if item is None else self.app.inbox.file(item.key, name)
             if path is None:
                 raise Refused(NO_ITEM_FILE.format(reference=cl.shown(reference)))
             return Input(name, path.read_bytes())
@@ -2276,13 +2305,13 @@ class Runtime:
 
     def _handler_refused(self, item: ib.Item, message: str, now: datetime) -> dict[str, Any]:
         """Keep why an item's handler was refused on it, and answer it as `_handle` does."""
-        self.inbox.refused(item.key, message, now)
+        self.app.inbox.refused(item.key, message, now)
         return {"kept": False, "commit": None, "refusal": message}
 
     def _handed(self, item: ib.Item) -> dict[str, Any]:
         """An item as its kind's handler takes it, as `InboxItem`: added in the app's zone, as
         `ctx.now` is."""
-        return {**item.plain(), "added": item.added.astimezone(self._zone).isoformat()}
+        return {**item.plain(), "added": item.added.astimezone(self.app.zone).isoformat()}
 
     def inbox_list(
         self,
@@ -2302,7 +2331,7 @@ class Runtime:
         Raises `Denied` for a kind the caller may not handle, the same for one the app lacks,
         `InvalidArguments` for arguments of the wrong form, and `TooLarge` for a list past
         `MAX_QUERY_ANSWER`."""
-        self._authorize(caller, None, "the inbox")
+        self.app.authorize(caller, None, "the inbox")
         if status not in INBOX_STATUSES:
             raise InvalidArguments(f"status must be one of {listed(list(INBOX_STATUSES))}.")
         whole = isinstance(limit, int) and not isinstance(limit, bool)
@@ -2314,15 +2343,15 @@ class Runtime:
             kinds = self._inbox_kinds(caller)
         else:
             kinds = [self._inbox_kind(caller, kind, "roles")["name"]]
-        now = self._now()
+        now = self.app.now()
         held = self._held(now)
         if status == ib.DONE:
-            found = self.inbox.listed(kinds, ib.DONE, subject, limit, now)
+            found = self.app.inbox.listed(kinds, ib.DONE, subject, limit, now)
         else:
             claimed = status == "claimed"
             found = [
                 item
-                for item in self.inbox.waiting(kinds, now)
+                for item in self.app.inbox.waiting(kinds, now)
                 if (item.key in held) == claimed and subject in (None, item.subject)
             ][:limit]
         return bounded(INBOX, [self._listed(item, held) for item in found])
@@ -2333,14 +2362,16 @@ class Runtime:
         of a kind it handles, and how many past `limit` there are. Of a kind its role handles,
         or any for the app's owner, every item; of a kind it may only add, those it added in
         this role, without who claims them. It takes no lock and writes nothing."""
-        self._authorize(caller, None, "the inbox")
+        self.app.authorize(caller, None, "the inbox")
         handled = set(self._inbox_kinds(caller))
         kinds = handled | set(self._inbox_kinds(caller, "add"))
-        now = self._now()
-        holders = {key: record.caller for record in self.claims.live(now) for key in record.keys}
+        now = self.app.now()
+        holders = {
+            key: record.caller for record in self.app.claims.live(now) for key in record.keys
+        }
         seen = [
             item
-            for item in reversed(self.inbox.waiting(kinds, now))
+            for item in reversed(self.app.inbox.waiting(kinds, now))
             if item.kind in handled
             or (item.by is not None and (item.by.id, item.by.role) == (caller.id, caller.role))
         ]
@@ -2358,8 +2389,8 @@ class Runtime:
         files' names and sizes, and once done, when, and the commit that completed it. Raises
         `Denied` for an item of a kind the caller may not handle, the same for one there
         isn't. It takes no lock and writes nothing."""
-        self._authorize(caller, None, "the inbox")
-        now = self._now()
+        self.app.authorize(caller, None, "the inbox")
+        now = self.app.now()
         item = self._readable_item(caller, key, now)
         if item is None:
             raise Denied(
@@ -2371,7 +2402,7 @@ class Runtime:
             "text": item.text,
             "fields": item.fields,
             "files": [dict(one) for one in item.files],
-            "done_at": None if item.done_at is None else self._zoned(item.done_at),
+            "done_at": None if item.done_at is None else self.app.zoned(item.done_at),
             "commit": item.done_commit,
         }
 
@@ -2383,9 +2414,9 @@ class Runtime:
         spec = self._item_kind(key)
         if spec is None:
             return None
-        if not (owner and self.is_owner(caller)) and caller.role not in spec["roles"]:
+        if not (owner and self.app.is_owner(caller)) and caller.role not in spec["roles"]:
             return None
-        item = self.inbox.load(str(key))
+        item = self.app.inbox.load(str(key))
         return item if item is not None and item.is_due(now) else None
 
     def _inbox_kind(self, caller: Caller, kind: object, word: str) -> dict[str, Any]:
@@ -2394,7 +2425,7 @@ class Runtime:
         app lacks, so a member isn't told which kinds the app has."""
         yours = self._inbox_kinds(caller, word)
         if kind in yours:
-            return self._inbox[str(kind)]
+            return self.app.declared.item_kinds[str(kind)]
         what = "add" if word == "add" else "handle"
         raise Denied(
             f"{cl.shown(kind)} is not a kind of item you may {what}: {listed(yours) or 'none'}."
@@ -2403,17 +2434,21 @@ class Runtime:
     def _inbox_kinds(self, caller: Caller, word: str = "roles") -> list[str]:
         """The kinds of item whose `word`, `add` or `roles`, holds the caller's role: those it
         may add, or handle, by default. Every one for the app's owner."""
-        owner = self.is_owner(caller)
-        return [name for name, spec in self._inbox.items() if owner or caller.role in spec[word]]
+        owner = self.app.is_owner(caller)
+        return [
+            name
+            for name, spec in self.app.declared.item_kinds.items()
+            if owner or caller.role in spec[word]
+        ]
 
     def _held(self, now: datetime) -> set[str]:
         """The keys a live claim holds at `now`."""
-        return {key for record in self.claims.live(now) for key in record.keys}
+        return {key for record in self.app.claims.live(now) for key in record.keys}
 
     def _item_status(self, key: str, held: Collection[str]) -> str:
         """The status of the item of `key`: waiting, claimed while a live claim of `held`
         holds it, or done."""
-        item = self.inbox.load(key)
+        item = self.app.inbox.load(key)
         assert item is not None
         return _status(item, held)
 
@@ -2428,34 +2463,30 @@ class Runtime:
             "id": item.id,
             "subject": item.subject,
             "files": [one["name"] for one in item.files],
-            "added": self._zoned(item.added),
+            "added": self.app.zoned(item.added),
             "status": _status(item, held),
             "refusal": None if item.refusal is None else item.refusal["message"],
         }
-
-    def _zoned(self, moment: datetime) -> str:
-        """A time as an answer gives it: in the app's zone, to the second."""
-        return moment.astimezone(self._zone).isoformat(timespec="seconds")
 
     # For checks and tests
 
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
-        files = self.store.read_declared(self.store.head(), self._files)
-        return self.engine.check(self._now(), files).views
+        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
+        return self.app.engine.check(self.app.now(), files).views
 
     def change(self, caller: Caller, edit: Callable[[], None], label: str = CHANGE) -> Outcome:
         """Apply an edit made outside any action, through the invariants. For tests."""
         return self._write(
             caller,
             label,
-            lambda files, now: self._worker().edit(caller, label, files, edit),
+            lambda files, now: self.app.worker().edit(caller, label, files, edit),
         )
 
     def check(self) -> Refusal | None:
         """Run every invariant on the current data. Returns the refusal, if any."""
-        files = self.store.read_declared(self.store.head(), self._files)
-        return self.engine.check(self._now(), files).refusal
+        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
+        return self.app.engine.check(self.app.now(), files).refusal
 
     # Programs
 
@@ -2520,7 +2551,7 @@ class Runtime:
 
         `handling` is told of the handlers of the items it adds, as `inbox_add` tells it.
         """
-        self._authorize(caller, None, "programs")
+        self.app.authorize(caller, None, "programs")
         trailers = sent_trailers(request_id, remark, agent)
         version = expected_version(if_unchanged_since)
         uploads = _ProgramUploads(files, caller.id, lambda found: self.item_file(caller, found))
@@ -2578,7 +2609,7 @@ class Runtime:
             self._sweep_programs()
         lost: Lost | None = None
         for runs in range(1, _ATTEMPTS + 1):
-            base = self.store.head()
+            base = self.app.store.head()
             known = None if read_only else request_id
             answered = self._answered(caller, EXECUTE_ACTION, known, version, base)
             if answered is not None:
@@ -2642,8 +2673,8 @@ class Runtime:
         When it stops before its end, its calls are taken out of the transaction, which is as
         it was before it, unless another call came between or after them: then they stay.
         """
-        self._authorize(caller, self._writer_roles(), "transactions")
-        start = self.transactions.read_tip(caller.id, transaction, self._now())
+        self.app.authorize(caller, self.app.writer_roles(), "transactions")
+        start = self.app.transactions.read_tip(caller.id, transaction, self.app.now())
         if version is not None and version != data_version(start):
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
@@ -2666,8 +2697,8 @@ class Runtime:
             ended = LOST_RUN
         finally:
             if not isinstance(ended, Finished) and run.commits:
-                with self._locked() as now:
-                    dropped = self.transactions.drop_calls(
+                with self.app.locked() as now:
+                    dropped = self.app.transactions.drop_calls(
                         caller.id, transaction, start, run.commits, now
                     )
                 stayed = not dropped
@@ -2677,7 +2708,7 @@ class Runtime:
             return NotKept(ended, run.calls, transaction, stayed)
         assert ended is not None
         tip = run.commits[-1] if run.commits else start
-        files = self.store.changed(start, tip) if run.commits else []
+        files = self.app.store.changed(start, tip) if run.commits else []
         calls = kept_calls(run.calls)
         version = data_version(tip)
         return Executed(
@@ -2708,20 +2739,22 @@ class Runtime:
         name, arguments = call.function, dict(call.arguments)
         if run.ref is not None:
             self._check_base(run)
-        own = call.namespace == APP and (name in self._actions or name in self._queries)
+        own = call.namespace == APP and (
+            name in self.app.declared.actions or name in self.app.declared.queries
+        )
         built_in = call.namespace == CLIQUET and name in BUILT_IN
         if not own and not built_in:
             return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
         if call.positional:
             # Values given by position that no one named, as for a function the caller's
             # role may not call: refused, never dropped.
-            usable = app_functions(self.manifest, caller.role, owner=self.is_owner(caller))
+            usable = app_functions(self.app.manifest, caller.role, owner=self.app.is_owner(caller))
             return Raised(WRONG_ARGUMENTS, not_named(call, signatures(usable.namespaces)))
         theirs = [key for key in arguments if reserved(key)]
         if theirs:
             return Raised(WRONG_ARGUMENTS, _program_arguments(name, theirs, built_in))
         try:
-            if own and name in self._actions:
+            if own and name in self.app.declared.actions:
                 return self._program_action(caller, run, name, arguments)
             if own:
                 self._check_query(caller, name)
@@ -2731,7 +2764,7 @@ class Runtime:
                 return self._program_built_in(caller, run, name, arguments)
             if name in PROGRAM_TRANSACTIONS:
                 return self._program_transaction(caller, run, name, arguments)
-            if name in PROGRAM_CLAIMS and BUILT_IN[name].gets(self._access(caller)):
+            if name in PROGRAM_CLAIMS and BUILT_IN[name].gets(self.app.access(caller)):
                 return self._program_claim(caller, run, name, arguments)
         except Refused as error:
             return Raised(REFUSED, error.message)
@@ -2761,7 +2794,10 @@ class Runtime:
                 f"There is no function {APP}.{name}: Cliquet's built-ins are called on "
                 f"{CLIQUET}, without a prefix, as {CLIQUET}.{unprefixed}(...)."
             )
-        if namespace == CLIQUET and name in (*self._actions, *self._queries):
+        if namespace == CLIQUET and name in (
+            *self.app.declared.actions,
+            *self.app.declared.queries,
+        ):
             return (
                 f"There is no function {CLIQUET}.{name}: the app's own functions are called on "
                 f"{APP}, as {APP}.{name}(...)."
@@ -2774,8 +2810,8 @@ class Runtime:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
         reference `ask_for_file` gave, or an inbox item's file, which the run's uploads take.
         It passes the claims the program was given and those it took."""
-        spec = self._actions[name]
-        self._authorize(caller, spec["roles"], f"the action {name!r}")
+        spec = self.app.declared.actions[name]
+        self.app.authorize(caller, spec["roles"], f"the action {name!r}")
         self._check_items(spec, arguments)
         claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
         completing = self._completing(name, arguments, run.claims.passed)
@@ -2790,7 +2826,7 @@ class Runtime:
 
         def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
-            return self.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
+            return self.app.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
         outcome = self._program_write(
             caller, run, name, write, {}, arguments, claiming, completing, asking
@@ -2813,13 +2849,13 @@ class Runtime:
         if name in PROGRAM_INBOX:
             return self._program_inbox(caller, run, name, arguments)
         tool = BUILT_IN[name]
-        problem = tool.problem(access(self.manifest, caller.role), arguments, program=True)
+        problem = tool.problem(access(self.app.manifest, caller.role), arguments, program=True)
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         given = {key: value for key, value in arguments.items() if value is not None}
         if name in (NEEDS_YOU, DISMISS):
             return self._program_needs_you(caller, run, name, given)
-        self._authorize(caller, None, "the history")
+        self.app.authorize(caller, None, "the history")
         state = self._program_state(caller, run)
         if name == HISTORY:
             limit = given.get("limit", HISTORY_LIMIT)
@@ -2854,7 +2890,7 @@ class Runtime:
         outside the program's change, as beginning a transaction does: a read-only run can't
         make one, a run kept as one change only before it changes data, and then changes
         none. Neither is a function of a caller who doesn't get it."""
-        if not BUILT_IN[name].gets(self._access(caller)):
+        if not BUILT_IN[name].gets(self.app.access(caller)):
             return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
         if name == NEEDS_YOU:
             return Returned(self.needs_you(caller, limit=given.get("limit", NEEDS_YOU_LIMIT)))
@@ -2875,7 +2911,7 @@ class Runtime:
         the program's change, as a dismissal does (`_program_needs_you`). Neither is a function
         of a caller who doesn't get it."""
         tool = BUILT_IN[name]
-        usable = self._access(caller)
+        usable = self.app.access(caller)
         if not tool.gets(usable):
             return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
         problem = tool.problem(usable, arguments, program=True)
@@ -2911,7 +2947,7 @@ class Runtime:
         handler's change is kept on its own. None is a function of a caller who doesn't get
         it."""
         tool = BUILT_IN[name]
-        usable = self._access(caller)
+        usable = self.app.access(caller)
         if not tool.gets(usable):
             return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
         problem = tool.problem(usable, arguments, program=True)
@@ -2943,7 +2979,7 @@ class Runtime:
         outside the program's own change, so a run kept as one change may do it only before
         it changes data, and then changes none (`_ProgramRun.acted`)."""
         problem = BUILT_IN[name].problem(
-            access(self.manifest, caller.role), arguments, program=True
+            access(self.app.manifest, caller.role), arguments, program=True
         )
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
@@ -3019,7 +3055,7 @@ class Runtime:
                 asking=asking,
             )
         else:
-            with self._locked() as now:
+            with self.app.locked() as now:
                 self._check_base(run)
                 outcome = self._attempts(
                     caller,
@@ -3069,7 +3105,7 @@ class Runtime:
         change relies on, as its change would then be kept with none."""
         if run.ref is None:
             return Raised(DENIED, READ_ONLY_CLAIMS.format(name=name))
-        problem = BUILT_IN[name].problem(self._access(caller), arguments, program=True)
+        problem = BUILT_IN[name].problem(self.app.access(caller), arguments, program=True)
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         minutes, given = arguments.get("minutes"), arguments.get(CLAIM_ID)
@@ -3077,7 +3113,7 @@ class Runtime:
             if name == TAKE_CLAIM:
                 keys = arguments["keys"]
                 known = run.claims.known(keys)
-                record = None if known is None else self.claims.settled(known, self._now())
+                record = None if known is None else self.app.claims.settled(known, self.app.now())
                 if record is None or record.ended is not None:
                     record = self.take_claim(
                         caller,
@@ -3102,10 +3138,6 @@ class Runtime:
             return Raised(REFUSED, record.message or str(record))
         return Returned(claim_answer(record))
 
-    def _access(self, caller: Caller) -> Access:
-        """What the caller may use of the app: as their role, and as its owner if they are."""
-        return access(self.manifest, caller.role, owner=self.is_owner(caller))
-
     def _keep(
         self,
         caller: Caller,
@@ -3126,23 +3158,23 @@ class Runtime:
         value, printed = ended.value, ended.printed
         acted = tuple(run.acted)
         # Only this run moves its branch: its last commit is read once, without the lock.
-        tip = None if run.ref is None else self.store.head(run.ref)
-        files = [] if tip is None else self.store.changed(run.base, tip)
+        tip = None if run.ref is None else self.app.store.head(run.ref)
+        files = [] if tip is None else self.app.store.changed(run.base, tip)
         if tip is None or not files:
             if run.completed:
-                with self._locked() as now:
+                with self.app.locked() as now:
                     # Never on a stale run: one whose data moved runs again, as any other.
                     self._check_base(run)
                     if self._run_lost(caller, run, now) is None:
                         self._complete(caller, run.completed, run.claims.passed, now, None)
-            at = self.store.head() if acted else run.base
+            at = self.app.store.head() if acted else run.base
             version = data_version(at)
             effects = self._run_effects(run)
             return Executed(
                 value, None, [], [], version, runs, acted=acted, printed=printed, **effects
             )
         calls = kept_calls(run.calls)
-        with self._locked() as now:
+        with self.app.locked() as now:
             self._check_base(run)
             lost = self._run_lost(caller, run, now)
             if lost is not None:
@@ -3155,13 +3187,13 @@ class Runtime:
             ) or self._undo_refused(run.freed, now)
             if refused is not None:
                 return refused
-            self.store.check_clean()
+            self.app.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
-            lines = {CODE: self._app_blob, **trailers, CALLS: calls_value(calls)}
+            lines = {CODE: self.app.code, **trailers, CALLS: calls_value(calls)}
             message = _message(EXECUTE_ACTION, caller, lines, run.completed, run.asked, run.freed)
-            commit = self.store.squash(run.base, tip, message, caller.id, now)
-            self.store.advance(commit, run.base)
-            self.outbox.free(run.freed, now)
+            commit = self.app.store.squash(run.base, tip, message, caller.id, now)
+            self.app.store.advance(commit, run.base)
+            self.app.outbox.free(run.freed, now)
             for reverted in run.reverted:
                 self._reopen_items(reverted, now)
             # Only once its change is kept. A stop before, or right after, leaves the keys to
@@ -3188,11 +3220,11 @@ class Runtime:
         """What a program's answer lists of its effects, as `Executed` takes them: `effects`,
         those it asked for, as `_ask` answered them, then those it was answered without
         asking, whose keys are `answered`. No `effects` in an app without effects."""
-        if not self._effects:
+        if not self.app.declared.effects:
             return {"effects": None}
         pending = run.pending()
         answered = [key for key in run.answered if key not in pending]
-        listed = self._listed_effects(answered, self._now())
+        listed = self._listed_effects(answered, self.app.now())
         return {
             "effects": [*(asked or []), *listed],
             "answered": tuple(one["key"] for one in listed),
@@ -3210,7 +3242,7 @@ class Runtime:
     def _check_base(self, run: _ProgramRun) -> None:
         """Raise `_DataMoved` if someone committed since a program's run began: never for a
         direct run, which reads the data as it is."""
-        if not run.direct and self.store.head() != run.base:
+        if not run.direct and self.app.store.head() != run.base:
             raise _DataMoved
 
     def _kept_version(self, run: _ProgramRun, commit: str | None) -> str | None:
@@ -3220,7 +3252,7 @@ class Runtime:
         transaction's as long as it is."""
         if run.direct or commit is None or commit == run.base:
             return commit
-        if run.base is not None and self.store.is_ancestor(commit, run.base):
+        if run.base is not None and self.app.store.is_ancestor(commit, run.base):
             return commit
         return run.base
 
@@ -3228,43 +3260,43 @@ class Runtime:
         """The commit a program's run reads: its transaction's last, the data as it is for a
         direct run, its branch's last, or the one it began from."""
         if run.transaction is not None:
-            return self._state(caller, run.transaction)
+            return self.app.state(caller, run.transaction)
         if run.direct:
-            return self.store.head()
+            return self.app.store.head()
         if run.ref is None:
             return run.base
-        return self.store.head(run.ref) or run.base
+        return self.app.store.head(run.ref) or run.base
 
     def _program_branch(self, base: str | None) -> str:
         """Make a branch for a program's run from `base`, and mark it live in this process.
         With no data yet, the branch is made by its first commit."""
-        name = f"{_PROGRAMS}p-{int(self._now().timestamp())}-{secrets.token_hex(8)}"
+        name = f"{_PROGRAMS}p-{int(self.app.now().timestamp())}-{secrets.token_hex(8)}"
         # Made before it is marked live: a sweep meanwhile spares it, named as begun now.
         if base is not None:
-            self.store.branch(name, base)
+            self.app.store.branch(name, base)
         with _LIVE_LOCK:
-            _LIVE.add((self.store.git_dir, name))
+            _LIVE.add((self.app.store.git_dir, name))
         return name
 
     def _end_program_branch(self, name: str) -> None:
         """Drop a program's branch: what it kept, its run kept on HEAD."""
         try:
-            self.store.drop(name)
+            self.app.store.drop(name)
         finally:
             with _LIVE_LOCK:
-                _LIVE.discard((self.store.git_dir, name))
+                _LIVE.discard((self.app.store.git_dir, name))
 
     def _sweep_programs(self) -> None:
         """Drop the branches left by runs that stopped without dropping theirs, as when the
         process stopped: those not live in this process, and idle for `_PROGRAM_IDLE`."""
-        now = self._now()
+        now = self.app.now()
         with _LIVE_LOCK:
-            live = {name for git_dir, name in _LIVE if git_dir == self.store.git_dir}
-        for name, tip in self.store.tips(_PROGRAMS).items():
+            live = {name for git_dir, name in _LIVE if git_dir == self.app.store.git_dir}
+        for name, tip in self.app.store.tips(_PROGRAMS).items():
             found = _PROGRAM_REF.fullmatch(name)
             began = datetime.fromtimestamp(int(found[1]), UTC) if found else tip.time
             if name not in live and max(began, tip.time) + _PROGRAM_IDLE <= now:
-                self.store.drop(name)
+                self.app.store.drop(name)
 
     # History
 
@@ -3279,8 +3311,8 @@ class Runtime:
         owner. With `since`, a time or a version, only those made after the data it names
         (see `_then`), as for `changes_since`. With a `transaction`, the history of its
         branch."""
-        self._authorize(caller, None, "the history")
-        return self._history(caller, self._state(caller, transaction), limit, since)
+        self.app.authorize(caller, None, "the history")
+        return self._history(caller, self.app.state(caller, transaction), limit, since)
 
     def _history(
         self, caller: Caller, head: str | None, limit: int, since: str | None
@@ -3289,7 +3321,7 @@ class Runtime:
         then = None if since is None else self._then(since, head)[0]
         if head is None:
             return []
-        return self.store.log(since=then, limit=limit, caller=self._whose(caller), ref=head)
+        return self.app.store.log(since=then, limit=limit, caller=self._whose(caller), ref=head)
 
     def changes_since(
         self,
@@ -3315,10 +3347,10 @@ class Runtime:
         names the commits it compared, `then` and `now`, for every caller, as a query's
         version does.
         """
-        self._authorize(caller, None, "the history")
+        self.app.authorize(caller, None, "the history")
         self._check_changes(caller, query, arguments)
         return self._changes_since(
-            caller, query, arguments, since, self._state(caller, transaction)
+            caller, query, arguments, since, self.app.state(caller, transaction)
         )
 
     def _check_changes(self, caller: Caller, query: object, arguments: object) -> None:
@@ -3328,8 +3360,8 @@ class Runtime:
             raise InvalidArguments("query must be the name of one of your queries")
         if not isinstance(arguments, dict):
             raise InvalidArguments(f"arguments must be an object: the arguments of {query}")
-        yours = list(access(self.manifest, caller.role).queries)
-        if self.is_owner(caller) or not self.manifest["roles"]:
+        yours = list(access(self.app.manifest, caller.role).queries)
+        if self.app.is_owner(caller) or not self.app.manifest["roles"]:
             self._check_query(caller, query)
         elif query not in yours:
             # The same answer for a query the app lacks and one the role may not use, so a
@@ -3346,30 +3378,36 @@ class Runtime:
     ) -> dict[str, Any]:
         """What changed in a query's answer since `since`, in `head`'s history, as
         `changes_since` says, once `_check_changes` let the call through."""
-        now = self._now()
+        now = self.app.now()
         # The same claims, what needs the caller and effects on both sides: what changed is
         # the data's.
         seen = self._shown(caller, now, query, "queries")
         then, shown = self._then(since, head)
-        current = self.store.read_declared(head, self._files)
-        old = current if then == head else self.store.read_declared(then, self._files)
+        current = self.app.store.read_declared(head, self.app.declared.files)
+        old = (
+            current if then == head else self.app.store.read_declared(then, self.app.declared.files)
+        )
         added: list[Any] = []
         removed: list[Any] = []
         if old != current:
             # The old data first, so a failure there throws no work away. No state: the
             # worker keeps one snapshot of the data, which stays the current one.
             try:
-                before = self.engine.query_json(caller, now, query, arguments, old, None, **seen)
+                before = self.app.engine.query_json(
+                    caller, now, query, arguments, old, None, **seen
+                )
             except (AppFailed, AppError, Refused) as error:
                 if isinstance(error, AppFailed) and error.kind == NotRead.__name__:
                     raise  # the same on any data
                 told = f"{query} can't run on the data of {shown}."
                 raise OldData(f"{told} Ask about a later time or version.") from error
-            answer = self.engine.query_json(caller, now, query, arguments, current, head, **seen)
+            answer = self.app.engine.query_json(
+                caller, now, query, arguments, current, head, **seen
+            )
             added, removed = _difference(before, answer)
         else:
             # The same data: the same answer. Run once, so bad arguments are still told.
-            self.engine.query_json(caller, now, query, arguments, current, head, **seen)
+            self.app.engine.query_json(caller, now, query, arguments, current, head, **seen)
         changes = {
             "query": query,
             "since": shown,
@@ -3395,14 +3433,14 @@ class Runtime:
         if isinstance(since, str) and FULL_ID.fullmatch(since):
             if since == NULL_ID:
                 return None, since
-            if head is not None and (since == head or self.store.is_ancestor(since, head)):
+            if head is not None and (since == head or self.app.store.is_ancestor(since, head)):
                 return since, since
             raise InvalidArguments(
                 f"since {since} is no version of this data. Pass a time, or the "
                 f"{DATA_VERSION} of an answer from this app."
             )
         when = parse_time(since)
-        return (None if head is None else self.store.at(when, head)), when.isoformat()
+        return (None if head is None else self.app.store.at(when, head)), when.isoformat()
 
     def revert(
         self,
@@ -3424,8 +3462,8 @@ class Runtime:
         out, and the refusal names it. An undo that freed keys is never undone: the refusal
         names them, to be asked for again.
         """
-        self._authorize(caller, None, "the history")
-        run, trailers, arguments = self._undo(caller, commit, self._state(caller, transaction))
+        self.app.authorize(caller, None, "the history")
+        run, trailers, arguments = self._undo(caller, commit, self.app.state(caller, transaction))
         return self._write(
             caller,
             REVERT_ACTION,
@@ -3453,10 +3491,12 @@ class Runtime:
             if visible is None:
                 raise StoreError(f"{commit} is not in this app's history. {hint}")
             raise StoreError(f"{commit} didn't change this app's data. {hint}")
-        self._authorize(caller, self._undo_roles(entry), f"undoing {entry.action or 'this change'}")
-        parent = self.store.parent(entry.commit)
-        before = self.store.read_declared(parent, self._files)
-        after = self.store.read_declared(entry.commit, self._files)
+        self.app.authorize(
+            caller, self._undo_roles(entry), f"undoing {entry.action or 'this change'}"
+        )
+        parent = self.app.store.parent(entry.commit)
+        before = self.app.store.read_declared(parent, self.app.declared.files)
+        after = self.app.store.read_declared(entry.commit, self.app.declared.files)
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             if entry.freed:
@@ -3467,7 +3507,7 @@ class Runtime:
                     they="they" if many else "it",
                 )
                 return Refusal(message=told)
-            return self.engine.apply(
+            return self.app.engine.apply(
                 caller, REVERT_ACTION, files, undo_files(files, before, after, entry.commit)
             )
 
@@ -3480,18 +3520,20 @@ class Runtime:
         actions = [entry.action or ""]
         if entry.action == EXECUTE_ACTION and entry.calls:
             actions = [str(call.get("action")) for call in entry.calls]
-        specs = [self._actions[name] for name in actions if name in self._actions]
+        specs = [
+            self.app.declared.actions[name] for name in actions if name in self.app.declared.actions
+        ]
         if not specs:
-            return self._writer_roles()
+            return self.app.writer_roles()
         limited = [spec["roles"] for spec in specs if spec["roles"] is not None]
         if not limited:
             return None
-        return [role for role in self.manifest["roles"] if all(role in r for r in limited)]
+        return [role for role in self.app.manifest["roles"] if all(role in r for r in limited)]
 
     def _whose(self, caller: Caller) -> str | None:
         """Whose changes the caller sees: their own, by their id as a commit's trailer
         holds it, or None, every one, for the owner."""
-        return None if self.is_owner(caller) else trailer_value(caller.id)
+        return None if self.app.is_owner(caller) else trailer_value(caller.id)
 
     def _visible(
         self, caller: Caller, commit: str, head: str | None
@@ -3500,13 +3542,13 @@ class Runtime:
         `head`'s history holds it and the caller may see it: any commit for the app's owner,
         one of their own changes for anyone else."""
         try:
-            full = self.store.resolve(commit)
+            full = self.app.store.resolve(commit)
         except StoreError:
             return None
-        if head is None or not self.store.is_ancestor(full, head):
+        if head is None or not self.app.store.is_ancestor(full, head):
             return None
         # Resolved once: `entry` reads the commit by its full id.
-        entry = self.store.entry(full)
+        entry = self.app.store.entry(full)
         whose = self._whose(caller)
         if whose is not None and (entry is None or entry.caller != whose):
             return None
@@ -3532,7 +3574,7 @@ class Runtime:
     ) -> Outcome:
         trailers = {**(trailers or {}), **sent_trailers(request_id, remark, agent)}
         version = expected_version(unchanged_since)
-        with self._locked() as now:
+        with self.app.locked() as now:
             if transaction is None:
                 return self._attempts(
                     caller,
@@ -3547,7 +3589,7 @@ class Runtime:
                     completing,
                     asking,
                 )
-            record = self.transactions.open(caller.id, transaction, now)
+            record = self.app.transactions.open(caller.id, transaction, now)
             trailers[TRANSACTION] = record.id
             ref = tx.ref(record.id)
             if asking is not None:
@@ -3569,7 +3611,7 @@ class Runtime:
                 asking,
             )
             passed = () if completing is None else completing.passed
-            self.transactions.called(record, outcome, label, arguments or {}, passed)
+            self.app.transactions.called(record, outcome, label, arguments or {}, passed)
             return outcome
 
     def _attempts(
@@ -3601,7 +3643,7 @@ class Runtime:
         """
         for attempt in range(1, _ATTEMPTS + 1):
             try:
-                base = self.store.head(ref)
+                base = self.app.store.head(ref)
                 answered = self._answered(caller, label, request_id, version, base)
                 if answered is not None:
                     return answered
@@ -3611,7 +3653,7 @@ class Runtime:
                 live = None
                 if claiming is not None:
                     keys = claiming.keys(claiming.arguments)
-                    live = self.claims.live(now) if keys or claiming.given else None
+                    live = self.app.claims.live(now) if keys or claiming.given else None
                     refused = self._check_claims(caller, claiming, keys, live or [], now)
                     if refused is not None:
                         return refused
@@ -3619,7 +3661,7 @@ class Runtime:
                     caller, label, now, run, trailers, ref, base, claiming, live, completing, asking
                 )
             except Moved:
-                self.outbox.forget()
+                self.app.outbox.forget()
                 # Someone committed outside Cliquet meanwhile. Actions have no other
                 # effect than their commit, so running it again on the new state is safe.
                 if attempt == _ATTEMPTS:
@@ -3649,13 +3691,13 @@ class Runtime:
     ) -> Committed | None:
         """The outcome of a call already committed under this request id, if any, in the
         history of `base`."""
-        entry = self.store.find_request(request_id, base)
+        entry = self.app.store.find_request(request_id, base)
         if entry is None:
             return None
         own = entry.caller == trailer_value(caller.id)
         if entry.action != label or not own:
             # Who used it, and for what, is someone else's history.
-            mine = own or self.is_owner(caller)
+            mine = own or self.app.is_owner(caller)
             how = f" by {entry.caller} for {entry.action} ({entry.commit[:7]})" if mine else ""
             raise InvalidArguments(
                 f"{REQUEST_ID} {request_id!r} was already used{how}. Use a new id for a new call."
@@ -3697,9 +3739,9 @@ class Runtime:
         elsewhere, once a program or a transaction keeps it."""
         if ref == "HEAD":
             # It finishes a write cut off after its commit, which leaves HEAD where it is.
-            self.store.check_clean()
+            self.app.store.check_clean()
         # A transaction's branch is in git only: the files on disk are HEAD's.
-        files = self.store.read_declared(base, self._files)
+        files = self.app.store.read_declared(base, self.app.declared.files)
         try:
             result = run(files, now)
         except Refused as e:
@@ -3719,7 +3761,7 @@ class Runtime:
                 return refused
             keys = claiming.keys(result.keyed)
             if live is None and (keys or claiming.given):
-                live = self.claims.live(now)
+                live = self.app.claims.live(now)
             refused = self._check_claims(caller, claiming, keys, live or [], now)
             if refused is not None:
                 return refused
@@ -3773,19 +3815,19 @@ class Runtime:
             return refused
         # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
         stored = UNDO if REVERTS in trailers else label
-        lines = {CODE: self._app_blob, **trailers}
+        lines = {CODE: self.app.code, **trailers}
         message = _message(stored, caller, lines, completed, asked, freed)
-        commit = self.store.commit(base, result.files, message, caller.id, now, ref=ref)
+        commit = self.app.store.commit(base, result.files, message, caller.id, now, ref=ref)
         effects = None
         if ref == "HEAD":
-            self.outbox.free(freed, now)
+            self.app.outbox.free(freed, now)
             if REVERTS in trailers:
                 self._reopen_items(trailers[REVERTS], now)
             # Its effects first, then the keys it completes, as a program keeps them: one it
             # completes too is done. A call on its own, as from a screen, has no agent to
             # perform what it asks: each effect waits, for an agent to claim, but in the test
             # harness.
-            if self._effects:
+            if self.app.declared.effects:
                 agent, request = trailers.get(AGENT), trailers.get(REQUEST)
                 claim = asking is not None and asking.claim
                 effects = self._ask(
@@ -3804,42 +3846,6 @@ class Runtime:
             freed=freed,
             effects=effects,
         )
-
-    # Helpers
-
-    @contextmanager
-    def _locked(self) -> Generator[datetime]:
-        """The app's write lock, in this process and across processes, and the time once it is
-        held: a write is dated when it lands, since dated while it waited, it could land after
-        a check made since that date."""
-        with self._write_lock, self.store.write_lock():
-            # What the history said of keys never asked may be stale once another write ran.
-            self.outbox.forget()
-            yield self._now()
-
-    def _now(self) -> datetime:
-        now = self._clock()
-        if now.tzinfo is None:
-            raise ValueError("the runtime's clock must return a timezone-aware datetime")
-        return now
-
-    def _authorize(self, caller: Caller, roles: list[str] | None, what: str) -> None:
-        app_roles = self.manifest["roles"]
-        if not app_roles:
-            return
-        if caller.role not in app_roles:
-            raise Denied(f"{caller.role!r} is not a role of this app ({', '.join(app_roles)})")
-        if roles is not None and caller.role not in roles:
-            raise Denied(f"the role {caller.role!r} may not use {what}")
-
-    def _writer_roles(self) -> list[str]:
-        actions = self._actions.values()
-        return [r for r in self.manifest["roles"] if any(r in a["roles"] for a in actions)]
-
-    def _worker(self) -> Worker:
-        if not isinstance(self.engine, Worker):
-            raise TypeError("this needs the app's code in this process")
-        return self.engine
 
 
 @dataclass(frozen=True)
@@ -3926,8 +3932,8 @@ class _AppFiles:
     claims: cl.Claims
 
     def shown(self, every: bool, roles: Collection[str | None]) -> set[str]:
-        """The claimables whose dropped items a caller sees (`_shown_claimables`)."""
-        return _shown_claimables(self.drops, self.kinds, self.manifest["roles"], every, roles)
+        """The claimables whose dropped items a caller sees (`shown_claimables`)."""
+        return shown_claimables(self.drops, self.kinds, self.manifest["roles"], every, roles)
 
     def handled(self, every: bool, roles: Collection[str | None]) -> dict[str, Mapping[str, Any]]:
         """The inbox's kinds a caller handles: `every` one, or those one of `roles` does."""
@@ -3942,7 +3948,7 @@ class _AppFiles:
     ) -> list[tuple[fx.State, str]]:
         """The effects a caller sees that need someone at `now` (`_needing`)."""
         # An effect is seen by its claimable's roles, as a dropped item.
-        seen = _shown_claimables(self.effects, self.kinds, self.manifest["roles"], every, roles)
+        seen = shown_claimables(self.effects, self.kinds, self.manifest["roles"], every, roles)
         states = fx.Outbox(self.git_dir).open(seen)
         return _needing(states, self.claims.holds, now)
 
@@ -3951,8 +3957,8 @@ def _app_files(manifest: Mapping[str, Any], data_dir: Path, git_dir: Path) -> _A
     """What an app's files say of its claims, effects and inbox: those of its repository,
     `git_dir`, beside its data, in `data_dir`, as its live version's `manifest` reads them.
     None for an app whose actions complete nothing, with no effect and no inbox."""
-    completes = frozenset(one for spec in manifest["actions"] for one in _completes(spec))
-    effects = {spec["name"] for spec in manifest["actions"] if _effect_key(spec)}
+    completes = frozenset(one for spec in manifest["actions"] for one in completed_claimables(spec))
+    effects = {spec["name"] for spec in manifest["actions"] if effect_key(spec)}
     inbox = {spec["name"]: spec for spec in manifest.get("inbox", [])}
     if not completes and not effects and not inbox:
         return None
@@ -3963,7 +3969,7 @@ def _app_files(manifest: Mapping[str, Any], data_dir: Path, git_dir: Path) -> _A
         return tx.Transactions(GitStore(data_dir), "")
 
     kinds = {one["name"]: one for one in manifest.get("claimables", [])}
-    # An effect's claimable drops nothing: its outbox lists it (`Runtime._serve`).
+    # An effect's claimable drops nothing: its outbox lists it (`Declared.drops`).
     drops = completes - {name for name, kind in kinds.items() if kind.get("once")}
     claims = cl.Claims(git_dir, lambda one, at: transactions().ended_at(one, at), drops)
     return _AppFiles(manifest, git_dir, effects, inbox, kinds, drops, claims)
@@ -4061,36 +4067,6 @@ def _dropped(claims: cl.Claims, now: datetime) -> Callable[[str], bool]:
     return lambda key: key in pending or claims.dropped.has(key)
 
 
-def _shown_claimables(
-    completes: Collection[str],
-    kinds: Mapping[str, Mapping[str, Any]],
-    app_roles: Collection[str],
-    every: bool,
-    roles: Collection[str | None],
-) -> set[str]:
-    """The claimables whose dropped items a caller sees: of those the version `completes`,
-    `every` one to the owner, else those one of their `roles` may claim, as `kinds` says."""
-    if every:
-        return set(completes)
-    return {
-        name
-        for name in completes
-        if any(role in _claimable_roles(kinds, name, app_roles) for role in roles)
-    }
-
-
-def _claimable_roles(
-    kinds: Mapping[str, Mapping[str, Any]], name: str, app_roles: Collection[str]
-) -> list[str]:
-    """The roles that may claim the claimable `name`, as `kinds` declares it: every role of
-    the app, `app_roles`, for one declared with no roles, and none for one not declared."""
-    kind = kinds.get(name)
-    if kind is None:
-        return []
-    roles = kind.get("roles")
-    return list(app_roles if roles is None else roles)
-
-
 def _count(claims: cl.Claims, shown: set[str], now: datetime) -> int:
     """How many items of the `shown` claimables need someone at `now`, with those not kept,
     opening none of them."""
@@ -4146,19 +4122,6 @@ def _not_kept(claims: cl.Claims, shown: set[str], counted: list[str]) -> int:
     next sweep only counts."""
     counts = claims.dropped.not_kept()
     return sum(counts.get(name, 0) for name in shown) + sum(1 for name in counted if name in shown)
-
-
-def _completes_by_argument(spec: Mapping[str, Any]) -> dict[str, list[str]]:
-    """An action's `completes`, as its manifest declares it: the claimables each of its
-    arguments completes, by its name in the schema. Read with care: it comes from a sandbox."""
-    completes = spec.get("completes")
-    if not isinstance(completes, dict):
-        return {}
-    return {
-        str(name): [one for one in claimables if isinstance(one, str)]
-        for name, claimables in completes.items()
-        if isinstance(claimables, list)
-    }
 
 
 def _needing(
@@ -4268,20 +4231,6 @@ def _unclaimable_effect(
     return Refusal(message=f"{key} {told}. Nothing was claimed.")
 
 
-def _effect_key(spec: Mapping[str, Any]) -> str | None:
-    """The argument an effect's key is made of, by its name in the schema, as its manifest
-    declares it: None for an action that isn't an effect. Read with care: it comes from a
-    sandbox."""
-    effect = spec.get("effect")
-    key = effect.get("key") if isinstance(effect, dict) else None
-    return key if isinstance(key, str) and key else None
-
-
-def _completes(spec: Mapping[str, Any]) -> list[str]:
-    """The claimables an action completes, for any of its arguments."""
-    return [one for claimables in _completes_by_argument(spec).values() for one in claimables]
-
-
 def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
     """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
     order: unchanged under none."""
@@ -4362,10 +4311,6 @@ def inbox_files(files: object) -> dict[str, bytes]:
         return {name: base64.b64decode(content, validate=True) for name, content in files.items()}
     except binascii.Error:
         raise InvalidArguments(told) from None
-
-
-def _blob_id(content: bytes) -> str:
-    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
 
 
 def _message(

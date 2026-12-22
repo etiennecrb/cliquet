@@ -131,7 +131,7 @@ def office(tmp_path: Path) -> Iterator[Office]:
     rt = make_app(
         tmp_path / "office", COMMITMENTS, {"log.txt": ""}, owner="sam", clock=lambda: clock[0]
     )
-    rt.engine = Counted(rt.engine)  # ty: ignore[invalid-assignment]
+    rt.app.engine = Counted(rt.engine)  # ty: ignore[invalid-assignment]
     yield Office(rt, clock)
     rt.close()
 

@@ -233,7 +233,7 @@ class Office:
 
     def sweep(self) -> None:
         """Make every claim's end durable, as the next write does."""
-        with self.rt._locked() as now:
+        with self.rt.app.locked() as now:
             self.rt.claims.sweep(now)
 
 
@@ -310,7 +310,7 @@ def test_reading_what_needs_you_runs_no_app_code_and_writes_nothing(office: Offi
     office.sweep()
     office.at(31)
     counted = Counted(office.rt.engine)
-    office.rt.engine = counted  # ty: ignore[invalid-assignment]
+    office.rt.app.engine = counted  # ty: ignore[invalid-assignment]
     before = stored(office.rt)
     assert office.keys() == ["investigation:r-12", "investigation:r-13"]
     assert office.rt.needs_you_count(OWNER) == 2
@@ -941,7 +941,7 @@ def test_the_files_alone_count_what_needs_you_as_the_runtime_does(office: Office
     office.take(RUN_B, "investigation:r-14", transaction=transaction)
     office.at(31)
     counted = Counted(office.rt.engine)
-    office.rt.engine = counted  # ty: ignore[invalid-assignment]
+    office.rt.app.engine = counted  # ty: ignore[invalid-assignment]
     before = stored(office.rt)
     for _ in range(2):
         assert counted_from_files(office, owner=True, roles=[]) == 3
