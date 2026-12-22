@@ -166,8 +166,8 @@ def parse_key(key: str) -> tuple[str, int] | None:
 
 
 class Inbox:
-    """The inbox of one repository. `add`, `complete`, `reopen` and `refused` write, under
-    the runtime's lock; the rest only read, and take none."""
+    """The inbox of one repository. `add`, `complete`, `reopen`, `dismiss` and `refused`
+    write, under the runtime's lock; the rest only read, and take none."""
 
     def __init__(self, git_dir: Path) -> None:
         self.folder = git_dir / "app" / "inbox"
