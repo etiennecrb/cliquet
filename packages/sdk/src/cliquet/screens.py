@@ -31,7 +31,7 @@ from jinja2 import (
 from pydantic import BaseModel, ValidationError
 
 from cliquet import icons, tools, vocabulary
-from cliquet.errors import AppError, Problem
+from cliquet.errors import AppError, Problem, shortened
 
 # The version of a screen's format, which the renderer page draws.
 FORMAT = 1
@@ -632,7 +632,7 @@ def _shape_problem(body: object) -> str | None:
             and isinstance(node[1], dict)
             and all(isinstance(k, str) and isinstance(v, str) for k, v in node[1].items())
         ):
-            size += sum(len(k) + len(v) for k, v in node[1].items())
+            size += len(node[0]) + sum(len(k) + len(v) for k, v in node[1].items())
             stack += [(child, depth + 1) for child in node[2:]]
         else:
             return "a part of the screen isn't [tag, {attributes}, ...children] or text"
@@ -653,10 +653,10 @@ def _elements(body: list[Any]) -> Iterator[tuple[list[Any], list[list[Any]]]]:
 
 
 def _describe(node: list[Any]) -> str:
-    """An element as the person reading a problem finds it in their template."""
+    """An element as the person reading a problem finds it in their template, a long value cut."""
     attributes = node[1]
     shown = [
-        f'{key}="{attributes[key]}"'
+        f'{key}="{shortened(attributes[key], 200)}"'
         for key in ("data-call", "data-view", "name", "id", "type", "class", "href")
         if key in attributes
     ][:2]
@@ -1843,6 +1843,10 @@ def _schema(spec: dict[str, Any] | None) -> tuple[set[str], set[str]]:
 # How many unknown classes of one screen get a "did you mean": the hint costs a search of every
 # class, and a screen a sandbox made up may hold thousands.
 _HINTS = 20
+# How many problems a check tells, and what it says when there are others: each one quotes its
+# element, so a short screen could make the server write a hundred times its size.
+_MOST_PROBLEMS = 200
+_MORE_PROBLEMS = f"the screen has more problems than these {_MOST_PROBLEMS}: fix these first."
 
 
 class _Checking:
@@ -1858,13 +1862,22 @@ class _Checking:
         self.queries = {spec["name"] for spec in manifest["queries"]}
         # Each action's input schema, whichever role may call it.
         self.inputs = {spec["name"]: spec["input_schema"] for spec in manifest["actions"]}
-        self.problems: list[str] = []
+        # Each problem once, in the order found.
+        self.problems: dict[str, None] = {}
         self.called: dict[str, dict[str, Any]] = {}
         # The icons the screen's grids draw for their actions, beside those its tree names.
         self.drawn: set[str] = set()
         self._classes: dict[str, str | None] = {}
         self._icons: dict[str, str] = {}
         self._hinted = 0
+
+    def tell(self, *problems: str) -> None:
+        """Keep each problem, up to the last one a check tells."""
+        for problem in problems:
+            if len(self.problems) < _MOST_PROBLEMS:
+                self.problems[problem] = None
+            elif problem not in self.problems:
+                self.problems[_MORE_PROBLEMS] = None
 
     def usable_action(self, name: str) -> dict[str, Any] | None:
         """The action `name` as the screen's tools list it, if the role may call it, else
@@ -1908,7 +1921,7 @@ class _Checking:
         else:
             choices = tools.listed(sorted(self.usable.actions)) or "no action"
             why = f"the app has no action {name}. This role may call {choices}."
-        self.problems.append(f'data-call="{name}": {why}')
+        self.tell(f'data-call="{name}": {why}')
         return None
 
     def usable_view(self, name: str) -> dict[str, Any] | None:
@@ -1923,12 +1936,12 @@ class _Checking:
             self.called[name] = entry
             return entry
         if name in self.views:
-            self.problems.append(
+            self.tell(
                 f'data-view="{name}": the role {self.role!r} may not open {name}. Lay the link '
                 "out only for the roles that may."
             )
         else:
-            self.problems.append(
+            self.tell(
                 f'data-view="{name}": the app has no view {name}. Its views are '
                 f"{tools.listed(sorted(self.views))}."
             )
@@ -1964,7 +1977,7 @@ def check(
     out, the view itself included, each with its kind and its input schema.
     """
     checking = _checked(body, arguments, manifest, role, view)
-    return checking.problems, checking.called
+    return list(checking.problems), checking.called
 
 
 def _checked(
@@ -1972,14 +1985,13 @@ def _checked(
 ) -> _Checking:
     """The check of a screen for a caller with `role`: see `check`."""
     checking = _Checking(manifest, role, view)
-    problems = checking.problems
     shape = _shape_problem(body)
     if shape is not None:
-        problems.append(shape)
+        checking.tell(shape)
         return checking
     assert isinstance(body, list)
     if not isinstance(arguments, dict):
-        problems.append("the screen's arguments aren't a JSON object")
+        checking.tell("the screen's arguments aren't a JSON object")
         return checking
     checking.open_view(view)
     ids: dict[str, int] = {}
@@ -2008,27 +2020,25 @@ def _checked(
             stats.append(node)
         problem = vocabulary.element_problem(tag)
         if problem is not None:
-            problems.append(problem)
+            checking.tell(problem)
             continue
-        problems += [
-            _attribute_problem(node, name)
-            for name in attributes
-            if not vocabulary.allows(tag, name)
-        ]
+        for name in attributes:
+            if not vocabulary.allows(tag, name):
+                checking.tell(_attribute_problem(node, name))
         for name in attributes.get("class", "").split():
             problem = checking.class_problem(name)
             if problem is None:
                 problem = vocabulary.class_place_problem(name, tag)
             if problem is not None:
-                problems.append(problem)
-        problems += _variant_problems(node)
+                checking.tell(problem)
+        checking.tell(*_variant_problems(node))
         if "id" in attributes:
             ids[attributes["id"]] = ids.get(attributes["id"], 0) + 1
         if tag == "label" and "for" in attributes:
             labelled_for.add(attributes["for"])
         in_form = any(one[0] == "form" for one in around)
         if tag == "input" and attributes.get("type", "text") not in vocabulary.INPUT_TYPES:
-            problems.append(
+            checking.tell(
                 f"{_describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
                 f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
             )
@@ -2036,88 +2046,83 @@ def _checked(
         if tag == "button" and not _opens(node):
             kind = attributes.get("type", "submit")
             if kind not in vocabulary.BUTTON_TYPES:
-                problems.append(
+                checking.tell(
                     f"{_describe(node)}: a button of type {kind!r} does nothing, since a screen "
                     "runs no script of its own. Use a form with data-call or data-view, and a "
                     "submit button."
                 )
             elif not in_form:
-                problems.append(
+                checking.tell(
                     f"{_describe(node)} is outside any form, so it does nothing. Put it in a "
                     "<form> with data-call or data-view."
                 )
         if tag in _FIELDS:
             choice = tag == "input" and attributes.get("type") in ("radio", "checkbox")
             if not in_form and not choice:
-                problems.append(
+                checking.tell(
                     f"{_describe(node)} is outside any form, so what is typed in it goes "
                     "nowhere. Put it in a <form> with data-call or data-view."
                 )
             fields.append((node, around))
         if tag == "form":
             if in_form:
-                problems.append("a form is inside another form: close the first one before.")
+                checking.tell("a form is inside another form: close the first one before.")
             _form_problems(node, around, checking)
         if tag == "a":
             _link_problems(node, checking)
         if tag == "table":
             problem = _wide_table_problem(node, around)
             if problem is not None:
-                problems.append(problem)
+                checking.tell(problem)
         if tag in ("button", "a") and not _named(node):
-            problems.append(
+            checking.tell(
                 f"{_describe(node)} shows only an icon, so a screen reader has no name to read. "
                 'Give it aria-label, such as aria-label="Close", or words beside the icon.'
             )
         if "data-icon" in attributes and vocabulary.allows(tag, "data-icon"):
-            problems += _icon_problems(node, checking)
+            checking.tell(*_icon_problems(node, checking))
         if tag == "data":
-            problems += _data_problems(node)
+            checking.tell(*_data_problems(node))
         if "data-chart" in attributes:
             wrong = chart_problem(attributes["data-chart"])
             if wrong is not None:
-                problems.append(wrong)
+                checking.tell(wrong)
             if len(node) > 2:
-                problems.append(
+                checking.tell(
                     "an element with data-chart must be empty: the renderer draws the chart, and "
                     "a table of its numbers for screen readers, in it."
                 )
         if "data-grid" in attributes and vocabulary.allows(tag, "data-grid"):
             if "data-chart" in attributes:
-                problems.append(
+                checking.tell(
                     "an element takes data-chart or data-grid, not both: put the chart and the "
                     "grid in a <div> each."
                 )
             wrong = grid_problem(attributes["data-grid"], checking)
             if wrong is not None:
-                problems.append(wrong)
+                checking.tell(wrong)
             if len(node) > 2:
-                problems.append(
+                checking.tell(
                     "an element with data-grid must be empty: the renderer draws the table, its "
                     "search, filters and pages in it."
                 )
     tablists.sort(key=lambda found: found[0])
-    problems += _tab_problems([(node, parent) for _, node, parent in tablists], tab_parts)
-    problems += _popover_problems(popovers)
-    problems += _stats_problems(stats)
-    problems += [
-        f'id="{name}" is given to {count} elements: an id names one element.'
-        for name, count in ids.items()
-        if count > 1
-    ]
-    problems += [
-        f'<label for="{name}"> names no element: give the field id="{name}".'
-        for name in sorted(labelled_for - set(ids))
-    ]
+    checking.tell(*_tab_problems([(node, parent) for _, node, parent in tablists], tab_parts))
+    checking.tell(*_popover_problems(popovers))
+    checking.tell(*_stats_problems(stats))
+    for name, count in ids.items():
+        if count > 1:
+            checking.tell(f'id="{name}" is given to {count} elements: an id names one element.')
+    for name in sorted(labelled_for - set(ids)):
+        checking.tell(f'<label for="{name}"> names no element: give the field id="{name}".')
     for node, around in fields:
         if not _labelled(node, around, labelled_for):
-            problems.append(
+            checking.tell(
                 f"{_describe(node)} has no label. Wrap it in a <label> with its words, or put a "
                 '<label for="…"> before it and give it that id, or give it aria-label. A '
                 "placeholder isn't a label: it goes away as soon as the person types, and a "
                 "<legend> names a group of choices, not one field."
             )
-    checking.problems = list(dict.fromkeys(problems))
     return checking
 
 
@@ -2150,7 +2155,7 @@ def _given(attributes: dict[str, str], checking: _Checking) -> dict[str, Any]:
         return {}
     found, wrong = _json_object(attributes["data-args"], "data-args")
     if wrong:
-        checking.problems.append(wrong)
+        checking.tell(wrong)
     return found or {}
 
 
@@ -2163,8 +2168,8 @@ def _lay_out_problems(
     if entry is not None:
         takes, _ = _schema(entry["input"])
         where = f'data-view="{target}"'
-        checking.problems += _argument_problems(
-            where, target or checking.view, takes, set(), given, names
+        checking.tell(
+            *_argument_problems(where, target or checking.view, takes, set(), given, names)
         )
 
 
@@ -2172,10 +2177,9 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
     """What is wrong with one form, inside the elements `around` it: what it calls, its
     arguments and its buttons."""
     attributes = form[1]
-    problems = checking.problems
     calls, opens = "data-call" in attributes, "data-view" in attributes
     if calls == opens:
-        problems.append(
+        checking.tell(
             "a form needs data-call (to call an action) or data-view (to lay a view out "
             "again), and only one of them."
         )
@@ -2200,20 +2204,20 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
     # Not month or week: Firefox and Safari show them as plain text.
     picker = opens and bool(fields) and all(kind in _PICKERS for kind in fields)
     if not picker and not any(b[1].get("type", "submit") == "submit" for b in buttons):
-        problems.append(
+        checking.tell(
             f"{where} has no submit button, so it can never be sent. Add one, or, in a "
             'data-view form, make every field a named <select> or <input type="date">: the '
             "form is then sent as they change."
         )
     if filled > 1:
-        problems.append(
+        checking.tell(
             f"{where} has {filled} main buttons, each filled in its colour: a form has one. Give "
             'the others class="outline" or class="ghost".'
         )
     if opens:
         for then in ("data-then", "data-then-result"):
             if then in attributes:
-                problems.append(
+                checking.tell(
                     f"{then} is for a form with data-call: data-view lays the view out "
                     "with the form's own fields."
                 )
@@ -2224,7 +2228,7 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
     if "data-then" in attributes:
         then, wrong = _json_object(attributes["data-then"], "data-then")
         if wrong:
-            problems.append(wrong)
+            checking.tell(wrong)
         # data-then changes this view's arguments, after the call.
         if then:
             _view_argument_problems(f'data-call="{tool}"', then, "data-then sets", checking)
@@ -2234,15 +2238,17 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
         takes, required = _schema(entry["input"])
         upload = checking.usable.actions[tool].get("file_argument")
         if upload is not None and (upload in required or upload in names | set(given)):
-            problems.append(
+            checking.tell(
                 f'data-call="{tool}": its argument {upload} is a file the person uploads, '
                 "and a form can't send one. Leave the action to agents, who ask for the file "
                 "with ask_for_file."
             )
             required = required - {upload}
         # A form may also give the person's remark on the change, as `app_remark`.
-        problems += _argument_problems(
-            f'data-call="{tool}"', tool, takes | {tools.FORM_REMARK}, required, given, names
+        checking.tell(
+            *_argument_problems(
+                f'data-call="{tool}"', tool, takes | {tools.FORM_REMARK}, required, given, names
+            )
         )
 
 
@@ -2253,23 +2259,20 @@ def _view_argument_problems(
     this = checking.called.get(checking.view)
     if this is not None:
         takes, _ = _schema(this["input"])
-        checking.problems += _argument_problems(
-            where, checking.view, takes, set(), sets, set(), giving
-        )
+        checking.tell(*_argument_problems(where, checking.view, takes, set(), sets, set(), giving))
 
 
 def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
     """What is wrong with a data-call form's data-then-result: the view's arguments it sets,
     each from a top-level field of the action's result."""
-    problems = checking.problems
     where = f'data-call="{tool}"'
     sets, wrong = _json_object(value, "data-then-result")
     if sets is None:
-        problems.append(str(wrong))
+        checking.tell(str(wrong))
         return
     not_names = sorted(name for name, field in sets.items() if not isinstance(field, str))
     if not_names:
-        problems.append(
+        checking.tell(
             f"{where}: data-then-result gives {tools.listed(not_names)} something other than "
             "the name of a field of the result. Write each as text, such as "
             '\'{"booking": "id"}\'.'
@@ -2280,7 +2283,7 @@ def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
         return  # the form can't call it, and the check said why
     offers = tools.result_fields(spec.get("output_schema"))
     if offers is None:
-        problems.append(
+        checking.tell(
             f"{where}: {tool} returns nothing, so data-then-result has no field to read. Take "
             f"it out, or have {tool} return what the view needs."
         )
@@ -2288,14 +2291,14 @@ def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
     fields, whole = offers
     unknown = sorted({field for field in sets.values() if isinstance(field, str)} - fields)
     if unknown and whole:
-        problems.append(
+        checking.tell(
             f"{where}: data-then-result reads {tools.listed(unknown)}, but {tool} returns a "
             f'single value, not an object of fields. Name it "{tools.WHOLE_RESULT}" for the '
             "whole value."
         )
     elif unknown:
         has = tools.listed(sorted(fields)) or "no fields"
-        problems.append(
+        checking.tell(
             f"{where}: data-then-result reads {tools.listed(unknown)}, which {tool}'s result "
             f"doesn't have. It has {has}: only its top-level fields can be read."
         )
@@ -2337,14 +2340,13 @@ def _argument_problems(
 
 def _link_problems(link: list[Any], checking: _Checking) -> None:
     attributes = link[1]
-    problems = checking.problems
     if "href" in attributes and "data-view" in attributes:
-        problems.append("a link has an href or a data-view, not both.")
+        checking.tell("a link has an href or a data-view, not both.")
         return
     if "href" in attributes:
         href = attributes["href"].strip()
         if not href.lower().startswith(vocabulary.LINK_SCHEMES):
-            problems.append(
+            checking.tell(
                 f'<a href="{href[:60]}">: a link opens a web, mail or phone address, starting '
                 "with https://, http://, mailto: or tel:. To open one of the app's views, write "
                 'data-view="its_name".'
@@ -2352,7 +2354,7 @@ def _link_problems(link: list[Any], checking: _Checking) -> None:
     if "data-view" in attributes:
         _lay_out_problems(attributes["data-view"], _given(attributes, checking), set(), checking)
     elif "data-args" in attributes:
-        problems.append("data-args on a link needs data-view: the view it lays out.")
+        checking.tell("data-args on a link needs data-view: the view it lays out.")
 
 
 def _wide_table_problem(table: list[Any], around: list[list[Any]]) -> str | None:

@@ -2159,6 +2159,23 @@ def quick() -> Generator[None]:
     assert time.process_time() - start < 1
 
 
+def test_a_screen_of_many_problems_tells_the_first_ones() -> None:
+    # Each problem quotes its element, so a short screen could make the server write 100 MB.
+    unknown = " ".join(f"x{number}" for number in range(1_000))
+    told = found(f'<p id="{"i" * 10_000}" {unknown}>a</p>').split("\n")
+    assert told[0] == f'<p id="{"i" * 197}...">: <p> doesn\'t take x0 on a screen.'
+    assert len(told) == 201 and told[199].endswith("doesn't take x199 on a screen.")
+    assert told[200] == "the screen has more problems than these 200: fix these first."
+    told = found(f'<p class="{unknown}">a</p>').split("\n")
+    assert len(told) == 201 and told[199].startswith("class 'x199' isn't one of")
+    # The same mistake on every row is one problem: it leaves the others their place.
+    rows = "<li style='color: red'>a</li>" * 300
+    assert len(found(f'<ul class="list">{rows}</ul><p x0>a</p>').split("\n")) == 2
+    # An element's name counts in the screen's text, as its attributes do.
+    long, _ = check([["x" * 1_000_001, {}]], {}, MANIFEST, "staff", "till")
+    assert long == ["the screen holds more than 1,000,000 characters: show less"]
+
+
 def test_a_long_text_in_place_of_a_number_stays_quick_to_check() -> None:
     with quick():
         wrong = found(f'<data value="{"1" * 20_000}x" data-format="number"></data>')
