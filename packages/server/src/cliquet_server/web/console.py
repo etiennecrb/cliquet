@@ -606,7 +606,8 @@ class Console:
         role = _undoing_role(live.runtime.manifest, entry.action or "")
         try:
             server = await self.registry.app_server(login, name, role, person.login)
-        except AppStarting, SandboxError, UnknownApp:
+        except AppStarting, NoSuchRole, SandboxError, UnknownApp:
+            # Or a publish just dropped this role: trying again finds one of the new version.
             message = "Not undone: the app can't be reached now. Try again."
             return await self._change_page(request, person, live, message, failed=True)
         # Counted as a call of the app's screens, as the owner's other calls from a page are.

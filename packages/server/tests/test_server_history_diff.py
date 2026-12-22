@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from cliquet import screenshot
 from cliquet.context import Caller
+from cliquet.mcp_server import AppServer
 from cliquet.store import GitStore, scratch_repository
 from cliquet_server import diffs
 from cliquet_server.builder.publishing import MAX_DIFF_CHARS
@@ -588,6 +589,26 @@ def test_the_owner_undoes_a_change_from_its_page(server) -> None:
     assert "Nothing changed: what that change did is undone already." in again
     assert runtime.history(OWNER)[0].commit == newest.commit
     assert stranger.status_code == 404
+
+
+def test_an_undo_whose_role_a_publish_just_dropped_says_to_try_again(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sale = server.state.apps.live("etienne", "shop").runtime.call(STAFF, "record_sale", SALE)
+    app_server = server.state.registry.app_server
+
+    async def published_meanwhile(login: str, name: str, role: str, who: str) -> AppServer:
+        # The version published since the page was read has no role of this name.
+        return await app_server(login, name, f"former-{role}", who)
+
+    monkeypatch.setattr(server.state.registry, "app_server", published_meanwhile)
+    with signed_in(server) as client:
+        answer = client.post(
+            f"{HISTORY}/{sale.commit}/undo", data={"csrf": csrf_for(server, client)}
+        )
+
+    assert answer.status_code == 409
+    assert "Not undone: the app can&#39;t be reached now. Try again." in answer.text
 
 
 def test_a_csv_change_keeps_its_rows_as_they_are(tmp_path: Path) -> None:
