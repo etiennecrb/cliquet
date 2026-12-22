@@ -2,6 +2,7 @@
 server routes its calls by, and the text its agent reads, for each role."""
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,9 @@ from cliquet.execution import (
 from cliquet.functions import NAME, app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
+from cliquet.runtime import history_entry
 from cliquet.scaffold import local_sdk, set_sdk_source
+from cliquet.store import Entry
 from cliquet.tools import BUILT_IN, CHANGES_SINCE, CLIQUET, access
 
 # Every example agents read, and every app the tests run, with the roles each has. The ledger
@@ -337,6 +340,27 @@ undone = cliquet.revert(commit=change["commit"])
     assert type_errors(monty, stubs, program) is None
     found = type_errors(monty, stubs, program.replace('undone["files"]', 'undone["result"]'))
     assert found is not None and "invalid-key" in found
+
+
+def test_a_change_is_described_with_the_fields_history_answers() -> None:
+    """A program that read any other would pass the type check, then fail."""
+    entry = Entry(
+        commit="c1",
+        time="2026-11-10T18:30:00+01:00",
+        subject="undo",
+        action="undo",
+        caller="sam",
+        role="owner",
+        reverts=None,
+        app="a blob",
+        request=None,
+        files=["log.txt"],
+        effects=[{"key": "tell:d-7", "effect": "tell", "arguments": {}}],
+        freed=["tell:d-8"],
+    )
+    stubs = app_functions(manifest("stock"), "owner").stubs
+    described = stubs.partition("class AppChange(TypedDict):\n")[2].partition("\nclass ")[0]
+    assert re.findall(r"^    (\w+): ", described, re.MULTILINE) == list(history_entry(entry))
 
 
 # What an app's own names make of the stubs.

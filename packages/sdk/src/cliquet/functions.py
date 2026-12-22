@@ -30,7 +30,7 @@ from cliquet.schema_types import (
     render,
     union,
 )
-from cliquet.store import Entry
+from cliquet.store import HIDDEN_FIELDS, Entry
 from cliquet.tools import (
     APP,
     ASK_FOR_FILE,
@@ -106,17 +106,18 @@ class AppFunctions:
 
 def _entry(*, claims: bool, completes: bool) -> dict[str, Any]:
     """The JSON schema of an entry of the history, as `history` answers it: an `Entry`
-    without `app`, the blob of the code that checked it. Only an app that declares kinds of
-    claim has `claim`, the claims a change was made under, and only one whose actions complete
-    some `completed`, the keys a change completed."""
+    without `HIDDEN_FIELDS`. Only an app that declares kinds of claim has `claim`, the claims
+    a change was made under, and only one whose actions complete some `completed`, the keys a
+    change completed."""
     schema = TypeAdapter(Entry).json_schema(mode="serialization")
-    del schema["properties"]["app"]
-    schema["required"].remove("app")
+    hidden = {*HIDDEN_FIELDS}
     if not claims:
-        del schema["properties"]["claim"]
+        hidden.add("claim")
     if not completes:
-        del schema["properties"]["completed"]
-    return {**schema, "title": "AppChange"}
+        hidden.add("completed")
+    properties = {name: one for name, one in schema["properties"].items() if name not in hidden}
+    required = [name for name in schema["required"] if name not in hidden]
+    return {**schema, "properties": properties, "required": required, "title": "AppChange"}
 
 
 def _history(*, claims: bool, completes: bool) -> dict[str, Any]:
