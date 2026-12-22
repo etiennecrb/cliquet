@@ -57,7 +57,7 @@ _NUMBER_FORMATS = (
     "such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
 )
 # A number as a <data>'s value writes it: decimal, with an exponent if any, as Decimal's 1E+6.
-_DECIMAL = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+_DECIMAL = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 # A label's format: the kind of label a chart's x axis or a grid's column shows, and how much of
 # it, short unless it says long. A bare name is short, so month is month:short.
 _LABEL_FORMAT = re.compile(r"^(date|month|weekday)(?::(short|long))?$")

@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -2147,6 +2149,20 @@ def test_a_number_is_written_by_the_renderer_in_its_format() -> None:
     span = found('<span data-format="number">12</span>')
     assert "<span>: data-format isn't one of Cliquet's here" in span
     assert "data-format on a <data>" in span
+
+
+@contextmanager
+def quick() -> Generator[None]:
+    """The server checks what a sandbox made up in a moment of its own time, not in seconds."""
+    start = time.process_time()
+    yield
+    assert time.process_time() - start < 1
+
+
+def test_a_long_text_in_place_of_a_number_stays_quick_to_check() -> None:
+    with quick():
+        wrong = found(f'<data value="{"1" * 20_000}x" data-format="number"></data>')
+    assert "isn't a number the renderer can write" in wrong
 
 
 def test_a_screen_of_wrong_icon_names_stays_quick_to_check() -> None:
