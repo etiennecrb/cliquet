@@ -742,6 +742,8 @@ def _daisyui(name: str) -> str | None:
     one."""
     if name in _DAISYUI:
         return _DAISYUI[name]
+    if name in _TAILWIND:  # such as table-cell, which starts as daisyUI's table- classes do
+        return None
     return next((use for start, use in _DAISYUI_STARTS if name.startswith(start)), None)
 
 
