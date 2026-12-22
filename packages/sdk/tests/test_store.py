@@ -1,3 +1,4 @@
+import errno
 import json
 import logging
 import subprocess
@@ -282,6 +283,40 @@ def test_a_cut_off_write_that_moved_a_file_is_finished(
     assert (store.data_dir / "closed/x-1.md").read_bytes() == b"one\n"
     assert not (store.data_dir / "open/x-1.md").exists()
     assert store.dirty() == [] and store.recorded() == store.head()
+
+
+def test_a_commit_stands_while_another_git_holds_the_index(
+    store: GitStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A `git status` that an editor runs beside the app takes the index's lock for a moment.
+    HEAD moved by then, so the write must not answer that it failed."""
+    lock = store.git_dir / "index.lock"
+    lock.touch()
+    commit = store.commit(store.head(), {"log.txt": b"one\n"}, message("one"), "test", NOW)
+    assert store.head() == commit != store.recorded()
+    assert [r.levelname for r in caplog.records if r.name == "cliquet.store"] == ["WARNING"]
+    lock.unlink()
+    # What the next write does first.
+    assert store.repair() == []
+    assert on_disk(store) == "one\n"
+    assert store.dirty() == [] and store.recorded() == commit
+
+
+def test_an_advance_stands_when_the_disk_is_full(
+    store: GitStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    base, tip = branch_of(store, ["one"])
+
+    def full(self: Path, content: bytes) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "write_bytes", full)
+        store.advance(BRANCH, base)
+    assert store.head() == tip and on_disk(store) == "start\n"
+    assert "No space left on device" in caplog.text
+    assert store.repair() == []
+    assert on_disk(store) == "start\none\n" and store.recorded() == tip
 
 
 def test_a_repository_with_no_record_falls_back_on_the_commit_before(
