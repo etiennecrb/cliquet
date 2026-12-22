@@ -799,7 +799,7 @@ class GitStore:
         # nothing of its own: so every commit, not only those of the parent the data came
         # from. Each before its parents, whatever their dates: by date alone, the data a
         # transaction began from would come before its calls made in the same second.
-        args = ["log", f"--format={fmt}", "--name-only", "--root"]
+        args = ["log", f"--format={fmt}", "--name-only", "--no-renames", "--root"]
         args += ["--full-history", "--no-merges", "--topo-order"]
         if limit is not None:
             args.append(f"-{limit}")
