@@ -478,9 +478,7 @@ class GitStore:
                 f"{ref} moved while the change was checked: {moved.stderr.decode().strip()}"
             )
         if ref == "HEAD":
-            self._mirror(changes, entries)
-            self._record(commit)
-            self._pack_if_crowded()
+            self._follow(commit, changes, entries)
         return commit
 
     def advance(self, ref: str, base: str | None) -> None:
@@ -493,16 +491,28 @@ class GitStore:
         if target is None:
             raise StoreError(f"there is no {ref}")
         files = tuple(self.changed(base, target))
+        contents = self.read(target, files)
+        changes = {file: contents.get(file) for file in files}
+        entries = self._index_entries(changes)
         moved = self._run(
             *_DURABLE, "update-ref", "-m", f"cliquet: advance to {ref}", "HEAD", target, base or ""
         )
         if moved.returncode != 0:
             raise Moved(f"HEAD moved since {ref} began: {moved.stderr.decode().strip()}")
-        contents = self.read(target, files)
-        changes = {file: contents.get(file) for file in files}
-        self._mirror(changes, self._index_entries(changes))
-        self._record(target)
-        self._pack_if_crowded()
+        self._follow(target, changes, entries)
+
+    def _follow(self, commit: str, changes: dict[str, bytes | None], entries: bytes) -> None:
+        """Bring the files on disk and the index along with HEAD, now at `commit`.
+
+        Never raises for git or the disk: the change is kept, and the next write's `repair`
+        finishes what this couldn't.
+        """
+        try:
+            self._mirror(changes, entries)
+            self._record(commit)
+            self._pack_if_crowded()
+        except (OSError, StoreError) as error:
+            _log.warning("could not bring the files of %s along: %s", self.root, error)
 
     def pack(self) -> bool:
         """Pack the repository, so each version of a data file stops taking a whole copy."""
