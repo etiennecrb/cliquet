@@ -2497,7 +2497,7 @@ def test_a_tailwind_class_gets_a_hint_of_classes_that_exist() -> None:
     numbered = [f"{kind}-{number}" for kind in kinds for number in range(17)]
     for name in (*vocabulary._TAILWIND, *numbered):
         problem = vocabulary.class_problem(name)
-        assert problem is not None, name
+        assert problem is not None and "is Tailwind's" in problem, name
         assert set(re.findall(r"layout-[\w-]*\w", problem)) <= vocabulary.classes(), problem
     # A number Cliquet doesn't have gets the nearest it has.
     for name, use in {
