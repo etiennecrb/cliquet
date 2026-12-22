@@ -111,7 +111,6 @@ from cliquet.tools import (
     INBOX_FILE,
     INBOX_ITEM,
     INBOX_LIMIT,
-    INBOX_MOST,
     INBOX_STATUSES,
     NEEDS_YOU,
     NEEDS_YOU_LIMIT,
@@ -252,12 +251,6 @@ NO_FILES = (
 )
 # How much of an inbox item's text what needs you lists, when it has no subject.
 NEEDS_YOU_WHAT = 100
-# A file argument naming an inbox item's file that the caller can't have: it reads the same
-# for a file there isn't and an item of a kind its role doesn't handle.
-NO_ITEM_FILE = (
-    f"{{reference}} is no file of an inbox item you may read: write "
-    f'"{INBOX_FILE}<key>/<file name>", with a name {CLIQUET}.{INBOX_ITEM}(key=...) lists.'
-)
 # What a file argument must be, in a call or a program.
 A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
@@ -701,13 +694,13 @@ class Runtime:
         argument naming an inbox item's file, `inbox:<key>/<file name>`, takes that file
         (`item_file`) instead.
 
-        An action that claims arguments is refused, without running, on a key that a claim
-        not among `claims`, the ids of those the caller took, holds; and so is one of `claims`
-        that isn't the caller's own, or ended (see `_check_claims`). One that completes
-        arguments completes their keys once its change is kept (`Claims.complete`): a key
-        leaves the caller's own claim among `claims`, and is marked on anyone else's. An
-        argument it claims or completes as an inbox item names it by its number, such as
-        `i-41`: anything else raises `InvalidArguments` (`_check_items`).
+        An action that claims arguments is refused, without running, on a key that a claim not
+        among `claims`, the ids of those the caller took, holds; and so is one of `claims` that
+        isn't the caller's own, or ended (see `_check_claims`). One that completes arguments
+        completes their keys once its change is kept (`Claims.complete`): a key leaves the
+        caller's own claim among `claims`, and is marked on anyone else's. An argument it claims
+        or completes as an inbox item names it by its number, such as `i-41`: anything else
+        raises `InvalidArguments` (`Items.check_named`).
 
         An effect a call on its own asks for, as from a screen, waits, with no claim, for an
         agent to claim it with `take_claim`: nobody performs it for the caller. With
@@ -718,14 +711,16 @@ class Runtime:
         if spec is None:
             raise InvalidArguments(f"there is no action {action!r}")
         self.app.authorize(caller, spec["roles"], f"the action {action!r}")
-        self._check_items(spec, arguments)
+        self._parts.items.check_named(spec, arguments)
         given = claim_ids(claims)
         claiming = self._claiming(action, arguments, given, given)
         completing = self._completing(action, arguments, given)
         asking = self._asking(action, arguments)
         if asking is not None:
             asking.claim = claim_effects
-        uploads = _Uploads({**(inputs or {}), **self._item_files(caller, spec, arguments)})
+        uploads = _Uploads(
+            {**(inputs or {}), **self._parts.items.files_of(caller, spec, arguments)}
+        )
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             given = uploads.take()
@@ -1014,8 +1009,8 @@ class Runtime:
         # Its items, call by call, oldest first: each done with the commit that completed it.
         for entry in reversed(entries):
             if entry.reverts is not None:
-                self._reopen_items(entry.reverts, now)
-            self._items_completed(entry.completed or [], entry.commit, now)
+                self._parts.items.reopen(entry.reverts, now)
+            self._parts.items.complete(entry.completed or [], entry.commit, now)
 
         def own(claim: cl.Record) -> bool:
             mine = claim.transaction == record.id or claim.id in ours
@@ -1102,7 +1097,7 @@ class Runtime:
         An effect's key is claimed alone, outside any transaction, and only once its effect is
         waiting or failed: one never asked, done or ambiguous is refused (`unclaimable_effect`).
         An inbox item's key is claimed only while its item is due and waiting: one there isn't,
-        or not due yet, and one done are refused (`_unclaimable_item`).
+        or not due yet, and one done are refused (`Items.unclaimable`).
 
         Raises `InvalidArguments` for keys or minutes of the wrong form, and `Denied` for a
         kind the caller's role may not claim.
@@ -1134,7 +1129,7 @@ class Runtime:
                 if refused is not None:
                     return refused
             for key in wanted:
-                refused = self._unclaimable_item(key, now)
+                refused = self._parts.items.unclaimable(key, now)
                 if refused is not None:
                     return refused
             record = self.app.claims.take(
@@ -1151,7 +1146,7 @@ class Runtime:
             )
             if isinstance(record, cl.Record):
                 # Claimed, an item dismissed from what needs you is no longer.
-                for key in filter(self._item_kind, wanted):
+                for key in filter(self._parts.items.kind_of, wanted):
                     self.app.inbox.dismiss(key, False)
             if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
                 # Claimed again: its state names the claim, once the claim is written.
@@ -1377,7 +1372,9 @@ class Runtime:
         dropped."""
         if not self.app.declared.item_kinds:
             return []
-        kinds = {name: self.app.declared.item_kinds[name] for name in self._inbox_kinds(caller)}
+        kinds = {
+            name: self.app.declared.item_kinds[name] for name in self._parts.items.kinds(caller)
+        }
         return _needing_items(self.app.inbox, kinds, self.app.claims, now, dropped)
 
     def _inbox_entry(self, item: ib.Item) -> dict[str, Any]:
@@ -1444,7 +1441,7 @@ class Runtime:
                 state.dismissed = True
                 self.app.outbox.save(state)
                 return True
-        spec = self._item_kind(key)
+        spec = self._parts.items.kind_of(key)
         if spec is not None:
             with self.app.locked() as now:
                 self.app.claims.sweep(now)
@@ -1524,72 +1521,7 @@ class Runtime:
 
         self.app.claims.complete(keys, own, now)
         self._parts.effects.complete(keys, now)
-        self._items_completed(keys, commit, now)
-
-    def _items_completed(self, keys: Collection[str], commit: str | None, now: datetime) -> None:
-        """Mark done the waiting inbox items of `keys`, of this version's kinds, that a kept
-        change completed, as `commit`, under the write lock."""
-        for key in filter(self._item_kind, keys):
-            self.app.inbox.complete(key, commit, now)
-
-    def _reopen_items(self, reverted: str, now: datetime) -> None:
-        """Put back to waiting the inbox items, of this version's kinds, that `reverted`
-        completed, once a kept undo reverses it: never one another commit completed, nor one
-        done with no change. Under the write lock."""
-        entry = self.app.store.entry(reverted)
-        for key in filter(self._item_kind, [] if entry is None else entry.completed or []):
-            item = self.app.inbox.load(key)
-            if item is not None and item.done_commit == reverted:
-                self.app.inbox.reopen(key, now)
-
-    def _check_items(self, spec: Mapping[str, Any], arguments: Mapping[str, Any]) -> None:
-        """Raise `InvalidArguments` for an argument the action of `spec` claims or completes as
-        an item of an inbox kind whose value names no item, such as the item's whole key:
-        it would claim and complete nothing. An item is named by its key's part after the
-        colon, such as `i-41` for `ticket:i-41`."""
-        claims = spec.get("claims") or {}
-        kinds = {name: [kind] for name, kind in claims.items() if isinstance(kind, str)}
-        for name, completed in completes_by_argument(spec).items():
-            kinds[name] = [*kinds.get(name, []), *completed]
-        for name, named in kinds.items():
-            value = arguments.get(name)
-            for kind in named:
-                if (
-                    value is None
-                    or kind not in self.app.declared.item_kinds
-                    or self._item_kind(f"{kind}:{value}")
-                ):
-                    continue
-                told = f"{name} names an item of {kind} by its key's part after the colon"
-                if isinstance(value, str) and ib.parse_key(value) is not None:
-                    raise InvalidArguments(f"{told}: pass {value.partition(':')[2]}.")
-                raise InvalidArguments(
-                    f"{told}, such as i-41 for {kind}:i-41, not {cl.shown(value)}."
-                )
-
-    def _item_kind(self, key: object) -> dict[str, Any] | None:
-        """The kind of item, of this version, whose item `key` names: None for anything else,
-        such as a key of a kind a new version removed."""
-        parsed = ib.parse_key(key) if isinstance(key, str) else None
-        return None if parsed is None else self.app.declared.item_kinds.get(parsed[0])
-
-    def _unclaimable_item(self, key: str, now: datetime) -> Refusal | None:
-        """Why the key of an item of this version's inbox can't be claimed at `now`: there is
-        no such item, or it isn't due yet, which reads the same, or it is done. None for one
-        waiting, and for a key of no inbox kind."""
-        if self._item_kind(key) is None:
-            if key.partition(":")[0] in self.app.declared.item_kinds:
-                told = "is no item of the inbox: an item's key is <kind>:i-<number>"
-                return Refusal(message=f"{key} {told}. Nothing was claimed.")
-            return None
-        item = self.app.inbox.load(key)
-        if item is None or not item.is_due(now):
-            told = f"is no item of the inbox waiting: see those that are with {CLIQUET}.{INBOX}()"
-        elif item.status == ib.DONE:
-            told = "is done: it is claimed again only once an undo of what completed it reopens it"
-        else:
-            return None
-        return Refusal(message=f"{key} {told}. Nothing was claimed.")
+        self._parts.items.complete(keys, commit, now)
 
     def _check_claims(
         self,
@@ -1816,7 +1748,7 @@ class Runtime:
         inbox's, or `MAX_INBOX_ADD` of `files`, each name with its bytes. Without `capped`,
         only the inbox's: for the server's own page, whose files come in no message."""
         self.app.authorize(caller, None, "the inbox")
-        spec = self._inbox_kind(caller, kind, "add")
+        spec = self._parts.items.kind(caller, kind, "add")
         for word, value in {"source": source, "id": id}.items():
             if not isinstance(value, str):
                 raise InvalidArguments(f"{word} must be a string.")
@@ -1824,7 +1756,7 @@ class Runtime:
         with self.app.locked() as now:
             kept = self.app.inbox.find(spec["name"], source, id)
             if kept is not None:
-                status = self._item_status(kept.key, self._held(now))
+                status = self._parts.items.status(kept.key, self._parts.items.held(now))
                 return {"key": kept.key, "status": status, "new": False, "handler": None}
             for word, value in {"subject": subject, "text": text}.items():
                 if not isinstance(value, str):
@@ -1848,7 +1780,7 @@ class Runtime:
                 else:
                     failed = None if handling is None else handling.failed
                     handled = self._handle(caller, item, spec["handler"], now, agent, failed)
-            status = self._item_status(item.key, self._held(now))
+            status = self._parts.items.status(item.key, self._parts.items.held(now))
             return {"key": item.key, "status": status, "new": new, "handler": handled}
 
     def inbox_add_tool(
@@ -1914,32 +1846,8 @@ class Runtime:
         return {"kept": True, "commit": outcome.commit, "refusal": None}
 
     def item_file(self, caller: Caller, reference: str) -> Upload:
-        """The file of an inbox item that an action's file argument names as
-        `inbox:<key>/<file name>`, for a caller whose role handles the item's kind: placed as
-        an upload is, and never used up, since the item keeps it. Taking it raises `Refused`
-        with `NO_ITEM_FILE` for a file there isn't, and the same for an item whose kind the
-        caller's role doesn't handle, the owner's too, or that isn't due."""
-
-        def take() -> Input:
-            key, slash, name = reference.removeprefix(INBOX_FILE).partition("/")
-            item = self._readable_item(caller, key, self.app.now(), owner=False) if slash else None
-            path = None if item is None else self.app.inbox.file(item.key, name)
-            if path is None:
-                raise Refused(NO_ITEM_FILE.format(reference=cl.shown(reference)))
-            return Input(name, path.read_bytes())
-
-        return _ItemFile(take)
-
-    def _item_files(
-        self, caller: Caller, spec: Mapping[str, Any], arguments: Mapping[str, Any]
-    ) -> dict[str, Upload]:
-        """What a call of the action of `spec` takes for its file argument when it names an
-        inbox item's file (`item_file`), by the argument's name: nothing otherwise."""
-        argument = spec.get("file_argument")
-        reference = arguments.get(argument) if isinstance(argument, str) else None
-        if not isinstance(reference, str) or not reference.startswith(INBOX_FILE):
-            return {}
-        return {str(argument): self.item_file(caller, reference)}
+        """The file of an inbox item that a file argument names, `inbox:<key>/<file name>`."""
+        return self._parts.items.file(caller, reference)
 
     def _handler_refused(self, item: ib.Item, message: str, now: datetime) -> dict[str, Any]:
         """Keep why an item's handler was refused on it, and answer it as `_handle` does."""
@@ -1959,152 +1867,18 @@ class Runtime:
         subject: object = None,
         limit: object = INBOX_LIMIT,
     ) -> list[dict[str, Any]]:
-        """The items of `kind`, or of every kind, that the caller may handle, as `_listed`
-        gives them: of the kinds its role handles, or any for the app's owner. Those
-        `waiting`, nobody claims, or `claimed`, the longest waiting first, or `done`, the
-        latest done first, of the latest each kind's index keeps; with `subject`, only those
-        of it. At most `limit`, itself at most `INBOX_MOST`. It takes no lock and writes
-        nothing.
-
-        Raises `Denied` for a kind the caller may not handle, the same for one the app lacks,
-        `InvalidArguments` for arguments of the wrong form, and `TooLarge` for a list past
-        `MAX_QUERY_ANSWER`."""
-        self.app.authorize(caller, None, "the inbox")
-        if status not in INBOX_STATUSES:
-            raise InvalidArguments(f"status must be one of {listed(list(INBOX_STATUSES))}.")
-        whole = isinstance(limit, int) and not isinstance(limit, bool)
-        if not whole or not 1 <= limit <= INBOX_MOST:
-            raise InvalidArguments(f"limit must be a whole number from 1 to {INBOX_MOST}.")
-        if subject is not None and not isinstance(subject, str):
-            raise InvalidArguments("subject must be a string: an item's subject, exactly.")
-        if kind is None:
-            kinds = self._inbox_kinds(caller)
-        else:
-            kinds = [self._inbox_kind(caller, kind, "roles")["name"]]
-        now = self.app.now()
-        held = self._held(now)
-        if status == ib.DONE:
-            found = self.app.inbox.listed(kinds, ib.DONE, subject, limit, now)
-        else:
-            claimed = status == "claimed"
-            found = [
-                item
-                for item in self.app.inbox.waiting(kinds, now)
-                if (item.key in held) == claimed and subject in (None, item.subject)
-            ][:limit]
-        return bounded(INBOX, [self._listed(item, held) for item in found])
+        """The inbox's items in `status` that the caller may handle, of one `kind` or of every
+        one."""
+        return self._parts.items.listing(caller, kind, status, subject, limit=limit)
 
     def inbox_current(self, caller: Caller, limit: int) -> tuple[list[dict[str, Any]], int]:
         """The items waiting or claimed that the caller sees on the server's inbox page, the
-        newest first, as `_listed` gives them, with `claimed_by`, the login that claims one
-        of a kind it handles, and how many past `limit` there are. Of a kind its role handles,
-        or any for the app's owner, every item; of a kind it may only add, those it added in
-        this role, without who claims them. It takes no lock and writes nothing."""
-        self.app.authorize(caller, None, "the inbox")
-        handled = set(self._inbox_kinds(caller))
-        kinds = handled | set(self._inbox_kinds(caller, "add"))
-        now = self.app.now()
-        holders = {
-            key: record.caller for record in self.app.claims.live(now) for key in record.keys
-        }
-        seen = [
-            item
-            for item in reversed(self.app.inbox.waiting(kinds, now))
-            if item.kind in handled
-            or (item.by is not None and (item.by.id, item.by.role) == (caller.id, caller.role))
-        ]
-        listed = [
-            {
-                **self._listed(item, holders),
-                "claimed_by": holders.get(item.key) if item.kind in handled else None,
-            }
-            for item in seen[:limit]
-        ]
-        return listed, max(len(seen) - limit, 0)
+        newest first, and how many past `limit` there are."""
+        return self._parts.items.current(caller, limit)
 
     def inbox_item(self, caller: Caller, key: object) -> dict[str, Any]:
-        """The item of `key`, whole, as `_listed` gives it, with its text, its fields, its
-        files' names and sizes, and once done, when, and the commit that completed it. Raises
-        `Denied` for an item of a kind the caller may not handle, the same for one there
-        isn't. It takes no lock and writes nothing."""
-        self.app.authorize(caller, None, "the inbox")
-        now = self.app.now()
-        item = self._readable_item(caller, key, now)
-        if item is None:
-            raise Denied(
-                f"{cl.shown(key)} is no item of the inbox you may read: see the items you may "
-                f"with {CLIQUET}.{INBOX}()."
-            )
-        return {
-            **self._listed(item, self._held(now)),
-            "text": item.text,
-            "fields": item.fields,
-            "files": [dict(one) for one in item.files],
-            "done_at": None if item.done_at is None else self.app.zoned(item.done_at),
-            "commit": item.done_commit,
-        }
-
-    def _readable_item(
-        self, caller: Caller, key: object, now: datetime, *, owner: bool = True
-    ) -> ib.Item | None:
-        """The item of `key` if the caller may read it: of a kind of this version that its
-        role handles, or with `owner`, any for the app's owner, and due. None otherwise."""
-        spec = self._item_kind(key)
-        if spec is None:
-            return None
-        if not (owner and self.app.is_owner(caller)) and caller.role not in spec["roles"]:
-            return None
-        item = self.app.inbox.load(str(key))
-        return item if item is not None and item.is_due(now) else None
-
-    def _inbox_kind(self, caller: Caller, kind: object, word: str) -> dict[str, Any]:
-        """The kind of item named `kind`, if the caller's role is among its `word`, `add` or
-        `roles`, or it is the app's owner. Raises `Denied` otherwise, the same for a kind the
-        app lacks, so a member isn't told which kinds the app has."""
-        yours = self._inbox_kinds(caller, word)
-        if kind in yours:
-            return self.app.declared.item_kinds[str(kind)]
-        what = "add" if word == "add" else "handle"
-        raise Denied(
-            f"{cl.shown(kind)} is not a kind of item you may {what}: {listed(yours) or 'none'}."
-        )
-
-    def _inbox_kinds(self, caller: Caller, word: str = "roles") -> list[str]:
-        """The kinds of item whose `word`, `add` or `roles`, holds the caller's role: those it
-        may add, or handle, by default. Every one for the app's owner."""
-        owner = self.app.is_owner(caller)
-        return [
-            name
-            for name, spec in self.app.declared.item_kinds.items()
-            if owner or caller.role in spec[word]
-        ]
-
-    def _held(self, now: datetime) -> set[str]:
-        """The keys a live claim holds at `now`."""
-        return {key for record in self.app.claims.live(now) for key in record.keys}
-
-    def _item_status(self, key: str, held: Collection[str]) -> str:
-        """The status of the item of `key`: waiting, claimed while a live claim of `held`
-        holds it, or done."""
-        item = self.app.inbox.load(key)
-        assert item is not None
-        return _status(item, held)
-
-    def _listed(self, item: ib.Item, held: Collection[str]) -> dict[str, Any]:
-        """An item as `inbox_list` lists it: its key, kind, source and id, its subject, its
-        files' names, when it was added, in the app's zone, its status, and why its handler
-        refused it, if it did."""
-        return {
-            "key": item.key,
-            "kind": item.kind,
-            "source": item.source,
-            "id": item.id,
-            "subject": item.subject,
-            "files": [one["name"] for one in item.files],
-            "added": self.app.zoned(item.added),
-            "status": _status(item, held),
-            "refusal": None if item.refusal is None else item.refusal["message"],
-        }
+        """The item of `key`, whole, for a caller who may handle it."""
+        return self._parts.items.item(caller, key)
 
     # For checks and tests
 
@@ -2192,7 +1966,9 @@ class Runtime:
         self.app.authorize(caller, None, "programs")
         trailers = sent_trailers(request_id, remark, agent)
         version = expected_version(if_unchanged_since)
-        uploads = _ProgramUploads(files, caller.id, lambda found: self.item_file(caller, found))
+        uploads = _ProgramUploads(
+            files, caller.id, lambda found: self._parts.items.file(caller, found)
+        )
         taken = _ProgramClaims(agent, request_id, claim_ids(claims))
         try:
             if transaction is not None:
@@ -2450,7 +2226,7 @@ class Runtime:
         It passes the claims the program was given and those it took."""
         spec = self.app.declared.actions[name]
         self.app.authorize(caller, spec["roles"], f"the action {name!r}")
-        self._check_items(spec, arguments)
+        self._parts.items.check_named(spec, arguments)
         claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
         completing = self._completing(name, arguments, run.claims.passed)
         asking = self._asking(name, arguments, run.pending(), run.freed)
@@ -2595,10 +2371,12 @@ class Runtime:
         if name == INBOX:
             status = given.get("status", INBOX_STATUSES[0])
             limit = given.get("limit", INBOX_LIMIT)
-            listed = self.inbox_list(caller, given.get("kind"), status, given.get("subject"), limit)
+            listed = self._parts.items.listing(
+                caller, given.get("kind"), status, given.get("subject"), limit
+            )
             return Returned(listed)
         if name == INBOX_ITEM:
-            return Returned(self.inbox_item(caller, given["key"]))
+            return Returned(self._parts.items.item(caller, given["key"]))
         if run.ref is None:
             return Raised(DENIED, READ_ONLY_INBOX)
         if run.one_change and run.calls:
@@ -2833,7 +2611,7 @@ class Runtime:
             self.app.store.advance(commit, run.base)
             self.app.outbox.free(run.freed, now)
             for reverted in run.reverted:
-                self._reopen_items(reverted, now)
+                self._parts.items.reopen(reverted, now)
             # Only once its change is kept. A stop before, or right after, leaves the keys to
             # drop as never completed: an item someone completes or the owner dismisses, never
             # work that looks done when it isn't.
@@ -3464,7 +3242,7 @@ class Runtime:
         if ref == "HEAD":
             self.app.outbox.free(freed, now)
             if REVERTS in trailers:
-                self._reopen_items(trailers[REVERTS], now)
+                self._parts.items.reopen(trailers[REVERTS], now)
             # Its effects first, then the keys it completes, as a program keeps them: one it
             # completes too is done. A call on its own, as from a screen, has no agent to
             # perform what it asks: each effect waits, for an agent to claim, but in the test
@@ -3488,23 +3266,6 @@ class Runtime:
             freed=freed,
             effects=effects,
         )
-
-
-@dataclass(frozen=True)
-class _ItemFile:
-    """An inbox item's file, as an action's file argument takes it: `read` each time it is
-    taken, and never used up, as the item keeps it."""
-
-    read: Callable[[], Input]
-
-    def take(self) -> Input:
-        return self.read()
-
-    def use(self) -> None:
-        """Nothing to use up: the item keeps its file."""
-
-    def release(self) -> None:
-        """Nothing to give back."""
 
 
 class _Uploads:
@@ -3803,11 +3564,6 @@ def _missing(items: list[tuple[str, Any]], other: list[tuple[str, Any]]) -> list
 
 def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-def _status(item: ib.Item, held: Collection[str]) -> str:
-    """An item's status: claimed while it waits and a live claim of `held` holds it."""
-    return "claimed" if item.status == ib.WAITING and item.key in held else item.status
 
 
 def _handler_failed(
