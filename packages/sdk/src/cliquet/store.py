@@ -85,7 +85,9 @@ GIT_FLAGS = [
     "gc.auto=0",
 ]
 _GIT = ["git", *GIT_FLAGS]
-# Data commits are small: flush them to disk, so a power cut can't lose the newest one.
+# What each call that writes an object or a ref is given: data commits are small, so every part
+# of one is flushed to disk. git flushes no object it writes loose unless told, so a power cut
+# could leave a ref at a commit whose files or folders are lost.
 _DURABLE = ["-c", "core.fsync=committed"]
 # How many loose objects a repository may hold, each a whole copy of a file a write changed,
 # before a write packs it. The write counts them itself: git's own `gc --auto` needs thousands
@@ -464,7 +466,7 @@ class GitStore:
             listed = self._run("update-index", "--index-info", input=entries, env=index)
             if listed.returncode != 0 or listed.stderr.strip():
                 raise GitFailed(f"git refused the changes: {listed.stderr.decode().strip()}")
-            tree = self._git("write-tree", env=index).strip()
+            tree = self._git(*_DURABLE, "write-tree", env=index).strip()
         parents = ["-p", base] if base is not None else []
         commit = self._git(*_DURABLE, "commit-tree", tree, *parents, "-m", message, env=env).strip()
         label = message.splitlines()[0]
@@ -587,12 +589,12 @@ class GitStore:
 
     def branch(self, ref: str, base: str) -> None:
         """Make `ref` point at `base`, as the start of a transaction's branch."""
-        self._git("update-ref", ref, base, "")
+        self._git(*_DURABLE, "update-ref", ref, base, "")
 
     def move(self, ref: str, target: str, expected: str) -> bool:
         """Point `ref` at `target` if it still points at `expected`, as a transaction's branch
         goes back to before a program's calls. Answers whether it did."""
-        return self._run("update-ref", ref, target, expected).returncode == 0
+        return self._run(*_DURABLE, "update-ref", ref, target, expected).returncode == 0
 
     def counts(self, commits: Sequence[str]) -> dict[str, list[Changed]]:
         """What each commit, named by its full id, changed in the data folder: each file, with
@@ -669,8 +671,8 @@ class GitStore:
             if content is None:
                 lines.append(f"0 {NULL_ID}\t{self._path(file)}\n")
             else:
-                blob = self._git("hash-object", "-w", "--stdin", input=content).strip()
-                lines.append(f"100644 {blob}\t{self._path(file)}\n")
+                blob = self._git(*_DURABLE, "hash-object", "-w", "--stdin", input=content)
+                lines.append(f"100644 {blob.strip()}\t{self._path(file)}\n")
         return "".join(lines).encode()
 
     def _mirror(self, changes: dict[str, bytes | None], entries: bytes) -> None:
