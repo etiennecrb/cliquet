@@ -225,6 +225,59 @@ def test_an_owner_shares_with_a_group_and_takes_it_back(server: Starlette) -> No
     )
 
 
+def test_revoking_a_share_says_when_a_group_still_gives_the_app(server: Starlette) -> None:
+    database = server.state.apps.database
+    etienne = family(database)
+    with_office(database)
+    # Shares of their own: bob holds staff, which the group gives too, and sam is in no group.
+    for login, roles in (("bob", ["staff"]), ("ann", ["owner"]), ("sam", ["owner", "staff"])):
+        for role in roles:
+            member(database, person(database, login), "etienne", "shop", role)
+    for login in ("bob", "ann", "kim"):
+        joined(database, login, "family", etienne.id)
+    for login in ("kim", "etienne"):
+        database.add_to_group("office", login, NOW)
+    for group in ("family", "office"):
+        share(server, group=group)
+
+    def revoke(who: str, **more: str) -> types.CallToolResult:
+        (answer,) = tools(server, ("revoke_share", {"app": "shop", "who": who, **more}))
+        return answer
+
+    taken = revoke("Bob", role="staff")
+    assert not taken.is_error and text(taken) == (
+        "bob no longer holds etienne/shop as staff by a share of their own, but still holds it "
+        "as staff through the group family."
+    )
+    assert taken.structured_content == {"app": "etienne/shop", "who": "bob", "roles": ["staff"]}
+    assert reaches(server, "bob")
+    # Nothing of theirs is left: only the group gives it.
+    for more in ({}, {"role": "staff"}):
+        nothing = revoke("bob", **more)
+        assert nothing.is_error and text(nothing) == (
+            "bob holds etienne/shop as staff through the group family, not by a share of their "
+            "own: nothing was taken back. Give group to take it back from the whole group."
+        )
+    assert "through the groups family and office, not by" in text(revoke("kim"))
+    # The group gives another role than the one taken back: that one is gone for good.
+    assert text(revoke("ann", role="owner")) == (
+        "ann no longer holds etienne/shop as owner, from now on."
+    )
+    assert text(revoke("ann", role="owner")).startswith("Nothing of etienne/shop is held by ann")
+    # No group gives sam anything, though another share of theirs does.
+    assert text(revoke("sam", role="staff")) == (
+        "sam no longer holds etienne/shop as staff, from now on."
+    )
+    assert text(revoke("sam", role="staff")).startswith("Nothing of etienne/shop is held by sam")
+    # The owner holds every role through nothing, an unknown login nothing at all, and an
+    # email is looked up by nobody: it would say whether it has an account.
+    for who in ("etienne", "nobody", "bob@example.com"):
+        assert text(revoke(who)) == (
+            f"Nothing of etienne/shop is held by {who}, or waits for them: builder.overview() "
+            "in build_app lists its members and the shares not yet accepted."
+        )
+
+
 def test_an_owner_with_no_email_shares_with_a_group(server: Starlette, address: str) -> None:
     apps = server.state.apps
     database = apps.database
