@@ -1365,10 +1365,9 @@ class Database:
         email = _email(email)
         role = _role(role)
         with self._sessions.begin() as session:
-            app = _owned_app(session, owner_login, app_name)
             # Before writing the share or the invitation, as a sign-in that claims one does, so
             # that the two take turns.
-            _hold(session, _App, app.id)
+            app = _held_app(session, owner_login, app_name)
             if email == _owner_email(session, app):
                 return "owner"
             person = session.scalar(select(_Person).where(_Person.email == email))
@@ -1634,9 +1633,8 @@ class Database:
         _aware(now)
         email = _email(email)
         with self._sessions.begin() as session:
-            group = _managed(session, name, by)
-            # It holds the group before reading who is in it, so that two invitations at once
-            # see each other.
+            # Before reading who is in it, so that two invitations at once see each other.
+            group = _held_group(session, name, by)
             _room_in(session, group)
             person = session.scalar(select(_Person).where(_Person.email == email, _LIVE))
             member = None if person is None else _member_row(session, group.id, person.id)
@@ -1680,7 +1678,7 @@ class Database:
         `GroupRefused` when there is no such group or person, or either is full."""
         _aware(now)
         with self._sessions.begin() as session:
-            group = _managed(session, name, None)
+            group = _held_group(session, name, None)
             _add_accepted(session, group, login, now)
 
     def set_group_members(
@@ -1699,9 +1697,8 @@ class Database:
         try:
             return self._set_group_members(name, wanted, now, make)
         except IntegrityError, _Raced:
-            if not make:
-                raise
-            # Another request made it meanwhile, and nothing was kept: it is set as one found.
+            # Another request made it or deleted it meanwhile, and nothing was kept: it is set
+            # as one found, or as one that isn't there.
             return self._set_group_members(name, wanted, now, make)
 
     def _set_group_members(self, name: str, wanted: set[str], now: datetime, make: bool) -> bool:
@@ -1718,6 +1715,8 @@ class Database:
             else:
                 group = _managed(session, name, None)
             _hold(session, _Group, group.id)
+            if _group_row(session, group.name) is None:
+                raise _Raced
             for member, login in session.execute(
                 select(_GroupMember, _Person.login)
                 .join(_Person, _Person.id == _GroupMember.person_id)
@@ -1847,7 +1846,7 @@ class Database:
                     f"You aren't a member of a group named {group}: only its members share with it."
                 )
             # Before reading what is shared, so that two shares at once see each other.
-            _hold(session, _App, app.id)
+            app = _held_app(session, owner_login, app_name)
             found = session.scalar(
                 select(_GroupShare.id).where(
                     _GroupShare.group_id == member.group_id,
@@ -2139,9 +2138,8 @@ class Database:
         named = "" if role is None else f" for {role}"
         already = f"{login}/{name} already calls this address{named}: use the webhook it has."
         with self._sessions.begin() as session:
-            app = _owned_app(session, login, name)
             # So that the webhooks counted are all there are.
-            _hold(session, _App, app.id)
+            app = _held_app(session, login, name)
             rows = session.scalars(select(_Webhook).where(_Webhook.app_id == app.id)).all()
             if any(row.role == role and row.url == url for row in rows):
                 raise ValueError(already)
@@ -2237,6 +2235,10 @@ class Database:
         _aware(now)
         with self._sessions.begin() as session:
             app = _app_row(session, login, name)
+            if app is not None:
+                # Read again once held: the error of an app deleted meanwhile is nobody's.
+                _hold(session, _App, app.id)
+                app = _app_row(session, login, name)
             if app is None:
                 return False
             # The tool's name is the one part a caller writes: any name may be asked for.
@@ -3151,6 +3153,14 @@ def _owned_app(session: Session, owner_login: str, app_name: str) -> _App:
     raise ValueError(f"there is no app {owner_login}/{app_name}")
 
 
+def _held_app(session: Session, owner_login: str, app_name: str) -> _App:
+    """The app `_owned_app` finds, held as `_hold` says and read again, so that one deleted
+    before it was held is refused as missing: what is written for it would be the next app's,
+    as SQLite gives a deleted row's number to the next one."""
+    _hold(session, _App, _owned_app(session, owner_login, app_name).id)
+    return _owned_app(session, owner_login, app_name)
+
+
 def _owner_email(session: Session, app: _App) -> str:
     """The email of the app's owner when a person row records it, else an impossible value."""
     owner = session.get(_Person, app.owner_id)
@@ -3256,6 +3266,12 @@ def _managed(session: Session, name: str, by: int | None) -> _Group:
     if not member.manager:
         raise GroupRefused(f"Only a manager of {name} may do that: ask one of them.")
     return group
+
+
+def _held_group(session: Session, name: str, by: int | None) -> _Group:
+    """The group `_managed` finds, held and read again as `_held_app` does an app."""
+    _hold(session, _Group, _managed(session, name, by).id)
+    return _managed(session, name, by)
 
 
 def _room_in(session: Session, group: _Group) -> None:
