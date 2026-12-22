@@ -658,6 +658,27 @@ def test_an_app_without_roles_is_taken_back_as_people_name_its_role(server) -> N
     assert sharing.people(database, "etienne", "notes") == []
 
 
+def test_a_share_accepted_while_it_is_revoked_is_taken_back(
+    server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = server.state.apps.database
+    a_member(server)
+    database.share("etienne", "shop", "sam@example.com", "staff", NOW)
+    remove_share = database.remove_share
+
+    def accepted_first(owner: str, app: str, person_id: int, role: str) -> None:
+        # sam accepts once the shares are listed, just before this one goes.
+        assert database.accept_share(person_id, owner, app, NOW) == [role]
+        remove_share(owner, app, person_id, role)
+
+    monkeypatch.setattr(database, "remove_share", accepted_first)
+    (answer,) = tools(server, ("revoke_share", {"app": "shop", "who": "sam@example.com"}))
+
+    assert text(answer) == "The share of etienne/shop with sam@example.com as staff is cancelled."
+    assert database.may_open("sam", "etienne", "shop") is False
+    assert sharing.people(database, "etienne", "shop") == []
+
+
 def test_the_overview_lists_members_by_login_and_other_shares_by_email(server) -> None:
     database = server.state.apps.database
     sam = a_member(server)

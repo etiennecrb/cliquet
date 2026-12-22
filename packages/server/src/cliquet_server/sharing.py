@@ -144,6 +144,8 @@ def revoke(database: Database, info: AppInfo, who: str, role: str | None) -> lis
             database.remove_member(login, name, one.person_id, kept_as)
         elif one.person_id is not None:
             database.remove_share(login, name, one.person_id, one.role)
+            # Accepted since it was listed, it made them a member.
+            database.remove_member(login, name, one.person_id, one.role)
         else:
             database.remove_invitation(login, name, one.who, one.role)
     return sorted({one.role for one in gone})
