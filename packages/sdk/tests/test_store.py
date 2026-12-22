@@ -497,6 +497,16 @@ def test_the_log_lists_the_first_commit_s_files_whatever_git_s_config(
     assert first.files == ["log.txt"]
 
 
+def test_the_log_names_both_ends_of_a_moved_file(store: GitStore) -> None:
+    base = store.commit(store.head(), {"open/x.md": b"one\n"}, message("open"), "test", NOW)
+    moved: dict[str, bytes | None] = {"open/x.md": None, "closed/x.md": b"one\n"}
+    commit = store.commit(base, moved, message("close"), "test", NOW)
+
+    (newest,) = store.log(limit=1)
+
+    assert newest.files == ["closed/x.md", "open/x.md"] == store.changed(base, commit)
+
+
 def test_the_commit_just_before_a_time(tmp_path: Path) -> None:
     """A commit dated in the second asked about counts as made since: its date has no finer
     part, so it may have been made after."""
