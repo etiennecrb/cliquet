@@ -228,7 +228,7 @@ class GitStore:
         self._chain: tuple[tuple[tuple[str, int], ...], dict[str, int]] = ((), {})
         # Held while a pack runs, so one store runs one pack at a time.
         self._packing = threading.Lock()
-        # Raised after a pack that failed, so the next write doesn't try again at once.
+        # How many loose objects bring the next pack, once one ran: None for `PACK_AT`.
         self._pack_at: int | None = None
 
     def _run(
@@ -565,9 +565,10 @@ class GitStore:
             _log.warning("could not pack %s yet: %s", self.root, error)
 
     def _pack_in_background(self, loose: int) -> None:
-        """Pack, then let this store pack again: one that failed waits for more objects."""
+        """Pack, then let this store pack again, once enough new objects pile up: git before
+        2.41 leaves loose, for two weeks, those no ref names. One that failed waits for more."""
         try:
-            self._pack_at = None if self.pack() else loose * 2
+            self._pack_at = self._loose_objects() + PACK_AT if self.pack() else loose * 2
         finally:
             self._packing.release()
 

@@ -641,6 +641,34 @@ def test_a_write_packs_once_enough_loose_objects_pile_up(
     assert store.dirty() == []
 
 
+def test_what_a_pack_leaves_loose_doesn_t_bring_the_next_one(
+    store: GitStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git before 2.41, as one told not to write cruft packs, keeps for two weeks the loose
+    objects no ref names, such as a dropped transaction's: only new ones count."""
+    store._git("config", "gc.cruftPacks", "false")
+    branch_of(store, ["one", "two", "three", "four", "five"])
+    store.drop(BRANCH)
+    monkeypatch.setattr("cliquet.store.PACK_AT", 10)
+    real, ran = GitStore.pack, 0
+
+    def counted(self: GitStore) -> bool:
+        nonlocal ran
+        ran += 1
+        return real(self)
+
+    monkeypatch.setattr(GitStore, "pack", counted)
+    packs = []
+    for line in range(4):
+        content = f"start\n{line}\n".encode()
+        store.commit(store.head(), {"log.txt": content}, message(f"line {line}"), "test", NOW)
+        wait_for_pack(store)
+        packs.append(ran)
+    # Each write makes 4 objects: the third after a pack brings the 12th.
+    assert packs == [1, 1, 1, 2]
+    assert objects(store)["count"] == 20
+
+
 def test_a_pack_keeps_a_commit_no_ref_names_yet(store: GitStore) -> None:
     """A commit built with plumbing, as a write builds one before it moves HEAD, survives the
     pack: git's two-week prune grace holds it until the ref that names it moves."""
