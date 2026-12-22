@@ -2492,6 +2492,27 @@ def test_every_daisyui_class_the_examples_used_gets_a_hint() -> None:
         assert "Did you mean" not in problem, name
 
 
+def test_a_tailwind_class_gets_a_hint_of_classes_that_exist() -> None:
+    kinds = ("gap", "grid-cols", "space-x", "space-y", "col-span")
+    numbered = [f"{kind}-{number}" for kind in kinds for number in range(17)]
+    for name in (*vocabulary._TAILWIND, *numbered):
+        problem = vocabulary.class_problem(name)
+        assert problem is not None, name
+        assert set(re.findall(r"layout-[\w-]*\w", problem)) <= vocabulary.classes(), problem
+    # A number Cliquet doesn't have gets the nearest it has.
+    for name, use in {
+        "gap-2": "layout-gap-2",
+        "gap-5": "layout-gap-4",
+        "gap-12": "layout-gap-6",
+        "space-y-8": "layout-stack layout-gap-6",
+        "grid-cols-1": "layout-stack",
+        "grid-cols-3": "layout-cols-3",
+        "grid-cols-12": "layout-cols-4",
+    }.items():
+        assert found(f'<p class="{name}">a</p>').endswith(f"doesn't have. Use {use}."), name
+    assert "isn't one of Cliquet's" in found(f'<p class="gap-{"9" * 5_000}">a</p>')
+
+
 # Screens as MCP Apps
 
 

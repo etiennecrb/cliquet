@@ -609,6 +609,7 @@ _TAILWIND = {
     "flex-col": "layout-stack",
     "flex-wrap": "layout-row, which wraps already",
     "grid": "layout-grid",
+    "grid-cols-1": "layout-stack",
     "inline-flex": "layout-row",
     "items-center": "layout-row, which centres its items already",
     "items-start": "layout-top",
@@ -660,10 +661,10 @@ _TAILWIND = {
     "sr-only": "!Name it with aria-label instead: a screen reader reads that, and nobody sees it.",
 }
 _TAILWIND_PATTERNS = [
-    (re.compile(r"^gap-(\d+)$"), "layout-gap-{0}"),
-    (re.compile(r"^grid-cols-(\d+)$"), "layout-cols-{0}"),
-    (re.compile(r"^space-y-(\d+)$"), "layout-stack layout-gap-{0}"),
-    (re.compile(r"^space-x-(\d+)$"), "layout-row layout-gap-{0}"),
+    (re.compile(r"^gap-([0-9]{1,3})$"), "layout-gap-{0}"),
+    (re.compile(r"^grid-cols-([0-9]{1,3})$"), "layout-cols-{0}"),
+    (re.compile(r"^space-y-([0-9]{1,3})$"), "layout-stack layout-gap-{0}"),
+    (re.compile(r"^space-x-([0-9]{1,3})$"), "layout-row layout-gap-{0}"),
     (re.compile(r"^col-span-(\d+)$"), "layout-span-2, or layout-span-all"),
     (
         re.compile(r"^-?(m|p)[xytrbl]?-"),
@@ -744,13 +745,21 @@ def _daisyui(name: str) -> str | None:
     return next((use for start, use in _DAISYUI_STARTS if name.startswith(start)), None)
 
 
+def _nearest(numbered: re.Match[str]) -> str:
+    """The layout class whose number is the nearest to this one's, such as layout-gap-4 for
+    layout-gap-5: only some exist."""
+    start, number = numbered[1], int(numbered[2])
+    numbers = [int(name.removeprefix(start)) for name in LAYOUT if name.startswith(start)]
+    return f"{start}{min(numbers, key=lambda one: abs(one - number))}"
+
+
 def _tailwind(name: str) -> str | None:
     """What to write instead of a Tailwind utility, if it is one: a sentence."""
     use = _TAILWIND.get(name)
     if use is None:
         use = next(
             (
-                use.format(*found.groups())
+                re.sub(r"(layout-(?:gap|cols)-)([0-9]+)", _nearest, use.format(*found.groups()))
                 for pattern, use in _TAILWIND_PATTERNS
                 if (found := pattern.match(name))
             ),
