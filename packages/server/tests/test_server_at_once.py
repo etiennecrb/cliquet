@@ -250,3 +250,40 @@ def test_an_app_made_twice_at_once_is_refused_as_one_that_exists(
     meanwhile(lambda: database.create_app("ann", "shop", NOW))
     with pytest.raises(AppExists, match="ann already has an app called shop"):
         database.create_app("ann", "shop", NOW)
+
+
+def test_a_token_revoked_as_it_is_used_is_no_token(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    sam = id_of(database, "sam")
+    agent, token = database.create_token(sam, "agent", NOW)
+    meanwhile(lambda: database.revoke_token(sam, agent.id))
+    assert database.token_access(token, NOW) is None
+
+
+def test_a_webhook_deleted_while_it_is_called_is_gone(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    published(database, "ann", "shop")
+    hook = database.add_webhook("ann", "shop", None, "https://runner.example.com/hook", NOW)
+    meanwhile(lambda: database.delete_webhook("ann", "shop", hook.id))
+    assert database.record_webhook_call("ann", "shop", hook.id, NOW, "200", ok=True) is None
+
+
+def test_a_group_deleted_as_it_is_accepted_waits_no_more(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    ann, _ = family(database)
+    database.invite_to_group("family", "sam@example.com", NOW, by=ann)
+    meanwhile(lambda: database.delete_group("family", by=ann))
+    assert database.accept_group(id_of(database, "sam"), "family", NOW) is False
+
+
+def test_a_sandbox_dropped_as_it_is_forgotten_is_nobody_s(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    assign(database, "ann")
+    shard = database.shard("ann")
+    assert shard is not None
+    meanwhile(lambda: database.drop_shard(shard.id, with_owners=True))
+    assert database.forget_shard("ann", NOW) is None
