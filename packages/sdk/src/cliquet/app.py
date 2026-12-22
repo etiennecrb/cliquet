@@ -22,13 +22,13 @@ if TYPE_CHECKING:
 type Invariant = Callable[[InvariantContext], list[str]]
 type View = Callable[..., Screen]
 
-_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
+_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 # The words the server uses right under an app's address, `/apps/<login>/<app>/<word>`, where
 # a role has its page: no role may be named after one. A word there that no role could hold, such
 # as an app's own icon, `icon.svg`, needs no entry, and a test keeps this set and the server's
 # role-shaped words equal.
 RESERVED_ROLES = frozenset({"mcp"})
-_ACCENT = re.compile(r"^#[0-9a-fA-F]{6}$")
+_ACCENT = re.compile(r"#[0-9a-fA-F]{6}")
 # Button text on the accent is white. WCAG AA asks 4.5:1 for normal text.
 _MIN_CONTRAST = 4.5
 
@@ -392,7 +392,7 @@ class App:
 def _check_app(name: str, files: list[str], roles: list[str] | None) -> list[Problem]:
     where = f"App({name!r})"
     problems = []
-    if not _NAME.match(name):
+    if not _NAME.fullmatch(name):
         problems.append(Problem(where, "the name must be lower case letters, digits, - or _"))
     elif len(name) > MAX_APP_NAME:
         full = full_name(name, max(CLIQUET_TOOLS, key=len))
@@ -415,7 +415,7 @@ def _check_app(name: str, files: list[str], roles: list[str] | None) -> list[Pro
         problems.append(Problem(where, "roles=[] declares no role. Leave roles out instead."))
     roles = roles or []
     for role in roles:
-        if not _NAME.match(role):
+        if not _NAME.fullmatch(role):
             problems.append(
                 Problem(where, f"role {role!r}: use lower case letters, digits, - or _")
             )
@@ -432,7 +432,7 @@ def _check_accent(name: str, accent: str | None) -> list[Problem]:
     where = f"App({name!r})"
     if accent is None:
         return []
-    if not isinstance(accent, str) or not _ACCENT.match(accent):
+    if not isinstance(accent, str) or not _ACCENT.fullmatch(accent):
         return [Problem(where, f"accent={accent!r}: write the accent as #rrggbb, such as #0f766e")]
     contrast = contrast_with_white(accent)
     if contrast < _MIN_CONTRAST:
