@@ -1168,7 +1168,7 @@ def test_a_transaction_is_its_callers(rt: Runtime) -> None:
 def test_one_open_transaction_per_caller(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=t)
     clock[0] = NOW + timedelta(minutes=18)
@@ -1188,7 +1188,7 @@ def test_one_open_transaction_per_caller(tmp_path: Path) -> None:
 def test_a_transaction_expires(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=t)
     clock[0] = NOW + timedelta(minutes=59)
@@ -1234,7 +1234,7 @@ def test_a_retried_commit_says_what_happened(rt: Runtime) -> None:
 def test_an_ended_transaction_never_reads_live_data(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     committed = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=committed)
     rt.commit_transaction(OWNER, committed)
@@ -1354,7 +1354,7 @@ def test_an_advance_whose_record_was_not_marked_is_committed(
 ) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=t)
     undo = stop_after_advance(monkeypatch)
@@ -1401,7 +1401,7 @@ def test_reads_write_nothing_and_take_no_lock(
 ) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     path = rt.store.git_dir / "app" / "transactions" / f"{t}.json"
     record = path.read_bytes()
@@ -1410,7 +1410,7 @@ def test_reads_write_nothing_and_take_no_lock(
         raise AssertionError("the read took the write lock")
 
     with monkeypatch.context() as patched:
-        patched.setattr(rt, "_locked", no_lock)
+        patched.setattr(rt.app, "locked", no_lock)
         for minutes in (1, 30, 59):
             clock[0] = NOW + timedelta(minutes=minutes)
             assert rt.query_json(OWNER, "lines", {}, transaction=t) == ["start"]
@@ -1591,7 +1591,7 @@ def test_a_transaction_that_ends_where_it_began_names_its_files(tally: Runtime) 
 def test_a_call_that_fails_doesnt_keep_a_transaction_open(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, request_id="r-1", transaction=t)
     path = rt.store.git_dir / "app" / "transactions" / f"{t}.json"
@@ -1610,7 +1610,7 @@ def test_the_hour_counts_from_the_begin_or_the_last_commit(tmp_path: Path) -> No
     clock = [NOW]
     # The data's last commit is days old: a transaction begun on it isn't.
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     clock[0] += timedelta(minutes=59)
     assert rt.query_json(OWNER, "lines", {}, transaction=t) == ["start"]
@@ -1635,7 +1635,7 @@ def test_the_hour_counts_from_the_begin_or_the_last_commit(tmp_path: Path) -> No
 def test_calls_with_an_ended_id_leave_its_record_ended(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     t = rt.begin(OWNER)
     rt.rollback(OWNER, t)
     path = rt.store.git_dir / "app" / "transactions" / f"{t}.json"
@@ -1659,7 +1659,7 @@ def test_an_ended_or_foreign_id_reads_nothing_and_takes_no_lock(
     def no_lock() -> None:
         raise AssertionError("the read took the write lock")
 
-    monkeypatch.setattr(rt, "_locked", no_lock)
+    monkeypatch.setattr(rt.app, "locked", no_lock)
     with pytest.raises(TransactionEnded, match="was rolled back"):
         rt.query_json(OWNER, "lines", {}, transaction=ended)
     for caller, transaction in ((Caller("kim", "owner"), open_one), (OWNER, "t-" + "0" * 16)):
@@ -1730,7 +1730,7 @@ def test_a_record_keeps_the_calls_arguments_while_they_fit(
 def test_the_history_tools_in_a_transaction(tmp_path: Path) -> None:
     clock = [NOW]
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner=OWNER.id)
-    rt._clock = lambda: clock[0]
+    rt.app.clock = lambda: clock[0]
     rt.call(OWNER, "append", {"line": "before"})
     began = NOW + timedelta(minutes=1)
     clock[0] = began
@@ -2460,14 +2460,14 @@ def test_only_the_app_s_failure_on_old_data_is_old_data(tmp_path: Path) -> None:
     put_row(rt, SAM, "a", "1")
     worker = rt.engine
     since = "2026-10-01T00:00:00+02:00"
-    rt.engine = Hosted(worker, AppFailed("KeyError: 'a'"))  # ty: ignore[invalid-assignment]
+    rt.app.engine = Hosted(worker, AppFailed("KeyError: 'a'"))  # ty: ignore[invalid-assignment]
     with pytest.raises(OldData):
         rt.changes_since(SAM, "rows", {}, since)
     # A fault of the sandbox, or of the server, is its own error.
-    rt.engine = Hosted(worker, ConnectionError("the sandbox answered 500"))  # ty: ignore[invalid-assignment]
+    rt.app.engine = Hosted(worker, ConnectionError("the sandbox answered 500"))  # ty: ignore[invalid-assignment]
     with pytest.raises(ConnectionError):
         rt.changes_since(SAM, "rows", {}, since)
-    rt.engine = worker
+    rt.app.engine = worker
 
 
 def test_history_since(tmp_path: Path) -> None:
@@ -2779,7 +2779,7 @@ def test_a_write_is_dated_when_it_holds_the_lock(
     rt = make_app(
         tmp_path / "notes", NOTES_APP, {"a.txt": "", "b.txt": ""}, owner="sam", clock=clock
     )
-    held = rt._locked
+    held = rt.app.locked
 
     @contextmanager
     def waited() -> Generator[datetime]:
@@ -2787,7 +2787,7 @@ def test_a_write_is_dated_when_it_holds_the_lock(
         with held() as now:
             yield now
 
-    monkeypatch.setattr(rt, "_locked", waited)
+    monkeypatch.setattr(rt.app, "locked", waited)
     mine = put(rt, PAT, "a.txt", "1")
     assert [e.commit for e in rt.history(PAT, since=T1.isoformat())] == [mine]
     clock.now = T0

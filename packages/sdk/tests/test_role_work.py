@@ -235,7 +235,7 @@ def test_reading_a_role_s_work_runs_no_app_code_takes_no_lock_and_writes_nothing
     requests.take(RUN_B, "investigation:r-14", transaction=transaction)
     requests.at(31)
     counted = Counted(requests.rt.engine)
-    requests.rt.engine = counted  # ty: ignore[invalid-assignment]
+    requests.rt.app.engine = counted  # ty: ignore[invalid-assignment]
     before = stored(requests.rt)
 
     def locked(store: GitStore) -> None:

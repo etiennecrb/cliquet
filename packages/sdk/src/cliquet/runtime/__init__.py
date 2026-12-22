@@ -23,11 +23,9 @@ from .answers import (
 )
 from .core import (
     A_REFERENCE,
-    EVERYONE,
     KEPT_CHANGING,
     NO_FILES,
     PROGRAM_BUILT_INS,
-    Everyone,
     Handling,
     Runtime,
     count_needs_you,
@@ -35,6 +33,7 @@ from .core import (
     role_work,
     with_claims,
 )
+from .served import EVERYONE, Everyone
 
 __all__ = [
     "A_REFERENCE",
