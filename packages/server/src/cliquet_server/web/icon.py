@@ -53,12 +53,14 @@ class AppIcon:
         self.apps = apps
 
     async def _info(self, request: Request) -> AppInfo | None:
-        """The app's record: the live app's, else the database's, read in a thread."""
+        """The published app's record: the live app's, else the database's, read in a thread. A
+        draft that was never published is missing here, so nobody finds its name."""
         login, name = request.path_params["login"], request.path_params["app"]
         live = self.apps.current(login, name)
         if live is not None:
             return live.info
-        return await anyio.to_thread.run_sync(self.apps.database.app, login, name)
+        info = await anyio.to_thread.run_sync(self.apps.database.app, login, name)
+        return info if info is not None and info.published_at is not None else None
 
     async def answer(self, request: Request) -> Response:
         """The app's icon as an SVG tile, with a validator of what it is drawn from and by, so

@@ -184,6 +184,18 @@ def test_an_app_without_an_icon_shows_the_mark_on_a_home_screen(
     assert draws == []
 
 
+def test_a_draft_s_icons_read_as_a_missing_app_s(server: Starlette) -> None:
+    # The addresses are public: a name never published is told to nobody there.
+    server.state.apps.database.create_app("etienne", "secret", NOW)
+    with TestClient(server) as client:
+        for file in ("icon.svg", *ICONS):
+            draft, missing = (
+                client.get(f"/apps/etienne/{name}/{file}") for name in ("secret", "nothing")
+            )
+            assert draft.status_code == missing.status_code == 404, file
+            assert draft.content == missing.content, file
+
+
 def test_the_mark_fills_its_square(server: Starlette) -> None:
     # A home screen masks an icon itself, and iOS paints what is transparent black.
     for size in (192, 512):
