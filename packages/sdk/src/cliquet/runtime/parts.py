@@ -5,6 +5,7 @@ from .effects import Effects
 from .items import Items
 from .needs_you import WhatNeedsYou
 from .served import ServedApp
+from .writes import Writes
 
 
 class Parts:
@@ -15,3 +16,4 @@ class Parts:
         self.items = Items(app)
         self.claims = CallerClaims(app, self.effects, self.items)
         self.needs_you = WhatNeedsYou(app, self.effects, self.items)
+        self.writes = Writes(app, self.claims, self.effects, self.items)
