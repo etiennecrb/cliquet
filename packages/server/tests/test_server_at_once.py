@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event
 
 from cliquet_server import sharing
-from cliquet_server.db import Database, TokenLimit
+from cliquet_server.db import Database, GroupRefused, TokenLimit
 
 from .server_helpers import NOW
 
@@ -150,3 +150,64 @@ def test_a_role_accepted_as_its_holder_is_removed_goes_too(
     assert accepted == [["staff"]]
     assert not database.may_open("sam", "ann", "shop")
     assert database.pending_shares(sam) == []
+
+
+def family(database: Database) -> tuple[int, int]:
+    """The group family, which ann manages and bob accepted: their ids."""
+    ann, bob = id_of(database, "ann"), id_of(database, "bob")
+    database.make_group("family", NOW, by=ann)
+    database.invite_to_group("family", "bob@example.com", NOW, by=ann)
+    assert database.accept_group(bob, "family", NOW)
+    return ann, bob
+
+
+@pytest.mark.parametrize("write", ["share", "group share", "webhook", "error"])
+def test_what_is_kept_of_an_app_deleted_meanwhile_is_no_other_app_s(
+    database: Database, meanwhile: Meanwhile, write: str
+) -> None:
+    published(database, "ann", "shop")
+    family(database)
+    meanwhile(lambda: database.delete_app("ann", "shop"))
+    if write == "error":
+        text = "ValueError: what ann's code said"
+        assert not database.keep_error("ann", "shop", "err_1", NOW, "sam", None, "sell", text)
+    else:
+        with pytest.raises(ValueError, match="there is no app ann/shop"):
+            if write == "share":
+                database.share("ann", "shop", "sam@example.com", "-", NOW)
+            elif write == "group share":
+                database.share_with_group("ann", "shop", "family", "-", NOW)
+            else:
+                database.add_webhook("ann", "shop", None, "https://runner.example.com/hook", NOW)
+    # SQLite gives the next app the number of the one deleted, when that was the newest.
+    published(database, "kim", "ledger")
+    assert database.pending_shares(id_of(database, "sam")) == []
+    assert not database.may_open("bob", "kim", "ledger")
+    assert database.webhooks("kim", "ledger") == []
+    assert database.errors("kim", "ledger", NOW) == []
+
+
+@pytest.mark.parametrize("invited", [True, False])
+def test_who_joins_a_group_deleted_meanwhile_is_in_no_other_group(
+    database: Database, meanwhile: Meanwhile, invited: bool
+) -> None:
+    ann, _ = family(database)
+    meanwhile(lambda: database.delete_group("family", by=ann))
+    if invited:
+        with pytest.raises(GroupRefused, match="You aren't a member of a group named family"):
+            database.invite_to_group("family", "new@example.com", NOW, by=ann)
+    else:
+        with pytest.raises(GroupRefused, match="There is no group family here"):
+            database.add_to_group("family", "sam", NOW)
+    others = database.make_group("others", NOW, by=id_of(database, "kim"))
+    assert [one.login for one in others.members] == ["kim"] and others.waiting == ()
+
+
+def test_a_group_deleted_as_its_members_are_set_is_made_again(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    family(database)
+    meanwhile(lambda: database.delete_group("family"))
+    assert database.set_group_members("family", ["sam"], NOW, make=True)
+    found = database.group("family")
+    assert found is not None and [one.login for one in found.members] == ["sam"]
