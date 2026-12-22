@@ -867,6 +867,8 @@ class Database:
         wanted = _email(email) if email is not None else None
         with self._sessions.begin() as session:
             owner = _person_for_login(session, login, now, wanted)
+            # So that two requests that make the same app see each other.
+            _hold(session, _Person, owner.id)
             found = session.scalar(select(_App).where(_App.owner_id == owner.id, _App.name == name))
             if found is not None:
                 raise AppExists(f"{login} already has an app called {name}")
