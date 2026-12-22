@@ -57,9 +57,10 @@ class Health:
     async def _database(self) -> str | None:
         if self._abandoned is not None and not self._abandoned.is_set():
             return "an earlier check is still waiting for it"
-        done = threading.Event()
+        started, done = threading.Event(), threading.Event()
 
         def ping() -> None:
+            started.set()
             try:
                 self.database.ping()
             finally:
@@ -69,7 +70,9 @@ class Health:
             with anyio.fail_after(self.deadline):
                 await anyio.to_thread.run_sync(ping, limiter=self._limiter, abandon_on_cancel=True)
         except TimeoutError:
-            self._abandoned = done
+            # One that never started, while another check's held the thread, leaves nothing behind.
+            if started.is_set():
+                self._abandoned = done
             return f"it did not answer within {self.deadline:g} seconds"
         except Exception as error:
             return f"{type(error).__name__}: {error}"

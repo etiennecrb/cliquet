@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
+import anyio
 import httpx2
 import pytest
 from starlette.applications import Starlette
@@ -85,6 +86,43 @@ def test_a_database_that_hangs_fails_the_check_at_its_deadline(
         assert len(calls) == 1
     finally:
         released.set()
+
+
+def test_checks_that_waited_together_leave_a_database_that_works_again_healthy(
+    app: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    released = threading.Event()
+    ended = threading.Semaphore(0)
+
+    def hung(self: Database) -> None:
+        released.wait(30)
+        ended.release()
+
+    monkeypatch.setattr(Database, "ping", hung)
+    health(app).deadline = 0.05
+    clock = [0.0]
+    health(app).monotonic = lambda: clock[0]
+
+    found: list[list[str]] = []
+
+    async def check() -> None:
+        found.append(await health(app).failing())
+
+    async def two_checks() -> None:
+        async with anyio.create_task_group() as together:
+            together.start_soon(check)
+            # Its ping never starts: it waits for the other one's to end.
+            together.start_soon(check)
+
+    try:
+        anyio.run(two_checks)
+        assert found == [["database"], ["database"]]
+    finally:
+        released.set()
+    # The database works again: the hung ping ends.
+    assert ended.acquire(timeout=30)
+    clock[0] += 10
+    assert anyio.run(health(app).failing) == []
 
 
 def statvfs(flag: int = 0, free_blocks: int = 1 << 20) -> Callable[[object], SimpleNamespace]:
