@@ -1736,6 +1736,8 @@ class Database:
         them, now and later. False when no invitation of theirs waits there."""
         _aware(now)
         with self._sessions.begin() as session:
+            # Before reading it, so that an invitation withdrawn meanwhile is gone.
+            _hold(session, _Person, person_id)
             member = _membership_of(session, person_id, name)
             if member is None or member.accepted_at is not None:
                 return False
@@ -2109,6 +2111,9 @@ class Database:
                 return None
             last = row.last_used_at
             if last is None or (now - last).total_seconds() >= 60:
+                if not _hold(session, _Token, row.id):
+                    # Revoked since it was read.
+                    return None
                 row.last_used_at = now
             return _person_info(person), limits, named
 
@@ -2207,7 +2212,7 @@ class Database:
         _aware(at)
         with self._sessions.begin() as session:
             row = _webhook_row(session, login, name, webhook_id)
-            if row is None:
+            if row is None or not _hold(session, _Webhook, row.id):
                 return None
             row.last_status = status[:MAX_WEBHOOK_STATUS]
             if not called:
@@ -2496,7 +2501,7 @@ class Database:
         _aware(now)
         with self._sessions.begin() as session:
             row = _sandbox_of(session, login)
-            if row is None:
+            if row is None or not _hold(session, _Sandbox, row.id):
                 return None
             row.forgotten_at = now
             return _shard(session, row)
@@ -2656,11 +2661,16 @@ def _ownerless(session: Session, name: str) -> _Sandbox | None:
     return session.scalars(query.order_by(_Sandbox.id).limit(1)).first()
 
 
-def _hold(session: Session, table: type[_App] | type[_Person] | type[_Group], row_id: int) -> None:
+def _hold(
+    session: Session,
+    table: type[_App | _Group | _Person | _Sandbox | _Token | _Webhook],
+    row_id: int,
+) -> bool:
     """Write the row `row_id` of `table` first in the session's transaction: it holds back any
     other transaction that does the same, in any process, until this one ends, so that what
-    it counts next is all there is."""
-    session.execute(update(table).where(table.id == row_id).values(id=table.id))
+    it counts next is all there is. False when the row is gone, deleted since it was read."""
+    held = session.execute(update(table).where(table.id == row_id).values(id=table.id))
+    return bool(getattr(held, "rowcount", 0))
 
 
 def _aware(value: datetime) -> None:
