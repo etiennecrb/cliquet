@@ -502,6 +502,33 @@ def test_an_ended_claim_leaves_the_live_folder_and_is_swept_after_a_day(office: 
     assert [record.id for record in office.rt.claims.records.every()].count(stuck.id) == 1
 
 
+def test_a_claim_that_ends_while_it_is_read_is_found(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read takes no lock, and the record of a claim that ends moves to another folder: a
+    read that looked there first would miss one that moves meanwhile."""
+    records = office.rt.claims.records
+
+    def release_once_asked(claim: str, question: str, place: Path) -> None:
+        real = getattr(Path, question)
+
+        def asked(self: Path) -> bool:
+            found = real(self)
+            if self == place:
+                monkeypatch.undo()
+                office.rt.release_claim(RUN, claim)
+            return found
+
+        monkeypatch.setattr(Path, question, asked)
+
+    first = office.take(RUN, "request:r-1").id
+    release_once_asked(first, "is_dir", records.ended)
+    assert [record.id for record in records.every()] == [first]
+    second = office.take(RUN, "request:r-2").id
+    release_once_asked(second, "is_file", records.ended / f"{second}.json")
+    assert office.rt.claims.settled(second, NOW) is not None
+
+
 def test_only_one_of_many_runs_claims_a_key(office: Office) -> None:
     # Two runtimes on the same repository, as two processes: each with its own lock in this
     # process, and the file lock between them.
