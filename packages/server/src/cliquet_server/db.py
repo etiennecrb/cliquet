@@ -2071,6 +2071,9 @@ class Database:
         """Revoke one of a person's tokens, and the tokens it made, at once, and give the names
         of those it made: None when there was no such token."""
         with self._sessions.begin() as session:
+            # Before reading the tokens it made, as making one holds its person first: one made
+            # meanwhile goes too.
+            _hold(session, _Person, person_id)
             row = session.get(_Token, token_id)
             if row is None or row.person_id != person_id:
                 return None
