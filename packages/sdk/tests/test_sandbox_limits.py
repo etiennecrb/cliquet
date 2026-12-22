@@ -152,6 +152,25 @@ def test_a_worker_s_children_die_with_it(app_folder: Path) -> None:
         pool.close()
 
 
+def test_a_worker_that_died_leaves_nothing_once_another_answers(app_folder: Path) -> None:
+    # As when the kernel kills it for the memory of the whole machine, between two calls.
+    pool = WorkerPool()
+    try:
+        child = pool.request(app_folder, query("child"), python=sys.executable)["result"]
+        (warm,) = pool._workers.values()
+        died, scratch = warm.started, warm.started._tmp
+        assert scratch is not None and scratch.is_dir()
+        died.process.kill()
+        wait_until(lambda: not died.alive(), "the worker outlived a kill")
+        again = pool.request(app_folder, query("environment"), python=sys.executable)
+        assert "PATH" in again["result"]
+        wait_until(lambda: not scratch.exists(), "a dead worker's folder was left", 10)
+        wait_until(lambda: is_gone(child), "a dead worker's child outlived it", 10)
+        assert died.process.returncode is not None, "a dead worker was never reaped"
+    finally:
+        pool.close()
+
+
 def test_a_large_answer_is_refused(app_folder: Path) -> None:
     pool = WorkerPool()
     try:

@@ -302,11 +302,11 @@ class WorkerPool:
             retired = None
             with self._lock:
                 warm = self._workers.get(folder)
-                if warm is not None and not warm.started.alive():
-                    del self._workers[folder]
-                    warm = None
-                elif warm is not None and python is not None and warm.python != python:
-                    # The version was built again: its calls go to the new environment now.
+                rebuilt = warm is not None and python is not None and warm.python != python
+                if warm is not None and (rebuilt or not warm.started.alive()):
+                    # The version was built again, and its calls go to the new environment now,
+                    # or its worker died since its last call: stopped all the same, for what it
+                    # started and its folder.
                     retired = self._workers.pop(folder)
                     warm = None
                 if warm is None:
