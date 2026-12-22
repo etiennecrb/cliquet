@@ -146,15 +146,24 @@ def fits(value: object, schema: object, root: object = None) -> bool:
     and accepts whatever else the schema says: it may pass what the call then refuses, never
     the reverse. The schema comes from a sandbox: read defensively.
     """
-    return _fits(value, schema, schema if root is None else root, 0)
+    return _fits(value, schema, schema if root is None else root, 0, {})
 
 
-def _fits(value: object, schema: object, root: object, depth: int) -> bool:
+def _fits(
+    value: object, schema: object, root: object, depth: int, met: dict[tuple[int, str], bool]
+) -> bool:
+    """`fits`, `depth` schemas down. `met` holds whether each value fits each `$ref` it was read
+    by: a schema that leads back to itself is so read once, not once for every path to it."""
     if depth > _FIT_DEPTH or not isinstance(schema, dict):
         return True
     ref = schema.get("$ref")
-    if isinstance(ref, str) and not _fits(value, defined(ref, root), root, depth + 1):
-        return False
+    if isinstance(ref, str):
+        key = (id(value), ref)
+        if key not in met:
+            met[key] = True  # while it is read: meeting it again inside itself says nothing more
+            met[key] = _fits(value, defined(ref, root), root, depth + 1, met)
+        if not met[key]:
+            return False
     if "const" in schema and value != schema["const"]:
         return False
     # Python's == mirrors pydantic's Literal: 1.0 and True are 1, never "1".
@@ -165,7 +174,7 @@ def _fits(value: object, schema: object, root: object, depth: int) -> bool:
     def each(key: str) -> list[bool]:
         branches = schema.get(key)
         branches = branches if isinstance(branches, list) else []
-        return [_fits(value, one, root, depth + 1) for one in branches]
+        return [_fits(value, one, root, depth + 1, met) for one in branches]
 
     # oneOf as anyOf: a value that fits two of its branches isn't refused here.
     for key in ("anyOf", "oneOf"):
@@ -179,7 +188,7 @@ def _fits(value: object, schema: object, root: object, depth: int) -> bool:
         kinds = [kinds]
     if not isinstance(kinds, list) or not kinds:
         return True
-    return any(_fits_type(value, kind, schema, root, depth) for kind in kinds)
+    return any(_fits_type(value, kind, schema, root, depth, met) for kind in kinds)
 
 
 def defined(ref: str, root: object) -> object:
@@ -235,7 +244,12 @@ def _followed(schema: object, root: object) -> dict[str, Any] | None:
 
 
 def _fits_type(
-    value: object, kind: object, schema: dict[str, Any], root: object, depth: int
+    value: object,
+    kind: object,
+    schema: dict[str, Any],
+    root: object,
+    depth: int,
+    met: dict[tuple[int, str], bool],
 ) -> bool:
     """Whether a value is of one JSON type, as pydantic's lax mode reads it."""
     number = isinstance(value, int | float)  # True and False included, as pydantic takes them
@@ -256,7 +270,7 @@ def _fits_type(
         if not isinstance(value, list):
             return False
         items = schema.get("items")
-        return all(_fits(one, items, root, depth + 1) for one in value)
+        return all(_fits(one, items, root, depth + 1, met) for one in value)
     if kind == "object":
         if not isinstance(value, dict):
             return False
@@ -268,7 +282,8 @@ def _fits_type(
         # A dict's values fit `additionalProperties`; a model's other keys are left to the call.
         others = schema.get("additionalProperties")
         return all(
-            _fits(one, properties.get(name, others), root, depth + 1) for name, one in value.items()
+            _fits(one, properties.get(name, others), root, depth + 1, met)
+            for name, one in value.items()
         )
     return True
 
