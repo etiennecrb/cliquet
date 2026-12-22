@@ -774,6 +774,20 @@ def test_wrong_arguments_to_the_endpoint_s_tools_get_plain_words(shop, apps: App
     anyio.run(main)
 
 
+def test_an_argument_nested_too_deeply_is_a_wrong_one(shop, apps: Apps) -> None:
+    async def main() -> None:
+        async with Client(me_server(apps)) as client:
+            given = {"app": "etienne/shop", "role": "owner", "view": "till"}
+            # Python reads no JSON nested as deeply as this.
+            answer = await client.call_tool(
+                SHOW, {**given, "arguments": "[" * 50_000}, raise_on_error=False
+            )
+            assert answer.is_error
+            assert text(answer).startswith("arguments should be a valid dictionary: ")
+
+    anyio.run(main)
+
+
 def test_a_transaction_through_the_person_s_endpoint(server: Starlette) -> None:
     sam(server)
     shop = {"app": "etienne/shop"}
