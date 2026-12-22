@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -186,6 +187,47 @@ def test_a_worker_is_stopped_whatever_its_app_left_behind(app_folder: Path) -> N
     finally:
         os.kill(left, signal.SIGKILL)
         closing.join(10)
+
+
+def test_a_worker_that_doesn_t_read_its_request_is_stopped_in_time(app_folder: Path) -> None:
+    # A pipe holds 64 KB: the rest of a larger request waits for the worker to read it.
+    (app_folder / "app.py").write_text(HEADER + "import time\n\ntime.sleep(20)\n")
+    request = {**query("environment"), "files": encoded({"notes.txt": b"x" * 200_000})}
+    pool = WorkerPool(timeout=1)
+    try:
+        answer = pool.request(app_folder, request, python=sys.executable)
+    finally:
+        pool.close()
+    assert answer["error"]["message"] == "the call took more than 1 seconds"
+
+
+def test_a_command_that_doesn_t_read_what_it_is_given_is_stopped_in_time(tmp_path: Path) -> None:
+    # Nor does a process that got away, which holds the other end of the pipe too.
+    left = tmp_path / "left"
+    code = (
+        "import subprocess, time\n"
+        "nowhere = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}\n"
+        "left = subprocess.Popen(['sleep', '300'], start_new_session=True, **nowhere)\n"
+        "open('left', 'w').write(str(left.pid))\n"
+        "time.sleep(300)"
+    )
+
+    class OnceLeft(Direct):
+        def start(self, command: list[str], **limits: Any) -> Started:
+            started = super().start(command, **limits)
+            wait_until(lambda: left.is_file() and left.read_text() != "", "nothing was left")
+            return started
+
+    command, given = [sys.executable, "-c", code], b"x" * 200_000
+    with ThreadPoolExecutor() as threads:
+        running = threads.submit(
+            sandbox._run_limited, command, tmp_path, 1, None, 100, starter=OnceLeft(), given=given
+        )
+        try:
+            ended, _, _ = running.result(timeout=40)
+        finally:
+            os.kill(int(left.read_text()), signal.SIGKILL)
+    assert ended is None
 
 
 class ReadLate(Direct):
