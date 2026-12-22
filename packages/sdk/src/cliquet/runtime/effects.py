@@ -30,7 +30,7 @@ from cliquet.tools import (
 from cliquet.worker import Committed, InvalidArguments, Refusal
 
 from .answers import second
-from .call_keys import Asking
+from .call_keys import Asking, Marks
 from .declared import claimable_roles
 from .served import ServedApp
 
@@ -332,27 +332,24 @@ class Effects:
             return None
         return Refusal(message=UNDO_ASKED.format(effects=listed(blocked)))
 
+    def refused(self, caller: Caller, marks: Marks, now: datetime) -> Refusal | None:
+        """The refusal of a program or a transaction about to be kept, under the write lock, whose
+        effects can't be asked, or undone, now: None when it may be kept."""
+        return self.ask_refused(caller, marks, now) or self.undo_refused(marks.freed, now)
+
     def ask_refused(
-        self,
-        caller: Caller,
-        asked: list[dict[str, Any]],
-        now: datetime,
-        *,
-        claim: bool = True,
-        freed: Collection[str] = (),
-        completed: Collection[str] = (),
+        self, caller: Caller, marks: Marks, now: datetime, *, claim: bool = True
     ) -> Refusal | None:
         """The refusal of a change about to be kept, under the write lock, that asks for
         effects it can't: one another change asked for meanwhile, or, with `claim`, more than
         the app's live claims leave room for, or a key another claim holds, so that each is
-        claimed once kept. A key the change frees first, among `freed`, may be asked again,
-        and one it completes, among `completed`, is never claimed. None when it may be
-        kept."""
-        keys = [one["key"] for one in asked]
+        claimed once kept. A key the change frees first may be asked again, and one it
+        completes is never claimed. None when it may be kept."""
+        keys = [one["key"] for one in marks.asked]
         again = [
             key
             for key in keys
-            if key not in freed and self.app.outbox.asked(self.app.store, key) is not None
+            if key not in marks.freed and self.app.outbox.asked(self.app.store, key) is not None
         ]
         if again:
             many = len(again) > 1
@@ -364,7 +361,7 @@ class Effects:
                     it_is="they are" if many else "it is",
                 )
             )
-        keys = [key for key in keys if key not in completed]
+        keys = [key for key in keys if key not in marks.completed]
         if not keys or not claim:
             return None
         live = self.app.claims.live(now)
@@ -387,12 +384,11 @@ class Effects:
         self,
         caller: Caller,
         commit: str,
-        asked: list[dict[str, Any]],
+        marks: Marks,
         now: datetime,
         token_name: str | None = None,
         request_id: str | None = None,
         *,
-        completed: Collection[str] = (),
         claim: bool = True,
     ) -> list[dict[str, Any]]:
         """Ask for the effects a change kept now as `commit`, under the write lock: a claim on
@@ -400,16 +396,16 @@ class Effects:
         `answer`, with its claim. A refusal checked before (`ask_refused`) never leaves one
         unclaimed, but if one were, it would be waiting, never asked twice.
 
-        One the change completes too, among `completed`, is done at once, with no claim:
-        nobody performs it. Without `claim`, as for a call on its own, each is left waiting,
-        for an agent to claim."""
+        One the change completes too is done at once, with no claim: nobody performs it.
+        Without `claim`, as for a call on its own, each is left waiting, for an agent to
+        claim."""
         answers = []
-        for one in asked:
+        for one in marks.asked:
             key, effect = one["key"], one["effect"]
             state = fx.asked_state(key, effect, one["arguments"], commit, now)
             kind = self.app.declared.claimables.get(effect)
             taken = None
-            if key in completed:
+            if key in marks.completed:
                 state.set(fx.DONE, now)
             elif kind is not None and claim:
                 taken = self.app.claims.take(

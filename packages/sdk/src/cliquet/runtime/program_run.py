@@ -11,6 +11,7 @@ from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.tools import INBOX_FILE
 
 from .arrivals import Handling
+from .call_keys import Marks
 from .writes import PROGRAM_BRANCHES
 
 
@@ -157,6 +158,11 @@ class ProgramRun:
     """The keys each of its calls completes, with the commit it made, None for one that
     changed nothing: `completed` is theirs, but those an undo of one of its own calls takes
     back."""
+
+    @property
+    def marks(self) -> Marks:
+        """What its calls do to keys, once a run kept as one change is kept."""
+        return Marks(self.completed, self.asked, self.freed)
 
     def pending(self) -> set[str]:
         """The keys of the effects it asked for, not kept yet: asked again, it answers them."""

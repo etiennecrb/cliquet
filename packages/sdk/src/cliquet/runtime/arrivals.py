@@ -26,11 +26,11 @@ from cliquet.tools import INBOX_ADD
 from cliquet.worker import Changes, InvalidArguments, Refusal
 
 from .answers import refusal_text
-from .call_keys import Completing
+from .call_keys import CallKeys, Completing
 from .given import sent_trailers
 from .items import Items
 from .served import ServedApp
-from .writes import Writes
+from .writes import Write, Writes
 
 
 @dataclass(frozen=True)
@@ -180,13 +180,17 @@ class Arrivals:
         def run(files: dict[str, bytes], at: datetime) -> Changes | Refusal:
             return self.app.engine.run_action(caller, at, handler, arguments, files)
 
-        # It completes the item it applies, whatever its arguments.
-        completing = Completing({}, [], arguments, items=[item.key])
-        trailers = sent_trailers(None, None, agent)
+        write = Write(
+            caller,
+            handler,
+            run,
+            arguments,
+            sent_trailers(None, None, agent),
+            # It completes the item it applies, whatever its arguments.
+            keys=CallKeys(completing=Completing({}, items=(item.key,))),
+        )
         try:
-            outcome = self.writes.attempts(
-                caller, handler, now, run, trailers, None, "HEAD", None, completing=completing
-            )
+            outcome = self.writes.attempt(write, "HEAD", now)
         except Exception as error:  # the app's code, the sandbox or Cliquet itself failed
             told = _handler_failed(handler, item, error, failed)
             return self._refused(item, told, now)

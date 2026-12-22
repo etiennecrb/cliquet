@@ -4,6 +4,7 @@ A program reaches the app's actions and queries, and Cliquet's built-ins. What a
 is an exception the program may catch, with the kind and the words these messages give.
 """
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -23,7 +24,7 @@ from cliquet.execution import (
     signatures,
 )
 from cliquet.functions import app_functions
-from cliquet.store import REVERTS, GitFailed, StoreError
+from cliquet.store import GitFailed, StoreError
 from cliquet.tools import (
     APP,
     ASK_FOR_FILE,
@@ -53,7 +54,6 @@ from cliquet.tools import (
     RELEASE_CLAIM,
     RENEW_CLAIM,
     REVERT,
-    REVERT_ACTION,
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
@@ -65,11 +65,11 @@ from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.worker import Changes, Committed, InvalidArguments, Refusal
 
 from .answers import OldData, TooLarge, bounded, claim_answer, history_entry
-from .call_keys import Asking, Claiming, Completing
+from .call_keys import CallKeys
 from .parts import Parts
 from .program_run import DataMoved, FileKey, ProgramRun
 from .served import ServedApp
-from .writes import Run
+from .writes import Write
 
 # What an action call answers in a read-only program.
 READ_ONLY = (
@@ -256,9 +256,6 @@ class ProgramCalls:
         spec = self.app.declared.actions[name]
         self.app.authorize(caller, spec["roles"], f"the action {name!r}")
         self.parts.items.check_named(spec, arguments)
-        claiming = self.parts.writes.claiming(name, arguments, run.claims.passed, run.claims.given)
-        completing = self.parts.writes.completing(name, arguments, run.claims.passed)
-        asking = self.parts.writes.asking(name, arguments, run.pending(), run.freed)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: FileKey | None = None
@@ -267,11 +264,13 @@ class ProgramCalls:
                 return Raised(WRONG_ARGUMENTS, A_REFERENCE.format(argument=argument))
             key = (name, argument, reference)
 
-        def write(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
+        def act(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
             return self.app.engine.run_action(caller, now, name, arguments, files, inputs=inputs)
 
-        outcome = self._write(caller, run, name, write, {}, arguments, claiming, completing, asking)
+        keys = CallKeys.of(spec, passed=run.claims.passed, given=run.claims.given)
+        keys = keys.within(run.pending(), run.freed)
+        outcome = self._write(run, Write(caller, name, act, arguments, keys=keys))
         if isinstance(outcome, Raised):
             return outcome
         if key is not None and outcome.commit is not None:
@@ -312,12 +311,12 @@ class ProgramCalls:
                 changes[key] = self._kept_version(run, changes[key])
             return Returned(changes)
         try:
-            write, trailers, kept = self.parts.history.undo(caller, given["commit"], state)
+            undo = self.parts.history.undo(caller, given["commit"], state)
         except StoreError as error:
             if isinstance(error, GitFailed):
                 raise
             return Raised(WRONG_ARGUMENTS, str(error))
-        outcome = self._write(caller, run, REVERT_ACTION, write, trailers, kept)
+        outcome = self._write(run, undo)
         if isinstance(outcome, Raised):
             return outcome
         # The run's own commits are squashed into one when it ends, and never kept.
@@ -462,62 +461,28 @@ class ProgramCalls:
             committed["effects"] = outcome.effects
         return Returned(committed)
 
-    def _write(
-        self,
-        caller: Caller,
-        run: ProgramRun,
-        label: str,
-        write: Run,
-        trailers: dict[str, str],
-        arguments: dict[str, Any],
-        claiming: Claiming | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Committed | Raised:
-        """Run a write on a program's branch, holding the write lock only meanwhile, or in its
+    def _write(self, run: ProgramRun, write: Write) -> Committed | Raised:
+        """Make a write on a program's branch, holding the write lock only meanwhile, or in its
         transaction, as a call in it is made, and remember it as one of its calls if it changed
         the data. A refusal, or any write in a read-only run, is the exception the program
         gets."""
         if run.ref is None:
-            return Raised(DENIED, READ_ONLY.format(name=label))
+            return Raised(DENIED, READ_ONLY.format(name=write.label))
         if run.one_change and run.acted:
             acted = next((name for name in run.acted if name in _AT_ONCE), None)
             told = ACTED_FIRST if acted is None else DISMISSED_FIRST
-            return Raised(DENIED, told.format(name=label, acted=acted))
+            return Raised(DENIED, told.format(name=write.label, acted=acted))
         if run.transaction is not None:
-            lines = {**trailers, **run.trailers}
-            outcome = self.parts.writes.write(
-                caller,
-                label,
-                write,
-                lines,
-                None,
-                run.transaction,
-                arguments,
-                claiming=claiming,
-                completing=completing,
-                asking=asking,
-            )
+            trailers = {**write.trailers, **run.trailers}
+            outcome = self.parts.writes.make(replace(write, trailers=trailers), run.transaction)
         else:
             with self.app.locked() as now:
                 self.check_base(run)
-                outcome = self.parts.writes.attempts(
-                    caller,
-                    label,
-                    now,
-                    write,
-                    trailers,
-                    None,
-                    run.ref,
-                    None,
-                    claiming,
-                    completing,
-                    asking,
-                )
+                outcome = self.parts.writes.attempt(write, run.ref, now)
         if isinstance(outcome, Refusal):
             return Raised(REFUSED, outcome.message or str(outcome))
         if outcome.commit is not None:
-            run.calls.append({"action": label, "arguments": arguments})
+            run.calls.append({"action": write.label, "arguments": write.arguments})
             run.commits.append(outcome.commit)
             run.rely(outcome.relied, outcome.unheld)
             if run.one_change:
@@ -531,11 +496,10 @@ class ProgramCalls:
                         run.freed[key] = commit
                 # An undo of one of its own calls takes back what that call completes, which
                 # nothing counted yet; of an earlier change, it reopens its items once kept.
-                reverted = trailers.get(REVERTS)
-                if reverted is not None and reverted in run.commits[:-1]:
-                    run.uncomplete(reverted)
-                elif reverted is not None:
-                    run.reverted.append(reverted)
+                if write.reverts is not None and write.reverts in run.commits[:-1]:
+                    run.uncomplete(write.reverts)
+                elif write.reverts is not None:
+                    run.reverted.append(write.reverts)
         run.answered += [key for key in outcome.answered if key not in run.answered]
         # A call that changed nothing completes its keys too, once the run ends.
         run.complete(outcome.completed, outcome.commit)

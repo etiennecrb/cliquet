@@ -3,8 +3,9 @@
 The claims themselves, their records and when each ends, are `cliquet.claims`.
 """
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime, timedelta
+from typing import Any
 
 from cliquet import claim_rules
 from cliquet import claims as cl
@@ -15,7 +16,7 @@ from cliquet.tools import RELEASE_CLAIM, listed
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.worker import InvalidArguments, Refusal
 
-from .call_keys import Claiming
+from .call_keys import Claiming, Reliance
 from .effects import Effects, unclaimable_effect
 from .given import sent_trailers
 from .items import Items
@@ -231,18 +232,19 @@ class CallerClaims:
             for key in record.keys
         }
 
-    def refused(
+    def reliance(
         self,
         caller: Caller,
         claiming: Claiming,
-        keys: list[str],
+        values: Mapping[str, Any],
         live: list[cl.Record],
         now: datetime,
-    ) -> Refusal | None:
-        """Refuse a call on `keys` that a `live` claim the call doesn't pass holds, naming the
-        holder only to the app's owner, and one given a claim that isn't the caller's own and
-        live. A key nobody holds runs. Otherwise fill `claiming.relied` with the claims that
-        hold its keys, and refuse nothing."""
+    ) -> Reliance | Refusal:
+        """The `live` claims a call relies on, those it passes that hold the keys its claimed
+        arguments' `values` make, and the keys nobody holds, which it may work on too. It is
+        refused on a key that a claim it doesn't pass holds, naming the holder only to the
+        app's owner, and when it is given a claim that isn't the caller's own and live."""
+        keys = claiming.keys(values)
         held = {key: record for record in live for key in record.keys}
         owner = self.app.is_owner(caller)
         lines = []
@@ -266,28 +268,29 @@ class CallerClaims:
                 else "take a new claim, then call again with its id in claims"
             )
             return Refusal(message=f"{', and '.join(lines)}. Nothing was changed: {then}.")
-        claiming.relied, claiming.unheld = {}, []
+        reliance = Reliance()
         for key in keys:
             if key in held:
-                claiming.relied.setdefault(held[key].id, []).append(key)
+                reliance.relied.setdefault(held[key].id, []).append(key)
             else:
-                claiming.unheld.append(key)
-        return None
+                reliance.unheld.append(key)
+        return reliance
 
     def lost(
         self,
         caller: Caller,
-        relied: dict[str, list[str]],
-        unheld: list[str],
+        reliance: Reliance,
         allowed: Callable[[cl.Record], bool],
-        *,
         now: datetime,
     ) -> str | None:
         """Why calls that changed data no longer may keep it: a claim they relied on no longer
-        holds the keys they relied on it for, said with how it ended, or a key of `unheld`,
-        which nobody held when they changed it, is held now by a claim not `allowed`. Who
-        holds a key is named only to the app's owner. None while neither is so. It takes no
-        lock: give it the time of the write lock held."""
+        holds the keys they relied on it for, said with how it ended, or a key nobody held when
+        they changed it is held now by a claim not `allowed`. Who holds a key is named only to
+        the app's owner. None while neither is so. It takes no lock: give it the time of the
+        write lock held."""
+        relied, unheld = reliance.relied, reliance.unheld
+        if not relied and not unheld:
+            return None
         live = {record.id: record for record in self.app.claims.live(now)}
         held = {key: record for record in live.values() for key in record.keys}
         owner = self.app.is_owner(caller)

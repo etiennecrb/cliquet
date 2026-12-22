@@ -23,6 +23,7 @@ from cliquet.worker import InvalidArguments, Outcome, Refusal
 
 from .answers import CHANGED, LOST_RUN, Executed, NotKept, data_version, kept_calls
 from .arrivals import Handling
+from .call_keys import Reliance
 from .given import claim_ids, expected_version, sent_trailers
 from .parts import Parts
 from .program_calls import ProgramCalls
@@ -348,37 +349,25 @@ class Programs:
                     message=f"{lost} Nothing the program changed was kept: take a claim again, "
                     "then run it again."
                 )
-            refused = self.parts.effects.ask_refused(
-                caller, run.asked, now, freed=run.freed, completed=run.completed
-            ) or self.parts.effects.undo_refused(run.freed, now)
+            refused = self.parts.effects.refused(caller, run.marks, now)
             if refused is not None:
                 return refused
             self.app.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self.app.code, **trailers, CALLS: calls_value(calls)}
-            message = commit_message(
-                EXECUTE_ACTION, caller, lines, run.completed, run.asked, run.freed
-            )
+            message = commit_message(EXECUTE_ACTION, caller, lines, run.marks)
             commit = self.app.store.squash(run.base, tip, message, caller.id, now)
             self.app.store.advance(commit, run.base)
-            self.app.outbox.free(run.freed, now)
-            for reverted in run.reverted:
-                self.parts.items.reopen(reverted, now)
-            # Only once its change is kept. A stop before, or right after, leaves the keys to
-            # drop as never completed: an item someone completes or the owner dismisses, never
-            # work that looks done when it isn't.
-            # First its effects, each claimed, then its state written: a stop before leaves
-            # them waiting, settled from the commit's trailers. One it completes too is done.
-            asked = self.parts.effects.ask(
+            asked = self.parts.writes.settle(
                 caller,
                 commit,
-                run.asked,
+                run.marks,
                 now,
-                run.claims.agent,
-                run.claims.request_id,
-                completed=run.completed,
+                agent=run.claims.agent,
+                request_id=run.claims.request_id,
+                passed=run.claims.passed,
+                reverted=run.reverted,
             )
-            self.parts.writes.complete(caller, run.completed, run.claims.passed, now, commit)
         effects = self._effects(run, asked)
         return Executed(value, commit, files, calls, commit, runs, printed=printed, **effects)
 
@@ -401,10 +390,11 @@ class Programs:
     def _lost(self, caller: Caller, run: ProgramRun, now: datetime) -> str | None:
         """Why a program's run may no longer keep what it did (`CallerClaims.lost`), under the
         claims it passed: None while it may."""
-        if not run.relied and not run.unheld:
-            return None
         return self.parts.claims.lost(
-            caller, run.relied, run.unheld, lambda claim: claim.id in run.claims.passed, now=now
+            caller,
+            Reliance(run.relied, run.unheld),
+            lambda claim: claim.id in run.claims.passed,
+            now,
         )
 
     def _branch(self, base: str | None) -> str:
