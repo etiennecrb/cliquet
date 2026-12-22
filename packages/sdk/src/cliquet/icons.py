@@ -69,16 +69,20 @@ def icon_problem(name: str) -> str | None:
 
 # A word shorter than this counts in a search only when the search has no longer one.
 _SHORTEST = 3
+# How many words of a search count, since each is looked for in every icon: a screen a sandbox
+# made up may name an icon by a whole text.
+_MOST_WORDS = 20
 
 
 def find_icons(text: str) -> list[str]:
     """The icons whose name or tags hold any word of `text`: those that hold every word first,
     then by how many they hold, and among those, the ones whose name holds a word first, then
-    those that list one sooner among their tags, which Lucide lists from the closest."""
+    those that list one sooner among their tags, which Lucide lists from the closest. Past its
+    first 20 words, a text isn't read."""
     # "film, money" is film and money, but a search of "€" or "&" finds the icons filed under it.
     words = list(dict.fromkeys(word.strip(punctuation) or word for word in text.lower().split()))
     # A short word, such as "or", is held by many icons: it counts only when it is all there is.
-    words = [word for word in words if len(word) >= _SHORTEST] or words
+    words = ([word for word in words if len(word) >= _SHORTEST] or words)[:_MOST_WORDS]
     ranked = []
     for name, found in tags().items():
         held = [rank for word in words if (rank := _rank(word, name, found)) is not None]

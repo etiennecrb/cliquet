@@ -2231,6 +2231,14 @@ def test_a_long_text_in_place_of_a_number_stays_quick_to_check() -> None:
     assert "isn't a number the renderer can write" in wrong
 
 
+def test_a_long_text_in_place_of_an_icon_s_name_stays_quick_to_check() -> None:
+    # The hint searches every icon for each word of the name.
+    words = " ".join(f"word{number}" for number in range(2_000))
+    with quick():
+        wrong = found(f'<span data-icon="{words}"></span>')
+    assert "isn't one of Cliquet's icons" in wrong
+
+
 def test_a_screen_of_wrong_icon_names_stays_quick_to_check() -> None:
     names = [f"{name}z" for name in list(icons.tags())[:40]]
     spans = "".join(f'<span data-icon="{name}"></span>' for name in names)
