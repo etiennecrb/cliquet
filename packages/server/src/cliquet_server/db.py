@@ -1799,7 +1799,8 @@ class Database:
         no longer one, by one of its managers. Raises `GroupRefused` for anyone but a manager,
         for someone not in it, and for its last manager, who makes another one first."""
         with self._sessions.begin() as session:
-            group = _managed(session, name, by)
+            # So that the managers counted are all there are.
+            group = _held_group(session, name, by)
             person = session.scalar(select(_Person.id).where(_Person.login == login))
             member = None if person is None else _member_row(session, group.id, person)
             if member is None or member.accepted_at is None:
