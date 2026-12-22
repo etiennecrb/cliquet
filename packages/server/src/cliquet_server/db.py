@@ -117,7 +117,7 @@ class GroupRefused(ValueError):
 
 
 class _Raced(Exception):
-    """Another request made the group this one was making, after this one looked for it."""
+    """Another request made or removed what this one had looked for: it starts again."""
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -2426,9 +2426,9 @@ class Database:
             try:
                 with self._assigning, self._sessions.begin() as session:
                     return _shard(session, _assign(session, login, name, token, shared_by))
-            except IntegrityError:
+            except IntegrityError, _Raced:
                 # Another process assigned this owner meanwhile, and theirs holds, or took the
-                # seat this one was given, and another is looked for.
+                # seat this one was given, or the sandbox was dropped, and another is looked for.
                 found = self.shard(login)
                 if found is not None:
                     return found
@@ -2538,7 +2538,8 @@ def _assigned(session: Session, login: str) -> _Sandbox | None:
 
 def _assign(session: Session, login: str, name: str, token: str, shared_by: int) -> _Sandbox:
     """What `Database.assign_shard` does, once: a new owner takes the lowest free seat of a
-    sandbox, and a seat taken meanwhile raises `IntegrityError` at the end."""
+    sandbox. A seat taken meanwhile raises `IntegrityError` at the end, and a sandbox dropped
+    meanwhile `_Raced`."""
     found = _assigned(session, login)
     if found is not None:
         return found
@@ -2554,6 +2555,8 @@ def _assign(session: Session, login: str, name: str, token: str, shared_by: int)
         session.flush()
     session.add(_SandboxOwner(owner_id=owner.id, sandbox_id=row.id, seat=seat))
     session.flush()
+    if session.scalar(select(_Sandbox.id).where(_Sandbox.id == row.id)) is None:
+        raise _Raced
     return row
 
 
@@ -2569,8 +2572,10 @@ def _unassign(session: Session, login: str) -> _Sandbox | None:
 
 def _drop_if_empty(session: Session, row: _Sandbox | None) -> None:
     """Remove the record of a sandbox nobody is assigned to."""
-    if row is not None and not _owners_of(session, row.id):
-        session.delete(row)
+    if row is not None:
+        # One statement, so that an owner assigned meanwhile keeps it.
+        assigned = select(_SandboxOwner.owner_id).where(_SandboxOwner.sandbox_id == row.id)
+        session.execute(delete(_Sandbox).where(_Sandbox.id == row.id, ~assigned.exists()))
 
 
 def _owners_of(session: Session, sandbox_id: int) -> tuple[tuple[int, str], ...]:
