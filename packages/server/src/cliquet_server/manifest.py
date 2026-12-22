@@ -285,7 +285,7 @@ def _handler_problem(kind: dict[str, Any], actions: list[Any]) -> str | None:
     ):
         return f"the manifest's kind of item {name!r} has a handler that doesn't take the item"
     may = action.get("roles")
-    if not isinstance(may, list) or not set(kind["add"]) <= set(may):
+    if not isinstance(may, list) or not all(role in may for role in kind["add"]):
         return f"the manifest's kind of item {name!r} has a handler not for every role that adds"
     if _completes_kind(action, name):
         return f"the manifest's kind of item {name!r} has a handler that completes it"
@@ -383,7 +383,7 @@ def _effect_problem(action: Any, once: Mapping[str, Any]) -> str | None:
     kind = once.get(name) if isinstance(name, str) else None
     if kind is None:
         return f"the manifest's effect {name!r} has no kind of claim of its own, claimed once"
-    if kind["roles"] != action.get("roles"):
+    if kind.get("roles") != action.get("roles"):
         return f"the manifest's effect {name!r} and its kind of claim are for different roles"
     if kind["max_minutes"] != lengths(kind["minutes"], None)[1]:
         return f"the manifest's effect {name!r} has a kind of claim whose longest isn't the default"
