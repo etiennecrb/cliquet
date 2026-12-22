@@ -4,7 +4,9 @@ import threading
 import time
 import traceback
 from concurrent.futures import Future
+from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 
 import anyio
 import httpx
@@ -116,6 +118,31 @@ def test_a_web_manifest_waits_for_a_start_as_a_call_does(server: Starlette, monk
         waited = time.monotonic() - began
 
     assert manifest.status_code == 503 and waited >= apps.start_wait
+
+
+@pytest.mark.parametrize("address", ["/staff", "/staff/screen?bar"])
+def test_a_page_says_why_an_app_dropped_under_it_can_t_be_started(
+    server: Starlette, monkeypatch, address: str
+) -> None:
+    apps, registry = server.state.apps, server.state.registry
+    before = apps.live("etienne", "shop")
+    apps.forget("etienne", "shop")
+    apps.live("etienne", "shop")
+    open_for = registry.open_for
+
+    async def published_then_dropped(*args: Any, **more: Any) -> Any:
+        # A publish came between the version it opened and the server it made, then the new
+        # version was dropped too, as when the sandbox restarts.
+        opened = await open_for(*args, **more)
+        apps.forget("etienne", "shop")
+        return replace(opened, live=before)
+
+    monkeypatch.setattr(registry, "open_for", published_then_dropped)
+    with signed_in(server) as client, failing_build(apps, "shop", monkeypatch):
+        answer = client.get(f"/apps/etienne/shop{address}")
+
+    assert answer.status_code == 503
+    assert "The app can&#39;t be started" in answer.text and "the sandbox is away" in answer.text
 
 
 def test_the_starting_page_s_probe_takes_no_notice(server: Starlette) -> None:

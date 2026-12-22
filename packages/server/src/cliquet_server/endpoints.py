@@ -641,6 +641,19 @@ class Registry:
             server = await self.app_server(login, name, role, person.login, agent)
         return Opened(live, role, held, server, agent)
 
+    async def made_from(self, opened: Opened, person: PersonInfo) -> tuple[Live, list[str]]:
+        """The app the opened server was made from, and the roles the person holds there: the
+        app now live, if a publish just replaced the one the server was opened on. Raises
+        `Unopened` when it can't be started any more, and `AppStarting` while it starts."""
+        live = opened.live
+        if live.runtime is opened.server.runtime:
+            return live, opened.held
+        login, name = live.info.login, live.info.name
+        with _refused(self._apps.settings, person.login, login, name):
+            live = await self._apps.started(login, name)
+        held = await anyio.to_thread.run_sync(self._apps.held_roles, person, live)
+        return live, held
+
     async def opened_manager(self, opened: Opened, who: str) -> _Served:
         """The MCP session manager of an app `open_for` opened, held as `manager` holds it.
         Raises `Unopened` only if the app was published again meanwhile and changed."""
