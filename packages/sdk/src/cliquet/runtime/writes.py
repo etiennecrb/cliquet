@@ -6,6 +6,7 @@ or refuses it, and nothing is kept.
 """
 
 from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -13,7 +14,7 @@ from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import transactions as tx
 from cliquet.context import Caller
-from cliquet.errors import AppFailed, Refused
+from cliquet.errors import Refused
 from cliquet.inputs import Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, data_problem, file_too_big
 from cliquet.store import (
@@ -39,9 +40,8 @@ from cliquet.tools import CHANGE, REQUEST_ID
 from cliquet.worker import Changes, Committed, InvalidArguments, Outcome, Refusal
 
 from .answers import CHANGED, data_version
-from .call_keys import Asking, Claiming, Completing
+from .call_keys import CallKeys, Marks, Reliance
 from .claims import CallerClaims
-from .declared import completes_by_argument, effect_key
 from .effects import Effects
 from .given import claim_ids, expected_version, sent_trailers
 from .items import Items
@@ -59,6 +59,31 @@ NO_RECORD = (
 )
 # Where a program's run keeps its calls' commits: one branch per run, named by when it began.
 PROGRAM_BRANCHES = "refs/app/programs/"
+
+
+@dataclass(frozen=True)
+class Write:
+    """A change to an app's data as its caller asks for it: `run`, then kept under `label`, the
+    action's name or that of a change of Cliquet's own, unless something refuses it."""
+
+    caller: Caller
+    label: str
+    run: Run
+    arguments: dict[str, Any] = field(default_factory=dict)
+    """The arguments of the call, as sent, which a transaction lists."""
+    trailers: dict[str, str] = field(default_factory=dict)
+    """What its commit keeps beside who made it: what its caller sent, and what it undoes."""
+    request_id: str | None = None
+    """The id its caller sent it under: one kept under it already is answered again."""
+    version: str | None = None
+    """The version of the data it was decided on: it runs on no other."""
+    keys: CallKeys = field(default_factory=CallKeys)
+    """What it does with the keys its arguments make."""
+
+    @property
+    def reverts(self) -> str | None:
+        """The commit it undoes, for an undo."""
+        return self.trailers.get(REVERTS)
 
 
 class Writes:
@@ -103,7 +128,7 @@ class Writes:
 
         An action that claims arguments is refused, without running, on a key that a claim not
         among `claims`, the ids of those the caller took, holds; and so is one of `claims` that
-        isn't the caller's own, or ended (see `CallerClaims.refused`). One that completes
+        isn't the caller's own, or ended (see `CallerClaims.reliance`). One that completes
         arguments completes their keys once its change is kept (`Claims.complete`): a key leaves
         the caller's own claim among `claims`, and is marked on anyone else's. An argument it
         claims or completes as an inbox item names it by its number, such as `i-41`: anything
@@ -120,80 +145,30 @@ class Writes:
         self.app.authorize(caller, spec["roles"], f"the action {action!r}")
         self.items.check_named(spec, arguments)
         given = claim_ids(claims)
-        claiming = self.claiming(action, arguments, given, given)
-        completing = self.completing(action, arguments, given)
-        asking = self.asking(action, arguments)
-        if asking is not None:
-            asking.claim = claim_effects
         uploads = _Uploads({**(inputs or {}), **self.items.files_of(caller, spec, arguments)})
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
-            given = uploads.take()
+            taken = uploads.take()
             return self.app.engine.run_action(
-                caller, now, action, arguments, files, inputs=given or None
+                caller, now, action, arguments, files, inputs=taken or None
             )
 
+        write = Write(
+            caller,
+            action,
+            run,
+            arguments,
+            sent_trailers(request_id, remark, agent),
+            request_id,
+            expected_version(if_unchanged_since),
+            CallKeys.of(spec, passed=given, given=given, claim_effects=claim_effects),
+        )
         outcome: Outcome | None = None
         try:
-            outcome = self.write(
-                caller,
-                action,
-                run,
-                request_id=request_id,
-                transaction=transaction,
-                arguments=arguments,
-                remark=remark,
-                unchanged_since=if_unchanged_since,
-                agent=agent,
-                claiming=claiming,
-                completing=completing,
-                asking=asking,
-            )
+            outcome = self.make(write, transaction)
         finally:
             uploads.settle(outcome)
         return outcome
-
-    def claiming(
-        self,
-        action: str,
-        arguments: dict[str, Any],
-        passed: frozenset[str],
-        given: frozenset[str],
-    ) -> Claiming | None:
-        """What a call of `action` claims, passing the claims `passed`, of which `given` came
-        from earlier programs: None for an action that claims nothing."""
-        kinds = self.app.declared.actions[action].get("claims")
-        if not kinds:
-            return None
-        keyed = claim_rules.key_arguments(self.app.declared.actions[action])
-        return Claiming(kinds, keyed, arguments, passed, given)
-
-    def asking(
-        self,
-        action: str,
-        arguments: dict[str, Any],
-        pending: Collection[str] = (),
-        freed: Collection[str] = (),
-    ) -> Asking | None:
-        """What a call of `action` asks for, in a change where the keys `pending` are asked
-        already, and those `freed` were freed: None for an action that isn't an effect."""
-        spec = self.app.declared.effects.get(action)
-        argument = None if spec is None else effect_key(spec)
-        if spec is None or argument is None:
-            return None
-        keyed = claim_rules.key_arguments(spec)
-        return Asking(action, argument, keyed, arguments, set(pending), set(freed))
-
-    def completing(
-        self, action: str, arguments: dict[str, Any], passed: frozenset[str]
-    ) -> Completing | None:
-        """What a call of `action` completes, passing the claims `passed`: None for an action
-        that completes nothing."""
-        spec = self.app.declared.actions[action]
-        claimables = completes_by_argument(spec)
-        if not claimables:
-            return None
-        return Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
 
     def complete(
         self,
@@ -219,118 +194,40 @@ class Writes:
 
     def change(self, caller: Caller, edit: Callable[[], None], label: str = CHANGE) -> Outcome:
         """Apply an edit made outside any action, through the invariants. For tests."""
-        return self.write(
-            caller,
-            label,
-            lambda files, now: self.app.worker().edit(caller, label, files, edit),
-        )
 
-    def write(
-        self,
-        caller: Caller,
-        label: str,
-        run: Run,
-        trailers: dict[str, str] | None = None,
-        request_id: str | None = None,
-        transaction: str | None = None,
-        arguments: dict[str, Any] | None = None,
-        remark: str | None = None,
-        unchanged_since: str | None = None,
-        agent: str | None = None,
-        claiming: Claiming | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        """Make a change as `caller` under `label`, on HEAD or in their open `transaction`: check
-        what they sent with it, then run it under the write lock, commit it or refuse it."""
-        trailers = {**(trailers or {}), **sent_trailers(request_id, remark, agent)}
-        version = expected_version(unchanged_since)
+        def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
+            return self.app.worker().edit(caller, label, files, edit)
+
+        return self.make(Write(caller, label, run))
+
+    def make(self, write: Write, transaction: str | None = None) -> Outcome:
+        """Make a write on HEAD, or in its caller's open `transaction`, which lists it: under the
+        write lock, run it, then commit it or refuse it."""
         with self.app.locked() as now:
             if transaction is None:
-                return self.attempts(
-                    caller,
-                    label,
-                    now,
-                    run,
-                    trailers,
-                    request_id,
-                    "HEAD",
-                    version,
-                    claiming,
-                    completing,
-                    asking,
-                )
-            record = self.app.transactions.open(caller.id, transaction, now)
-            trailers[TRANSACTION] = record.id
-            ref = tx.ref(record.id)
-            if asking is not None:
-                # What the transaction's own calls asked for is asked once it is committed.
-                asked, freed = self.effects.asked_in(record)
-                asking.pending |= asked
-                asking.freed |= freed
-            outcome = self.attempts(
-                caller,
-                label,
-                now,
-                run,
-                trailers,
-                request_id,
-                ref,
-                version,
-                claiming,
-                completing,
-                asking,
+                return self.attempt(write, "HEAD", now)
+            record = self.app.transactions.open(write.caller.id, transaction, now)
+            # What the transaction's own calls asked for is asked once it is committed.
+            keys = write.keys
+            if keys.asking is not None:
+                keys = keys.within(*self.effects.asked_in(record))
+            trailers = {**write.trailers, TRANSACTION: record.id}
+            outcome = self.attempt(
+                replace(write, keys=keys, trailers=trailers), tx.ref(record.id), now
             )
-            passed = () if completing is None else completing.passed
-            self.app.transactions.called(record, outcome, label, arguments or {}, passed)
+            self.app.transactions.called(record, outcome, write.label, write.arguments, keys.passed)
             return outcome
 
-    def attempts(
-        self,
-        caller: Caller,
-        label: str,
-        now: datetime,
-        run: Run,
-        trailers: dict[str, str],
-        request_id: str | None,
-        ref: str,
-        version: str | None,
-        claiming: Claiming | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        """Run a write on `ref`, again if someone committed meanwhile. Expects the locks.
+    def attempt(self, write: Write, ref: str, now: datetime) -> Outcome:
+        """Make a write on `ref`, again if someone committed meanwhile, up to `ATTEMPTS` times.
+        Expects the locks.
 
-        Each attempt reads `ref` once: the request id is looked for in its history, the
-        change runs on its data, and with a `version`, only if that is its version. So a
-        write that runs again is checked again, against the commit it would then build on.
-
-        With `claiming`, each attempt reads the live claims once, then refuses, before the
-        change runs, a call on a key held by a claim it doesn't pass: by the keys its
-        arguments make as sent, then, once it ran, as the action validated them.
-
-        With `asking`, a call of an effect whose key, as sent, was asked already answers it
-        without running: then, once it ran, as the action validated it (`_attempt`).
+        Each attempt reads `ref` once: so a write that runs again is checked again, against the
+        commit it would then build on.
         """
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                base = self.app.store.head(ref)
-                answered = self.answered(caller, label, request_id, version, base)
-                if answered is not None:
-                    return answered
-                key = None if asking is None else asking.sent_key()
-                if asking is not None and key is not None and self.effects.is_asked(asking, key):
-                    return self.effects.answered(key, ref, now)
-                live = None
-                if claiming is not None:
-                    keys = claiming.keys(claiming.arguments)
-                    live = self.app.claims.live(now) if keys or claiming.given else None
-                    refused = self.claims.refused(caller, claiming, keys, live or [], now)
-                    if refused is not None:
-                        return refused
-                return self._attempt(
-                    caller, label, now, run, trailers, ref, base, claiming, live, completing, asking
-                )
+                return self._attempt(write, ref, now)
             except Moved:
                 self.app.outbox.forget()
                 # Someone committed outside Cliquet meanwhile. Actions have no other
@@ -375,148 +272,190 @@ class Writes:
             )
         return Committed(entry.commit, entry.files, replayed=True)
 
-    def _attempt(
-        self,
-        caller: Caller,
-        label: str,
-        now: datetime,
-        run: Run,
-        trailers: dict[str, str],
-        ref: str,
-        base: str | None,
-        claiming: Claiming | None = None,
-        live: list[cl.Record] | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        """Run a write on the data of `base`, the commit `ref` points at, and commit it on
-        `ref`. Raises `Moved` if `ref` moved meanwhile.
+    def _attempt(self, write: Write, ref: str, now: datetime) -> Outcome:
+        """Make a write once, on the data of the commit `ref` points at, and commit it on `ref`.
+        Raises `Moved` if `ref` moved meanwhile.
 
-        With `claiming`, the keys the action's validated arguments make are checked against
-        the `live` claims, read once for the attempt, before anything is kept: a commit made
-        under claims carries their ids. With `completing`, its commit carries the keys it
-        completes, which count at once on HEAD: elsewhere, once a program or a transaction
-        keeps it. A call that changes nothing has no commit, yet completes its keys all the
-        same on HEAD, and in a program kept as one change; in a transaction, it completes
-        nothing, as nothing of it is kept.
-
-        With `asking`, a call of an effect whose key, as validated, was asked already answers
-        it, and nothing of its run is kept. One that changed no data is refused: no commit
-        would carry it. Its commit carries the effect, which is asked at once on HEAD, with a
-        claim for the caller: elsewhere, once a program or a transaction keeps it.
-
-        An undo of a change that asked for effects is refused unless each is waiting or was
-        reported failed (`Effects.undo_refused`). Its commit frees their keys, at once on HEAD:
-        elsewhere, once a program or a transaction keeps it."""
+        It is answered without running when its request id was kept already, or when it asks for
+        an effect asked already, and refused so on data that isn't the version it was decided
+        on, or on a key held by a claim it doesn't pass: by the keys its arguments make as sent.
+        Once it ran, it is by those they make as its action validated them (`_keep`)."""
+        caller, claiming, asking = write.caller, write.keys.claiming, write.keys.asking
+        base = self.app.store.head(ref)
+        answered = self.answered(caller, write.label, write.request_id, write.version, base)
+        if answered is not None:
+            return answered
+        if asking is not None:
+            key = asking.sent_key(write.arguments)
+            if key is not None and self.effects.is_asked(asking, key):
+                return self.effects.answered(key, ref, now)
+        # Read once for the attempt.
+        live = [] if claiming is None else self.app.claims.live(now)
+        if claiming is not None:
+            relied = self.claims.reliance(caller, claiming, write.arguments, live, now)
+            if isinstance(relied, Refusal):
+                return relied
         if ref == "HEAD":
             # It finishes a write cut off after its commit, which leaves HEAD where it is.
             self.app.store.check_clean()
         # A transaction's branch is in git only: the files on disk are HEAD's.
         files = self.app.store.read_declared(base, self.app.declared.files)
         try:
-            result = run(files, now)
+            result = write.run(files, now)
         except Refused as e:
             return Refusal(message=e.message)
         if isinstance(result, Refusal):
             return result
-        relied: dict[str, list[str]] = {}
-        unheld: list[str] = []
-        if claiming is not None:
-            if not claim_rules.validated_values_cover(
-                result.keyed, claiming.keyed, claiming.arguments
-            ):
-                raise AppFailed(f"the engine gave no values for the arguments {label} claims")
-            assert result.keyed is not None
-            refused = claiming.unkeyed(result.keyed)
-            if refused is not None:
-                return refused
-            keys = claiming.keys(result.keyed)
-            if live is None and (keys or claiming.given):
-                live = self.app.claims.live(now)
-            refused = self.claims.refused(caller, claiming, keys, live or [], now)
-            if refused is not None:
-                return refused
-            relied, unheld = claiming.relied, claiming.unheld
-            trailers = with_claims(trailers, list(relied))
-        completed: list[str] = []
-        if completing is not None:
-            if completing.claimables and not claim_rules.validated_values_cover(
-                result.keyed, completing.keyed, completing.arguments
-            ):
-                raise AppFailed(f"the engine gave no values for the arguments {label} completes")
-            completed = completing.keys(result.keyed or {})
-        asked: list[dict[str, Any]] = []
-        if asking is not None:
-            if not claim_rules.validated_values_cover(result.keyed, asking.keyed, asking.arguments):
-                raise AppFailed(f"the engine gave no value for the argument {label}'s key is of")
-            assert result.keyed is not None
-            key = asking.key(result.keyed)
-            if key is None:
-                return Refusal(
-                    message=f"{asking.argument} {cl.shown(result.keyed.get(asking.argument))} "
-                    f"can't make the key of {label}: a key's value is "
-                    f"{claim_rules.KEY_VALUE_TEXT}. Nothing was changed: give it in that form."
-                )
-            if self.effects.is_asked(asking, key):
-                return self.effects.answered(key, ref, now)
-            if not result.files:
-                return Refusal(message=NO_RECORD.format(name=label))
-            # Recorded with its key's argument as validated, as its key is.
-            arguments = {**asking.arguments, asking.argument: result.keyed[asking.argument]}
-            asked = [{"key": key, "effect": asking.effect, "arguments": arguments}]
-            if ref == "HEAD":
-                refused = self.effects.ask_refused(
-                    caller, asked, now, claim=asking.claim, completed=completed
-                )
-                if refused is not None:
-                    return refused
+        return self._keep(write, ref, base, files, result, live, now)
+
+    def _keep(
+        self,
+        write: Write,
+        ref: str,
+        base: str | None,
+        files: dict[str, bytes],
+        result: Changes,
+        live: list[cl.Record],
+        now: datetime,
+    ) -> Outcome:
+        """Commit on `ref` what a write that ran on `files`, the data of `base`, changed, unless
+        the keys its validated arguments make refuse it.
+
+        A commit made under claims carries their ids, and one that completes keys, asks for
+        effects or frees them says so (`Marks`), which counts at once on HEAD: elsewhere, once
+        a program or a transaction keeps it. A call that changes nothing has no commit, yet
+        completes its keys all the same on HEAD, and in a program kept as one change; in a
+        transaction, it completes nothing, as nothing of it is kept.
+
+        An undo of a change that asked for effects is refused unless each is waiting or was
+        reported failed (`Effects.undo_refused`)."""
+        caller, keys = write.caller, write.keys
+        values = keys.values(write.label, write.arguments, result.keyed)
+        reliance = Reliance()
+        if keys.claiming is not None:
+            checked = keys.claiming.unkeyed(values) or self.claims.reliance(
+                caller, keys.claiming, values, live, now
+            )
+            if isinstance(checked, Refusal):
+                return checked
+            reliance = checked
+        completed = [] if keys.completing is None else keys.completing.keys(values)
+        marks = self._marks(write, ref, result, values, completed, now)
+        if not isinstance(marks, Marks):
+            return marks
         if not result.files:
             # Nothing to commit, but the work is done: on HEAD it counts at once, and in a
             # program once its run ends. A transaction keeps nothing of it.
-            if ref == "HEAD" and completing is not None:
-                self.complete(caller, completed, completing.passed, now, None)
+            if ref == "HEAD":
+                self.complete(caller, completed, keys.passed, now, None)
             done = completed if ref == "HEAD" or ref.startswith(PROGRAM_BRANCHES) else []
             return Committed(None, [], result.result, completed=done)
         refused = _too_much_data(files, result.files)
         if refused is not None:
             return refused
-        freed = {} if REVERTS not in trailers else self.effects.freed_by(trailers[REVERTS])
-        refused = self.effects.undo_refused(freed, now)
+        if write.reverts is not None:
+            marks = replace(marks, freed=self.effects.freed_by(write.reverts))
+        refused = self.effects.undo_refused(marks.freed, now)
         if refused is not None:
             return refused
         # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
-        stored = UNDO if REVERTS in trailers else label
-        lines = {CODE: self.app.code, **trailers}
-        message = commit_message(stored, caller, lines, completed, asked, freed)
+        stored = write.label if write.reverts is None else UNDO
+        trailers = with_claims(write.trailers, list(reliance.relied))
+        message = commit_message(stored, caller, {CODE: self.app.code, **trailers}, marks)
         commit = self.app.store.commit(base, result.files, message, caller.id, now, ref=ref)
         effects = None
         if ref == "HEAD":
-            self.app.outbox.free(freed, now)
-            if REVERTS in trailers:
-                self.items.reopen(trailers[REVERTS], now)
-            # Its effects first, then the keys it completes, as a program keeps them: one it
-            # completes too is done. A call on its own, as from a screen, has no agent to
-            # perform what it asks: each effect waits, for an agent to claim, but in the test
-            # harness.
-            if self.app.declared.effects:
-                agent, request = trailers.get(AGENT), trailers.get(REQUEST)
-                claim = asking is not None and asking.claim
-                effects = self.effects.ask(
-                    caller, commit, asked, now, agent, request, completed=completed, claim=claim
-                )
-            if completing is not None:
-                self.complete(caller, completed, completing.passed, now, commit)
+            effects = self.settle(
+                caller,
+                commit,
+                marks,
+                now,
+                agent=trailers.get(AGENT),
+                request_id=trailers.get(REQUEST),
+                passed=keys.passed,
+                reverted=[] if write.reverts is None else [write.reverts],
+                # A call on its own, as from a screen, has no agent to perform what it asks:
+                # each effect waits, for an agent to claim, but in the test harness.
+                claim=keys.asking is not None and keys.asking.claim,
+            )
         return Committed(
             commit,
             list(result.files),
             result.result,
-            relied=relied,
-            unheld=unheld,
-            completed=completed,
-            asked=asked,
-            freed=freed,
+            relied=reliance.relied,
+            unheld=reliance.unheld,
+            completed=marks.completed,
+            asked=marks.asked,
+            freed=marks.freed,
             effects=effects,
         )
+
+    def _marks(
+        self,
+        write: Write,
+        ref: str,
+        result: Changes,
+        values: Mapping[str, Any],
+        completed: list[str],
+        now: datetime,
+    ) -> Marks | Outcome:
+        """The marks of a change that completes the keys `completed`, with the effect its call
+        asks for, by its validated `values`. One whose key was asked already is answered with it,
+        and nothing of its run is kept. One that changed no data is refused, since no commit
+        would carry the effect, and so is one that can't be asked on HEAD now."""
+        asking = write.keys.asking
+        if asking is None:
+            return Marks(completed)
+        key = asking.key(values)
+        if key is None:
+            return Refusal(
+                message=f"{asking.argument} {cl.shown(values.get(asking.argument))} "
+                f"can't make the key of {write.label}: a key's value is "
+                f"{claim_rules.KEY_VALUE_TEXT}. Nothing was changed: give it in that form."
+            )
+        if self.effects.is_asked(asking, key):
+            return self.effects.answered(key, ref, now)
+        if not result.files:
+            return Refusal(message=NO_RECORD.format(name=write.label))
+        # Recorded with its key's argument as validated, as its key is.
+        arguments = {**write.arguments, asking.argument: values[asking.argument]}
+        marks = Marks(completed, [{"key": key, "effect": asking.effect, "arguments": arguments}])
+        if ref == "HEAD":
+            refused = self.effects.ask_refused(write.caller, marks, now, claim=asking.claim)
+            if refused is not None:
+                return refused
+        return marks
+
+    def settle(
+        self,
+        caller: Caller,
+        commit: str,
+        marks: Marks,
+        now: datetime,
+        *,
+        agent: str | None,
+        request_id: str | None,
+        passed: Collection[str],
+        reverted: Collection[str],
+        claim: bool = True,
+    ) -> list[dict[str, Any]] | None:
+        """Count the `marks` of a change kept now on HEAD as `commit`, under the write lock, and
+        put back the inbox items that the changes it `reverted` had completed. Answer the
+        effects it asked for (`Effects.ask`): None in an app without effects.
+
+        It counts only once the change is kept. A stop before, or right after, leaves its keys
+        to drop as never completed: an item someone completes or the owner dismisses, never work
+        that looks done when it isn't. Its effects come first, then the keys it completes: one
+        it completes too is done. A stop before their state is written leaves them waiting,
+        settled from the commit's trailers."""
+        self.app.outbox.free(marks.freed, now)
+        for one in reverted:
+            self.items.reopen(one, now)
+        effects = None
+        if self.app.declared.effects:
+            effects = self.effects.ask(caller, commit, marks, now, agent, request_id, claim=claim)
+        self.complete(caller, marks.completed, passed, now, commit)
+        return effects
 
 
 class _Uploads:
@@ -575,14 +514,7 @@ def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
     return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
 
 
-def commit_message(
-    label: str,
-    caller: Caller,
-    trailers: dict[str, str],
-    completed: Collection[str] = (),
-    asked: Collection[dict[str, Any]] = (),
-    freed: Collection[str] = (),
-) -> str:
+def commit_message(label: str, caller: Caller, trailers: dict[str, str], marks: Marks) -> str:
     """A commit's message: its label, then its trailers, with an `App-Completed` for each key
     it completes, an `App-Effect` for each effect it asks for, and an `App-Effect-Freed` for
     each key it frees."""
@@ -592,9 +524,12 @@ def commit_message(
     lines.update(trailers)
     pairs = [
         *lines.items(),
-        *((COMPLETED, key) for key in completed),
-        *((EFFECT, effect_value(one["key"], one["effect"], one["arguments"])) for one in asked),
-        *((EFFECT_FREED, freed_value(key)) for key in freed),
+        *((COMPLETED, key) for key in marks.completed),
+        *(
+            (EFFECT, effect_value(one["key"], one["effect"], one["arguments"]))
+            for one in marks.asked
+        ),
+        *((EFFECT_FREED, freed_value(key)) for key in marks.freed),
     ]
     body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in pairs)
     return f"{label}\n\n{body}\n"

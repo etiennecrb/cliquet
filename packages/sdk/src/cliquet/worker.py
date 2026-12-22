@@ -97,7 +97,7 @@ class Committed:
     "effect", "arguments"}`, `answered` the keys of those it was answered without running,
     asked already, and `freed` the keys an undo freed, each with the commit that asked for
     it. `effects` is what a change kept on
-    HEAD, or a committed transaction, answers of its effects, as `Runtime.effect_answer`
+    HEAD, or a committed transaction, answers of its effects, as `Effects.answer`
     gives each: None in an app without effects.
     """
 

@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -20,10 +21,10 @@ from cliquet.tools import (
 from cliquet.worker import Changes, InvalidArguments, Outcome, Refusal, undo_files
 
 from .answers import OldData, bounded
-from .given import parse_time
+from .given import parse_time, sent_trailers
 from .reads import Reads
 from .served import ServedApp
-from .writes import Run, Writes
+from .writes import Write, Writes
 
 # What an undo of an undo that freed effects' keys is refused with.
 UNDO_FREED = (
@@ -200,25 +201,15 @@ class History:
         names them, to be asked for again.
         """
         self.app.authorize(caller, None, "the history")
-        run, trailers, arguments = self.undo(caller, commit, self.app.state(caller, transaction))
-        return self.writes.write(
-            caller,
-            REVERT_ACTION,
-            run,
-            trailers,
-            request_id,
-            transaction,
-            arguments,
-            remark,
-            agent=agent,
+        undo = self.undo(caller, commit, self.app.state(caller, transaction))
+        trailers = {**undo.trailers, **sent_trailers(request_id, remark, agent)}
+        return self.writes.make(
+            replace(undo, trailers=trailers, request_id=request_id), transaction
         )
 
-    def undo(
-        self, caller: Caller, commit: str, head: str | None
-    ) -> tuple[Run, dict[str, str], dict[str, Any]]:
-        """What undoes `commit`, one of `head`'s changes the caller may undo: the write, its
-        trailers and the arguments a transaction keeps of it. Raises `Denied` or `StoreError`
-        when the caller can't undo it."""
+    def undo(self, caller: Caller, commit: str, head: str | None) -> Write:
+        """The write that undoes `commit`, one of `head`'s changes the caller may undo. Raises
+        `Denied` or `StoreError` when the caller can't undo it."""
         visible = self._visible(caller, commit, head)
         entry = None if visible is None else visible[1]
         if entry is None:
@@ -248,7 +239,7 @@ class History:
                 caller, REVERT_ACTION, files, undo_files(files, before, after, entry.commit)
             )
 
-        return run, {REVERTS: entry.commit}, {"commit": entry.commit}
+        return Write(caller, REVERT_ACTION, run, {"commit": entry.commit}, {REVERTS: entry.commit})
 
     def undo_roles(self, entry: Entry) -> list[str] | None:
         """The roles that may undo a change: those that may call its action, and for a kept

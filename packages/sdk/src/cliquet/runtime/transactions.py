@@ -11,8 +11,10 @@ from typing import Any
 from cliquet import claims as cl
 from cliquet import transactions as tx
 from cliquet.context import Caller
+from cliquet.store import Entry
 from cliquet.worker import Committed, Outcome, Refusal
 
+from .call_keys import Marks, Reliance
 from .claims import CallerClaims
 from .effects import Effects, branch_effects
 from .items import Items
@@ -70,10 +72,8 @@ class CallerTransactions:
                 def own(claim: cl.Record) -> bool:
                     return claim.transaction == record.id
 
-                relied, unheld = record.relied(), record.unheld()
-                if not relied and not unheld:
-                    return None
-                return self.claims.lost(caller, relied, unheld, own, now=now)
+                reliance = Reliance(record.relied(), record.unheld())
+                return self.claims.lost(caller, reliance, own, now)
 
             outcome = self.app.transactions.commit(caller.id, transaction, now, lost)
             # Its effects first, so one its calls complete too is done, and never claimed.
@@ -100,11 +100,8 @@ class CallerTransactions:
             return None
         entries = self.app.store.log(since=record.base, ref=tx.ref(record.id))
         asked, freed = branch_effects(entries)
-        effects = [one for _, one in asked]
-        completed = {key for entry in entries for key in entry.completed or []}
-        return self.effects.ask_refused(
-            caller, effects, now, freed=freed, completed=completed
-        ) or self.effects.undo_refused(freed, now)
+        marks = Marks(_completed(entries), [one for _, one in asked], freed)
+        return self.effects.refused(caller, marks, now)
 
     def _ask_effects(
         self,
@@ -124,13 +121,11 @@ class CallerTransactions:
         asked, freed = branch_effects(entries)
         if not outcome.replayed:
             self.app.outbox.free(freed, now)
-            completed = {key for entry in entries for key in entry.completed or []}
+            completed = _completed(entries)
             return [
                 answer
                 for commit, one in asked
-                for answer in self.effects.ask(
-                    caller, commit, [one], now, agent, completed=completed
-                )
+                for answer in self.effects.ask(caller, commit, Marks(completed, [one]), now, agent)
             ]
         found = []
         for commit, one in asked:
@@ -148,7 +143,7 @@ class CallerTransactions:
         if record is None or record.counted:
             return
         entries = self.app.store.log(since=record.base, ref=commit)
-        keys = list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
+        keys = _completed(entries)
         ours = set(record.relied()) | record.passed()
         # Its items, call by call, oldest first: each done with the commit that completed it.
         for entry in reversed(entries):
@@ -215,3 +210,8 @@ class CallerTransactions:
         with self.app.locked() as now:
             self.app.transactions.end_new_version(now, every=published is None, published=published)
             self.app.claims.sweep(now)
+
+
+def _completed(entries: list[Entry]) -> list[str]:
+    """The keys the calls that made these commits complete, once each."""
+    return list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
