@@ -1214,6 +1214,11 @@ class Database:
                 )
             if person.deleted_at is not None:
                 raise AccountDeleted(_deleted(login))
+            if (right in _person_info(person).rights) is held:
+                return _person_info(person)
+            # So that a right granted or withdrawn meanwhile is kept.
+            _hold(session, _Person, person.id)
+            session.refresh(person)
             rights = _person_info(person).rights
             person.rights = json.dumps(sorted(rights | {right} if held else rights - {right}))
             return _person_info(person)
