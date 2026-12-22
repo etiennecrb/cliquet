@@ -1,9 +1,11 @@
 """The limits the sandbox puts on each process that runs app code."""
 
 import base64
+import io
 import os
 import resource
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -11,11 +13,12 @@ import time
 import tracemalloc
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import (
+    HEADER,
     LIMITS_APP,
     encoded,
     needs_browser,
@@ -30,7 +33,7 @@ from starlette.testclient import TestClient
 
 from cliquet import sandbox
 from cliquet.limits import MAX_DATA
-from cliquet.sandbox import WorkerPool, create_sandbox, version_id
+from cliquet.sandbox import Direct, Started, WorkerPool, create_sandbox, version_id
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.slow]
 
@@ -169,6 +172,63 @@ def test_a_worker_that_died_leaves_nothing_once_another_answers(app_folder: Path
         assert died.process.returncode is not None, "a dead worker was never reaped"
     finally:
         pool.close()
+
+
+def test_a_worker_is_stopped_whatever_its_app_left_behind(app_folder: Path) -> None:
+    # A process in a session of its own outlives the worker, and holds its outputs open.
+    pool = WorkerPool()
+    left = pool.request(app_folder, query("child", apart=True), python=sys.executable)["result"]
+    closing = threading.Thread(target=pool.close, daemon=True)
+    try:
+        closing.start()
+        closing.join(10)
+        assert not closing.is_alive(), "the stop waits for a process it can't stop"
+    finally:
+        os.kill(left, signal.SIGKILL)
+        closing.join(10)
+
+
+class ReadLate(Direct):
+    """Starts a process whose standard error nobody gets to read before the process is stopped,
+    as when the thread that reads it is held up."""
+
+    def start(self, command: list[str], **limits: Any) -> Started:
+        """Start `command`, with what it writes held back."""
+        started = super().start(command, **limits)
+        stop, stopped = started.stop, threading.Event()
+
+        class Late(io.BufferedReader):
+            def read1(self, size: int = -1, /) -> bytes:
+                assert stopped.wait(30)
+                return super().read1(size)
+
+        def stop_then_read() -> None:
+            stop()
+            stopped.set()
+
+        started.process.stderr = Late(cast(Any, started.process.stderr).detach())
+        cast(Any, started).stop = stop_then_read
+        return started
+
+
+def test_the_end_of_what_a_process_wrote_is_kept_however_late_it_is_read(tmp_path: Path) -> None:
+    command = ["/bin/sh", "-c", "head -c 60000 /dev/zero >&2"]
+    code, _, err = sandbox._run_limited(command, tmp_path, 30, None, 1 << 20, starter=ReadLate())
+    assert (code, len(err)) == (0, 60000)
+
+
+def test_a_worker_that_stopped_says_its_last_prints_however_late_they_are_read(
+    app_folder: Path,
+) -> None:
+    (app_folder / "app.py").write_text(HEADER + 'raise RuntimeError("no such luck")\n')
+    pool = WorkerPool()
+    try:
+        answer = pool.request(app_folder, query("child"), sys.executable, ReadLate())
+    finally:
+        pool.close()
+    message = answer["error"]["message"]
+    assert message.startswith("the worker stopped during the call, with code 1. Its last prints: ")
+    assert message.endswith("RuntimeError: no such luck\n")
 
 
 def test_a_large_answer_is_refused(app_folder: Path) -> None:
