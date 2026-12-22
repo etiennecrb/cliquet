@@ -1398,20 +1398,16 @@ class Database:
             app = _app_row(session, app_login, app_name)
             if app is None or app.published_at is None:
                 return []
-            shares = session.scalars(
-                select(_Share)
-                .where(_Share.person_id == person_id, _Share.app_id == app.id)
-                .order_by(_Share.role)
-            ).all()
-            for share in shares:
-                if _membership(session, person_id, app.id, share.role) is None:
+            # The delete is the check: a share taken back, or accepted by another request,
+            # since the app was read gives nothing.
+            taken = delete(_Share).where(_Share.person_id == person_id, _Share.app_id == app.id)
+            roles = sorted(session.scalars(taken.returning(_Share.role)))
+            for role in roles:
+                if _membership(session, person_id, app.id, role) is None:
                     session.add(
-                        _Membership(
-                            person_id=person_id, app_id=app.id, role=share.role, created_at=now
-                        )
+                        _Membership(person_id=person_id, app_id=app.id, role=role, created_at=now)
                     )
-                session.delete(share)
-            return [share.role for share in shares]
+            return roles
 
     def decline_share(self, person_id: int, app_login: str, app_name: str) -> bool:
         """Drop every role of an app shared with this person. True when one waited."""
@@ -1536,17 +1532,16 @@ class Database:
                 return
             if person.login == owner_login:
                 raise ValueError("the owner cannot be removed from their own app")
-            held = select(_Membership).where(
-                _Membership.app_id == app.id, _Membership.person_id == person_id
-            )
-            if role is not None:
-                held = held.where(_Membership.role == role)
-            for row in session.scalars(held).all():
-                session.delete(row)
+            # The shares first: one accepted meanwhile is then a membership, removed with the
+            # others.
             if role is None:
                 session.execute(
                     delete(_Share).where(_Share.app_id == app.id, _Share.person_id == person_id)
                 )
+            held = delete(_Membership).where(
+                _Membership.app_id == app.id, _Membership.person_id == person_id
+            )
+            session.execute(held if role is None else held.where(_Membership.role == role))
 
     def remove_share(self, owner_login: str, app_name: str, person_id: int, role: str) -> None:
         """Remove a share its person hasn't accepted yet."""
