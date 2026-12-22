@@ -451,6 +451,113 @@ def test_a_host_that_shows_a_click_works_is_told_instead(browser: Browser, host:
     assert not browser.evaluate(WORKING)
 
 
+def refusing(tool: str, words: str) -> str:
+    """The script that makes the host refuse each call of `tool`, in these words."""
+    refusal = {"isError": True, "content": [{"type": "text", "text": f"Refused: {words}"}]}
+    return f"window.answers.{tool} = {json.dumps(refusal)}"
+
+
+def answer_in_turn(browser: Browser, *calls: int) -> None:
+    """Let these held calls answer in this order, the frame handling each before the next."""
+    for n in calls:
+        browser.evaluate(release(n))
+        wait_handled(browser)
+
+
+# The one form of a screen, and the alert it shows.
+FORM = f"{DOC}.querySelector('form')"
+FORM_ALERT = f"{FORM}.querySelector('[role=alert]')?.textContent"
+AGAIN = ["a", {"id": "again", "data-view": ""}, "Again"]
+
+
+def test_a_form_sent_while_its_view_is_refreshed_stays_until_its_answer(
+    browser: Browser, host: str
+) -> None:
+    # The layout the frame asks for when it opens may take seconds, such as when the app's
+    # sandbox starts again: a person has the time to fill a form and to send it.
+    board = screen("board", [TASK_FORM])
+    show(browser, host, {"board": board}, "board", setup="window.holding = true")
+    browser.evaluate(f"{FORM}.querySelector('input').value = 'Tea'")
+    submit(browser, "form")
+    wait_for(browser, "window.calls.length === 2")
+    answer_in_turn(browser, 0)
+    # The form isn't drawn again under the call: its button can't be pressed a second time.
+    button = f"{FORM}.querySelector('button')"
+    assert browser.evaluate(f"{button}.disabled && {button}.getAttribute('aria-busy')") == "true"
+    browser.evaluate(f"window.holding = false; {release(1)}")
+    wait_for(browser, f"!{button}.disabled")
+    assert browser.evaluate(f"{FORM}.querySelector('input').value") == ""
+    tools = [call["tool"] for call in browser.evaluate("window.calls")]
+    assert tools == ["board", "add", "board"]
+
+
+@pytest.mark.parametrize("answers", [(0, 1), (1, 0)], ids=["refresh-first", "refusal-first"])
+def test_a_refusal_shows_in_its_form_once_the_view_is_refreshed(
+    browser: Browser, host: str, answers: tuple[int, int]
+) -> None:
+    board = screen("board", [TASK_FORM])
+    show(browser, host, {"board": board}, "board", setup="window.holding = true")
+    browser.evaluate(refusing("add", "Tea is there already"))
+    browser.evaluate(f"{FORM}.querySelector('input').value = 'Tea'")
+    browser.evaluate(f"{FORM}.dataset.opened = ''")
+    submit(browser, "form")
+    wait_for(browser, "window.calls.length === 2")
+    answer_in_turn(browser, *answers)
+    # The refreshed view's form says why, with the text still in it.
+    assert browser.evaluate(f"{FORM}.dataset.opened === undefined")
+    assert browser.evaluate(FORM_ALERT) == "Tea is there already"
+    assert browser.evaluate(f"{FORM}.querySelector('input').value") == "Tea"
+    assert browser.evaluate(f"{FORM}.querySelector('button').disabled") is False
+    assert [call["tool"] for call in browser.evaluate("window.calls")] == ["board", "add"]
+
+
+def test_a_call_s_answer_goes_to_the_form_laid_out_meanwhile(browser: Browser, host: str) -> None:
+    show_laid_out(browser, host, {"board": screen("board", [TASK_FORM, AGAIN])}, "board", 390)
+    browser.evaluate(f"window.holding = true; {refusing('add', 'Tea is there already')}")
+
+    # A link followed while the form's call runs draws the form again, with what was typed.
+    def send_and_follow() -> int:
+        """Send the form, then follow the link, whose view is drawn: the call still to answer."""
+        call = browser.evaluate("window.calls.length")
+        submit(browser, "form")
+        browser.evaluate(f"{DOC}.getElementById('again').click()")
+        wait_for(browser, f"window.calls.length === {call + 2}")
+        answer_in_turn(browser, call + 1)
+        return call
+
+    browser.evaluate(f"{FORM}.querySelector('input').value = 'Tea'")
+    answer_in_turn(browser, send_and_follow())
+    assert browser.evaluate(FORM_ALERT) == "Tea is there already"
+    # Kept, the call clears the form, so that the text isn't sent twice.
+    browser.evaluate("delete window.answers.add")
+    call = send_and_follow()
+    answer_in_turn(browser, call)
+    wait_for(browser, f"window.calls.length === {call + 3}")
+    answer_in_turn(browser, call + 2)
+    assert browser.evaluate(f"[{FORM}.querySelector('input').value, {FORM_ALERT}]") == ["", None]
+
+
+@pytest.mark.parametrize("answers", [(1, 0), (0, 1)], ids=["view-first", "refusal-first"])
+def test_a_refusal_shows_at_the_top_of_a_view_followed_meanwhile(
+    browser: Browser, host: str, answers: tuple[int, int]
+) -> None:
+    board = screen("board", [TASK_FORM, ["a", {"id": "away", "data-view": "other"}, "Other"]])
+    other = screen("other", [["p", {"id": "there"}, "There"]])
+    show_laid_out(browser, host, {"board": board, "other": other}, "board", 390)
+    browser.evaluate(f"window.holding = true; {refusing('add', 'Tea is there already')}")
+    browser.evaluate(f"{FORM}.querySelector('input').value = 'Tea'")
+    before = browser.evaluate("window.calls.length")
+    submit(browser, "form")
+    browser.evaluate(f"{DOC}.getElementById('away').click()")
+    wait_for(browser, f"window.calls.length === {before + 2}")
+    answer_in_turn(browser, *[before + n for n in answers])
+    top = f"[...{DOC}.getElementById('screen').children].map((part) => part.textContent)"
+    assert browser.evaluate(top) == ["Tea is there already", "There"]
+    # The view is asked for once.
+    tools = [call["tool"] for call in browser.evaluate(f"window.calls.slice({before})")]
+    assert tools == ["add", "other"]
+
+
 def test_a_link_tab_keeps_its_role_and_is_followed(browser: Browser, host: str) -> None:
     def tab(name: str) -> list[Any]:
         args = json.dumps({"note": name})
@@ -1029,6 +1136,17 @@ def calls_since(browser: Browser, n: int) -> list[dict[str, Any]]:
     return [call["arguments"] for call in browser.evaluate(f"window.calls.slice({n})")]
 
 
+def wait_handled(browser: Browser) -> None:
+    """Wait until the frame has handled every answer sent so far: a probe posted now comes after
+    them, so once it is seen they were handled."""
+    browser.evaluate(
+        "window.probed = false; frame.contentWindow.addEventListener('message', (event) => {"
+        " if (event.data === 'probe') window.probed = true; });"
+        " frame.contentWindow.postMessage('probe', '*')"
+    )
+    wait_for(browser, "window.probed === true")
+
+
 def wait_idle(browser: Browser) -> None:
     """Wait until no form's call or layout is running."""
     wait_for(browser, f"!{DOC}.querySelector('form[aria-busy]')")
@@ -1077,15 +1195,9 @@ def test_a_select_s_latest_choice_is_laid_out_and_a_refused_one_undone(
     wait_for(browser, "window.calls.length === 2")
     browser.evaluate(fill("year", ["2024"]))
     wait_for(browser, "window.calls.length === 3")
-    # The first choice's answer, overtaken, leaves the second as the person made it. The probe
-    # posted after that answer comes after it, so once it is seen the answer was handled.
+    # The first choice's answer, overtaken, leaves the second as the person made it.
     browser.evaluate(release(1))
-    browser.evaluate(
-        "frame.contentWindow.addEventListener('message', (event) => {"
-        " if (event.data === 'probe') window.probed = true; });"
-        " frame.contentWindow.postMessage('probe', '*')"
-    )
-    wait_for(browser, "window.probed === true")
+    wait_handled(browser)
     assert browser.evaluate(f"{DOC}.getElementById('year').value") == "2024"
     browser.evaluate(release(2))
     wait_idle(browser)
@@ -3303,6 +3415,42 @@ def test_a_row_s_refused_action_shows_why_above_the_grid_s_table(
     browser.evaluate("delete window.answers.pay")
     press(browser, "Pay: Shop 2")
     wait_for(browser, f"window.calls.length === 4 && !{alert}")
+
+
+def test_a_grid_s_refusal_shows_in_the_grid_laid_out_meanwhile(browser: Browser, host: str) -> None:
+    board = settling_screen(3)
+    board["body"].append(AGAIN)
+    show(browser, host, {"board": board}, "board", setup="window.holding = true")
+    browser.evaluate(f"{refusing('pay', 'The month is closed')}; {GRID}.dataset.opened = ''")
+    alert = f"{GRID}.querySelector('.s-problem[role=alert]')"
+    # A row's action is refused, then the view the frame opened is refreshed.
+    press(browser, "Pay: Shop 0")
+    wait_for(browser, "window.calls.length === 2")
+    answer_in_turn(browser, 1, 0)
+    assert browser.evaluate(f"{GRID}.dataset.opened === undefined")
+    assert browser.evaluate(f"{alert}?.textContent") == "The month is closed"
+
+    # A link is followed while a bulk action runs: its refusal shows in the grid drawn since.
+    browser.evaluate(refusing("settle_all", "Shop 1 is settled"))
+    tick(browser, "Select: Shop 1")
+    press(browser, "Settle")
+    browser.evaluate(f"{DOC}.getElementById('again').click()")
+    wait_for(browser, "window.calls.length === 4")
+    answer_in_turn(browser, 3, 2)
+    assert browser.evaluate(f"{alert}?.textContent") == "Shop 1 is settled"
+    assert browser.evaluate(TICKED) == ["Select: Shop 1"]
+
+    # So does its success, even when the view can't be laid out again: no row stays ticked.
+    browser.evaluate("delete window.answers.settle_all")
+    press(browser, "Settle")
+    browser.evaluate(f"{DOC}.getElementById('again').click()")
+    wait_for(browser, "window.calls.length === 6")
+    answer_in_turn(browser, 5)
+    browser.evaluate(f"delete window.screens.board; {refusing('board', 'It is closed')}")
+    answer_in_turn(browser, 4)
+    wait_for(browser, "window.calls.length === 7")
+    answer_in_turn(browser, 6)
+    assert browser.evaluate(f"[{TICKED}, {SELECTION}.hidden]") == [[], True]
 
 
 # The question a row's action asks before it calls, while it shows.
