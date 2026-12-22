@@ -413,6 +413,59 @@ def test_the_callback_without_a_state_is_refused(tmp_path: Path, executor: Local
     assert "sign-in" in response.text.lower()
 
 
+def not_json() -> httpx.Response:
+    """What a provider down for maintenance may answer, where Cliquet waits for JSON."""
+    return httpx.Response(200, text="<h1>Back soon</h1>")
+
+
+NO_TOKEN = "The sign-in provider did not return an access token."
+NOBODY = "The sign-in provider did not return who you are."
+NO_ANSWER = "The sign-in provider did not answer. Try again in a moment."
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "answer", "status", "said"),
+    [
+        ("token_endpoint", httpx.Response(400, json={"error": "invalid_grant"}), 502, NO_ANSWER),
+        ("token_endpoint", httpx.Response(200, json={"expires_in": 60}), 403, NO_TOKEN),
+        ("token_endpoint", httpx.Response(200, json=["opaque-sam"]), 403, NO_TOKEN),
+        ("token_endpoint", not_json(), 502, NO_ANSWER),
+        ("userinfo_endpoint", httpx.Response(503), 502, NO_ANSWER),
+        ("userinfo_endpoint", httpx.Response(200, json=["auth0|sam"]), 403, NOBODY),
+        ("userinfo_endpoint", not_json(), 502, NO_ANSWER),
+    ],
+)
+def test_an_answer_that_names_nobody_signs_nobody_in(
+    tmp_path: Path,
+    executor: LocalExecutor,
+    endpoint: str,
+    answer: httpx.Response,
+    status: int,
+    said: str,
+) -> None:
+    app = hosted(tmp_path, executor)
+    app.state.fake_provider.answers[endpoint] = answer
+    with TestClient(app, base_url="https://testserver") as client:
+        start = client.get("/login", follow_redirects=False)
+        back = app.state.fake_provider.authorize(start.headers["location"], "sam")
+        page = client.get(back, follow_redirects=False)
+        assert (page.status_code, said in page.text) == (status, True)
+        assert client.get("/tokens", follow_redirects=False).status_code == 303
+
+
+def test_a_provider_without_a_userinfo_endpoint_signs_nobody_in(
+    tmp_path: Path, executor: LocalExecutor
+) -> None:
+    provider = auth0_provider()
+    del provider.document["userinfo_endpoint"]
+    app = hosted(tmp_path, executor, provider)
+    with TestClient(app, base_url="https://testserver") as client:
+        start = client.get("/login", follow_redirects=False)
+        page = client.get(provider.authorize(start.headers["location"], "sam"))
+    assert page.status_code == 403
+    assert "The sign-in provider has no userinfo endpoint, which Cliquet reads who you" in page.text
+
+
 def test_a_state_that_isn_t_ascii_is_refused_as_any_wrong_one(
     tmp_path: Path, executor: LocalExecutor
 ) -> None:

@@ -611,6 +611,9 @@ class FakeProvider:
         self.down = False
         # The subject the userinfo endpoint names in place of the token's, if it lies.
         self.userinfo_subject: str | None = None
+        # What an endpoint answers in place of what it should, by the name the discovery
+        # document gives it.
+        self.answers: dict[str, httpx.Response] = {}
         # The people it signs in, as `PEOPLE` has them: a test verifies one's email here.
         self.people = dict(PEOPLE)
         self.requests: list[httpx.Request] = []
@@ -667,6 +670,9 @@ class FakeProvider:
             return httpx.Response(200, json=self.document)
         if url == self.metadata_address and self.metadata is not None:
             return httpx.Response(200, json=self.metadata)
+        for endpoint, answer in self.answers.items():
+            if url == self.document.get(endpoint):
+                return answer
         if url == self.document.get("jwks_uri"):
             return httpx.Response(200, json={"keys": [self.key.as_dict(private=False)]})
         if url == self.document.get("token_endpoint") and request.method == "POST":

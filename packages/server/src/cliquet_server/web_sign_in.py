@@ -259,9 +259,9 @@ class WebAuth:
             )
         try:
             profile = await self._profile(found, code, verifier)
-        except ValueError as error:
-            return problem(request, 403, "Sign-in refused", str(error))
-        except httpx.HTTPError:
+        except ProviderError as error:
+            return problem(request, 403, "Sign-in refused", error.message)
+        except httpx.HTTPError, ValueError:
             return problem(
                 request,
                 502,
@@ -422,10 +422,11 @@ class WebAuth:
 
     async def _profile(self, found: Discovery, code: str, verifier: str) -> dict[str, Any]:
         """Exchange a code at the provider's token endpoint, then read the person from its
-        userinfo endpoint."""
+        userinfo endpoint. Raises `ProviderError` when it doesn't say who they are, and
+        `httpx.HTTPError` or `ValueError` when it doesn't answer, or not with JSON."""
         assert self.provider is not None
         if found.userinfo_endpoint is None:
-            raise ValueError(
+            raise ProviderError(
                 "The sign-in provider has no userinfo endpoint, which Cliquet reads who you "
                 "are from. Tell the server's operator."
             )
@@ -444,7 +445,7 @@ class WebAuth:
             token = token_response.json()
             access_token = token.get("access_token") if isinstance(token, dict) else None
             if not isinstance(access_token, str):
-                raise ValueError("The sign-in provider did not return an access token.")
+                raise ProviderError("The sign-in provider did not return an access token.")
             info_response = await client.get(
                 found.userinfo_endpoint,
                 headers={"Authorization": f"Bearer {access_token}"},
@@ -452,7 +453,7 @@ class WebAuth:
             info_response.raise_for_status()
             profile = info_response.json()
         if not isinstance(profile, dict):
-            raise ValueError("The sign-in provider did not return who you are.")
+            raise ProviderError("The sign-in provider did not return who you are.")
         return profile
 
     def _set_cookie(self, response: Response, name: str, data: dict[str, Any], age: int) -> None:
