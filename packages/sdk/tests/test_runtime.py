@@ -1238,6 +1238,22 @@ def test_a_transaction_expires(tmp_path: Path) -> None:
     rt.close()
 
 
+def test_a_transaction_noticed_a_day_after_it_expired_leaves_no_branch(tmp_path: Path) -> None:
+    """Nobody wrote in between: it expired and its record is forgotten in one sweep, and only
+    that record named its branch."""
+    clock = [NOW]
+    rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"})
+    rt.app.clock = lambda: clock[0]
+    t = rt.begin(OWNER)
+    rt.call(OWNER, "append", {"line": "one"}, transaction=t)
+    clock[0] += timedelta(hours=26)
+    other = rt.begin(Caller("kim", "owner"))
+    assert branches(rt) == [f"refs/app/transactions/{other}"]
+    with pytest.raises(NoSuchTransaction):
+        rt.commit_transaction(OWNER, t)
+    rt.close()
+
+
 def test_a_retried_commit_says_what_happened(rt: Runtime) -> None:
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=t)
