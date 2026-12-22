@@ -1,6 +1,7 @@
 """The parts of the runtime, wired together: each is given the ones it needs."""
 
 from .effects import Effects
+from .items import Items
 from .served import ServedApp
 
 
@@ -9,3 +10,4 @@ class Parts:
 
     def __init__(self, app: ServedApp) -> None:
         self.effects = Effects(app)
+        self.items = Items(app)
