@@ -164,6 +164,12 @@ def test_find_icons_ranks_by_the_words_each_holds() -> None:
     assert find_icons("  FILM  film, ") == find_icons("film"), "case, punctuation and repeats"
 
 
+def test_find_icons_reads_the_first_words_of_a_long_text() -> None:
+    nothing = " ".join(f"zzzz{number}" for number in range(19))
+    assert find_icons(f"{nothing} film") == find_icons("film")
+    assert find_icons(f"{nothing} zzzz film") == []
+
+
 def test_find_icons_counts_a_short_word_only_alone() -> None:
     assert find_icons("film or money") == find_icons("film money"), "or is in door, monitor…"
     assert "door-open" in find_icons("or"), "a search of one short word still counts"
