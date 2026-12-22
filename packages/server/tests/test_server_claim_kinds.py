@@ -262,6 +262,20 @@ def test_a_bad_effect_is_refused(manifest: dict[str, Any], problem: str) -> None
     assert any(problem in one for one in refused(manifest))
 
 
+def test_an_effect_s_kind_without_roles_is_for_everyone() -> None:
+    # The roles of a kind may be left out in an app without roles, as if they were null.
+    manifest = copy.deepcopy(EFFECT)
+    manifest["roles"] = []
+    for one in manifest["claimables"]:
+        del one["roles"]
+    for one in manifest["actions"]:
+        one["roles"] = None
+    assert built(manifest) == manifest
+    manifest["actions"][-1]["roles"] = ["intake"]
+    (problem,) = refused(manifest)
+    assert "'tell_customer' and its kind of claim are for different roles" in problem
+
+
 def test_an_action_can_t_claim_a_kind_declared_badly() -> None:
     problems = refused(kind(minutes=0))
     assert len(problems) == 5
@@ -458,6 +472,7 @@ def test_a_manifest_with_an_inbox_is_kept() -> None:
         ),
         (handler(roles=["intake"]), "'status' has a handler not for every role that adds"),
         (handler(roles=None), "'status' has a handler not for every role that adds"),
+        (handler(roles=[{}]), "'status' has a handler not for every role that adds"),
         (handler(completes={"item": ["status"]}), "'status' has a handler that completes it"),
     ],
 )
