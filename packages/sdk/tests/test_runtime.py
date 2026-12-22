@@ -31,7 +31,14 @@ from cliquet.runtime import (
     Runtime,
     data_version,
 )
-from cliquet.store import GIT_FLAGS, GitStore, Moved, StoreError, scratch_repository
+from cliquet.store import (
+    GIT_FLAGS,
+    GitFailed,
+    GitStore,
+    Moved,
+    StoreError,
+    scratch_repository,
+)
 from cliquet.testing import given
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
 from cliquet.worker import Worker, handle
@@ -1103,6 +1110,24 @@ def test_rollback_keeps_nothing(rt: Runtime) -> None:
     assert branches(rt) == []
     with pytest.raises(InvalidArguments, match=f"Transaction {t} was rolled back."):
         rt.query_json(OWNER, "lines", {}, transaction=t)
+
+
+def test_a_lock_a_killed_git_left_doesn_t_end_a_transaction(rt: Runtime) -> None:
+    """git can't move HEAD then, but nobody changed the data: the transaction stays open, and
+    the same commit goes through once the lock is gone."""
+    t = rt.begin(OWNER)
+    rt.call(OWNER, "append", {"line": "mine"}, transaction=t)
+    head = rt.store.head()
+    lock = rt.store.git_dir / "HEAD.lock"
+    lock.touch()
+    with pytest.raises(GitFailed, match="git couldn't move HEAD: "):
+        rt.commit_transaction(OWNER, t)
+    with pytest.raises(GitFailed, match="git couldn't move HEAD: "):
+        rt.call(OWNER, "append", {"line": "live"})
+    assert rt.store.head() == head and data(rt) == "start\n"
+    lock.unlink()
+    assert isinstance(rt.commit_transaction(OWNER, t), Committed)
+    assert data(rt) == "start\nmine\n"
 
 
 def test_a_moved_head_refuses_the_commit(rt: Runtime) -> None:
