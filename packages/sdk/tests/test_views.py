@@ -1853,6 +1853,13 @@ class Rated(BaseModel):
     b: Literal["x", "y"] = "x"
 
 
+class Folder(BaseModel):
+    """A model that holds itself: its schema refers to itself."""
+
+    size: int
+    folders: list[Folder] = []
+
+
 LAX_TYPES: list[Any] = [
     int,
     float,
@@ -1910,6 +1917,17 @@ def test_a_value_that_doesn_t_fit_its_schema_is_refused() -> None:
     endless = {"$ref": "#/$defs/A", "$defs": {"A": {"$ref": "#/$defs/A"}}}
     assert fits("x", endless)
     assert fits(1, {"type": "string", "format": "duration"})
+
+
+def test_a_schema_that_refers_to_itself_is_read_once() -> None:
+    # Each of the three branches leads back to all three: following them all takes minutes.
+    again = {"$ref": "#/$defs/A"}
+    with quick():
+        assert fits(1, {**again, "$defs": {"A": {"anyOf": [again, again, again]}}})
+    # A value that holds others of its own type is still read at every depth.
+    schema = TypeAdapter(Folder).json_schema()
+    assert fits({"size": 1, "folders": [{"size": 2, "folders": [{"size": 3}]}]}, schema)
+    assert not fits({"size": 1, "folders": [{"size": 2, "folders": [{"size": "x"}]}]}, schema)
 
 
 def test_a_format_belongs_to_the_axis_it_describes() -> None:
