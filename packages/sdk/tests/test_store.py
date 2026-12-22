@@ -1,3 +1,4 @@
+import json
 import logging
 import subprocess
 from collections.abc import Generator
@@ -43,6 +44,17 @@ def objects(store: GitStore) -> dict[str, int]:
     counted = store._git("count-objects", "-v")
     pairs = (line.partition(": ") for line in counted.splitlines())
     return {name: int(value) for name, _, value in pairs}
+
+
+def flushes(trace: Path) -> list[tuple[str, int]]:
+    """Each git command in a trace git wrote of itself, with the files it flushed to disk."""
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    counted = {
+        event["sid"]: event["count"]
+        for event in events
+        if event["event"] == "counter" and event["name"] == "hardware-flush"
+    }
+    return [(e["name"], counted.get(e["sid"], 0)) for e in events if e["event"] == "cmd_name"]
 
 
 def wait_for_pack(store: GitStore) -> None:
@@ -328,6 +340,28 @@ def test_a_repair_keeps_the_file_on_disk_of_a_content_git_lost(
     with pytest.raises(GitFailed, match=r"git can't read data/log\.txt at "):
         store.repair()
     assert on_disk(store) == "start\n"
+
+
+def test_every_object_and_ref_a_write_makes_is_flushed(
+    store: GitStore, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So a power cut can't leave a ref at a commit whose files or folders are lost."""
+    head = store.head()
+    assert head is not None
+    before = objects(store)["count"]
+    trace = tmp_path_factory.mktemp("trace") / "events"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    store.branch(BRANCH, head)
+    files: dict[str, bytes | None] = {"a.txt": b"one\n", "sub/b.txt": b"two\n"}
+    commit = store.commit(head, files, message("two files"), "test", NOW)
+    assert store.move(BRANCH, commit, head)
+    monkeypatch.delenv("GIT_TRACE2_EVENT")
+    ran = flushes(trace)
+    # Two contents, the folders `sub`, `data` and the repository's own, and the commit.
+    assert objects(store)["count"] - before == 6
+    assert sum(count for name, count in ran if name != "update-ref") == 6
+    # The branch made, HEAD, the record of what the files on disk match, and the branch moved.
+    assert sum(count for name, count in ran if name == "update-ref") == 4
 
 
 def test_a_publish_reads_by_its_trailer_whatever_its_label(store: GitStore) -> None:
