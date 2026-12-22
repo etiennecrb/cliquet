@@ -543,6 +543,26 @@ def test_a_scratch_repository_s_ids_are_sha1_whatever_git_s_default(
     assert head is not None and FULL_ID.fullmatch(head)
 
 
+def test_a_git_hook_s_own_repository_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git tells the hooks of a linked worktree where its repository and its index are. A hook
+    that runs an app's tests builds one repository per test, each its own."""
+    for name in ("theirs", "scratch"):
+        (tmp_path / name).mkdir()
+    theirs = GitStore(scratch_repository(tmp_path / "theirs", {"log.txt": b"theirs\n"}))
+    head = theirs.head()
+    with monkeypatch.context() as hook:
+        hook.setenv("GIT_DIR", str(theirs.git_dir))
+        hook.setenv("GIT_INDEX_FILE", str(theirs.git_dir / "index"))
+        store = GitStore(scratch_repository(tmp_path / "scratch", {"log.txt": b"start\n"}))
+        commit = store.commit(store.head(), {"log.txt": b"one\n"}, message("one"), "test", NOW)
+    assert store.git_dir == tmp_path / "scratch/.git"
+    assert [entry.subject for entry in store.log()] == ["one", "given"]
+    assert store.head() == commit and store.dirty() == []
+    assert theirs.head() == head and theirs.dirty() == []
+
+
 def test_the_first_parents_read_are_kept_and_grow(tmp_path: Path) -> None:
     """What `at` reads is kept: a later head reads only what came after, and a branch off an
     older commit, as a transaction's, reads only its own commits, the same as from scratch."""

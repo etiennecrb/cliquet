@@ -89,6 +89,20 @@ _GIT = ["git", *GIT_FLAGS]
 # of one is flushed to disk. git flushes no object it writes loose unless told, so a power cut
 # could leave a ref at a commit whose files or folders are lost.
 _DURABLE = ["-c", "core.fsync=committed"]
+# What says where git's repository, its index and its objects are, left out of the environment
+# of every git Cliquet runs. git gives these to its hooks: a hook that runs an app's tests would
+# have them commit to the person's own branch, not to the repository each of them makes.
+_PLACES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_WORK_TREE",
+    }
+)
 # How many loose objects a repository may hold, each a whole copy of a file a write changed,
 # before a write packs it. The write counts them itself: git's own `gc --auto` needs thousands
 # and declines when unreachable objects, as a dropped transaction's leave, are most of them.
@@ -229,7 +243,7 @@ class GitStore:
             cwd=cwd or self.root,
             input=input,
             capture_output=True,
-            env={**os.environ, **(env or {})},
+            env={**_environment(), **(env or {})},
         )
 
     def _git_bytes(
@@ -932,6 +946,11 @@ def _freed(value: str) -> list[str] | None:
     return [one["key"] for one in _json_lines(value)] or None
 
 
+def _environment() -> dict[str, str]:
+    """This process's environment, less what names another repository (`_PLACES`)."""
+    return {name: value for name, value in os.environ.items() if name not in _PLACES}
+
+
 def _commit_env(author: str, when: datetime) -> dict[str, str]:
     """The environment git commits a change of `author`'s with, dated `when`."""
     return {
@@ -1020,7 +1039,7 @@ def scratch_repository(root: Path, files: dict[str, bytes], when: datetime | Non
             cwd=root,
             check=True,
             capture_output=True,
-            env={**os.environ, **_SCRATCH, **dated},
+            env={**_environment(), **_SCRATCH, **dated},
         )
     store = GitStore(data)
     store._record(store.head())
