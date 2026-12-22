@@ -199,6 +199,11 @@ class Entry:
     freed: list[str] | None = None
 
 
+# The fields of an entry that `history` never answers: the blob of the code that checked it,
+# kept in git, and the effects it asked for and freed, which are `cliquet.effects`' to list.
+HIDDEN_FIELDS = ("app", "effects", "freed")
+
+
 @dataclass(frozen=True)
 class Changed:
     """A data file one commit changed, with how many lines it added and removed: None for
