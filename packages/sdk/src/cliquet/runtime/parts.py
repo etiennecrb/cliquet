@@ -1,5 +1,6 @@
 """The parts of the runtime, wired together: each is given the ones it needs."""
 
+from .arrivals import Arrivals
 from .claims import CallerClaims
 from .effects import Effects
 from .items import Items
@@ -17,3 +18,4 @@ class Parts:
         self.claims = CallerClaims(app, self.effects, self.items)
         self.needs_you = WhatNeedsYou(app, self.effects, self.items)
         self.writes = Writes(app, self.claims, self.effects, self.items)
+        self.arrivals = Arrivals(app, self.items, self.writes)
