@@ -82,6 +82,8 @@
     screen: null, // the screen drawn now
     replayed: false, // whether the host's first tool-result came
     ticket: 0, // the latest layout asked for: an older answer is dropped
+    next: null, // that layout while it runs: {refusals}, each said again once it is drawn
+    calls: null, // settles once every action called so far has answered
     charts: [], // {canvas, spec, chart} for each chart on the screen
     grids: [], // each grid on the screen, with its sort, search, filters and page
     tablists: [], // each tablist on the screen, of buttons or of links
@@ -250,23 +252,31 @@
   }
 
   // Lay a view out with these arguments and draw the screen it returns. True if it was drawn.
-  // `before` runs just before the new screen replaces the old one. A `quiet` layout shows no
-  // problem when the host can't make the call. `scrolled` is the key of a grid that keeps its
-  // scroll, whatever rows it shows: see `draw`. `kind` and `role` are the bar's: see
-  // `callTool`.
+  // `before` runs just before the new screen replaces the old one. A `quiet` layout, the
+  // refresh of a screen just opened, shows no problem when the host can't make the call.
+  // `scrolled` is the key of a grid that keeps its scroll, whatever rows it shows: see `draw`.
+  // `kind` and `role` are the bar's: see `callTool`.
   async function layOut(view, args, options = {}) {
     const { before = null, quiet = false, scrolled = null, ...how } = options;
     const ticket = ++state.ticket;
-    let result;
+    const next = { refusals: [] };
+    state.next = next;
+    let result = null;
+    let failure = null;
     try {
       result = await callTool(view, args, how);
+      // Drawn while an action runs, the refresh would replace the form or the grid that called
+      // it: it waits for the answer too, and is dropped when that lays the view out.
+      if (quiet) await state.calls;
     } catch (error) {
-      if (ticket === state.ticket && !quiet) {
-        showScreenProblem(`The call couldn't be made: ${error.message}`);
-      }
-      return false;
+      failure = error;
     }
     if (ticket !== state.ticket) return false;
+    state.next = null;
+    if (failure) {
+      if (!quiet) showScreenProblem(`The call couldn't be made: ${failure.message}`);
+      return false;
+    }
     if (!isObject(result) || result.isError) {
       showScreenProblem(problemText(result));
       return false;
@@ -278,12 +288,14 @@
     if (before) before();
     takeBar(result);
     draw(result.structuredContent, scrolled);
+    for (const say of next.refusals) say();
     return true;
   }
 
   // Make the layout running give way: its answer is dropped, as a newer one's would be.
   function dropLayout() {
     state.ticket++;
+    state.next = null;
   }
 
   // Draw the screen the host replays when the frame opens, then lay it out again, once, to
@@ -318,16 +330,27 @@
     else if (info.view !== null) await submitView(form, info, submitter);
   }
 
-  // A `data-call` form: call the tool, then show its refusal or lay the view out again.
+  // A `data-call` form: call the tool, then show its refusal or lay the view out again. A link
+  // or a picker used meanwhile may have put another form in its place, or none: the answer goes
+  // to the form there now, and without one a refusal shows at the top of the screen.
   async function submitCall(form, info, submitter) {
     const args = { ...info.args, ...readFields(form, submitter, inputSchema(info.call)) };
+    const key = formEntries().find(([, one]) => one === form)[0];
+    const formNow = () => new Map(formEntries()).get(key);
     const done = setBusy(form, submitter);
     try {
       await callThenLayOut(info.call, args, {
-        refused: (text) => showFormProblem(form, text),
+        refused: (text) => {
+          const now = formNow();
+          if (now) showFormProblem(now, text);
+          else showScreenProblem(text);
+        },
         kept: (screen, result) => {
-          clearFormProblem(form);
-          on(FORM.reset, form);
+          const now = formNow();
+          if (now) {
+            clearFormProblem(now);
+            on(FORM.reset, now);
+          }
           return afterCall(screen, info, result);
         },
       });
@@ -341,17 +364,21 @@
   // words to `refused`. A form calls so, and a grid, whose key `scrolled` is: it keeps its
   // scroll. True once the view is laid out.
   async function callThenLayOut(name, args, { refused, kept = null, scrolled = null }) {
+    // A layout still running will draw its screen over the refusal: it is said again there.
+    const refuse = (text) => {
+      refused(text);
+      state.next?.refusals.push(() => refused(text));
+      return false;
+    };
     let result;
     try {
-      result = await callTool(name, args);
+      const call = callTool(name, args);
+      state.calls = Promise.allSettled([state.calls, call]).then(() => null);
+      result = await call;
     } catch (error) {
-      refused(`The call couldn't be made: ${error.message}`);
-      return false;
+      return refuse(`The call couldn't be made: ${error.message}`);
     }
-    if (!isObject(result) || result.isError) {
-      refused(problemText(result));
-      return false;
-    }
+    if (!isObject(result) || result.isError) return refuse(problemText(result));
     const screen = state.screen;
     const after = kept ? kept(screen, result) : screen.arguments;
     return layOut(screen.view, after, { scrolled });
@@ -3677,7 +3704,7 @@
         scrolled: grid.key,
         refused: (text) => {
           if (undo) undo();
-          showGridProblem(grid, text);
+          refuseGrid(grid, text);
         },
       });
     } finally {
@@ -3685,7 +3712,7 @@
     }
     const focused = document.activeElement;
     if (!drawn || (focused && focused !== document.body)) return;
-    const laid = state.grids.find((one) => one.key === grid.key);
+    const laid = gridNow(grid);
     const found = same || ((one) => one.shown[0] === row.shown[0]);
     const now = laid && laid.rows.find((one) => one.tr && found(one));
     const target = now && now.tr.isConnected && again(now.tr);
@@ -3708,23 +3735,27 @@
     try {
       drawn = await callThenLayOut(action.name, { [action.list]: values }, {
         scrolled: grid.key,
-        refused: (text) => showGridProblem(grid, text),
-        // The grid laid out now, which a layout during the call may have put in its place.
+        refused: (text) => refuseGrid(grid, text),
         kept: (screen) => {
           kept = true;
-          for (const one of [grid, ...state.grids]) if (one.key === grid.key) one.selected.clear();
+          gridNow(grid)?.selected.clear();
           return screen.arguments;
         },
       });
     } finally {
       done();
     }
+    const laid = gridNow(grid);
     // A change kept whose view wasn't laid out again still clears its selection.
-    if (kept && !drawn) renderSelection(grid);
+    if (laid && kept && !drawn) renderSelection(laid);
     const focused = document.activeElement;
     if (!drawn || (focused && focused !== document.body)) return;
-    const laid = state.grids.find((one) => one.key === grid.key);
     if (laid && laid.parts.all) laid.parts.all.focus({ preventScroll: true });
+  }
+
+  // The grid now in the place of this one, which a layout during its call may have replaced.
+  function gridNow(grid) {
+    return state.grids.find((one) => one.key === grid.key);
   }
 
   // A row's first action, the control a click on one of its actions gives the focus back to.
@@ -3739,6 +3770,14 @@
     return Object.fromEntries(Object.entries(action.args)
       .map(([name, field]) => [name, isText(field) && has(record, field) ? record[field] : null])
       .filter(([, value]) => value !== null && value !== undefined));
+  }
+
+  // Show the refusal of a grid's call in the grid now in its place, or without one at the top
+  // of the screen.
+  function refuseGrid(grid, text) {
+    const now = gridNow(grid);
+    if (now) showGridProblem(now, text);
+    else showScreenProblem(text);
   }
 
   // Show a refusal in a grid, above its table, in place of an earlier one.
