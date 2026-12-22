@@ -246,6 +246,22 @@ def test_a_repair_cut_off_after_its_first_file_finishes_on_the_next(
     assert store.dirty() == [] and store.recorded() == store.head()
 
 
+def test_a_cut_off_write_that_moved_a_file_is_finished(
+    store: GitStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is gone from one name and has the same content under another, which git's
+    status would show as one renamed file."""
+    base = store.commit(store.head(), {"open/x-1.md": b"one\n"}, message("open"), "test", NOW)
+    moved: dict[str, bytes | None] = {"open/x-1.md": None, "closed/x-1.md": b"one\n"}
+    with cut_off(monkeypatch), pytest.raises(KeyboardInterrupt):
+        store.commit(base, moved, message("close"), "test", NOW)
+    assert store.dirty() == ["closed/x-1.md", "open/x-1.md"]
+    assert store.repair() == []
+    assert (store.data_dir / "closed/x-1.md").read_bytes() == b"one\n"
+    assert not (store.data_dir / "open/x-1.md").exists()
+    assert store.dirty() == [] and store.recorded() == store.head()
+
+
 def test_a_repository_with_no_record_falls_back_on_the_commit_before(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

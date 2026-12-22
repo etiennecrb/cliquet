@@ -396,8 +396,15 @@ class GitStore:
 
     def dirty(self) -> list[str]:
         """Data files whose index entry or content on disk differs from the last commit."""
+        # Without `--no-renames`, a moved file is one entry of two names, the second bare.
         out = self._git(
-            "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", self.prefix
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--",
+            self.prefix,
         )
         return [self._file(item[3:]) for item in out.split("\0") if item]
 
