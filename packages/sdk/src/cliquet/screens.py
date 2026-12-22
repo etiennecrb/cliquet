@@ -207,11 +207,12 @@ def _jsonable(value: Any, depth: int = 0) -> Any:
     """`value` as plain JSON data: models by their aliases, a Decimal as a number, a date as
     ISO text, a timedelta as its seconds."""
     if depth > 64:
-        raise ValueError("the value is nested too deep for tojson")
+        raise TypeError("the value is nested too deep for tojson")
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
+        whole = value.is_finite() and value == value.to_integral_value()
+        return int(value) if whole else float(value)
     if isinstance(value, datetime | date | time):
         return value.isoformat()
     if isinstance(value, timedelta):
