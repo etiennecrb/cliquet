@@ -13,7 +13,7 @@ gives an action's or a query's beside its arguments, never among them.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from typing import Any, Final, Literal, get_args
@@ -476,7 +476,7 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
     )
 
 
-def handlers(manifest: dict[str, Any]) -> set[str]:
+def handlers(manifest: Mapping[str, Any]) -> set[str]:
     """The actions that handle a kind of item of the app's inbox, by name: only the inbox
     calls them, so they are no caller's function."""
     return {kind["handler"] for kind in manifest.get("inbox", []) if kind.get("handler")}
