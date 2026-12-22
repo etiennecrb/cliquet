@@ -127,7 +127,8 @@ class Record:
 class Records:
     """The claim records of one repository: those not marked ended in `.git/app/claims/`,
     and those that ended in its `ended/` folder, kept `KEPT`. So a read of the live claims
-    reads at most the app's live claims, and those that expired since the last write."""
+    reads at most the app's live claims, and those that expired since the last write. A read
+    takes no lock: it looks at the live ones first, so one that ends meanwhile isn't missed."""
 
     def __init__(self, git_dir: Path) -> None:
         self.folder = git_dir / "app" / "claims"
@@ -139,7 +140,8 @@ class Records:
         if not is_id(claim):
             return None
         name = f"{claim}.json"
-        return _read(self.ended / name) or _read(self.folder / name)
+        live = _read(self.folder / name)
+        return _read(self.ended / name) or live
 
     def save(self, record: Record) -> None:
         """Write a record in one step, so a crash leaves the old one or the new one. One that
@@ -175,10 +177,11 @@ class Records:
 
     def every(self) -> list[Record]:
         """Every record, live or ended."""
+        live = self.live()
         found = [_read(path) for path in _listed(self.ended)]
         ended = [record for record in found if record is not None]
         gone = {record.id for record in ended}
-        return [*(record for record in self.live() if record.id not in gone), *ended]
+        return [*(record for record in live if record.id not in gone), *ended]
 
 
 def _listed(folder: Path) -> list[Path]:
