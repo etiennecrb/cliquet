@@ -2325,6 +2325,12 @@ def test_a_raw_block_holds_no_value() -> None:
 
     assert template_problems('<code {% raw %}title="{{ x }}"{% endraw %}>a</code>') == ()
     assert template_problems("<p class={{ x }}>{% raw %}{{ y }}{% endraw %}</p>")
+    # However it treats the spaces around it, it ends where Jinja ends it.
+    for begin in ("{% raw %}", "{%- raw -%}", "{%+ raw %}"):
+        assert template_problems(f"<code {begin}title={{{{ x }}}}{{% endraw %}}>a</code>") == ()
+        for end in ("{% endraw %}", "{%- endraw -%}", "{%+ endraw %}", "{% endraw +%}"):
+            (problem,) = template_problems(f"{begin}a{end}<p {{{{ x }}}}>b</p>")
+            assert "{{ x }} sits inside a tag, outside quotes" in problem, (begin, end)
 
 
 def test_only_a_few_unknown_classes_get_a_hint() -> None:
