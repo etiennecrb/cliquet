@@ -27,6 +27,7 @@ import queue
 import re
 import resource
 import secrets
+import select
 import shutil
 import signal
 import stat
@@ -376,22 +377,20 @@ class WorkerPool:
             if not warm.started.alive():
                 return None
             request_id = next(_IDS)
-            try:
-                stdin = warm.started.process.stdin
-                assert stdin is not None
-                stdin.write((json.dumps({**payload, "id": request_id}) + "\n").encode())
-                stdin.flush()
-            except BrokenPipeError, OSError:
-                return None
+            line = (json.dumps({**payload, "id": request_id}) + "\n").encode()
             timeout = self.timeout if warm.program is None else warm.program.timeout
             deadline = time.monotonic() + timeout
+            try:
+                sent = warm.started.send(line, deadline)
+            except OSError:
+                return None
+            if not sent:
+                return self._out_of_time(warm, timeout)
             while True:
-                remaining = deadline - time.monotonic()
                 try:
-                    answer_line = warm.lines.get(timeout=max(remaining, 0))
+                    answer_line = warm.lines.get(timeout=max(deadline - time.monotonic(), 0))
                 except queue.Empty:
-                    self._stop(warm)
-                    return _failed(f"the call took more than {timeout:g} seconds")
+                    return self._out_of_time(warm, timeout)
                 if answer_line is _TOO_LARGE:
                     self._stop(warm)
                     if payload.get("op") == "migrate":
@@ -426,6 +425,11 @@ class WorkerPool:
                 if answer.get("id") is None and "error" in answer:
                     # A worker that can't load its app says so before reading requests.
                     return answer
+
+    def _out_of_time(self, warm: _Warm, timeout: float) -> dict[str, Any]:
+        """Stop a worker that didn't answer in time, and say so."""
+        self._stop(warm)
+        return _failed(f"the call took more than {timeout:g} seconds")
 
     def _stopped(self, warm: _Warm) -> dict[str, Any]:
         """What to say when a worker stopped during a call. The call isn't tried again.
@@ -599,6 +603,9 @@ class Started:
         self.process = process
         self._tmp = tmp
         self._stopping = threading.Lock()
+        # Held to write to the process and to close its input: once closed, the number of its
+        # descriptor may be another process's.
+        self._input = threading.Lock()
 
     def alive(self) -> bool:
         """Whether the process still runs."""
@@ -609,6 +616,31 @@ class Started:
         None when it still runs after `timeout` seconds."""
         return _wait_unreaped(self.process, timeout)
 
+    def send(self, data: bytes, deadline: float) -> bool:
+        """Write `data` to the process's standard input, and say whether the process took all
+        of it before `deadline`. Raises OSError when it reads no more."""
+        stdin = self.process.stdin
+        assert stdin is not None
+        with self._input:
+            if stdin.closed:
+                raise BrokenPipeError
+            os.set_blocking(stdin.fileno(), False)
+            room = select.poll()
+            room.register(stdin, select.POLLOUT)
+            left = memoryview(data)
+            while left:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not room.poll(remaining * 1000):
+                    return False
+                left = left[os.write(stdin.fileno(), left) :]
+        return True
+
+    def close_input(self) -> None:
+        """Close the process's standard input, if it has one: nothing more comes on it."""
+        if self.process.stdin is not None:
+            with self._input, suppress(OSError):
+                self.process.stdin.close()
+
     def stop(self) -> None:
         """Stop the process and all that it started, and remove its temporary folder. A process
         started without the launcher may leave some behind: those that left its group."""
@@ -616,9 +648,7 @@ class Started:
         # was given its id.
         with self._stopping:
             self._end()
-            if self.process.stdin is not None:
-                with suppress(OSError):
-                    self.process.stdin.close()
+            self.close_input()
             if self._tmp is not None:
                 shutil.rmtree(self._tmp, ignore_errors=True)
 
@@ -959,24 +989,18 @@ def _run_limited(
         stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
         merged=merged,
     )
-    process = started.process
-    out = _Tail(process.stdout, keep)
-    err = None if merged else _Tail(process.stderr, keep)
-    if given is not None:
-        threading.Thread(target=_write_all, args=(process.stdin, given), daemon=True).start()
+    out = _Tail(started.process.stdout, keep)
+    err = None if merged else _Tail(started.process.stderr, keep)
+    deadline = time.monotonic() + timeout
     try:
-        code = started.code(timeout)
+        if given is not None:
+            with suppress(OSError):  # the process may end before it reads it all
+                started.send(given, deadline)
+            started.close_input()
+        code = started.code(max(deadline - time.monotonic(), 0))
     finally:
         started.stop()
     return code, out.kept(), b"" if err is None else err.kept()
-
-
-def _write_all(stream: Any, data: bytes) -> None:
-    """Write `data` to a process's standard input and close it: the process may stop first."""
-    with suppress(OSError, ValueError):
-        stream.write(data)
-    with suppress(OSError, ValueError):
-        stream.close()
 
 
 # The sandbox
