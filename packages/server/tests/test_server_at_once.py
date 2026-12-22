@@ -68,3 +68,31 @@ def test_a_token_made_while_its_maker_is_revoked_goes_with_it(
     ((_, spare),) = made
     assert database.token_access(spare, NOW) is None
     assert database.tokens(sam) == []
+
+
+def assign(database: Database, login: str) -> str:
+    """Assign the owner to a shared sandbox, and give its name: `cq-<login>` for a new one."""
+    return database.assign_shard(login, f"cq-{login}", login, shared_by=20).name
+
+
+def test_a_sandbox_someone_joins_as_it_is_dropped_stays(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    assign(database, "ann")
+    left = database.unassign_shard("ann")
+    assert left is not None
+    joined = meanwhile(lambda: assign(database, "bob"))
+    database.drop_shard(left.id)
+    assert joined == ["cq-ann"]
+    assert assign(database, "bob") == assign(database, "sam") == "cq-ann"
+
+
+def test_someone_joining_a_sandbox_dropped_meanwhile_gets_another(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    assign(database, "ann")
+    left = database.unassign_shard("ann")
+    assert left is not None
+    meanwhile(lambda: database.drop_shard(left.id))
+    assert assign(database, "bob") == "cq-bob"
+    assert assign(database, "bob") == assign(database, "sam") == "cq-bob"
