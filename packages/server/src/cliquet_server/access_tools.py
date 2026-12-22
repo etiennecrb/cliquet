@@ -44,7 +44,7 @@ from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
-from cliquet_server.db import AppInfo, PersonInfo, TokenInfo, TokenLimit
+from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import role_label, why_not_started
 from cliquet_server.executor import SandboxError
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
@@ -219,7 +219,15 @@ def add_access_tools(
             return answer(text, {"app": named, "group": group, "roles": roles})
         assert who is not None
         gone = await anyio.to_thread.run_sync(sharing.revoke, served.database, info, who, role)
+        # A group may give them the app too: a share of their own taken back leaves that.
+        through = partial(sharing.through_groups, served.database, info, who, role)
+        still = await anyio.to_thread.run_sync(through)
         given = who.strip()
+        if not gone and still:
+            raise ToolError(
+                f"{given.lower()} holds {named} {_through(still)}, not by a share of their own: "
+                "nothing was taken back. Give group to take it back from the whole group."
+            )
         if not gone:
             raise ToolError(
                 f"Nothing of {named} is held by {given}{held}, or waits for them: "
@@ -233,6 +241,11 @@ def add_access_tools(
             # The login as it is kept.
             given = given.lower()
             text = f"{given} no longer holds {named} as {listed(roles)}, from now on."
+            if still:
+                text = (
+                    f"{given} no longer holds {named} as {listed(roles)} by a share of their own, "
+                    f"but still holds it {_through(still)}."
+                )
         return answer(text, {"app": named, "who": given, "roles": roles})
 
     @mcp.resource(
@@ -559,6 +572,17 @@ def _not_a_member(group: str) -> str:
 def _not_shared(app: str, group: str, held: str) -> str:
     """Why a group holds nothing of an app to take back, whether or not it exists."""
     return f"{app} isn't shared with the group {group}{held}: nothing was taken back."
+
+
+def _through(held: list[HeldRole]) -> str:
+    """The roles groups give someone, such as "as staff through the group family"."""
+    return listed(
+        [
+            f"as {role_label(one.role)} through the group{'s' if len(one.groups) > 1 else ''} "
+            f"{listed(list(one.groups))}"
+            for one in held
+        ]
+    )
 
 
 def _iso(at: datetime | None) -> str | None:

@@ -16,7 +16,7 @@ import anyio
 
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import chosen_role
-from cliquet_server.db import AppInfo, Database, Shared
+from cliquet_server.db import AppInfo, Database, HeldRole, Shared
 from cliquet_server.endpoints import role_label
 from cliquet_server.sign_in import verify_first
 
@@ -149,6 +149,20 @@ def revoke(database: Database, info: AppInfo, who: str, role: str | None) -> lis
         else:
             database.remove_invitation(login, name, one.who, one.role)
     return sorted({one.role for one in gone})
+
+
+def through_groups(database: Database, info: AppInfo, who: str, role: str | None) -> list[HeldRole]:
+    """What groups give the person with the login `who` in the owner's app, as `role` alone, as
+    people name it, or as any: once `revoke` took back a share of their own, they still hold
+    it. Nothing for the owner, nor for an email, which is never looked up: that would say
+    whether it has an account."""
+    given = who.strip().lower()
+    person = None if "@" in given else database.person_by_login(given)
+    if person is None:
+        return []
+    named = None if role is None else _named(role)
+    held = database.roles(person.id, (info.login, info.name))
+    return [one for one in held if one.groups and (named is None or one.role in named)]
 
 
 def _named(role: str) -> set[str]:
