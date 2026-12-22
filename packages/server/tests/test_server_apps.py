@@ -1,16 +1,28 @@
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from cliquet.mcp_server import AppServer
+from cliquet.store import GitStore
+from cliquet.worker import Committed
 from cliquet_server import apps as apps_module
-from cliquet_server.apps import PublishRefused, UnknownApp
+from cliquet_server.apps import Apps, PublishRefused, UnknownApp
 from cliquet_server.db import AppExists, Right, may
 from cliquet_server.executor import BuildProblems
 
-from .server_helpers import APPS, NOW, OWNER, STAFF, example_code, fail_first_end
+from .server_helpers import (
+    APPS,
+    NOW,
+    OWNER,
+    STAFF,
+    example_code,
+    example_data,
+    fail_first_end,
+)
 
 
 def git(folder: Path, *args: str) -> str:
@@ -206,6 +218,108 @@ def test_a_new_version_whose_transactions_don_t_end_is_not_served(
     live = apps.live("etienne", "shop")
     assert live.runtime is not failed[0]
     assert live.runtime is not shop.runtime
+
+
+def lose_the_registry_once(apps: Apps, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Make the next call of the database's method `name` fail, as when the database goes away,
+    and the ones after it work."""
+    real = getattr(apps.database, name)
+
+    def lost(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(apps.database, name, real)
+        raise OperationalError("UPDATE apps", {}, Exception("the database went away"))
+
+    monkeypatch.setattr(apps.database, name, lost)
+
+
+@pytest.mark.parametrize("write", ["mark_published", "keep_manifest"])
+def test_a_version_the_registry_misses_is_served_all_the_same(
+    shop, apps, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += b"\n# a comment\n"
+    lose_the_registry_once(apps, monkeypatch, write)
+    with pytest.raises(OperationalError):
+        apps.publish("etienne", "shop", code, note="A comment")
+
+    # The commit made it live: the version before never runs on its data again.
+    live = apps.live("etienne", "shop")
+    assert live.version == apps.repo("etienne", "shop").version() != shop.version
+
+
+RENAME = b'''\
+from pathlib import Path
+
+
+def migrate() -> None:
+    """Call the rooibos a tea."""
+    products = Path("products.csv")
+    products.write_text(products.read_text().replace("Rooibos 100 g", "Rooibos tea 100 g"))
+'''
+
+
+def test_a_version_whose_files_don_t_reach_the_disk_is_served_all_the_same(
+    shop, apps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += b"\n# a comment\n"
+    mirror = GitStore._mirror
+
+    def full(*args: object) -> None:
+        # After HEAD moved, and once: the next write puts the files right.
+        monkeypatch.setattr(GitStore, "_mirror", mirror)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(GitStore, "_mirror", full)
+    live = apps.publish("etienne", "shop", code, note="A comment", migration=RENAME)
+    assert live.version == apps.repo("etienne", "shop").version() != shop.version
+
+    # A change builds on the data the migration made, not on that of the disk.
+    price = {"sku": "TEA-SEN", "price": "9.00"}
+    assert isinstance(live.runtime.call(OWNER, "set_price", price), Committed)
+    kept = apps.repo("etienne", "shop").data(["products.csv"])["products.csv"]
+    assert b"Rooibos tea 100 g" in kept and b"9.00" in kept
+    assert (live.runtime.store.data_dir / "products.csv").read_bytes() == kept
+
+
+def test_a_first_publish_the_registry_misses_is_made_again(
+    apps, database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database.create_app("etienne", "fresh", NOW)
+    code, data = example_code(), example_data()
+    lose_the_registry_once(apps, monkeypatch, "mark_published")
+    with pytest.raises(OperationalError):
+        apps.publish("etienne", "fresh", code, note="First", data=data)
+    # Nobody can use it.
+    with pytest.raises(UnknownApp):
+        apps.live("etienne", "fresh")
+
+    # The app's first data is the second publish's, and nothing of the first's.
+    products = {"products.csv": data["products.csv"]}
+    apps.publish("etienne", "fresh", code, note="First, again", data=products)
+
+    repo = apps.repo("etienne", "fresh")
+    assert repo.data(repo.data_names()) == products
+    assert apps.live("etienne", "fresh").info.published_at is not None
+    assert [one.note for one in repo.publishes()] == ["First, again", "First"]
+
+
+def test_data_people_changed_is_never_replaced_by_first_data(
+    shop, apps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    price = {"sku": "TEA-SEN", "price": "9.00"}
+    assert isinstance(shop.runtime.call(OWNER, "set_price", price), Committed)
+    repo = apps.repo("etienne", "shop")
+    head = repo.head()
+
+    # As after a restore of a database from before the app's first publish.
+    unpublished = replace(shop.info, published_at=None)
+    monkeypatch.setattr(apps.database, "app", lambda login, name: unpublished)
+    with pytest.raises(PublishRefused) as error:
+        apps.publish("etienne", "shop", example_code(), note="First", data=example_data())
+
+    assert "the app is live" in str(error.value)
+    assert repo.head() == head
 
 
 def test_publishing_the_same_code_commits_nothing(shop, apps) -> None:
