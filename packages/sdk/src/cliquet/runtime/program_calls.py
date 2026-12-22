@@ -4,13 +4,14 @@ A program reaches the app's actions and queries, and Cliquet's built-ins. What a
 is an exception the program may catch, with the kind and the words these messages give.
 """
 
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from cliquet import claims as cl
 from cliquet import effects as fx
-from cliquet.context import Caller
 from cliquet.errors import Denied, Refused
 from cliquet.execution import (
     DENIED,
@@ -57,7 +58,6 @@ from cliquet.tools import (
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
-    access,
     listed,
     reserved,
 )
@@ -100,7 +100,8 @@ ASK_IN_A_PROGRAM = (
 A_REFERENCE = (
     f"{{argument}} must be the reference {ASK_FOR_FILE} gave, a string: never the file's contents."
 )
-# The built-in tools a program reaches as functions of the app.
+# Those of Cliquet's functions a builder's program reaches on a preview too, where each call is
+# a run of its own: all but a transaction's and a claim's.
 PROGRAM_BUILT_INS = (
     HISTORY,
     CHANGES_SINCE,
@@ -114,31 +115,21 @@ PROGRAM_BUILT_INS = (
     INBOX,
     INBOX_ITEM,
 )
-# The built-ins on effects, which a program reaches as functions of the app too: a report acts
-# at once, outside the program's change.
-PROGRAM_EFFECTS = (EFFECT_DONE, EFFECT_FAILED, EFFECTS)
-# The built-ins on the inbox, which a program reaches as functions of the app too: an add acts
-# at once, outside the program's change.
-PROGRAM_INBOX = (INBOX_ADD, INBOX, INBOX_ITEM)
-# A transaction's tools, which a program reaches as functions of the app too.
-PROGRAM_TRANSACTIONS = (
-    BEGIN_TRANSACTION,
-    TRANSACTION_CALLS,
-    COMMIT_TRANSACTION,
-    ROLLBACK_TRANSACTION,
-)
-# The functions on claims, which a program reaches as functions of the app too: they act at
-# once, outside the program's change, and outlive it.
-PROGRAM_CLAIMS = (TAKE_CLAIM, RENEW_CLAIM, RELEASE_CLAIM)
-# What a call on claims answers in a read-only program, which takes no lock.
-READ_ONLY_CLAIMS = (
-    "This program runs read_only, so it takes no lock, and {name} wasn't called: claims change "
-    "under the app's lock. Run it without read_only."
-)
-READ_ONLY_DISMISS = (
-    f"This program runs read_only, so it takes no lock, and {DISMISS} wasn't called: what needs "
-    "you changes under the app's lock. Run it without read_only."
-)
+
+
+def _no_lock(why: str) -> str:
+    """What a read-only program is told by a function that changes something of Cliquet's own,
+    and `why` it needs the lock."""
+    return (
+        "This program runs read_only, so it takes no lock, and {name} wasn't called: "
+        f"{why} under the app's lock. Run it without read_only."
+    )
+
+
+READ_ONLY_CLAIMS = _no_lock("claims change")
+READ_ONLY_DISMISS = _no_lock("what needs you changes")
+READ_ONLY_INBOX = _no_lock("an item is kept")
+READ_ONLY_REPORT = _no_lock("an effect's report is kept")
 # Why a program can't mix a change of its own, kept when it ends, with what acts at once.
 CHANGED_FIRST = (
     "This program changed data, which is kept only when it ends, so {name} wasn't called: it "
@@ -155,14 +146,6 @@ DISMISSED_FIRST = (
 )
 # The functions that act at once whose program is told `DISMISSED_FIRST`.
 _AT_ONCE = (DISMISS, EFFECT_DONE, EFFECT_FAILED, INBOX_ADD)
-READ_ONLY_INBOX = (
-    f"This program runs read_only, so it takes no lock, and {INBOX_ADD} wasn't called: an item "
-    "is kept under the app's lock. Run it without read_only."
-)
-READ_ONLY_REPORT = (
-    "This program runs read_only, so it takes no lock, and {name} wasn't called: an effect's "
-    "report is kept under the app's lock. Run it without read_only."
-)
 IN_ITS_TRANSACTION = (
     "This program runs in transaction {transaction}, so it can't begin, commit or roll back "
     "one, and {name} wasn't called. Call {name} in a program of its own, without "
@@ -175,40 +158,36 @@ class ProgramCalls:
 
     def __init__(self, app: ServedApp, parts: Parts) -> None:
         self.app, self.parts = app, parts
+        # What answers each of Cliquet's functions, given the run, the function's name and its
+        # arguments as sent: the value the program gets, or an exception `answer` tells it.
+        self._built_ins: dict[str, Callable[[ProgramRun, str, dict[str, Any]], Any]] = {
+            HISTORY: self._history,
+            CHANGES_SINCE: self._changes_since,
+            REVERT: self._revert,
+            NEEDS_YOU: self._needs_you,
+            DISMISS: self._dismiss,
+            EFFECTS: self._effects,
+            EFFECT_DONE: self._report,
+            EFFECT_FAILED: self._report,
+            INBOX: self._inbox,
+            INBOX_ITEM: self._inbox_item,
+            INBOX_ADD: self._inbox_add,
+            TRANSACTION_CALLS: self._transaction_calls,
+            BEGIN_TRANSACTION: self._begin,
+            COMMIT_TRANSACTION: self._commit,
+            ROLLBACK_TRANSACTION: self._rollback,
+            TAKE_CLAIM: self._take_claim,
+            RENEW_CLAIM: self._renew_claim,
+            RELEASE_CLAIM: self._release_claim,
+        }
 
-    def answer(self, caller: Caller, run: ProgramRun, call: Call) -> Answer:
+    def answer(self, run: ProgramRun, call: Call) -> Answer:
         """Answer one call of a program's run. Raises `DataMoved` when someone committed since
         the run began, and anything a call can't answer, such as the app failing."""
-        name, arguments = call.function, dict(call.arguments)
         if run.ref is not None:
             self.check_base(run)
-        own = call.namespace == APP and (
-            name in self.app.declared.actions or name in self.app.declared.queries
-        )
-        built_in = call.namespace == CLIQUET and name in BUILT_IN
-        if not own and not built_in:
-            return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
-        if call.positional:
-            # Values given by position that no one named, as for a function the caller's
-            # role may not call: refused, never dropped.
-            usable = app_functions(self.app.manifest, caller.role, owner=self.app.is_owner(caller))
-            return Raised(WRONG_ARGUMENTS, not_named(call, signatures(usable.namespaces)))
-        theirs = [key for key in arguments if reserved(key)]
-        if theirs:
-            return Raised(WRONG_ARGUMENTS, _program_arguments(name, theirs, built_in))
         try:
-            if own and name in self.app.declared.actions:
-                return self._action(caller, run, name, arguments)
-            if own:
-                self.parts.reads.check_query(caller, name)
-                state = self._state(caller, run)
-                return Returned(self.parts.reads.query_at(caller, name, arguments, state))
-            if name in PROGRAM_BUILT_INS:
-                return self._built_in(caller, run, name, arguments)
-            if name in PROGRAM_TRANSACTIONS:
-                return self._transaction(caller, run, name, arguments)
-            if name in PROGRAM_CLAIMS and BUILT_IN[name].gets(self.app.access(caller)):
-                return self._claim(caller, run, name, arguments)
+            return Returned(self._value(run, call))
         except Refused as error:
             return Raised(REFUSED, error.message)
         except Denied as error:
@@ -219,7 +198,38 @@ class ProgramCalls:
             # The caller asked for too much: the same kind as wrong arguments, since narrower
             # ones are the way out. Its size is told only to the owner, so never here.
             return Raised(WRONG_ARGUMENTS, error.caller_text())
-        return Raised(WRONG_ARGUMENTS, self._no_function(call.namespace, name))
+
+    def check_base(self, run: ProgramRun) -> None:
+        """Raise `DataMoved` if someone committed since a program's run began: never for a direct
+        run, which reads the data as it is."""
+        if not run.direct and self.app.store.head() != run.base:
+            raise DataMoved
+
+    def _value(self, run: ProgramRun, call: Call) -> Any:
+        """What a call answers."""
+        name, arguments = call.function, dict(call.arguments)
+        actions, queries = self.app.declared.actions, self.app.declared.queries
+        own = call.namespace == APP and (name in actions or name in queries)
+        built_in = call.namespace == CLIQUET and name in BUILT_IN
+        if not own and not built_in:
+            raise InvalidArguments(self._no_function(call.namespace, name))
+        if call.positional:
+            # Values given by position that no one named, as for a function the caller's
+            # role may not call: refused, never dropped.
+            owner = self.app.is_owner(run.caller)
+            usable = app_functions(self.app.manifest, run.caller.role, owner=owner)
+            raise InvalidArguments(not_named(call, signatures(usable.namespaces)))
+        theirs = [key for key in arguments if reserved(key)]
+        if theirs:
+            raise InvalidArguments(_program_arguments(name, theirs, built_in))
+        if built_in:
+            if name not in self._built_ins:
+                raise InvalidArguments(self._no_function(CLIQUET, name))
+            return self._built_ins[name](run, name, arguments)
+        if name in actions:
+            return self._action(run, name, arguments)
+        self.parts.reads.check_query(run.caller, name)
+        return self.parts.reads.query_at(run.caller, name, arguments, self._state(run))
 
     def _no_function(self, namespace: str, name: str) -> str:
         """What a program's call of a function it doesn't have is told: where it is, when it
@@ -247,22 +257,43 @@ class ProgramCalls:
             )
         return f"There is no function {namespace}.{name}: see describe_app."
 
-    def _action(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
+    # What a function checks before it does anything. Each does so in its own order.
+
+    def _check_gets(self, run: ProgramRun, name: str) -> None:
+        """Raise `InvalidArguments` when Cliquet's function `name` isn't one of the caller's, as
+        for one that doesn't exist."""
+        if not BUILT_IN[name].gets(self.app.access(run.caller)):
+            raise InvalidArguments(self._no_function(CLIQUET, name))
+
+    def _given(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The arguments a call gave Cliquet's function `name`, but those left out as None.
+        Raises `InvalidArguments` saying what is wrong with them."""
+        access = self.app.access(run.caller)
+        problem = BUILT_IN[name].problem(access, arguments, program=True)
+        if problem is not None:
+            raise InvalidArguments(problem)
+        return {key: value for key, value in arguments.items() if value is not None}
+
+    def _check_at_once(self, run: ProgramRun, name: str, read_only: str) -> None:
+        """Raise `Denied` unless the run may call a function that takes effect at once, outside
+        the program's change: a read-only one never may, as `read_only` tells it, nor one that
+        changed data, which is kept only when it ends. Once called, the run remembers it
+        (`ProgramRun.act`)."""
+        if run.ref is None:
+            raise Denied(read_only.format(name=name))
+        if run.one_change and run.calls:
+            raise Denied(CHANGED_FIRST.format(name=name))
+
+    # The app's actions, and what changes its data.
+
+    def _action(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
         """Run an action on a program's branch, as `call` runs one. Its file argument is the
         reference `ask_for_file` gave, or an inbox item's file, which the run's uploads take.
         It passes the claims the program was given and those it took."""
-        spec = self.app.declared.actions[name]
+        caller, spec = run.caller, self.app.declared.actions[name]
         self.app.authorize(caller, spec["roles"], f"the action {name!r}")
         self.parts.items.check_named(spec, arguments)
-        argument = spec.get("file_argument")
-        reference = arguments.get(argument) if isinstance(argument, str) else None
-        key: FileKey | None = None
-        if isinstance(argument, str) and reference is not None:
-            if not isinstance(reference, str) or not reference:
-                return Raised(WRONG_ARGUMENTS, A_REFERENCE.format(argument=argument))
-            key = (name, argument, reference)
+        key = _file_key(spec, arguments)
 
         def act(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             inputs = None if key is None else {key[1]: run.uploads.take(key)}
@@ -271,207 +302,21 @@ class ProgramCalls:
         keys = CallKeys.of(spec, passed=run.claims.passed, given=run.claims.given)
         keys = keys.within(run.pending(), run.freed)
         outcome = self._write(run, Write(caller, name, act, arguments, keys=keys))
-        if isinstance(outcome, Raised):
-            return outcome
         if key is not None and outcome.commit is not None:
             run.taken.add(key)
-        return Returned(outcome.result)
+        return outcome.result
 
-    def _built_in(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
-        """Answer a program's call of a built-in tool, on its branch. What it answers outlives
-        the run: the versions `changes_since` answers are kept ones (`_kept_version`), and
-        in a run kept as one change, `revert` answers no commit, since the program's own
-        commit keeps the undo."""
-        if name in PROGRAM_EFFECTS:
-            return self._effects(caller, run, name, arguments)
-        if name in PROGRAM_INBOX:
-            return self._inbox(caller, run, name, arguments)
-        tool = BUILT_IN[name]
-        problem = tool.problem(access(self.app.manifest, caller.role), arguments, program=True)
-        if problem is not None:
-            return Raised(WRONG_ARGUMENTS, problem)
-        given = {key: value for key, value in arguments.items() if value is not None}
-        if name in (NEEDS_YOU, DISMISS):
-            return self._needs_you(caller, run, name, given)
-        self.app.authorize(caller, None, "the history")
-        state = self._state(caller, run)
-        if name == HISTORY:
-            limit = given.get("limit", HISTORY_LIMIT)
-            entries = self.parts.history.entries(caller, state, limit, given.get("since"))
-            return Returned(bounded(name, [history_entry(entry) for entry in entries]))
-        if name == CHANGES_SINCE:
-            query, since = given["query"], given["since"]
-            more = given.get("arguments", {})
-            self.parts.history.check_changes(caller, query, more)
-            changes = self.parts.history.changes(caller, query, more, since, state)
-            # The run's own commits are never kept: a version it would name is its base's.
-            for key in ("then", "now"):
-                changes[key] = self._kept_version(run, changes[key])
-            return Returned(changes)
-        try:
-            undo = self.parts.history.undo(caller, given["commit"], state)
-        except StoreError as error:
-            if isinstance(error, GitFailed):
-                raise
-            return Raised(WRONG_ARGUMENTS, str(error))
-        outcome = self._write(run, undo)
-        if isinstance(outcome, Raised):
-            return outcome
-        # The run's own commits are squashed into one when it ends, and never kept.
-        commit = None if run.one_change else outcome.commit
-        return Returned({"commit": commit, "files": outcome.files})
-
-    def _needs_you(
-        self, caller: Caller, run: ProgramRun, name: str, given: dict[str, Any]
-    ) -> Answer:
-        """List what needs the caller, or dismiss an item of it. A dismissal acts at once,
-        outside the program's change, as beginning a transaction does: a read-only run can't
-        make one, a run kept as one change only before it changes data, and then changes
-        none. Neither is a function of a caller who doesn't get it."""
-        if not BUILT_IN[name].gets(self.app.access(caller)):
-            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
-        if name == NEEDS_YOU:
-            return Returned(
-                self.parts.needs_you.listing(caller, limit=given.get("limit", NEEDS_YOU_LIMIT))
-            )
-        if run.ref is None:
-            return Raised(DENIED, READ_ONLY_DISMISS)
-        if run.one_change and run.calls:
-            return Raised(DENIED, CHANGED_FIRST.format(name=DISMISS))
-        found = self.parts.needs_you.dismiss(caller, given["key"])
-        if run.one_change:
-            # It took effect at once: the run is never run again, and changes no data after it.
-            run.act(name)
-        return Returned(found)
-
-    def _effects(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
-        """List the effects the caller may see, or report one. A report acts at once, outside the
-        program's change, as a dismissal does (`_needs_you`). Neither is a function of a caller
-        who doesn't get it."""
-        tool = BUILT_IN[name]
-        usable = self.app.access(caller)
-        if not tool.gets(usable):
-            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
-        problem = tool.problem(usable, arguments, program=True)
-        if problem is not None:
-            return Raised(WRONG_ARGUMENTS, problem)
-        given = {key: value for key, value in arguments.items() if value is not None}
-        if name == EFFECTS:
-            limit = given.get("limit", EFFECTS_LIMIT)
-            return Returned(self.parts.effects.listing(caller, given.get("status"), limit))
-        if run.ref is None:
-            return Raised(DENIED, READ_ONLY_REPORT.format(name=name))
-        if run.one_change and run.calls:
-            return Raised(DENIED, CHANGED_FIRST.format(name=name))
-        status = fx.DONE if name == EFFECT_DONE else fx.FAILED
-        reported = self.parts.effects.report(
-            caller,
-            status,
-            given.get(CLAIM_ID),
-            given.get("key"),
-            result=given.get("result"),
-            reason=given.get("reason"),
-        )
-        if run.one_change:
-            # It took effect at once: the run is never run again, and changes no data after it.
-            run.act(name)
-        return Returned(reported)
-
-    def _inbox(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
-        """List the inbox's items the caller may handle, read one, or add one. An add acts at
-        once, outside the program's change, as a dismissal does (`_needs_you`): a handler's
-        change is kept on its own. None is a function of a caller who doesn't get it."""
-        tool = BUILT_IN[name]
-        usable = self.app.access(caller)
-        if not tool.gets(usable):
-            return Raised(WRONG_ARGUMENTS, self._no_function(CLIQUET, name))
-        problem = tool.problem(usable, arguments, program=True)
-        if problem is not None:
-            return Raised(WRONG_ARGUMENTS, problem)
-        given = {key: value for key, value in arguments.items() if value is not None}
-        if name == INBOX:
-            status = given.get("status", INBOX_STATUSES[0])
-            limit = given.get("limit", INBOX_LIMIT)
-            listed = self.parts.items.listing(
-                caller, given.get("kind"), status, given.get("subject"), limit
-            )
-            return Returned(listed)
-        if name == INBOX_ITEM:
-            return Returned(self.parts.items.item(caller, given["key"]))
-        if run.ref is None:
-            return Raised(DENIED, READ_ONLY_INBOX)
-        if run.one_change and run.calls:
-            return Raised(DENIED, CHANGED_FIRST.format(name=name))
-        added = self.parts.arrivals.add_tool(caller, given, run.claims.agent, run.handling)
-        if run.one_change:
-            # It took effect at once: the run is never run again, and changes no data after it.
-            run.act(name)
-        return Returned(added)
-
-    def _transaction(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
-        """Answer a program's call of a transaction's tool, as the tool answers. Listing a
-        transaction's calls only reads. Beginning, committing and rolling one back act at once,
-        outside the program's own change, so a run kept as one change may do it only before
-        it changes data, and then changes none (`_ProgramRun.acted`)."""
-        problem = BUILT_IN[name].problem(
-            access(self.app.manifest, caller.role), arguments, program=True
-        )
-        if problem is not None:
-            return Raised(WRONG_ARGUMENTS, problem)
-        if name == TRANSACTION_CALLS:
-            return Returned(self.parts.transactions.calls(caller, arguments[TRANSACTION_ARGUMENT]))
-        if run.ref is None:
-            return Raised(DENIED, READ_ONLY.format(name=name))
-        if run.transaction is not None:
-            told = IN_ITS_TRANSACTION.format(transaction=run.transaction, name=name)
-            return Raised(DENIED, told)
-        if run.one_change and run.calls:
-            return Raised(DENIED, CHANGED_FIRST.format(name=name))
-        try:
-            if name == BEGIN_TRANSACTION:
-                record = self.parts.transactions.begin_record(caller)
-                run.act(name)
-                return Returned({"transaction": record.id, DATA_VERSION: record.base})
-            transaction = arguments[TRANSACTION_ARGUMENT]
-            if name == ROLLBACK_TRANSACTION:
-                self.parts.transactions.rollback(caller, transaction)
-                run.act(name)
-                return Returned(None)
-            # A commit refused because the data moved ends the transaction all the same.
-            run.act(name)
-            outcome = self.parts.transactions.commit(caller, transaction, run.claims.agent)
-        except StoreError as error:
-            if isinstance(error, GitFailed):
-                raise
-            return Raised(WRONG_ARGUMENTS, str(error))
-        if isinstance(outcome, Refusal):
-            return Raised(REFUSED, outcome.message or str(outcome))
-        committed: dict[str, Any] = {"commits": outcome.commits, "files": outcome.files}
-        if outcome.commit is not None:
-            committed[DATA_VERSION] = outcome.commit
-        if outcome.effects is not None:
-            committed["effects"] = outcome.effects
-        return Returned(committed)
-
-    def _write(self, run: ProgramRun, write: Write) -> Committed | Raised:
+    def _write(self, run: ProgramRun, write: Write) -> Committed:
         """Make a write on a program's branch, holding the write lock only meanwhile, or in its
-        transaction, as a call in it is made, and remember it as one of its calls if it changed
-        the data. A refusal, or any write in a read-only run, is the exception the program
-        gets."""
+        transaction, as a call in it is made, and remember it. Raises `Refused` when it is
+        refused, and `Denied` for any write in a read-only run, or after what took effect at
+        once."""
         if run.ref is None:
-            return Raised(DENIED, READ_ONLY.format(name=write.label))
+            raise Denied(READ_ONLY.format(name=write.label))
         if run.one_change and run.acted:
             acted = next((name for name in run.acted if name in _AT_ONCE), None)
             told = ACTED_FIRST if acted is None else DISMISSED_FIRST
-            return Raised(DENIED, told.format(name=write.label, acted=acted))
+            raise Denied(told.format(name=write.label, acted=acted))
         if run.transaction is not None:
             trailers = {**write.trailers, **run.trailers}
             outcome = self.parts.writes.make(replace(write, trailers=trailers), run.transaction)
@@ -480,79 +325,57 @@ class ProgramCalls:
                 self.check_base(run)
                 outcome = self.parts.writes.attempt(write, run.ref, now)
         if isinstance(outcome, Refusal):
-            return Raised(REFUSED, outcome.message or str(outcome))
-        if outcome.commit is not None:
-            run.calls.append({"action": write.label, "arguments": write.arguments})
-            run.commits.append(outcome.commit)
-            run.rely(outcome.relied, outcome.unheld)
-            if run.one_change:
-                # Asked for, and freed, once the run is kept. An undo of one of its own calls
-                # takes back what that call asked for: the run never asks for it.
-                run.asked += outcome.asked
-                for key, commit in outcome.freed.items():
-                    if commit in run.commits:
-                        run.asked = [one for one in run.asked if one["key"] != key]
-                    else:
-                        run.freed[key] = commit
-                # An undo of one of its own calls takes back what that call completes, which
-                # nothing counted yet; of an earlier change, it reopens its items once kept.
-                if write.reverts is not None and write.reverts in run.commits[:-1]:
-                    run.uncomplete(write.reverts)
-                elif write.reverts is not None:
-                    run.reverted.append(write.reverts)
-        run.answered += [key for key in outcome.answered if key not in run.answered]
-        # A call that changed nothing completes its keys too, once the run ends.
-        run.complete(outcome.completed, outcome.commit)
+            raise _refused(outcome)
+        run.made(write, outcome)
         return outcome
 
-    def _claim(
-        self, caller: Caller, run: ProgramRun, name: str, arguments: dict[str, Any]
-    ) -> Answer:
-        """Take, renew or release a claim for a program, at once: claims outlive it. A take
-        in a transaction ends with it. A run kept as one change can't release a claim its
-        change relies on, as its change would then be kept with none."""
-        if run.ref is None:
-            return Raised(DENIED, READ_ONLY_CLAIMS.format(name=name))
-        problem = BUILT_IN[name].problem(self.app.access(caller), arguments, program=True)
-        if problem is not None:
-            return Raised(WRONG_ARGUMENTS, problem)
-        minutes, given = arguments.get("minutes"), arguments.get(CLAIM_ID)
-        try:
-            if name == TAKE_CLAIM:
-                keys = arguments["keys"]
-                known = run.claims.known(keys)
-                record = None if known is None else self.app.claims.settled(known, self.app.now())
-                if record is None or record.ended is not None:
-                    record = self.parts.claims.take(
-                        caller,
-                        keys,
-                        minutes,
-                        token_name=run.claims.agent,
-                        request_id=run.claims.request_id,
-                        transaction=run.transaction,
-                    )
-                if isinstance(record, cl.Record):
-                    run.claims.add(record)
-            elif name == RENEW_CLAIM:
-                record = self.parts.claims.renew(caller, given, minutes)
-            else:
-                record = self.parts.claims.release_named(
-                    caller, given, run.relied if run.one_change else ()
-                )
-                # One the program was given and released is passed no more: its later calls
-                # are told of a key it held as of any other free key.
-                run.claims.given -= {record.id}
-        except cl.ClaimEnded as error:
-            return Raised(REFUSED, str(error))
-        if isinstance(record, Refusal):
-            return Raised(REFUSED, record.message or str(record))
-        return Returned(claim_answer(record))
+    # Cliquet's functions on the history. What they answer outlives the run.
 
-    def check_base(self, run: ProgramRun) -> None:
-        """Raise `DataMoved` if someone committed since a program's run began: never for a direct
-        run, which reads the data as it is."""
-        if not run.direct and self.app.store.head() != run.base:
-            raise DataMoved
+    def _history(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """The changes the caller may see, those of this run included."""
+        given = self._given(run, name, arguments)
+        self.app.authorize(run.caller, None, "the history")
+        limit = given.get("limit", HISTORY_LIMIT)
+        entries = self.parts.history.entries(
+            run.caller, self._state(run), limit, given.get("since")
+        )
+        return bounded(name, [history_entry(entry) for entry in entries])
+
+    def _changes_since(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """What changed in a query's answer, between versions that outlive the run."""
+        given = self._given(run, name, arguments)
+        self.app.authorize(run.caller, None, "the history")
+        state = self._state(run)
+        query, more = given["query"], given.get("arguments", {})
+        self.parts.history.check_changes(run.caller, query, more)
+        changes = self.parts.history.changes(run.caller, query, more, given["since"], state)
+        for key in ("then", "now"):
+            changes[key] = self._kept_version(run, changes[key])
+        return changes
+
+    def _revert(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Undo one of the caller's changes, or a call of this run."""
+        given = self._given(run, name, arguments)
+        self.app.authorize(run.caller, None, "the history")
+        state = self._state(run)
+        with _wrong_for_the_store():
+            undo = self.parts.history.undo(run.caller, given["commit"], state)
+        outcome = self._write(run, undo)
+        # The commits of a run kept as one change are squashed into one when it ends, and never
+        # kept: the program's own commit keeps the undo.
+        commit = None if run.one_change else outcome.commit
+        return {"commit": commit, "files": outcome.files}
+
+    def _state(self, run: ProgramRun) -> str | None:
+        """The commit a program's run reads: its transaction's last, the data as it is for a
+        direct run, its branch's last, or the one it began from."""
+        if run.transaction is not None:
+            return self.app.state(run.caller, run.transaction)
+        if run.direct:
+            return self.app.store.head()
+        if run.ref is None:
+            return run.base
+        return self.app.store.head(run.ref) or run.base
 
     def _kept_version(self, run: ProgramRun, commit: str | None) -> str | None:
         """A commit a program's run read, as a version that outlives it: `commit` itself when
@@ -565,16 +388,214 @@ class ProgramCalls:
             return commit
         return run.base
 
-    def _state(self, caller: Caller, run: ProgramRun) -> str | None:
-        """The commit a program's run reads: its transaction's last, the data as it is for a
-        direct run, its branch's last, or the one it began from."""
+    # Cliquet's functions on what waits for someone: a dismissal, a report and an add take
+    # effect at once.
+
+    def _needs_you(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """What needs the caller."""
+        given = self._given(run, name, arguments)
+        self._check_gets(run, name)
+        limit = given.get("limit", NEEDS_YOU_LIMIT)
+        return self.parts.needs_you.listing(run.caller, limit=limit)
+
+    def _dismiss(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Dismiss an item of what needs the caller."""
+        given = self._given(run, name, arguments)
+        self._check_gets(run, name)
+        self._check_at_once(run, name, READ_ONLY_DISMISS)
+        found = self.parts.needs_you.dismiss(run.caller, given["key"])
+        run.act(name)
+        return found
+
+    def _effects(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """The effects the caller may see."""
+        self._check_gets(run, name)
+        given = self._given(run, name, arguments)
+        limit = given.get("limit", EFFECTS_LIMIT)
+        return self.parts.effects.listing(run.caller, given.get("status"), limit)
+
+    def _report(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Report an effect done, or failed."""
+        self._check_gets(run, name)
+        given = self._given(run, name, arguments)
+        self._check_at_once(run, name, READ_ONLY_REPORT)
+        reported = self.parts.effects.report(
+            run.caller,
+            fx.DONE if name == EFFECT_DONE else fx.FAILED,
+            given.get(CLAIM_ID),
+            given.get("key"),
+            result=given.get("result"),
+            reason=given.get("reason"),
+        )
+        run.act(name)
+        return reported
+
+    def _inbox(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """The inbox's items the caller may handle."""
+        self._check_gets(run, name)
+        given = self._given(run, name, arguments)
+        return self.parts.items.listing(
+            run.caller,
+            given.get("kind"),
+            given.get("status", INBOX_STATUSES[0]),
+            given.get("subject"),
+            given.get("limit", INBOX_LIMIT),
+        )
+
+    def _inbox_item(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """One item of the inbox, whole."""
+        self._check_gets(run, name)
+        return self.parts.items.item(run.caller, self._given(run, name, arguments)["key"])
+
+    def _inbox_add(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Add an item to the inbox, whose handler's change is kept on its own."""
+        self._check_gets(run, name)
+        given = self._given(run, name, arguments)
+        self._check_at_once(run, name, READ_ONLY_INBOX)
+        added = self.parts.arrivals.add_tool(run.caller, given, run.claims.agent, run.handling)
+        run.act(name)
+        return added
+
+    # A transaction's functions, as its tools: all but listing its calls take effect at once.
+
+    def _transaction_calls(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """The calls of the caller's open transaction."""
+        given = self._given(run, name, arguments)
+        return self.parts.transactions.calls(run.caller, given[TRANSACTION_ARGUMENT])
+
+    def _begin(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Begin a transaction."""
+        self._transaction_given(run, name, arguments)
+        with _wrong_for_the_store():
+            record = self.parts.transactions.begin_record(run.caller)
+        run.act(name)
+        return {"transaction": record.id, DATA_VERSION: record.base}
+
+    def _commit(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Commit the caller's open transaction."""
+        given = self._transaction_given(run, name, arguments)
+        # One refused because the data moved ends the transaction all the same.
+        run.act(name)
+        with _wrong_for_the_store():
+            outcome = self.parts.transactions.commit(
+                run.caller, given[TRANSACTION_ARGUMENT], run.claims.agent
+            )
+        if isinstance(outcome, Refusal):
+            raise _refused(outcome)
+        committed: dict[str, Any] = {"commits": outcome.commits, "files": outcome.files}
+        if outcome.commit is not None:
+            committed[DATA_VERSION] = outcome.commit
+        if outcome.effects is not None:
+            committed["effects"] = outcome.effects
+        return committed
+
+    def _rollback(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> None:
+        """Roll back the caller's open transaction."""
+        given = self._transaction_given(run, name, arguments)
+        with _wrong_for_the_store():
+            self.parts.transactions.rollback(run.caller, given[TRANSACTION_ARGUMENT])
+        run.act(name)
+
+    def _transaction_given(
+        self, run: ProgramRun, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The arguments of a call that begins, commits or rolls back a transaction, once the
+        run may make it: one in a transaction never may."""
+        given = self._given(run, name, arguments)
+        self._check_at_once(run, name, READ_ONLY)
         if run.transaction is not None:
-            return self.app.state(caller, run.transaction)
-        if run.direct:
-            return self.app.store.head()
+            raise Denied(IN_ITS_TRANSACTION.format(transaction=run.transaction, name=name))
+        return given
+
+    # Cliquet's functions on claims, which outlive the program: they take effect at once, and
+    # a run that changed data may still call them.
+
+    def _take_claim(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Take a claim: one taken in a transaction ends with it. A run again that takes the
+        same keys gets the same one."""
+        given = self._claim_given(run, name, arguments)
+        known = run.claims.known(given["keys"])
+        with _ended_is_refused():
+            record = None if known is None else self.app.claims.settled(known, self.app.now())
+            if record is None or record.ended is not None:
+                record = self.parts.claims.take(
+                    run.caller,
+                    given["keys"],
+                    given.get("minutes"),
+                    token_name=run.claims.agent,
+                    request_id=run.claims.request_id,
+                    transaction=run.transaction,
+                )
+        if isinstance(record, Refusal):
+            raise _refused(record)
+        run.claims.add(record)
+        return claim_answer(record)
+
+    def _renew_claim(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Make a claim last longer."""
+        given = self._claim_given(run, name, arguments)
+        with _ended_is_refused():
+            record = self.parts.claims.renew(run.caller, given[CLAIM_ID], given.get("minutes"))
+        if isinstance(record, Refusal):
+            raise _refused(record)
+        return claim_answer(record)
+
+    def _release_claim(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
+        """Release a claim. A run kept as one change can't release one its change relies on, as
+        its change would then be kept with none."""
+        given = self._claim_given(run, name, arguments)
+        relied = run.relied if run.one_change else ()
+        with _ended_is_refused():
+            record = self.parts.claims.release_named(run.caller, given[CLAIM_ID], relied)
+        # One the program was given and released is passed no more: its later calls are told of
+        # a key it held as of any other free key.
+        run.claims.given -= {record.id}
+        return claim_answer(record)
+
+    def _claim_given(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The arguments of a call on claims, once the run may make it."""
+        self._check_gets(run, name)
         if run.ref is None:
-            return run.base
-        return self.app.store.head(run.ref) or run.base
+            raise Denied(READ_ONLY_CLAIMS.format(name=name))
+        return self._given(run, name, arguments)
+
+
+def _file_key(spec: dict[str, Any], arguments: dict[str, Any]) -> FileKey | None:
+    """The file a call of the action of `spec` takes: None for one that takes none. Raises
+    `InvalidArguments` for a file argument that isn't a reference."""
+    argument = spec.get("file_argument")
+    if not isinstance(argument, str) or arguments.get(argument) is None:
+        return None
+    reference = arguments[argument]
+    if not isinstance(reference, str) or not reference:
+        raise InvalidArguments(A_REFERENCE.format(argument=argument))
+    return spec["name"], argument, reference
+
+
+def _refused(refusal: Refusal) -> Refused:
+    """A refusal as the exception a program gets."""
+    return Refused(refusal.message or str(refusal))
+
+
+@contextmanager
+def _wrong_for_the_store() -> Generator[None]:
+    """What the store says of a commit or a transaction it can't use is about the arguments. A
+    git command that failed isn't, and stops the program."""
+    try:
+        yield
+    except GitFailed:
+        raise
+    except StoreError as error:
+        raise InvalidArguments(str(error)) from error
+
+
+@contextmanager
+def _ended_is_refused() -> Generator[None]:
+    """A call on a claim that ended is refused: nothing is wrong with its arguments."""
+    try:
+        yield
+    except cl.ClaimEnded as error:
+        raise Refused(str(error)) from error
 
 
 def _program_arguments(name: str, given: list[str], built_in: bool) -> str:

@@ -185,9 +185,9 @@ class Programs:
             if answered is not None:
                 return answered
             branch = None if read_only else self._branch(base)
-            run = ProgramRun(base, branch, uploads, claims, handling=handling)
+            run = ProgramRun(caller, base, branch, uploads, claims, handling=handling)
             try:
-                ended = interpreter.run(person, program, partial(self.calls.answer, caller, run))
+                ended = interpreter.run(person, program, partial(self.calls.answer, run))
                 acted = tuple(run.acted)
                 if isinstance(ended, Failed):
                     return NotKept(ended, run.calls, acted=acted)
@@ -249,6 +249,7 @@ class Programs:
             return Refusal(message=CHANGED)
         branch = None if read_only else tx.ref(transaction)
         run = ProgramRun(
+            caller,
             start,
             branch,
             uploads,
@@ -261,7 +262,7 @@ class Programs:
         ended: Ended | None = None
         stayed = False
         try:
-            ended = interpreter.run(person, program, partial(self.calls.answer, caller, run))
+            ended = interpreter.run(person, program, partial(self.calls.answer, run))
         except Lost:
             # Never run again: it answers as one that stopped, with what its transaction holds.
             ended = LOST_RUN
@@ -300,8 +301,8 @@ class Programs:
         the program gets; anything else, such as the app's code failing, raises. It takes no
         file: a preview has none. Each call is a run of its own, so a call passes no claim:
         not even one an earlier call took."""
-        run = ProgramRun(None, "HEAD", ProgramUploads(None, caller.id), direct=True)
-        return self.calls.answer(caller, run, call)
+        run = ProgramRun(caller, None, "HEAD", ProgramUploads(None, caller.id), direct=True)
+        return self.calls.answer(run, call)
 
     def _keep(
         self,
