@@ -20,7 +20,7 @@ from cliquet import claims as cl
 from cliquet import effects as fx
 from cliquet import inbox as ib
 from cliquet import transactions as tx
-from cliquet.context import SHOWN, Caller, Claim, EffectItem, NeedsYou, NotRead, reads_of
+from cliquet.context import Caller, Claim, NotRead
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused
 from cliquet.execution import (
     DENIED,
@@ -42,7 +42,6 @@ from cliquet.execution import (
 from cliquet.functions import app_functions
 from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
-from cliquet.screens import finish
 from cliquet.store import (
     CALLS,
     CODE,
@@ -85,7 +84,6 @@ from cliquet.tools import (
     INBOX_STATUSES,
     NEEDS_YOU,
     NEEDS_YOU_LIMIT,
-    NEEDS_YOU_MOST,
     PREFIX,
     RELEASE_CLAIM,
     RENEW_CLAIM,
@@ -100,7 +98,6 @@ from cliquet.tools import (
     reserved,
 )
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
-from cliquet.views import in_transaction
 from cliquet.worker import (
     Changes,
     Committed,
@@ -109,8 +106,6 @@ from cliquet.worker import (
     Outcome,
     Refusal,
     Worker,
-    effects_of,
-    needs_you_of,
     undo_files,
 )
 
@@ -610,10 +605,8 @@ class Runtime:
         arguments: dict[str, Any],
         transaction: str | None = None,
     ) -> Any:
-        """Run a query as `caller` on the current data, or on a transaction's, read-only, and
-        return its result as JSON data, by alias, as its output schema describes it. Raises
-        `TooLarge` past `MAX_QUERY_ANSWER`."""
-        return self.query_version(caller, query, arguments, transaction)[0]
+        """Run a query as `caller`, read-only, and return its result as JSON data."""
+        return self._parts.reads.query_json(caller, query, arguments, transaction)
 
     def query_version(
         self,
@@ -622,80 +615,13 @@ class Runtime:
         arguments: dict[str, Any],
         transaction: str | None = None,
     ) -> tuple[Any, str]:
-        """Run a query as `query_json` does, and return its result with the version of the
-        data it read, which `call` takes as `if_unchanged_since`: the id of the commit it read,
-        the live one or the transaction's (see `data_version`)."""
-        self._check_query(caller, query)
-        state = self.app.state(caller, transaction)
-        return self._query_at(caller, query, arguments, state), data_version(state)
-
-    def _query_at(
-        self, caller: Caller, query: str, arguments: dict[str, Any], state: str | None
-    ) -> Any:
-        """Run a query the caller may use on the data at `state`, as `query_json` does, with
-        the live claims."""
-        files = self.app.store.read_declared(state, self.app.declared.files)
-        now = self.app.now()
-        shown = self._shown(caller, now, query, "queries")
-        data = self.app.engine.query_json(caller, now, query, arguments, files, state, **shown)
-        return bounded(query, data)
-
-    def _shown(self, caller: Caller, now: datetime, name: str, kind: str) -> dict[str, Any]:
-        """What the query or the view `name`, of `kind` `queries` or `views`, sees of
-        Cliquet's own at `now` as the caller, as the engine takes it: `ctx.claims`,
-        `ctx.needs_you` and `ctx.effects`, each built only when the function reads it, and
-        `unbuilt`, the others."""
-        reads = self._reads(name, kind)
-        return {
-            "claims": self._shown_claims(caller, now) if "claims" in reads else None,
-            "needs_you": self._shown_needs_you(caller, now) if "needs_you" in reads else None,
-            "effects": self._seen_effects(caller, now) if "effects" in reads else None,
-            "unbuilt": tuple(attribute for attribute in SHOWN if attribute not in reads),
-        }
-
-    def _reads(self, name: str, kind: str) -> Collection[str]:
-        """What the query or the view `name` reads of `SHOWN`, as the manifest lists it."""
-        return reads_of(
-            self.app.manifest,
-            (self.app.declared.queries if kind == "queries" else self.app.declared.views)[name],
-        )
-
-    def _shown_claims(self, caller: Caller, now: datetime) -> dict[str, Claim]:
-        """The live claims a query or a view of the caller's sees as `ctx.claims`: none in an
-        app that declares no kind of claim, which reads none."""
-        return self._parts.claims.live(caller, now) if self.app.declared.claimables else {}
-
-    def _shown_needs_you(self, caller: Caller, now: datetime) -> NeedsYou | None:
-        """What needs the caller, as a query or a view of theirs sees it as `ctx.needs_you`:
-        the oldest `NEEDS_YOU_MOST` items. None in an app whose actions complete nothing, with
-        no effect and no inbox, which reads none."""
-        if (
-            not self.app.declared.completes
-            and not self.app.declared.effects
-            and not self.app.declared.item_kinds
-        ):
-            return None
-        return needs_you_of(self._parts.needs_you.listing(caller, now, NEEDS_YOU_MOST))
-
-    def _seen_effects(self, caller: Caller, now: datetime) -> tuple[EffectItem, ...] | None:
-        """The effects a query or a view of the caller's sees as `ctx.effects`
-        (`effects_for_view`). None in an app with no effect, which reads none."""
-        if not self.app.declared.effects:
-            return None
-        return effects_of(self._parts.effects.for_view(caller, now))
+        """A query's result, as `query_json` gives it, with the version of the data it read,
+        which `call` takes as `if_unchanged_since`."""
+        return self._parts.reads.query_version(caller, query, arguments, transaction)
 
     def version(self, caller: Caller, transaction: str | None = None) -> str:
-        """The version of the data a read as `caller` sees now, live or in a `transaction`:
-        what a program's answer gives as `data_version`."""
-        return data_version(self.app.state(caller, transaction))
-
-    def _check_query(self, caller: Caller, query: str) -> None:
-        """Raise `InvalidArguments` if the app has no such query, and `Denied` if the caller's
-        role may not use it."""
-        spec = self.app.declared.queries.get(query)
-        if spec is None:
-            raise InvalidArguments(f"there is no query {query!r}")
-        self.app.authorize(caller, spec["roles"], f"the query {query!r}")
+        """The version of the data a read as `caller` sees now, live or in a `transaction`."""
+        return self._parts.reads.version(caller, transaction)
 
     def view(
         self,
@@ -704,31 +630,8 @@ class Runtime:
         arguments: dict[str, Any] | None = None,
         transaction: str | None = None,
     ) -> dict[str, Any]:
-        """Lay out a view as `caller` on the current data, with its `arguments`, and return
-        the screen.
-
-        The engine's answer is checked here, wherever the app's code ran: raises `AppError` if
-        the screen breaks a rule, such as a form that calls a tool the caller may not use.
-        With a `transaction`, the view reads its data, and every call the screen makes carries
-        its id, so it stays in the transaction.
-        """
-        spec = self.app.declared.views.get(view)
-        if spec is None:
-            raise InvalidArguments(f"there is no view {view!r}")
-        self.app.authorize(caller, spec["roles"], f"the view {view!r}")
-        state, files = self._data(caller, transaction)
-        now = self.app.now()
-        shown = self._shown(caller, now, view, "views")
-        raw = self.app.engine.view(caller, now, view, dict(arguments or {}), files, state, **shown)
-        screen = finish(raw, self.app.manifest, caller.role, view)
-        if transaction is None:
-            return screen
-        return in_transaction(screen, transaction)
-
-    def _data(self, caller: Caller, transaction: str | None) -> tuple[str | None, dict[str, bytes]]:
-        """The commit a read sees, and the data files there: HEAD's, or the transaction's."""
-        state = self.app.state(caller, transaction)
-        return state, self.app.store.read_declared(state, self.app.declared.files)
+        """Lay out a view as `caller`, with its `arguments`, and return the screen, checked."""
+        return self._parts.reads.view(caller, view, arguments, transaction)
 
     # Transactions
 
@@ -962,8 +865,7 @@ class Runtime:
 
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
-        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
-        return self.app.engine.check(self.app.now(), files).views
+        return self._parts.reads.check_views()
 
     def change(self, caller: Caller, edit: Callable[[], None], label: str = CHANGE) -> Outcome:
         """Apply an edit made outside any action, through the invariants. For tests."""
@@ -971,8 +873,7 @@ class Runtime:
 
     def check(self) -> Refusal | None:
         """Run every invariant on the current data. Returns the refusal, if any."""
-        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
-        return self.app.engine.check(self.app.now(), files).refusal
+        return self._parts.reads.check()
 
     # Programs
 
@@ -1245,9 +1146,9 @@ class Runtime:
             if own and name in self.app.declared.actions:
                 return self._program_action(caller, run, name, arguments)
             if own:
-                self._check_query(caller, name)
+                self._parts.reads.check_query(caller, name)
                 state = self._program_state(caller, run)
-                return Returned(self._query_at(caller, name, arguments, state))
+                return Returned(self._parts.reads.query_at(caller, name, arguments, state))
             if name in PROGRAM_BUILT_INS:
                 return self._program_built_in(caller, run, name, arguments)
             if name in PROGRAM_TRANSACTIONS:
@@ -1860,7 +1761,7 @@ class Runtime:
             raise InvalidArguments(f"arguments must be an object: the arguments of {query}")
         yours = list(access(self.app.manifest, caller.role).queries)
         if self.app.is_owner(caller) or not self.app.manifest["roles"]:
-            self._check_query(caller, query)
+            self._parts.reads.check_query(caller, query)
         elif query not in yours:
             # The same answer for a query the app lacks and one the role may not use, so a
             # member isn't told which queries the app has.
@@ -1879,7 +1780,7 @@ class Runtime:
         now = self.app.now()
         # The same claims, what needs the caller and effects on both sides: what changed is
         # the data's.
-        seen = self._shown(caller, now, query, "queries")
+        seen = self._parts.reads.shown(caller, now, query, "queries")
         then, shown = self._then(since, head)
         current = self.app.store.read_declared(head, self.app.declared.files)
         old = (
