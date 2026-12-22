@@ -1,5 +1,7 @@
 """Python types for JSON schemas: what a program reads and passes, and the records it names."""
 
+from typing import Any
+
 from cliquet.schema_types import ANY, INT, NONE, STR, Literal, Named, Types, note, render, union
 
 
@@ -82,6 +84,24 @@ def test_a_model_that_holds_itself_is_declared_once() -> None:
     assert render(types.of({"$ref": "#/$defs/Json", "$defs": {"Json": json_value}})) == (
         "list[Any] | str"
     )
+
+
+def test_types_past_a_limit_are_any() -> None:
+    # Each model holds the next one twice, and a model is typed wherever it is met: 14 of them
+    # make 65,000 schemas, and 40 would take months.
+    for levels in (14, 40):
+        nested: dict[str, Any] = {f"M{levels}": {"type": "string"}}
+        for level in range(levels):
+            held = {"$ref": f"#/$defs/M{level + 1}"}
+            nested[f"M{level}"] = {"type": "object", "properties": {"left": held, "right": held}}
+        types = Types()
+        assert render(types.of({"$ref": "#/$defs/M0", "$defs": nested})) == "M0"
+        assert [render(key.type) for key in types.records[-1].keys] == ["M1", "Any"], levels
+    # Nor do references that lead to one another go deeper than Python can follow.
+    chain: dict[str, Any] = {f"R{n}": {"$ref": f"#/$defs/R{n + 1}"} for n in range(1_000)}
+    chain["R1000"] = {"type": "string"}
+    assert render(Types().of({"$ref": "#/$defs/R990", "$defs": chain})) == "str"
+    assert render(Types().of({"$ref": "#/$defs/R0", "$defs": chain})) == "Any"
 
 
 def test_a_note_says_what_a_format_asks_for_once() -> None:
