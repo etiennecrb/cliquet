@@ -183,7 +183,8 @@ def _from_text(given: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
             continue
         try:
             read = json.loads(value)
-        except ValueError:
+        except ValueError, RecursionError:
+            # Text nested too deeply for Python to read raises the second.
             continue
         if ("object" in kinds and isinstance(read, dict)) or (
             "array" in kinds and isinstance(read, list)
