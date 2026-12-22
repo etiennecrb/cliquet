@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event
 
 from cliquet_server import sharing
-from cliquet_server.db import AppExists, Database, GroupRefused, TokenLimit
+from cliquet_server.db import AppExists, Database, GroupRefused, Right, TokenLimit
 
 from .server_helpers import NOW
 
@@ -287,3 +287,10 @@ def test_a_sandbox_dropped_as_it_is_forgotten_is_nobody_s(
     assert shard is not None
     meanwhile(lambda: database.drop_shard(shard.id, with_owners=True))
     assert database.forget_shard("ann", NOW) is None
+
+
+def test_a_right_granted_as_another_is_withdrawn_keeps_both_changes(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    meanwhile(lambda: database.withdraw("sam", Right.BUILD))
+    assert database.grant("sam", Right.PLUS).rights == {Right.PLUS}
