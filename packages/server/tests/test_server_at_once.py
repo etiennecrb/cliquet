@@ -222,3 +222,23 @@ def test_only_a_member_shares_with_a_group_even_as_they_leave(
     with pytest.raises(GroupRefused, match="You aren't a member of a group named family"):
         database.share_with_group("bob", "diary", "family", "-", NOW)
     assert not database.may_use("ann", "bob", "diary", "-")
+
+
+def test_two_managers_who_step_down_at_once_leave_one(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    ann, bob = family(database)
+    database.set_manager("family", "bob", True, by=ann)
+    meanwhile(lambda: database.set_manager("family", "bob", False, by=bob))
+    with pytest.raises(GroupRefused, match="ann is the only manager of family"):
+        database.set_manager("family", "ann", False, by=ann)
+
+
+def test_a_manager_who_steps_down_as_another_ends_their_role_is_one_no_more(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    ann, bob = family(database)
+    database.set_manager("family", "bob", True, by=ann)
+    meanwhile(lambda: database.set_manager("family", "ann", False, by=bob))
+    with pytest.raises(GroupRefused, match="Only a manager of family may do that"):
+        database.set_manager("family", "ann", False, by=ann)
