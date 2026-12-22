@@ -234,11 +234,20 @@ class _Walk:
     """The `$ref` that led here, whose name the record of this schema takes."""
 
 
+# How many schemas one `Types` reads, and how many `$ref`s may lead into one another: past
+# either, a type is `Any`. A model is read again wherever it is met, so thirty that each hold the
+# next one twice would take hours, and a server answers nobody meanwhile. Apps stay far below:
+# the examples' largest makes 403 schemas, 2 references deep.
+_MOST_SCHEMAS = 20_000
+_DEEPEST_REFS = 64
+
+
 class Types:
     """The Python types of JSON schemas, and the records they declare, each once."""
 
     def __init__(self) -> None:
         self.records: list[Record] = []
+        self._read = 0
         self._taken: set[str] = set(RESERVED)
         # The `$ref`s being typed, each with the name its record took, or None before it does.
         self._pending: dict[tuple[int, str], str | None] = {}
@@ -257,7 +266,8 @@ class Types:
 
     def _of(self, schema: Any, walk: _Walk, hint: str) -> PyType:
         """The type of `schema`, one of those `walk` holds."""
-        if not isinstance(schema, dict):
+        self._read += 1
+        if not isinstance(schema, dict) or self._read > _MOST_SCHEMAS:
             return ANY
         if isinstance(ref := schema.get("$ref"), str):
             return self._ref(ref, walk, hint)
@@ -313,6 +323,8 @@ class Types:
                 return ANY
             self._recursive.add(name)
             return Named(name)
+        if len(self._pending) == _DEEPEST_REFS:
+            return ANY
         self._pending[key] = None
         try:
             hint = class_name(ref.rsplit("/", 1)[1]) or hint
