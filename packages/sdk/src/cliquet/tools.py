@@ -247,7 +247,7 @@ def _fits_type(
         return number and value in (0, 1)
     if kind == "integer":
         read = _number(value) if isinstance(value, str) else value if number else None
-        return isinstance(read, int | float) and float(read).is_integer()
+        return isinstance(read, int) or (isinstance(read, float) and read.is_integer())
     if kind == "number":
         return number or (isinstance(value, str) and _number(value) is not None)
     if kind == "string":

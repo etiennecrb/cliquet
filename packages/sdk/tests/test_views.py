@@ -1026,6 +1026,33 @@ def grid_html(value: object) -> str:
     return f'<div data-grid="{html.escape(json.dumps(value))}"></div>'
 
 
+def test_a_value_of_another_type_is_told_as_any_other_mistake() -> None:
+    def chart(**changes: Any) -> str:
+        bar = {"kind": "bar", "labels": ["a"], "series": [{"name": "Food", "values": [1]}]}
+        return found(f'<div data-chart="{html.escape(json.dumps({**bar, **changes}))}"></div>')
+
+    def amount(value: object, **column: Any) -> str:
+        columns = [{"field": "amount", "format": "number", **column}]
+        return found(grid_html({"columns": columns, "rows": [{"amount": value}]}))
+
+    kinds = "a chart's kind is one of area, bar, donut, line, scatter, stacked-bar, not"
+    assert chart(kind=["bar"]) == f"{kinds} ['bar']."
+    assert chart(kind={"bar": 1}) == f"{kinds} {{'bar': 1}}."
+    assert "has the total ['sum']: give sum, avg, min, max or count" in amount(1, total=["sum"])
+    # A browser reads a whole number past any float as infinity.
+    huge = 10**400
+    values = [{"name": "Food", "values": [huge]}]
+    assert chart(series=values) == "the series 'Food' has a value that isn't a finite number."
+    assert chart(y={"max": huge}) == "the y axis's min and max are finite numbers."
+    assert amount(huge) == f"the row 1 has amount {huge}, which isn't a finite number."
+    # JSON nested deeper than Python follows it, in each attribute that holds some.
+    deep = '{"a":' * 100_000 + "1" + "}" * 100_000
+    for name in ("data-chart", "data-grid"):
+        assert f"{name} isn't JSON. Write it with tojson" in found(f"<div {name}='{deep}'></div>")
+    link = f"<a data-view data-args='{deep}'>Again</a>"
+    assert "data-args isn't JSON. Write it with tojson" in found(link)
+
+
 # Number formats signed with a + before their digits, and digits the check can't read.
 SIGNED = ("currency:EUR:+1.0-0", "percent:+1.1-1", "number:+1.0-2")
 UNREADABLE_DIGITS = (
@@ -1788,6 +1815,7 @@ def test_each_row_gives_its_edit_a_value_it_takes() -> None:
 LAX_VALUES = [
     1,
     0,
+    10**400,
     1.0,
     1.5,
     -2,
@@ -2095,6 +2123,9 @@ def test_a_wide_table_scrolls_with_its_rows_names_pinned() -> None:
     assert "keep it to a name and one or two values" in alone
     unnamed = table.replace("<th>Food</th>", "<td>Food</td>")
     assert "start each row with a <th>" in found(scrolls.format(unnamed))
+    # A colspan that isn't a number of columns spans one, as in a browser.
+    for span in ("\u00b2", "9" * 5_000, "two", ""):
+        assert found(f'<table><tr><th colspan="{span}">Food</th><td>1</td></tr></table>') == ""
 
 
 VIEW_FORM = '<form data-view class="layout-row">{}</form>'

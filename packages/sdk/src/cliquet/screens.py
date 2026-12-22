@@ -671,7 +671,7 @@ def _not_json(constant: str) -> Any:
 def _json_object(value: str, what: str) -> tuple[dict[str, Any] | None, str | None]:
     try:
         found = json.loads(value, parse_constant=_not_json)
-    except ValueError:
+    except ValueError, RecursionError:
         return None, (
             f"{what} isn't JSON. Write it with tojson, such as "
             f"{what}='{{{{ {{\"lines\": lines}} | tojson }}}}'."
@@ -693,7 +693,7 @@ def chart_problem(value: str) -> str | None:
             f"{', '.join(unknown)}."
         )
     kind = chart.get("kind")
-    if kind not in _CHART_KINDS:
+    if not isinstance(kind, str) or kind not in _CHART_KINDS:
         return f"a chart's kind is one of {', '.join(sorted(_CHART_KINDS))}, not {kind!r}."
     if "format" in chart and (wrong := _top_format_problem(chart["format"], kind)):
         return wrong
@@ -1329,7 +1329,7 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
         )
     total = column.get("total")
     if total is not None:
-        if total not in _TOTALS:
+        if not isinstance(total, str) or total not in _TOTALS:
             return (
                 f"the column {field!r} has the total {total!r}: give sum, avg, min, max or "
                 "count, or no total."
@@ -1490,7 +1490,7 @@ def _row_problem(
             continue
         kind = kinds[field]
         numeric = isinstance(cell, int | float) and not isinstance(cell, bool)
-        if numeric and not math.isfinite(cell):
+        if numeric and not _is_number(cell):
             return f"the row {number} has {field} {cell!r}, which isn't a finite number."
         if kind == "number" and not numeric:
             return (
@@ -1786,7 +1786,12 @@ def _label_problem(form: object) -> str | None:
 
 def _is_number(value: object) -> bool:
     """Whether a value is a finite number in JSON, and not a boolean."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # a whole number past any float, which a browser reads as infinity
+        return False
 
 
 def _number_format(form: object) -> re.Match[str] | None:
@@ -2578,7 +2583,7 @@ def _columns(table: list[Any]) -> int:
             total = 0
             for cell in _cells(node):
                 span = cell[1].get("colspan", "1")
-                total += int(span) if span.isdigit() else 1
+                total += int(span) if re.fullmatch(r"[0-9]{1,4}", span) else 1
             return total
     return 0
 
