@@ -211,3 +211,14 @@ def test_a_group_deleted_as_its_members_are_set_is_made_again(
     assert database.set_group_members("family", ["sam"], NOW, make=True)
     found = database.group("family")
     assert found is not None and [one.login for one in found.members] == ["sam"]
+
+
+def test_only_a_member_shares_with_a_group_even_as_they_leave(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    ann, _ = family(database)
+    published(database, "bob", "diary")
+    meanwhile(lambda: database.remove_from_group("family", "bob", by=ann))
+    with pytest.raises(GroupRefused, match="You aren't a member of a group named family"):
+        database.share_with_group("bob", "diary", "family", "-", NOW)
+    assert not database.may_use("ann", "bob", "diary", "-")
