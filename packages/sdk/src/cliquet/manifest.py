@@ -263,14 +263,27 @@ class LoadedApp:
 
 
 def read_script_metadata(source: str) -> dict[str, Any] | None:
-    """Parse the PEP 723 `script` block of a source file, or return None if it has none."""
+    """Parse the PEP 723 `script` block of a source file, or return None if it has none.
+
+    Raises `ValueError` for a block that isn't TOML, or whose dependencies or settings for uv
+    aren't what uv reads, so its readers find a list and tables there.
+    """
     blocks = [m for m in _SCRIPT_BLOCK.finditer(source) if m.group("type") == "script"]
     if len(blocks) > 1:
         raise ValueError("there is more than one `# /// script` block")
     if not blocks:
         return None
     lines = blocks[0].group("content").splitlines(keepends=True)
-    return tomllib.loads("".join(line[2:] if line.startswith("# ") else line[1:] for line in lines))
+    meta = tomllib.loads("".join(line[2:] if line.startswith("# ") else line[1:] for line in lines))
+    dependencies = meta.get("dependencies", [])
+    if not isinstance(dependencies, list) or not all(isinstance(d, str) for d in dependencies):
+        raise ValueError(f'dependencies must be a list of strings, such as ["{sdk_pin()}"]')
+    table: Any = meta
+    for name in ("tool", "tool.uv", "tool.uv.sources"):
+        table = table.get(name.rpartition(".")[2], {})
+        if not isinstance(table, dict):
+            raise ValueError(f"{name} must be a table, as `[tool.uv.sources]` is")
+    return meta
 
 
 def sdk_pin() -> str:
@@ -702,15 +715,13 @@ def _script(source: str, file: str, problems: list[Problem]) -> dict[str, Any] |
     if meta is None:
         message = (
             "start the file with a PEP 723 block that pins the SDK: "
-            f'`# /// script`, `# dependencies = ["{SDK_DISTRIBUTION}>=0.1,<0.2"]`, `# ///`'
+            f'`# /// script`, `# dependencies = ["{sdk_pin()}"]`, `# ///`'
         )
         problems.append(Problem(file, message))
         return None
     names = [_requirement_name(dep) for dep in meta.get("dependencies", [])]
     if SDK_DISTRIBUTION not in names:
-        message = (
-            f'add the SDK to the block\'s dependencies, such as "{SDK_DISTRIBUTION}>=0.1,<0.2"'
-        )
+        message = f'add the SDK to the block\'s dependencies, such as "{sdk_pin()}"'
         problems.append(Problem(file, message))
     return meta
 

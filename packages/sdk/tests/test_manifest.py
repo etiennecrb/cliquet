@@ -14,6 +14,7 @@ from cliquet.manifest import (
     load_app,
     lock_source_problem,
     read_script_metadata,
+    sdk_pin,
     sdk_source_problem,
     uv_environment,
     without_uv_settings,
@@ -707,6 +708,9 @@ def test_requires_a_script_block_pinning_the_sdk(write_app: WriteApp) -> None:
     assert "PEP 723 block" in problems(write_app(VALID, header=""))
     header = '# /// script\n# dependencies = ["beancount"]\n# ///\n'
     assert "add the SDK to the block's dependencies" in problems(write_app(VALID, header=header))
+    # The block each one shows is one that a build takes.
+    for wrong in ("", header):
+        assert f'"{sdk_pin()}"' in problems(write_app(VALID, header=wrong))
 
 
 def test_requires_exactly_one_app(write_app: WriteApp) -> None:
@@ -832,6 +836,7 @@ def test_argument_descriptions_and_constraints_reach_the_schema(write_app: Write
 
 
 SDK = Path("/opt/cliquet/packages/sdk")
+PINNED = 'dependencies = ["cliquet-sdk>=0.0.1,<0.1"]'
 
 
 def block(*lines: str) -> str:
@@ -846,6 +851,26 @@ def test_an_sdk_with_a_local_source_is_fine() -> None:
         'cliquet-sdk = { path = "/opt/cliquet/packages/sdk", editable = true }',
     )
     assert sdk_source_problem(source, SDK) is None
+
+
+@pytest.mark.parametrize(
+    ("lines", "said"),
+    [
+        (["dependencies = 3"], "dependencies must be a list of strings"),
+        (['dependencies = [{ name = "cliquet-sdk" }]'], "dependencies must be a list of strings"),
+        ([PINNED, "tool = 3"], "tool must be a table"),
+        ([PINNED, "[tool]", "uv = 3"], "tool.uv must be a table"),
+        ([PINNED, "[tool.uv]", "sources = 3"], "tool.uv.sources must be a table"),
+    ],
+)
+def test_a_block_of_another_shape_is_a_problem_that_says_so(
+    write_app: WriteApp, lines: list[str], said: str
+) -> None:
+    source = block(*lines)
+    problem = sdk_source_problem(source, SDK)
+    assert problem is not None and f"block can't be read: {said}" in problem
+    assert not without_uv_settings(source)
+    assert f"block can't be read: {said}" in problems(write_app(VALID, header=source))
 
 
 def test_an_sdk_without_a_source_gets_the_line_to_add() -> None:
