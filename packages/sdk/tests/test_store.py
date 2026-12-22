@@ -507,6 +507,32 @@ def test_the_log_names_both_ends_of_a_moved_file(store: GitStore) -> None:
     assert newest.files == ["closed/x.md", "open/x.md"] == store.changed(base, commit)
 
 
+def test_the_log_names_a_file_as_it_is_named(store: GitStore) -> None:
+    """git quotes and escapes such names, unless it is told not to."""
+    changes: dict[str, bytes | None] = {"dépenses/café.md": b"one\n", 'a "b".md': b"two\n"}
+    store.commit(store.head(), changes, message("add"), "test", NOW)
+
+    newest, first = store.log()
+
+    assert newest.files == ['a "b".md', "dépenses/café.md"]
+    assert first.files == ["log.txt"]
+
+
+def test_the_log_reads_past_a_name_that_isn_t_text(store: GitStore) -> None:
+    """Another tool may have committed one before the app was served."""
+    blob = store._git("hash-object", "-w", "--stdin", input=b"one\n").strip()
+    folder = store._git("mktree", input=f"100644 blob {blob}\t".encode() + b"caf\xe9.md\n").strip()
+    tree = store._git("mktree", input=f"040000 tree {folder}\tdata\n".encode()).strip()
+    base = store.head()
+    assert base is not None
+    commit = store._commit_tree(tree, [base], "By hand", "someone", NOW)
+
+    assert [entry.files for entry in store.log(ref=commit)] == [
+        ["caf\ufffd.md", "log.txt"],
+        ["log.txt"],
+    ]
+
+
 def test_the_commit_just_before_a_time(tmp_path: Path) -> None:
     """A commit dated in the second asked about counts as made since: its date has no finer
     part, so it may have been made after."""

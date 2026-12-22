@@ -799,7 +799,7 @@ class GitStore:
         # nothing of its own: so every commit, not only those of the parent the data came
         # from. Each before its parents, whatever their dates: by date alone, the data a
         # transaction began from would come before its calls made in the same second.
-        args = ["log", f"--format={fmt}", "--name-only", "--no-renames", "--root"]
+        args = ["log", "-z", f"--format={fmt}", "--name-only", "--no-renames", "--root"]
         args += ["--full-history", "--no-merges", "--topo-order"]
         if limit is not None:
             args.append(f"-{limit}")
@@ -811,7 +811,9 @@ class GitStore:
         if patterns:
             args += ["--extended-regexp", *(f"--grep={p}" for p in patterns), "--all-match"]
         args.append(ref if since is None else f"{since}..{ref}")
-        out = self._git(*args, "--", self.prefix)
+        # `-z` gives each name as it is, where git would quote one with an accent. A name another
+        # tool committed may be in bytes that aren't text.
+        out = self._git_bytes(*args, "--", self.prefix).decode(errors="replace")
         entries = []
         for record in out.split(_RECORD)[1:]:
             fields = record.split(_FIELD)
@@ -830,7 +832,7 @@ class GitStore:
                     reverts=reverts.strip() or None,
                     app=app.strip() or None,
                     request=request.strip() or None,
-                    files=[self._file(n) for n in names.split("\n") if n.strip()],
+                    files=[self._file(n) for n in names.lstrip("\0\n").split("\0") if n],
                     transaction=transaction.strip() or None,
                     remark=remark.strip() or None,
                     version=version.strip() or None,
