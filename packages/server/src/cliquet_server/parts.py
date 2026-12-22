@@ -97,8 +97,13 @@ class Parts:
                     f"The file is bigger than the {one.size:,} bytes it said, and nothing was "
                     "written. Choose it again."
                 )
-            with one.file.open("ab") as out:
-                out.write(part)
+            try:
+                with one.file.open("ab") as out:
+                    out.write(part)
+            except OSError:
+                # Such as a full disk: sent again, the part would follow the bytes it took.
+                self._drop(upload)
+                raise
             one.received += len(part)
             one.touched = self.clock()
             if one.received < one.size:
