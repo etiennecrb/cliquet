@@ -279,14 +279,19 @@ class GitStore:
         return path[len(self.prefix) + 1 :] if self.prefix != "." else path
 
     def _object(self, revision: str) -> str | None:
-        out = self._run("rev-parse", "--verify", "-q", revision).stdout.decode().strip()
-        return out or None
+        """The id a revision names, or None when it names nothing. Raises `GitFailed` when git
+        couldn't look: the repository is broken, or can't be read."""
+        found = self._run("rev-parse", "--verify", "-q", revision)
+        if found.returncode not in (0, 1):
+            raise GitFailed(f"git can't read {revision}: {found.stderr.decode().strip()}")
+        return found.stdout.decode().strip() or None
 
     # Reading
 
     def head(self, ref: str = "HEAD") -> str | None:
-        """The commit `ref` points at, or None when there is none, such as in a new repository."""
-        return self._object(f"{ref}^{{commit}}")
+        """The commit `ref` points at, or None when there is none, such as in a new repository.
+        One whose object git lost is answered too: what reads it fails, and never finds no data."""
+        return self._object(ref)
 
     def resolve(self, commit: str) -> str:
         """The full id of the commit a caller named by its id, in full or its first 7+
@@ -445,7 +450,7 @@ class GitStore:
     def recorded(self) -> str | None:
         """The commit this folder's files and their index entries last matched: None when
         there is no record, or its commit is gone."""
-        return self.head(self.record_ref)
+        return self._object(f"{self.record_ref}^{{commit}}")
 
     @contextmanager
     def write_lock(self) -> Generator[None]:
