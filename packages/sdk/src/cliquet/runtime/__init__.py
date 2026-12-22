@@ -22,8 +22,11 @@ from .answers import (
     history_entry,
 )
 from .arrivals import Handling, inbox_files
-from .core import A_REFERENCE, KEPT_CHANGING, NO_FILES, PROGRAM_BUILT_INS, Runtime
+from .core import Runtime
 from .needs_you import count_needs_you, role_work
+from .program_calls import A_REFERENCE, PROGRAM_BUILT_INS
+from .program_run import NO_FILES
+from .programs import KEPT_CHANGING
 from .served import EVERYONE, Everyone
 from .writes import with_claims
 

@@ -80,7 +80,7 @@ class Executed:
     """What its last run printed, as `Finished.printed`."""
     effects: list[dict[str, Any]] | None = None
     """In an app with effects, those it asked for, each with its claim, then those it was
-    answered without asking, as `Runtime.effect_answer` gives them: None in any other."""
+    answered without asking, as `Effects.answer` gives them: None in any other."""
     answered: tuple[str, ...] = ()
     """The keys of `effects` it was answered without asking: asked already."""
 
