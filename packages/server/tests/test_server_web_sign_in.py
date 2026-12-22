@@ -180,6 +180,15 @@ def test_sign_out_is_a_post_with_a_token(server) -> None:
     assert home.status_code == 303 and home.headers["location"] == "/login?next=%2F"
 
 
+def test_a_form_token_that_isn_t_ascii_is_refused_as_any_wrong_one(server) -> None:
+    with signed_in(server) as client:
+        wrong = client.post("/logout", data={"csrf": "wrong"}, follow_redirects=False)
+        accented = client.post("/logout", data={"csrf": "clé"}, follow_redirects=False)
+        kept = client.get("/", follow_redirects=False)
+    assert (accented.status_code, accented.text) == (wrong.status_code, wrong.text)
+    assert accented.status_code == 403 and "Sign out" in kept.text
+
+
 def test_the_session_cookie_is_hard_to_read_and_send_elsewhere(server) -> None:
     with TestClient(server) as client:
         response = client.get("/login", follow_redirects=False)
@@ -402,6 +411,20 @@ def test_the_callback_without_a_state_is_refused(tmp_path: Path, executor: Local
 
     assert response.status_code in {400, 401, 403}
     assert "sign-in" in response.text.lower()
+
+
+def test_a_state_that_isn_t_ascii_is_refused_as_any_wrong_one(
+    tmp_path: Path, executor: LocalExecutor
+) -> None:
+    app = hosted(tmp_path, executor)
+    answer = {"code": "not-a-code", "iss": app.state.fake_provider.issuer}
+    with TestClient(app, base_url="https://testserver") as client:
+        client.get("/login", follow_redirects=False)
+        wrong = client.get(f"/auth/callback?{urlencode({**answer, 'state': 'wrong'})}")
+        accented = client.get(f"/auth/callback?{urlencode({**answer, 'state': 'état'})}")
+    assert (accented.status_code, accented.text) == (wrong.status_code, wrong.text)
+    assert accented.status_code == 400
+    assert "took too long or came from another browser" in accented.text
 
 
 @pytest.mark.skipif(

@@ -138,9 +138,10 @@ class WebAuth:
     def csrf_ok(self, request: Request, token: object, cookie: str = SESSION_COOKIE) -> bool:
         """Whether the form token belongs to the request's session, or the cookie named."""
         expected = self.csrf_token(request, cookie)
-        return (
-            expected is not None and isinstance(token, str) and hmac.compare_digest(expected, token)
-        )
+        if expected is None or not isinstance(token, str):
+            return False
+        # As bytes: it refuses to compare text that isn't ASCII.
+        return hmac.compare_digest(expected.encode(), token.encode())
 
     def sign_in(self, response: Response, person: PersonInfo) -> None:
         """Put the person's session on a response."""
@@ -248,7 +249,7 @@ class WebAuth:
         if (
             not isinstance(expected, str)
             or not isinstance(verifier, str)
-            or not hmac.compare_digest(expected, state)
+            or not hmac.compare_digest(expected.encode(), state.encode())
         ):
             return problem(
                 request,
