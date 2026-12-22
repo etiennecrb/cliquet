@@ -2,10 +2,12 @@
 its commit, and claimed for its caller once its change is kept."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import HEADER
 from effects_app import (
     ACCOUNT_OWNER,
     KEY,
@@ -23,10 +25,11 @@ from test_runtime import LOG_APP, NOW, make_app
 from cliquet import claim_rules, programs
 from cliquet import claims as cl
 from cliquet import effects as fx
+from cliquet.errors import AppFailed
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import Committed, Executed, NotKept, Refusal, Runtime
-from cliquet.worker import Worker
+from cliquet.worker import Changes, InvalidArguments, Worker
 
 TOLD = {"key": "tell_customer:d-7", "effect": "tell_customer"}
 
@@ -328,3 +331,134 @@ def test_a_serve_of_an_app_with_effects_writes_nothing_until_one_is_asked(
     assert not (office.rt.store.git_dir / "app" / "effects").exists()
     office.rt.call(RUN_A, "note", {"text": "hello"})
     assert not (office.rt.store.git_dir / "app" / "effects").exists()
+
+
+# An effect keyed by a name its action puts in lower case, which says nothing when told to.
+WELCOMES = (
+    HEADER
+    + """\
+\"\"\"Welcomes each customer, once.\"\"\"
+
+from typing import Annotated
+
+from pydantic import StringConstraints
+
+from cliquet import ActionContext, App
+
+desk = App("desk", files=["log.txt"])
+VISIT = desk.claimable("visit", "Visiting a customer, by its name")
+Name = Annotated[str, StringConstraints(to_lower=True)]
+
+
+@desk.effect(key="customer")
+def welcome(ctx: ActionContext, customer: Name, recorded: bool = True) -> None:
+    \"\"\"Email a customer a welcome.\"\"\"
+    if recorded:
+        with open("log.txt", "a") as f:
+            f.write(customer + "\\n")
+
+
+@desk.action(completes={"customer": VISIT})
+def visited(ctx: ActionContext, customer: Name) -> None:
+    \"\"\"Record a visit.\"\"\"
+"""
+)
+
+
+@pytest.fixture
+def welcomes(tmp_path: Path) -> Iterator[Runtime]:
+    rt = make_app(tmp_path / "desk", WELCOMES, {"log.txt": ""}, owner="sam")
+    yield rt
+    rt.close()
+
+
+def _log(rt: Runtime) -> str:
+    return (rt.store.data_dir / "log.txt").read_text()
+
+
+def test_a_key_the_action_makes_another_of_is_asked_once_all_the_same(welcomes: Runtime) -> None:
+    first = welcomes.call(OWNER, "welcome", {"customer": "acme"})
+    assert isinstance(first, Committed) and first.commit is not None
+    head = welcomes.store.head()
+    # As sent, its key was never asked: its body runs, and nothing of it is kept.
+    again = welcomes.call(OWNER, "welcome", {"customer": "ACME"})
+    assert isinstance(again, Committed) and again.commit is None
+    assert again.answered == ["welcome:acme"]
+    assert [one["key"] for one in again.effects or []] == ["welcome:acme"]
+    assert welcomes.store.head() == head and _log(welcomes) == "acme\n"
+
+
+def test_an_effect_whose_value_makes_no_key_is_refused(welcomes: Runtime) -> None:
+    head = welcomes.store.head()
+    refused = welcomes.call(OWNER, "welcome", {"customer": "two\nlines"})
+    assert isinstance(refused, Refusal) and str(refused).startswith(
+        "customer 'two\\nlines' can't make the key of welcome: a key's value is "
+    )
+    assert welcomes.store.head() == head and _log(welcomes) == ""
+
+
+def test_an_effect_that_records_nothing_is_refused(welcomes: Runtime) -> None:
+    refused = welcomes.call(OWNER, "welcome", {"customer": "acme", "recorded": False})
+    assert isinstance(refused, Refusal) and str(refused).startswith(
+        "welcome is an effect, and changed no data, so nothing was asked"
+    )
+    assert welcomes.effects(OWNER) == []
+
+
+@pytest.mark.parametrize(
+    ("action", "message"),
+    [
+        ("welcome", "the engine gave no value for the argument welcome's key is of"),
+        ("visited", "the engine gave no values for the arguments visited completes"),
+    ],
+)
+def test_an_engine_that_gives_no_value_for_a_key_keeps_nothing(
+    welcomes: Runtime, monkeypatch: pytest.MonkeyPatch, action: str, message: str
+) -> None:
+    run = welcomes.engine.run_action
+
+    def gives_none(*args: Any, **kwargs: Any) -> Any:
+        changes = run(*args, **kwargs)
+        assert isinstance(changes, Changes)
+        return replace(changes, keyed=None)
+
+    monkeypatch.setattr(welcomes.engine, "run_action", gives_none)
+    head = welcomes.store.head()
+    with pytest.raises(AppFailed) as failed:
+        welcomes.call(OWNER, action, {"customer": "acme"})
+    assert str(failed.value) == message
+    assert welcomes.store.head() == head and _log(welcomes) == ""
+
+
+def test_a_report_names_an_effect(welcomes: Runtime) -> None:
+    # A claim on something else holds no effect to report.
+    claim = welcomes.take_claim(OWNER, ["visit:acme"])
+    assert isinstance(claim, cl.Record)
+    with pytest.raises(InvalidArguments, match=f"Claim {claim.id} holds no effect now"):
+        welcomes.report(OWNER, fx.DONE, claim.id)
+    with pytest.raises(InvalidArguments, match="key must be an effect's key"):
+        welcomes.report(OWNER, fx.DONE, key=7)
+
+
+def test_a_transaction_that_ended_asks_for_nothing_more(office: Office) -> None:
+    transaction = office.rt.begin(RUN_A)
+    told = {"decision": "d-7", "draft": "m-12"}
+    office.rt.call(RUN_A, "tell_customer", told, transaction=transaction)
+    office.rt.rollback(RUN_A, transaction)
+    with pytest.raises(InvalidArguments, match="was rolled back"):
+        office.rt.commit_transaction(RUN_A, transaction)
+    assert office.rt.effects(OWNER) == [] and office.told() == 0
+
+
+def test_no_room_for_a_call_s_own_claim_refuses_it(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(claim_rules, "MAX_LIVE", 0)
+    told = {"decision": "d-7", "draft": "m-12"}
+    # Only the test harness claims what a call on its own asks for.
+    refused = office.rt.call(RUN_A, "tell_customer", told, claim_effects=True)
+    assert isinstance(refused, Refusal) and "couldn't be claimed" in str(refused)
+    assert office.told() == 0
+    waiting = office.rt.call(RUN_A, "tell_customer", told)
+    assert isinstance(waiting, Committed)
+    assert [one["status"] for one in waiting.effects or []] == ["waiting"]
