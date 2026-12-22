@@ -10,7 +10,7 @@ import secrets
 import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -129,7 +129,6 @@ from .answers import (
 )
 from .arrivals import Handling
 from .call_keys import Asking, Claiming, Completing
-from .effects import branch_effects
 from .given import claim_ids, expected_version, parse_time, sent_trailers
 from .parts import Parts
 from .served import Everyone, ServedApp
@@ -734,199 +733,36 @@ class Runtime:
     # Transactions
 
     def begin(self, caller: Caller) -> str:
-        """Begin a transaction from the current data, and return its id.
-
-        Raises `InvalidArguments` if the caller already has one open in this app.
-        """
-        return self.begin_record(caller).id
+        """Begin a transaction from the current data, and return its id."""
+        return self._parts.transactions.begin(caller)
 
     def begin_record(self, caller: Caller) -> tx.Record:
-        """Begin a transaction as `begin` does, and return its record: its id, and `base`,
-        the version of the data to ask `changes_since` what it changes since."""
-        self.app.authorize(caller, self.app.writer_roles(), "transactions")
-        with self.app.locked() as now:
-            return self.app.transactions.begin(caller.id, now)
+        """Begin a transaction as `begin` does, and return its record."""
+        return self._parts.transactions.begin_record(caller)
 
     def commit_transaction(
         self, caller: Caller, transaction: str, agent: str | None = None
     ) -> Outcome:
         """Keep a transaction's commits, if nobody changed the data since it began, and every
-        claim its calls relied on still holds their keys.
-
-        Otherwise it ends, nothing is kept, and the refusal lists its calls. A committed
-        one lists every commit it kept, and counts completed the keys its calls complete,
-        before the claims taken in it end. A transaction already ended answers as when it
-        ended, `replayed`: it counts them then only if they never were, as after a stop
-        between its commit and its claims, and never twice.
-
-        In an app with effects, those its calls asked for are asked once it is committed,
-        each claimed for the caller, with `agent`, the name of their token, and listed in its
-        answer; a replay lists them as they are now. One asked by another change meanwhile,
-        or no room for their claims, refuses it, keeping nothing, and leaves it open.
-        """
-        self.app.authorize(caller, self.app.writer_roles(), "transactions")
-        with self.app.locked() as now:
-            if self.app.declared.completes:
-                # Its claims still hold until it ends: what ended before is dropped first.
-                self.app.claims.sweep(now)
-            refused = self._transaction_refused(caller, transaction, now)
-            if refused is not None:
-                return refused
-
-            def lost(record: tx.Record) -> str | None:
-                # A claim taken in the transaction is its own, and ends with it.
-                def own(claim: cl.Record) -> bool:
-                    return claim.transaction == record.id
-
-                relied, unheld = record.relied(), record.unheld()
-                if not relied and not unheld:
-                    return None
-                return self._parts.claims.lost(caller, relied, unheld, own, now=now)
-
-            outcome = self.app.transactions.commit(caller.id, transaction, now, lost)
-            # Its effects first, so one its calls complete too is done, and never claimed.
-            if self.app.declared.effects and isinstance(outcome, Committed):
-                effects = self._transaction_effects(caller, transaction, outcome, now, agent)
-                outcome = replace(outcome, effects=effects)
-            completes = self.app.declared.completes or self.app.declared.item_kinds
-            if completes and isinstance(outcome, Committed) and outcome.commit is not None:
-                self._complete_transaction(caller, transaction, outcome.commit, now)
-            # Its claims end with it.
-            self.app.claims.sweep(now)
-            return outcome
-
-    def _transaction_refused(
-        self, caller: Caller, transaction: str, now: datetime
-    ) -> Refusal | None:
-        """The refusal of the caller's open transaction, whose calls asked for effects that can't
-        be asked now (`Effects.ask_refused`): None when it may be committed, and for one that
-        isn't open, which answers as it ended. Only in an app with effects."""
-        if not self.app.declared.effects:
-            return None
-        record = self.app.transactions.records.load(transaction)
-        if record is None or record.caller != caller.id or record.ended is not None:
-            return None
-        if self.app.transactions.ended_at(record.id, now) is not None:
-            return None
-        entries = self.app.store.log(since=record.base, ref=tx.ref(record.id))
-        asked, freed = branch_effects(entries)
-        effects = [one for _, one in asked]
-        completed = {key for entry in entries for key in entry.completed or []}
-        return self._parts.effects.ask_refused(
-            caller, effects, now, freed=freed, completed=completed
-        ) or self._parts.effects.undo_refused(freed, now)
-
-    def _transaction_effects(
-        self,
-        caller: Caller,
-        transaction: str,
-        outcome: Committed,
-        now: datetime,
-        agent: str | None,
-    ) -> list[dict[str, Any]]:
-        """Ask for the effects a transaction committed now asked for, each from the commit of
-        the call that asked for it, and answer them: as they are now, for one committed
-        before, with the claim of each the caller took."""
-        record = self.app.transactions.records.load(transaction)
-        if record is None or outcome.commit is None:
-            return []
-        entries = self.app.store.log(since=record.base, ref=outcome.commit)
-        asked, freed = branch_effects(entries)
-        if not outcome.replayed:
-            self.app.outbox.free(freed, now)
-            completed = {key for entry in entries for key in entry.completed or []}
-            return [
-                answer
-                for commit, one in asked
-                for answer in self._parts.effects.ask(
-                    caller, commit, [one], now, agent, completed=completed
-                )
-            ]
-        found = []
-        for commit, one in asked:
-            state = self.app.outbox.asked(self.app.store, one["key"])
-            if state is not None and state.commit == commit:
-                found.append(self._parts.effects.replayed(caller, state, now))
-        return found
-
-    def _complete_transaction(
-        self, caller: Caller, transaction: str, commit: str, now: datetime
-    ) -> None:
-        """Count completed the keys a committed transaction's calls complete, read from their
-        commits, while the claims taken in it still hold, once: its record says when it was.
-        The claims taken in it, and those its calls relied on or passed, are its caller's
-        own."""
-        record = self.app.transactions.records.load(transaction)
-        if record is None or record.counted:
-            return
-        entries = self.app.store.log(since=record.base, ref=commit)
-        keys = list(dict.fromkeys(key for entry in entries for key in entry.completed or []))
-        ours = set(record.relied()) | record.passed()
-        # Its items, call by call, oldest first: each done with the commit that completed it.
-        for entry in reversed(entries):
-            if entry.reverts is not None:
-                self._parts.items.reopen(entry.reverts, now)
-            self._parts.items.complete(entry.completed or [], entry.commit, now)
-
-        def own(claim: cl.Record) -> bool:
-            mine = claim.transaction == record.id or claim.id in ours
-            return mine and claim.taken_by(caller.id, caller.token_id)
-
-        self.app.claims.complete(keys, own, now)
-        self._parts.effects.complete(keys, now)
-        record.counted = True
-        self.app.transactions.records.save(record)
+        claim its calls relied on still holds."""
+        return self._parts.transactions.commit(caller, transaction, agent)
 
     def rollback(self, caller: Caller, transaction: str) -> None:
         """Drop a transaction: nothing it did is kept."""
-        self.app.authorize(caller, self.app.writer_roles(), "transactions")
-        with self.app.locked() as now:
-            self.app.transactions.rollback(caller.id, transaction, now)
-            self.app.claims.sweep(now)
+        self._parts.transactions.rollback(caller, transaction)
 
     def transaction_calls(self, caller: Caller, transaction: str) -> dict[str, Any]:
-        """The calls of the caller's open transaction, oldest first: each one's action, its
-        commit, its arguments (None when they were too long to keep), and the files it changed
-        with how many lines it added and removed. Never a line of the data.
-
-        It takes no lock and writes nothing. Anyone else's transaction is `NoSuchTransaction`,
-        and one that ended `TransactionEnded`.
-        """
-        self.app.authorize(caller, self.app.writer_roles(), "transactions")
-        record = self.app.transactions.calls(caller.id, transaction, self.app.now())
-        counts = self.app.store.counts([call["commit"] for call in record.calls])
-        calls = []
-        for call in record.calls:
-            kept = call.get("arguments")
-            changed = counts[call["commit"]]
-            calls.append(
-                {
-                    "action": call["action"],
-                    "commit": call["commit"],
-                    "arguments": None if kept is None else json.loads(kept),
-                    "files": [asdict(one) for one in changed],
-                }
-            )
-        return {"transaction": record.id, "began": record.began, "calls": calls}
+        """The calls of the caller's open transaction, oldest first, never a line of the data."""
+        return self._parts.transactions.calls(caller, transaction)
 
     def check_transaction(self, caller: Caller, transaction: str) -> None:
-        """Check that `transaction` is the caller's and open, as a read in it does.
-
-        For a call that reads nothing, such as a view shown to a client that can't draw it.
-        """
-        self.app.state(caller, transaction)
+        """Check that `transaction` is the caller's and open, as a read in it does."""
+        self._parts.transactions.check(caller, transaction)
 
     def end_transactions(self, published: str | None = None) -> None:
-        """End every open transaction, as a new version of the app does. The server calls it
-        when it serves a version it has just published.
-
-        With `published`, the commit that made the version live, it ends only those begun
-        before it: the server calls it so each time it starts the app, in case the end at the
-        publish failed.
-        """
-        with self.app.locked() as now:
-            self.app.transactions.end_new_version(now, every=published is None, published=published)
-            self.app.claims.sweep(now)
+        """End every open transaction, as a new version of the app does, or with `published`, the
+        commit that made the version live, only those begun before it."""
+        self._parts.transactions.end(published)
 
     # Claims
 
@@ -1640,7 +1476,7 @@ class Runtime:
         if problem is not None:
             return Raised(WRONG_ARGUMENTS, problem)
         if name == TRANSACTION_CALLS:
-            return Returned(self.transaction_calls(caller, arguments[TRANSACTION_ARGUMENT]))
+            return Returned(self._parts.transactions.calls(caller, arguments[TRANSACTION_ARGUMENT]))
         if run.ref is None:
             return Raised(DENIED, READ_ONLY.format(name=name))
         if run.transaction is not None:
@@ -1650,17 +1486,17 @@ class Runtime:
             return Raised(DENIED, CHANGED_FIRST.format(name=name))
         try:
             if name == BEGIN_TRANSACTION:
-                record = self.begin_record(caller)
+                record = self._parts.transactions.begin_record(caller)
                 run.act(name)
                 return Returned({"transaction": record.id, DATA_VERSION: record.base})
             transaction = arguments[TRANSACTION_ARGUMENT]
             if name == ROLLBACK_TRANSACTION:
-                self.rollback(caller, transaction)
+                self._parts.transactions.rollback(caller, transaction)
                 run.act(name)
                 return Returned(None)
             # A commit refused because the data moved ends the transaction all the same.
             run.act(name)
-            outcome = self.commit_transaction(caller, transaction, run.claims.agent)
+            outcome = self._parts.transactions.commit(caller, transaction, run.claims.agent)
         except StoreError as error:
             if isinstance(error, GitFailed):
                 raise

@@ -612,7 +612,7 @@ def test_a_transaction_committed_again_after_a_stop_completes_once(
         raise RuntimeError("stopped")
 
     # A stop between its commit and its completions: committing again counts them.
-    monkeypatch.setattr(office.rt, "_complete_transaction", stop)
+    monkeypatch.setattr(office.rt._parts.transactions, "complete", stop)
     with pytest.raises(RuntimeError):
         office.rt.commit_transaction(RUN_B, transaction)
     monkeypatch.undo()
