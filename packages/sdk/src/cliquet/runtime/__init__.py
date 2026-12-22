@@ -28,11 +28,10 @@ from .core import (
     PROGRAM_BUILT_INS,
     Handling,
     Runtime,
-    count_needs_you,
     inbox_files,
-    role_work,
     with_claims,
 )
+from .needs_you import count_needs_you, role_work
 from .served import EVERYONE, Everyone
 
 __all__ = [
