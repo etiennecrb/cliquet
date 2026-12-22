@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import event
 
+from cliquet_server import sharing
 from cliquet_server.db import Database, TokenLimit
 
 from .server_helpers import NOW
@@ -96,3 +97,56 @@ def test_someone_joining_a_sandbox_dropped_meanwhile_gets_another(
     meanwhile(lambda: database.drop_shard(left.id))
     assert assign(database, "bob") == "cq-bob"
     assert assign(database, "bob") == assign(database, "sam") == "cq-bob"
+
+
+def shared_with_sam(database: Database) -> int:
+    """ann's published app shop, shared with sam, who hasn't accepted it: sam's id."""
+    published(database, "ann", "shop")
+    database.share("ann", "shop", "sam@example.com", "-", NOW)
+    return id_of(database, "sam")
+
+
+def test_a_share_taken_back_as_it_is_accepted_gives_nothing(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    sam = shared_with_sam(database)
+    shop = database.app("ann", "shop")
+    assert shop is not None
+    taken = meanwhile(lambda: sharing.revoke(database, shop, "sam@example.com", None))
+    assert database.accept_share(sam, "ann", "shop", NOW) == []
+    assert taken == [["-"]]
+    assert not database.may_use("sam", "ann", "shop", "-")
+
+
+def test_two_accepts_of_one_share_at_once_hold_it_once(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    sam = shared_with_sam(database)
+    other = meanwhile(lambda: database.accept_share(sam, "ann", "shop", NOW))
+    assert database.accept_share(sam, "ann", "shop", NOW) == []
+    assert other == [["-"]]
+    assert database.may_use("sam", "ann", "shop", "-")
+
+
+def test_a_share_accepted_as_its_app_is_deleted_gives_no_other_app(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    sam = shared_with_sam(database)
+    meanwhile(lambda: database.delete_app("ann", "shop"))
+    assert database.accept_share(sam, "ann", "shop", NOW) == []
+    # SQLite gives the next app the number of the one deleted, when that was the newest.
+    published(database, "bob", "ledger")
+    assert not database.may_open("sam", "bob", "ledger")
+
+
+def test_a_role_accepted_as_its_holder_is_removed_goes_too(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    sam = shared_with_sam(database)
+    database.accept_share(sam, "ann", "shop", NOW)
+    database.share("ann", "shop", "sam@example.com", "staff", NOW)
+    accepted = meanwhile(lambda: database.accept_share(sam, "ann", "shop", NOW))
+    database.remove_member("ann", "shop", sam)
+    assert accepted == [["staff"]]
+    assert not database.may_open("sam", "ann", "shop")
+    assert database.pending_shares(sam) == []
