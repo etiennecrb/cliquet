@@ -2230,6 +2230,10 @@ def test_a_screen_with_a_grid_gets_the_icons_its_grids_draw() -> None:
     screen = finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")
     assert sorted(screen["icons"]) == ["funnel", "plus", "search", "x"]
     assert screen["icons"]["funnel"] == icons.drawings()["funnel"]
+    # An action's icon may be None, as in "icon": "check" if ready else None.
+    body, _ = parse(films_grid({**MARK, "icon": None}))
+    plain = finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")
+    assert sorted(plain["icons"]) == ["funnel", "search", "x"]
     # A screen without a grid gets only the icons it names.
     body, _ = parse('<p><span data-icon="plus"></span></p>')
     assert list(finish({"arguments": {}, "body": body}, MANIFEST, "staff", "till")["icons"]) == [
