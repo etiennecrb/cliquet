@@ -113,7 +113,7 @@ class FileUploads:
         if person is None:
             return to_login(request)
         reference = request.path_params["reference"]
-        pending = self.inputs.find(person.login, reference)
+        pending = await anyio.to_thread.run_sync(self.inputs.find, person.login, reference)
         if pending is None:
             return problem(
                 request,

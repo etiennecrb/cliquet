@@ -1,11 +1,13 @@
-"""The server's async handlers never call the database on the event loop: a slow disk or a
-write's lock would stall every request the process serves."""
+"""The server's async handlers never call the database on the event loop, nor what waits for a
+lock or removes files: a slow disk or a write's lock would stall every request the process
+serves."""
 
 import asyncio
 import functools
 import inspect
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +17,13 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from cliquet.mcp_server import AppServer
+from cliquet_server.builder.previews import PreviewSession
 from cliquet_server.db import Database
 from cliquet_server.executor import LocalExecutor
+from cliquet_server.inputs import References
 from cliquet_server.me import DESCRIBE, LIST
+from cliquet_server.web.build import _holding
 
 from .server_helpers import (
     APPS,
@@ -27,11 +33,21 @@ from .server_helpers import (
     app_token,
     oidc_callback,
     oidc_server,
+    signed_in,
     text,
 )
 
 # Called only as the server stops, once nothing is served.
 _AT_SHUTDOWN = {"close"}
+
+
+def runs_a_loop() -> bool:
+    """Whether this thread runs an event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 @pytest.fixture
@@ -44,9 +60,7 @@ def on_the_loop(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     def guarded(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(method)
         def call(*args: Any, **kwargs: Any) -> Any:
-            try:
-                asyncio.get_running_loop()
-            except RuntimeError:
+            if not runs_a_loop():
                 return method(*args, **kwargs)
             # Where the server called it from, for the test's message.
             frames = traceback.extract_stack()[:-1]
@@ -125,6 +139,73 @@ def test_the_app_s_pages_and_endpoints_call_the_database_off_the_loop(
             )
 
     anyio.run(endpoints)
+
+
+def test_a_call_from_a_draft_s_page_holds_its_preview_off_the_loop(
+    server: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Holding it waits for its lock, and the last call to let go of one that closed removes
+    # its copy of the data.
+    using, seen = PreviewSession.using, []
+
+    @contextmanager
+    def watched(self: PreviewSession, role: str | None) -> Generator[AppServer]:
+        seen.append(("taken", runs_a_loop()))
+        with using(self, role) as held:
+            yield held
+        seen.append(("left", runs_a_loop()))
+
+    server.state.builder.start_preview("etienne", "shop")
+    monkeypatch.setattr(PreviewSession, "using", watched)
+    with signed_in(server) as client:
+        listed = client.post(
+            "/build/shop/preview/staff/rpc",
+            json={"method": "tools/list"},
+            headers={"Origin": "http://testserver"},
+        )
+    assert listed.status_code == 200, listed.text
+    assert seen == [("taken", False), ("left", False)]
+
+
+def test_a_cancelled_call_lets_go_of_its_preview(
+    server: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.state.builder.start_preview("etienne", "shop")
+    session = server.state.builder.previews.find("etienne", "shop")
+    using, left = session.using, []
+
+    @contextmanager
+    def watched(role: str | None) -> Generator[AppServer]:
+        with using(role) as held:
+            yield held
+        left.append(role)
+
+    monkeypatch.setattr(session, "using", watched)
+
+    async def cancelled() -> None:
+        with anyio.CancelScope() as scope:
+            async with _holding(session, "staff"):
+                scope.cancel()
+                await anyio.sleep_forever()
+
+    anyio.run(cancelled)
+    assert left == ["staff"]
+
+
+def test_an_upload_page_finds_its_reference_off_the_loop(
+    server: Starlette, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding one ends the others past their time, and removes their files.
+    find, seen = References.find, []
+
+    def watched(self: References, person: str, reference: str) -> Any:
+        seen.append(runs_a_loop())
+        return find(self, person, reference)
+
+    monkeypatch.setattr(References, "find", watched)
+    with signed_in(server) as client:
+        assert client.get("/uploads/nothing").status_code == 404
+    assert seen == [False]
 
 
 @pytest.fixture

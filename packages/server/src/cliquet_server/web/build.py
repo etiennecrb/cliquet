@@ -1,6 +1,8 @@
 """The build pages of a draft, for its owner: its preview, and the upload page that puts a data
 file in it."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
 from urllib.parse import urlencode
@@ -12,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 
 from cliquet.host import answer_rpc, host_page
 from cliquet.limits import MAX_DATA_FILE
+from cliquet.mcp_server import AppServer
 from cliquet.tools import NoSuchRole, app_role
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
@@ -154,7 +157,7 @@ class DraftPages:
             session, _ = shown
             body = await request.body()
             try:
-                with session.using(role_of(role)) as server:
+                async with _holding(session, role_of(role)) as server:
                     return await answer_rpc(server, body)
             except NoSuchRole as error:
                 return JSONResponse({"error": str(error)}, status_code=404)
@@ -319,6 +322,20 @@ class Upload:
         response = await self.site.console(request, person, "build_upload.html", context)
         response.status_code = status
         return response
+
+
+@asynccontextmanager
+async def _holding(session: PreviewSession, role: str | None) -> AsyncGenerator[AppServer]:
+    """The preview's server for this role, for one call, taken and let go in a thread: both wait
+    for the preview's lock, and the last call of a preview that closed removes its data."""
+    using = session.using(role)
+    server = await anyio.to_thread.run_sync(using.__enter__)
+    try:
+        yield server
+    finally:
+        # Also when the request is cancelled: a preview still held is never removed.
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(using.__exit__, None, None, None)
 
 
 def _no_role(request: Request, error: NoSuchRole) -> Response:
