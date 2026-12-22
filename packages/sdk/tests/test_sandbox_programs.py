@@ -8,6 +8,7 @@ import itertools
 import resource
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
@@ -303,6 +304,55 @@ def test_a_person_s_programs_keep_room_for_the_workers_they_call_and_are_never_s
     # Removing the person stops their programs too.
     pool.stop_under(Path("/sam"))
     assert held(pool) == ["/eve/stock"]
+
+
+def test_a_program_has_its_place_from_the_moment_its_process_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool, sam = pool_of_recorded(monkeypatch, limit=6, total=40), Of("7")
+    start, begun, go_on = sandbox._start_program, [], threading.Event()
+
+    def held_back(key: Path, starter: Starter, seconds: float) -> Any:
+        begun.append(key)
+        assert go_on.wait(30)
+        return start(key, starter, seconds)
+
+    monkeypatch.setattr(sandbox, "_start_program", held_back)
+    with ThreadPoolExecutor(3) as threads:
+        starts = [
+            threads.submit(pool.start_program, Path(f"/sam/.programs/{number}"), sam, {}, 5)
+            for number in range(3)
+        ]
+        try:
+            wait_until(
+                lambda: len(begun) + sum(start.done() for start in starts) == 3,
+                "a start neither began nor was refused",
+            )
+            # A worker that starts meanwhile finds those places taken too.
+            for app in ("stock", "rooms"):
+                pool._worker(Path(f"/sam/{app}"), "python", sam)
+        finally:
+            go_on.set()
+    refused = [start.exception() for start in starts if start.exception() is not None]
+    assert [getattr(error, "status", error) for error in refused] == [429]
+    assert processes(pool, "7") == 5 and "/sam/rooms" in held(pool)
+
+
+def test_a_program_that_can_t_start_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    pool, sam = pool_of_recorded(monkeypatch, limit=6, total=40), Of("7")
+    start = sandbox._start_program
+
+    def fails(key: Path, starter: Starter, seconds: float) -> Any:
+        raise OSError("no more processes")
+
+    monkeypatch.setattr(sandbox, "_start_program", fails)
+    for number in range(3):
+        with pytest.raises(OSError):
+            pool.start_program(Path(f"/sam/.programs/{number}"), sam, {}, 5)
+    monkeypatch.setattr(sandbox, "_start_program", start)
+    pool.start_program(Path("/sam/.programs/3"), sam, {}, 5)
+    pool.start_program(Path("/sam/.programs/4"), sam, {}, 5)
+    assert held(pool) == ["/sam/.programs/3", "/sam/.programs/4"]
 
 
 def test_the_sandbox_s_programs_count_among_all_its_processes(

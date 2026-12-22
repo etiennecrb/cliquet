@@ -145,9 +145,9 @@ class WorkerPool:
     which no other call waits for.
 
     A program is never stopped to make room, as it may wait on the very worker started. So it
-    counts as `PROGRAM_SLOTS`: its own process, Monty's worker, and room for one worker it
-    calls. A program that would leave no such room is refused; a worker starts even when only
-    programs fill the place, which their reserved room then holds.
+    counts as `PROGRAM_SLOTS`, from before its process starts: its own process, Monty's worker,
+    and room for one worker it calls. A program that would leave no such room is refused; a
+    worker starts even when only programs fill the place, which their reserved room then holds.
     """
 
     def __init__(
@@ -168,6 +168,8 @@ class WorkerPool:
         self.cpu_seconds = cpu_seconds
         self._workers: dict[Path, _Warm] = {}
         self._starting: dict[Path, threading.Lock] = {}
+        # The owner of each program whose process is starting, by the program's key.
+        self._programs_starting: dict[Path, str | None] = {}
         self._lock = threading.Lock()
 
     def request(
@@ -198,17 +200,23 @@ class WorkerPool:
         self._expire()
         with self._lock:
             victims = self._make_room(starter.owner, program=True)
-        if victims is None:
-            raise _Refusal(
-                429,
-                "this sandbox runs as many programs at once as it may: wait for one to end, "
-                "then run this one again.",
-            )
-        for victim in victims:
-            _retire(victim)
-        warm = _start_program(key, starter, seconds)
-        with self._lock:
-            self._workers[key] = warm
+            if victims is None:
+                raise _Refusal(
+                    429,
+                    "this sandbox runs as many programs at once as it may: wait for one to end, "
+                    "then run this one again.",
+                )
+            self._programs_starting[key] = starter.owner
+        warm = None
+        try:
+            for victim in victims:
+                _retire(victim)
+            warm = _start_program(key, starter, seconds)
+        finally:
+            with self._lock:
+                del self._programs_starting[key]
+                if warm is not None:
+                    self._workers[key] = warm
         return self._said(warm, {"op": "start", "program": program})
 
     def answer_program(self, key: Path, step: int, answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -338,22 +346,22 @@ class WorkerPool:
         """Let go of the least recently used workers until one more worker of `owner`'s, or
         one more `program`, fits in the owner's limit and the sandbox's total, and return them,
         to be stopped: as many as there are when workers alone can't make the room. For a
-        program, None, letting go of none, when the programs already there leave no room.
-        Holds the pool's lock."""
+        program, None, letting go of none, when the programs already there, or starting, leave
+        no room. Holds the pool's lock."""
         slots = PROGRAM_SLOTS if program else 1
-        scopes = ((lambda warm: warm.owner == owner, self.limit), (lambda warm: True, self.total))
+        # Whose each program is.
+        programs = [warm.owner for warm in self._workers.values() if warm.program is not None]
+        programs += self._programs_starting.values()
+        scopes = ((lambda whose: whose == owner, self.limit), (lambda whose: True, self.total))
         if program:
             for belongs, cap in scopes:
-                held = sum(
-                    PROGRAM_SLOTS for w in self._workers.values() if w.program and belongs(w)
-                )
-                if held + slots > cap:
+                if PROGRAM_SLOTS * sum(map(belongs, programs)) + slots > cap:
                     return None
         victims = []
         for belongs, cap in scopes:
-            among = [warm for warm in self._workers.values() if belongs(warm)]
-            used = sum(_slots(warm) for warm in among) + slots
-            for victim in sorted((w for w in among if w.program is None), key=lambda w: w.used):
+            workers = [w for w in self._workers.values() if w.program is None and belongs(w.owner)]
+            used = PROGRAM_SLOTS * sum(map(belongs, programs)) + len(workers) + slots
+            for victim in sorted(workers, key=lambda worker: worker.used):
                 if used <= cap:
                     break
                 del self._workers[victim.folder]
@@ -831,11 +839,6 @@ def _start_program(key: Path, starter: Starter, seconds: float) -> _Warm:
     # program's idle time bound the rest.
     started = starter.start(command, memory=MEMORY_LIMIT, cpu=None, stdin=subprocess.PIPE)
     return _held(key, sys.executable, starter, started, _Running(seconds + PROGRAM_GRACE))
-
-
-def _slots(warm: _Warm) -> int:
-    """What a process the pool holds counts as among its owner's."""
-    return 1 if warm.program is None else PROGRAM_SLOTS
 
 
 def _retire(warm: _Warm) -> None:
