@@ -45,6 +45,7 @@ from .claims import CallerClaims
 from .effects import Effects
 from .given import claim_ids, expected_version, sent_trailers
 from .items import Items
+from .program_branches import PROGRAM_BRANCHES
 from .served import ServedApp
 
 # A write's run on a copy of the data, at a time: what an action, an undo or an edit does.
@@ -57,8 +58,6 @@ NO_RECORD = (
     "{name} is an effect, and changed no data, so nothing was asked: an effect's body records "
     "what it means in the app's data, such as when the customer was told. Nothing was changed."
 )
-# Where a program's run keeps its calls' commits: one branch per run, named by when it began.
-PROGRAM_BRANCHES = "refs/app/programs/"
 
 
 @dataclass(frozen=True)
