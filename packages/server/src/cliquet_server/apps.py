@@ -793,10 +793,15 @@ class Apps:
         no migration: it puts back the data from before each publish since, in the same commit
         as the code (`AppRepo.restored_data`).
         """
-        if self.database.app(login, name) is None:
+        info = self.database.app(login, name)
+        if info is None:
             raise UnknownApp(f"{login} has no app called {name}")
         repo = self.repo(login, name)
-        if migration is not None and repo.head() is None:
+        # A first publish cut off before the registry kept it leaves a repository nobody could
+        # use: the next one is the first again, on top of it. One whose data people changed is
+        # live, whatever the registry says, as after a restore of an older database.
+        live = info.published_at is not None or repo.has_changes()
+        if migration is not None and not live:
             raise PublishRefused(["a migration is for an app that is live"])
         if restores is not None and (migration is not None or data is not None):
             raise PublishRefused(["a restore runs no migration, and brings no first data"])
@@ -833,23 +838,24 @@ class Apps:
                 raise PublishRefused(
                     [f"the app doesn't declare the data file {file}" for file in undeclared]
                 )
-            if repo.head() is not None:
+            if live:
                 raise PublishRefused(
                     [
                         "the app is live: its data changes through its actions, "
                         "or through a migration"
                     ]
                 )
-        elif migration is None and restores is None and repo.head() is not None:
+        elif migration is None and restores is None:
             # Only declared files count toward the cap: a file kept but no longer declared
             # could be declared again later, past it.
             left = left_behind(repo.data_names(), declared)
             if left:
                 raise PublishRefused(left)
         now = self._clock()
+        # A publish that says what all the data is reads every file, declared or not.
+        every = data is not None or migration is not None or restores is not None
         for attempt in range(3):
             base = repo.head()
-            every = migration is not None or restores is not None
             current = repo.data(repo.data_names(base), base) if every else repo.data(declared)
             new = data if data is not None else current
             if migration is not None:
@@ -871,10 +877,6 @@ class Apps:
             if reasons:
                 raise PublishRefused(reasons)
             changes = changed(repo.code(), {**code, LOCK: built.lock})
-            if data is not None:
-                changes |= {
-                    f"data/{file}": content for file, content in changed(current, data).items()
-                }
             if every:
                 changes |= {
                     f"data/{file}": content for file, content in changed(current, new).items()
@@ -900,16 +902,22 @@ class Apps:
                 continue
             break
         manifest = built.manifest
-        self.database.mark_published(
-            login,
-            name,
-            now,
-            manifest["description"],
-            accent=accent(manifest),
-            icon=icon(manifest),
-            title=title(manifest),
-        )
-        self.database.keep_manifest(login, name, manifest)
+        try:
+            self.database.mark_published(
+                login,
+                name,
+                now,
+                manifest["description"],
+                accent=accent(manifest),
+                icon=icon(manifest),
+                title=title(manifest),
+            )
+            self.database.keep_manifest(login, name, manifest)
+        except BaseException:
+            # The commit made the version live: the one before must not run on its data. The next
+            # request starts the new one, which keeps its manifest.
+            self.forget(login, name)
+            raise
         # A new version went live, unless the code and the data were already these.
         return self._replace(login, name, new_version=bool(changes))
 

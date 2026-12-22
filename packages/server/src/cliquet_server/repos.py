@@ -173,6 +173,12 @@ class AppRepo:
             raise CantRestore(f"{commit[:7]} isn't a publish of the app's live history.")
         return publishes[: commits.index(commit)]
 
+    def has_changes(self) -> bool:
+        """Whether anyone changed the data, publishes left out: only a live app's people do."""
+        if self.head() is None:
+            return False
+        return any(not is_publish(entry) for entry in self.data_store().log())
+
     def changes_since(self, commit: str) -> int:
         """How many changes to the data were made since `commit`, publishes left out."""
         store = self.data_store()
