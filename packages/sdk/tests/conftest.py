@@ -214,9 +214,10 @@ def spin(ctx: QueryContext) -> int:
 
 
 @limits.query()
-def child(ctx: QueryContext) -> int:
-    """Start a child process that outlives the call, and return its id."""
-    return subprocess.Popen(["sleep", "300"]).pid
+def child(ctx: QueryContext, apart: bool = False) -> int:
+    """Start a child process that outlives the call, in a session of its own when `apart`, and
+    return its id."""
+    return subprocess.Popen(["sleep", "300"], start_new_session=apart).pid
 
 
 @limits.query()

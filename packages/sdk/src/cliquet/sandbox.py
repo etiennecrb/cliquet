@@ -507,27 +507,34 @@ class WorkerPool:
 
 
 class _Tail:
-    """The last bytes of a stream, never more than `size`."""
+    """The last bytes of a process's output, never more than `size`, read as they come in a
+    thread of its own. The thread closes the output, and nothing else does: closed from another
+    one, it would lose what isn't read yet, or wait for all that hold the other end."""
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, stream: Any, size: int) -> None:
         self.size = size
         self._data = bytearray()
         self._lock = threading.Lock()
+        self._reader = threading.Thread(target=self._read, args=(stream,), daemon=True)
+        self._reader.start()
 
-    def add(self, chunk: bytes) -> None:
-        """Keep `chunk`, dropping what is older than the last `size` bytes."""
-        with self._lock:
-            self._data += chunk
-            if len(self._data) > self.size:
-                del self._data[: len(self._data) - self.size]
+    def _read(self, stream: Any) -> None:
+        with stream:
+            while chunk := stream.read1(1 << 16):
+                with self._lock:
+                    self._data += chunk
+                    if len(self._data) > self.size:
+                        del self._data[: len(self._data) - self.size]
 
     def kept(self) -> bytes:
-        """The bytes kept."""
+        """The bytes kept, once the process stopped. Read to the end first, unless a process
+        that got away holds the output open: that one is waited for 5 seconds at most."""
+        self._reader.join(timeout=5)
         with self._lock:
             return bytes(self._data)
 
     def tail(self, characters: int = 2000) -> str:
-        """The last characters kept, as text."""
+        """The last characters kept, as text, once the process stopped."""
         return self.kept().decode(errors="replace")[-characters:]
 
 
@@ -591,6 +598,7 @@ class Started:
     def __init__(self, process: subprocess.Popen[bytes], tmp: Path | None = None) -> None:
         self.process = process
         self._tmp = tmp
+        self._stopping = threading.Lock()
 
     def alive(self) -> bool:
         """Whether the process still runs."""
@@ -602,10 +610,20 @@ class Started:
         return _wait_unreaped(self.process, timeout)
 
     def stop(self) -> None:
-        """Stop the process and every process it started, and remove its temporary folder."""
+        """Stop the process and all that it started, and remove its temporary folder. A process
+        started without the launcher may leave some behind: those that left its group."""
+        # One stop at a time: the second finds the process reaped, and signals no other that
+        # was given its id.
+        with self._stopping:
+            self._end()
+            if self.process.stdin is not None:
+                with suppress(OSError):
+                    self.process.stdin.close()
+            if self._tmp is not None:
+                shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _end(self) -> None:
         _terminate(self.process)
-        if self._tmp is not None:
-            shutil.rmtree(self._tmp, ignore_errors=True)
 
 
 class Starter:
@@ -684,7 +702,7 @@ class _Entered(Started):
         # The launcher is a shell, which says 128 plus its number of a process a signal killed.
         return 128 - code if code is not None and code > 128 else code
 
-    def stop(self) -> None:
+    def _end(self) -> None:
         """Stop the start, and all it runs, whatever they are doing: the launcher takes the
         signal, relayed by `sudo`, and kills the first process of the start's PID namespace,
         with which the kernel kills every other. It then removes the start's scratch folder."""
@@ -709,7 +727,6 @@ class _Entered(Started):
             threading.Thread(target=process.wait, daemon=True).start()
         else:
             process.wait()
-        _close_pipes(process)
 
 
 class Launched(Starter):
@@ -791,10 +808,9 @@ def _held(
     last of what it prints kept."""
     process = started.process
     lines: queue.Queue[bytes | None] = queue.Queue()
-    prints = _Tail(PRINTS_KEPT)
     assert process.stdout is not None and process.stderr is not None
     threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True).start()
-    threading.Thread(target=_read_tail, args=(process.stderr, prints), daemon=True).start()
+    prints = _Tail(process.stderr, PRINTS_KEPT)
     used = time.monotonic()
     return _Warm(
         key, python, starter.owner, started, lines, prints, threading.Lock(), used, program
@@ -853,25 +869,22 @@ def _retire(warm: _Warm) -> None:
 
 
 def _read_lines(stream: Any, lines: queue.Queue[bytes | None]) -> None:
-    """Hand on each line of a worker's answers, and stop at one larger than the limit."""
+    """Hand on each line of a worker's answers, and stop at one larger than the limit. Closes
+    `stream` at its end, as nothing else does."""
     buffer = bytearray()
-    while chunk := stream.read1(1 << 16):
-        buffer += chunk
-        while (end := buffer.find(b"\n")) >= 0:
-            if end > MAX_ANSWER:
+    with stream:
+        while chunk := stream.read1(1 << 16):
+            buffer += chunk
+            while (end := buffer.find(b"\n")) >= 0:
+                if end > MAX_ANSWER:
+                    lines.put(_TOO_LARGE)
+                    return
+                lines.put(bytes(buffer[: end + 1]))
+                del buffer[: end + 1]
+            if len(buffer) > MAX_ANSWER:
                 lines.put(_TOO_LARGE)
                 return
-            lines.put(bytes(buffer[: end + 1]))
-            del buffer[: end + 1]
-        if len(buffer) > MAX_ANSWER:
-            lines.put(_TOO_LARGE)
-            return
     lines.put(None)
-
-
-def _read_tail(stream: Any, tail: _Tail) -> None:
-    while chunk := stream.read1(1 << 16):
-        tail.add(chunk)
 
 
 def _wait_unreaped(process: subprocess.Popen[Any], timeout: float) -> int | None:
@@ -920,15 +933,6 @@ def _terminate(process: subprocess.Popen[Any]) -> None:
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
     process.wait()
-    _close_pipes(process)
-
-
-def _close_pipes(process: subprocess.Popen[Any]) -> None:
-    """Close this end of a stopped process's pipes."""
-    for stream in (process.stdin, process.stdout, process.stderr):
-        if stream is not None:
-            with suppress(OSError):
-                stream.close()
 
 
 def _run_limited(
@@ -956,21 +960,15 @@ def _run_limited(
         merged=merged,
     )
     process = started.process
-    out, err = _Tail(keep), _Tail(keep)
-    readers = [threading.Thread(target=_read_tail, args=(process.stdout, out), daemon=True)]
-    if not merged:
-        readers.append(threading.Thread(target=_read_tail, args=(process.stderr, err), daemon=True))
+    out = _Tail(process.stdout, keep)
+    err = None if merged else _Tail(process.stderr, keep)
     if given is not None:
         threading.Thread(target=_write_all, args=(process.stdin, given), daemon=True).start()
-    for reader in readers:
-        reader.start()
     try:
         code = started.code(timeout)
     finally:
         started.stop()
-    for reader in readers:
-        reader.join(timeout=5)
-    return code, out.kept(), err.kept()
+    return code, out.kept(), b"" if err is None else err.kept()
 
 
 def _write_all(stream: Any, data: bytes) -> None:
