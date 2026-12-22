@@ -335,7 +335,7 @@ class Apps:
                 client = self._owner_sandbox(login)
         except BaseException as error:
             self._forget_sandbox(start, login)
-            start.set_exception(error if isinstance(error, SandboxError) else _start_fault(error))
+            start.set_exception(error if isinstance(error, SandboxError) else start_fault(error))
             return
         self._forget_sandbox(start, login)
         start.set_result(client)
@@ -353,7 +353,7 @@ class Apps:
                 _log.exception("unexpected: %s's sandbox didn't start: %s", login, error)
             if isinstance(error, SandboxError):
                 raise
-            raise _start_fault(error) from error
+            raise start_fault(error) from error
 
     def _forget_sandbox(self, start: Future[SandboxClient], login: str) -> None:
         """Forget the owner's sandbox start `start`, unless another one began since."""
@@ -557,7 +557,7 @@ class Apps:
         except SandboxError as error:
             self._failed(start, login, name, error)
         except BaseException as error:
-            start.set_exception(_start_fault(error))
+            start.set_exception(start_fault(error))
         else:
             with self._starts_guard:
                 if self._starts.get((login, name)) is start:
@@ -1006,7 +1006,7 @@ class Apps:
 _RETRY = "try again in a minute"
 
 
-def _start_fault(error: BaseException) -> StartFault:
+def start_fault(error: BaseException) -> StartFault:
     """A start that failed for the server's reason, `error`, in Cliquet's fixed words."""
     return StartFault(f"the server failed to start it ({type(error).__name__}): {_RETRY}")
 

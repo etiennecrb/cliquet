@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from cliquet.context import Caller
-from cliquet.errors import shortened
+from cliquet.errors import report_unexpected, shortened
 from cliquet.files import declares, is_pattern
 from cliquet.store import Entry, Moved
 from cliquet_server import app_errors, sharing
@@ -20,6 +20,7 @@ from cliquet_server.apps import (
     UnknownApp,
     left_behind,
     restore,
+    start_fault,
 )
 from cliquet_server.db import AppInfo
 from cliquet_server.diffs import LONG_LINE, FileDiff, change_entry, read_diff
@@ -331,6 +332,9 @@ class Publishing:
                 # again from what goes live: the edit would be lost.
                 raise BuilderError(DRAFT_CHANGED)
             data = self.drafts.data(login, app) if info.published_at is None else None
+            repo = self.apps.repo(login, app)
+            last = repo.published()
+            failed: SandboxError | None = None
             try:
                 self.apps.publish(
                     login,
@@ -349,8 +353,20 @@ class Publishing:
                     "The app's data changed while publishing, so nothing was published. "
                     "Call builder.publish(remark) again."
                 ) from error
+            except Exception as error:
+                if repo.published() == last or not self._registered(info):
+                    raise
+                # Live all the same. The draft starts again from it, as after any publish: left as
+                # it is, its migration would run a second time when it is published again.
+                if isinstance(error, SandboxError):
+                    failed = error
+                else:
+                    report_unexpected(error, f"{login}/{app} went live, but can't be started")
+                    failed = start_fault(error)
             ended = self.previews.end_at_publish(login, app)
-            self.drafts.start(login, app, self.apps.repo(login, app).code())
+            self.drafts.start(login, app, repo.code())
+        if failed is not None:
+            raise _not_started(app, failed) from failed
         try:
             live = self.apps.live(login, app)
         except UnknownApp as error:
@@ -361,10 +377,7 @@ class Publishing:
                 "builder.overview() in a minute for its addresses."
             ) from error
         except SandboxError as error:
-            raise BuilderError(
-                f"{app} went live, but can't be started now: {error}. Don't publish again: call "
-                "builder.overview() for its addresses and its errors."
-            ) from error
+            raise _not_started(app, error) from error
         manifest = live.runtime.manifest
         addresses = self._addresses(login, app, manifest["roles"])
         restored = {} if checked.restores is None else {"restores": checked.restores}
@@ -399,6 +412,13 @@ class Publishing:
             "An agent with a session at agent_url must connect again to see the new tools, "
             "and an assistant opens the app again." + (f" {PREVIEW_ENDED}" if ended else ""),
         }
+
+    def _registered(self, info: AppInfo) -> bool:
+        """Whether the registry has the app, `info` before a publish, as published now: without
+        it, a first publish whose version was committed is not live, and is made again."""
+        if info.published_at is not None:
+            return True
+        return self.workshop.find(info.login, info.name).published_at is not None
 
     def _draft_changed(self, login: str, app: str, build: Build) -> bool:
         """Whether the draft's code or migration differs from what the checks read. The code
@@ -609,6 +629,14 @@ class Publishing:
                 for group, role in sharing.group_shares(database, login, app)
             ],
         }
+
+
+def _not_started(app: str, error: SandboxError) -> BuilderError:
+    """What a publish answers of a version that is live, but that `error` kept from starting."""
+    return BuilderError(
+        f"{app} went live, but can't be started now: {error}. Don't publish again: call "
+        "builder.overview() for its addresses and its errors."
+    )
 
 
 def _pages(app: str, manifest: dict[str, Any], addresses: dict[str, Any]) -> str:
