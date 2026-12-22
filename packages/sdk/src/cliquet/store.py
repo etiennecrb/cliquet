@@ -469,14 +469,7 @@ class GitStore:
             tree = self._git(*_DURABLE, "write-tree", env=index).strip()
         parents = ["-p", base] if base is not None else []
         commit = self._git(*_DURABLE, "commit-tree", tree, *parents, "-m", message, env=env).strip()
-        label = message.splitlines()[0]
-        moved = self._run(
-            *_DURABLE, "update-ref", "-m", f"cliquet: {label}", ref, commit, base or ""
-        )
-        if moved.returncode != 0:
-            raise Moved(
-                f"{ref} moved while the change was checked: {moved.stderr.decode().strip()}"
-            )
+        self._move_ref(ref, commit, base, message.splitlines()[0])
         if ref == "HEAD":
             self._follow(commit, changes, entries)
         return commit
@@ -494,12 +487,24 @@ class GitStore:
         contents = self.read(target, files)
         changes = {file: contents.get(file) for file in files}
         entries = self._index_entries(changes)
-        moved = self._run(
-            *_DURABLE, "update-ref", "-m", f"cliquet: advance to {ref}", "HEAD", target, base or ""
-        )
-        if moved.returncode != 0:
-            raise Moved(f"HEAD moved since {ref} began: {moved.stderr.decode().strip()}")
+        self._move_ref("HEAD", target, base, f"advance to {ref}")
         self._follow(target, changes, entries)
+
+    def _move_ref(self, ref: str, commit: str, base: str | None, label: str) -> None:
+        """Point `ref` at `commit` if it is still `base`, saying `label` in its log.
+
+        Raises `Moved` when someone moved it, and `GitFailed` when git couldn't, as beside the
+        lock file a killed git leaves. Nothing is changed then.
+        """
+        moved = self._run(
+            *_DURABLE, "update-ref", "-m", f"cliquet: {label}", ref, commit, base or ""
+        )
+        if moved.returncode == 0:
+            return
+        why = moved.stderr.decode().strip()
+        if self.head(ref) == base:
+            raise GitFailed(f"git couldn't move {ref}: {why}")
+        raise Moved(f"{ref} moved while the change was checked: {why}")
 
     def _follow(self, commit: str, changes: dict[str, bytes | None], entries: bytes) -> None:
         """Bring the files on disk and the index along with HEAD, now at `commit`.
