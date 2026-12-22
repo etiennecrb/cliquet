@@ -136,8 +136,13 @@ class References:
         self.root.mkdir(parents=True, exist_ok=True)
         self._files.mkdir(exist_ok=True)
         file = self._files / secrets.token_hex(16)
-        with file.open("wb") as out:
-            shutil.copyfileobj(source, out)
+        try:
+            with file.open("wb") as out:
+                shutil.copyfileobj(source, out)
+        except BaseException:
+            # Such as a full disk, which the part it took would keep full.
+            file.unlink(missing_ok=True)
+            raise
         return self._arrived(person, reference, file_name, file)
 
     def receive_part(

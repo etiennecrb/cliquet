@@ -4,9 +4,10 @@ tools that ask for it, and its upload page."""
 import base64
 import io
 import json
+import resource
 import shutil
-from collections.abc import Iterator
-from contextlib import closing
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,17 @@ def sent(store: References, reference: str, content: bytes = CSV, person: str = 
 def files_on_disk(store: References) -> list[str]:
     folder = store.root / "files"
     return sorted(one.name for one in folder.iterdir()) if folder.is_dir() else []
+
+
+@contextmanager
+def room_for(size: int) -> Generator[None]:
+    """Cut every file this process writes at `size` bytes, as a disk that fills up does."""
+    before = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, before[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, before)
 
 
 # ---------------------------------------------------------------- The references
@@ -215,6 +227,30 @@ def test_a_file_arrives_in_parts_and_over_the_cap_is_refused(store: References) 
         store.receive_part("etienne", reference, "big.bin", MAX_FILE_ARGUMENT + 1, 0, part(0), None)
     assert str(refused.value) == TOO_BIG
     assert "at most 5 MB (5,242,880 bytes)" in TOO_BIG
+
+
+def test_a_file_the_disk_has_no_room_for_leaves_nothing(store: References) -> None:
+    reference = asked(store)
+    with room_for(4), pytest.raises(OSError, match="File too large"):
+        sent(store, reference)
+    assert files_on_disk(store) == []
+    # It can come again once there is room.
+    sent(store, reference)
+    assert taken(store, reference).content == CSV
+
+
+def test_a_part_the_disk_has_no_room_for_ends_its_upload(store: References) -> None:
+    reference = asked(store)
+    first, rest = (base64.b64encode(one).decode() for one in (CSV[:8], CSV[8:]))
+    size = len(CSV)
+    got = store.receive_part("etienne", reference, "mars.csv", size, 0, first, None)
+    assert isinstance(got, Received)
+    with room_for(12), pytest.raises(OSError, match="File too large"):
+        store.receive_part("etienne", reference, "mars.csv", size, 8, rest, got.upload)
+    # Sent again, it would follow the bytes the disk took: the file starts over instead.
+    with pytest.raises(PartRefused, match="This upload has ended"):
+        store.receive_part("etienne", reference, "mars.csv", size, 8, rest, got.upload)
+    assert list((store.root / "parts").iterdir()) == []
 
 
 def test_a_restart_and_a_deleted_account_end_the_references(tmp_path: Path) -> None:
