@@ -635,6 +635,29 @@ def test_revoking_every_role_of_a_member_cancels_the_shares_waiting_for_them(ser
     assert database.may_open("sam", "etienne", "shop") is False
 
 
+def test_an_app_without_roles_is_taken_back_as_people_name_its_role(server) -> None:
+    database = server.state.apps.database
+    sam = a_member(server)
+    # An app without roles is shared as `-`, its one role, which people read as member.
+    database.create_app("etienne", "notes", NOW)
+    database.mark_published("etienne", "notes", NOW)
+    member(database, sam, "etienne", "notes", "-")
+    database.share("etienne", "notes", "pat@example.com", "-", NOW)
+
+    held, waiting = tools(
+        server,
+        ("revoke_share", {"app": "notes", "who": "sam", "role": "member"}),
+        ("revoke_share", {"app": "notes", "who": "pat@example.com", "role": " member "}),
+    )
+
+    assert text(held) == "sam no longer holds etienne/notes as member, from now on."
+    assert database.may_open("sam", "etienne", "notes") is False
+    assert (
+        text(waiting) == "The share of etienne/notes with pat@example.com as member is cancelled."
+    )
+    assert sharing.people(database, "etienne", "notes") == []
+
+
 def test_the_overview_lists_members_by_login_and_other_shares_by_email(server) -> None:
     database = server.state.apps.database
     sam = a_member(server)

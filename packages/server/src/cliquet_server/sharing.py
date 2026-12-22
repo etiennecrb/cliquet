@@ -124,24 +124,33 @@ def group_shares(database: Database, login: str, name: str) -> list[tuple[str, s
 
 
 def revoke(database: Database, info: AppInfo, who: str, role: str | None) -> list[str]:
-    """Take back the owner's app from `who`, as `role` alone or as every role: from a member,
-    named by login, with the shares still waiting for them when it is every role, or from a
-    share not yet accepted, named by its email, as `people` lists them. Give the roles taken
-    back: none when nothing was there."""
+    """Take back the owner's app from `who`, as `role` alone, as people name it, or as every
+    role: from a member, named by login, with the shares still waiting for them when it is
+    every role, or from a share not yet accepted, named by its email, as `people` lists them.
+    Give the roles taken back: none when nothing was there."""
     login, name = info.login, info.name
     # Logins and emails are kept in lower case.
     given = who.strip().lower()
+    named = None if role is None else _named(role)
     gone = [
         one
         for one in people(database, login, name)
-        if one.who == given and role in (None, one.role)
+        if one.who == given and (named is None or one.role in named)
     ]
     for one in gone:
         if one.accepted and one.person_id is not None:
             # With no role, nothing is left that they could accept to come back.
-            database.remove_member(login, name, one.person_id, role)
+            kept_as = None if named is None else one.role
+            database.remove_member(login, name, one.person_id, kept_as)
         elif one.person_id is not None:
             database.remove_share(login, name, one.person_id, one.role)
         else:
             database.remove_invitation(login, name, one.who, one.role)
     return sorted({one.role for one in gone})
+
+
+def _named(role: str) -> set[str]:
+    """The roles kept that people call `role`: member is also `-`, the one role of an app
+    without roles, as `Database.unshare_from_group` reads it."""
+    role = role.strip()
+    return {role, "-"} if role == "member" else {role}
