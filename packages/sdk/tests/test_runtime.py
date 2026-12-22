@@ -1254,6 +1254,29 @@ def test_a_transaction_noticed_a_day_after_it_expired_leaves_no_branch(tmp_path:
     rt.close()
 
 
+def test_a_transaction_forgotten_while_it_is_read_is_none(
+    rt: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read takes no lock: a write may remove the record between two steps of it."""
+    t = rt.begin(OWNER)
+    record = rt.transactions.records.load(t)
+    assert record is not None
+    path = rt.transactions.records.folder / f"{t}.json"
+    real = Path.is_file
+
+    def removed_since(self: Path) -> bool:
+        found = real(self)
+        if self == path:
+            path.unlink(missing_ok=True)
+        return found
+
+    monkeypatch.setattr(Path, "is_file", removed_since)
+    assert rt.transactions.any_open() is False
+    rt.transactions.records.save(record)
+    with pytest.raises(NoSuchTransaction):
+        rt.transactions.read_tip(OWNER.id, t, NOW)
+
+
 def test_a_retried_commit_says_what_happened(rt: Runtime) -> None:
     t = rt.begin(OWNER)
     rt.call(OWNER, "append", {"line": "one"}, transaction=t)
