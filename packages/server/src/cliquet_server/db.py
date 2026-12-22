@@ -1835,7 +1835,9 @@ class Database:
         _aware(now)
         role = _role(role)
         with self._sessions.begin() as session:
-            app = _owned_app(session, owner_login, app_name)
+            # Before reading the owner's place in the group and what is shared, so that a share
+            # takes turns with their removal from it, and with another share.
+            app = _held_app(session, owner_login, app_name)
             if app.published_at is None:
                 raise GroupRefused(
                     f"{owner_login}/{app_name} isn't published yet: publish it before you share it."
@@ -1845,8 +1847,6 @@ class Database:
                 raise GroupRefused(
                     f"You aren't a member of a group named {group}: only its members share with it."
                 )
-            # Before reading what is shared, so that two shares at once see each other.
-            app = _held_app(session, owner_login, app_name)
             found = session.scalar(
                 select(_GroupShare.id).where(
                     _GroupShare.group_id == member.group_id,
