@@ -1,0 +1,11 @@
+"""The parts of the runtime, wired together: each is given the ones it needs."""
+
+from .effects import Effects
+from .served import ServedApp
+
+
+class Parts:
+    """The parts of the runtime of one app, one per concern."""
+
+    def __init__(self, app: ServedApp) -> None:
+        self.effects = Effects(app)
