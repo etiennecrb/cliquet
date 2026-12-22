@@ -16,7 +16,7 @@ import threading
 import traceback
 from collections import Counter
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from enum import Enum
@@ -66,7 +66,6 @@ from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import (
     MAX_FILE_ARGUMENT,
     MAX_INBOX_ADD,
-    MAX_QUERY_ANSWER,
     amount_text,
     data_problem,
     file_too_big,
@@ -85,7 +84,6 @@ from cliquet.store import (
     EFFECT_FREED,
     FULL_ID,
     NULL_ID,
-    REMARK,
     REQUEST,
     REVERTS,
     ROLE,
@@ -129,7 +127,6 @@ from cliquet.tools import (
     INBOX_LIMIT,
     INBOX_MOST,
     INBOX_STATUSES,
-    MAX_REMARK,
     NEEDS_YOU,
     NEEDS_YOU_LIMIT,
     NEEDS_YOU_MOST,
@@ -142,14 +139,12 @@ from cliquet.tools import (
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
-    UNCHANGED,
     Access,
     access,
     handlers,
     listed,
     reserved,
 )
-from cliquet.tools import REMARK as REMARK_ARGUMENT
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 from cliquet.views import in_transaction
 from cliquet.worker import (
@@ -161,27 +156,32 @@ from cliquet.worker import (
     Refusal,
     Worker,
     effects_of,
-    json_length,
     needs_you_of,
     undo_files,
 )
 
+from .answers import (
+    CHANGED,
+    LOST_RUN,
+    Executed,
+    NotKept,
+    OldData,
+    TooLarge,
+    bounded,
+    claim_answer,
+    data_version,
+    history_entry,
+    kept_calls,
+    refusal_text,
+    second,
+)
+from .call_keys import Asking, Claiming, Completing
+from .given import claim_ids, expected_version, parse_time, sent_trailers
+
 # A write's run on a copy of the data, at a time: what an action, an undo or an edit does.
 type _Run = Callable[[dict[str, bytes], datetime], Changes | Refusal]
-
 # How many times a write is tried when someone else commits at the same moment.
 _ATTEMPTS = 3
-_REQUEST_ID = re.compile(r"[A-Za-z0-9._:/+=-]{1,200}")
-# What an action called with the version of data that changed since is refused with: Cliquet's
-# fixed words, for every caller. It says nothing of what changed.
-CHANGED = (
-    "The data changed since you read it, so the call wasn't made. Read it again, decide "
-    f"again, and call with the new {DATA_VERSION}."
-)
-
-
-class OldData(SafeError):
-    """A query can't run on the data of an earlier time, such as before a migration."""
 
 
 class Everyone(Enum):
@@ -195,32 +195,6 @@ class Everyone(Enum):
 EVERYONE = Everyone.EVERYONE
 
 
-class TooLarge(Exception):
-    """An answer for a caller is past `MAX_QUERY_ANSWER`: that of `query`, or, with `changes`,
-    what changed in it. `size` is its length as JSON, which only the app's owner is told."""
-
-    def __init__(self, query: str, size: int, *, changes: bool = False) -> None:
-        self.query, self.size, self.changes = query, size, changes
-        super().__init__(self.caller_text())
-
-    def caller_text(self) -> str:
-        """Cliquet's fixed words, for every caller."""
-        what = "What changed in the answer" if self.changes else "The answer"
-        later = " or a later time or version" if self.changes else ""
-        return (
-            f"{what} of {self.query} is more than the {size_text(MAX_QUERY_ANSWER)} of JSON a "
-            f"query may answer, so it wasn't sent. Ask again with narrower arguments{later}."
-        )
-
-    def owner_text(self) -> str:
-        """The fixed words, the answer's size, and how the app's owner can let callers ask
-        for less."""
-        return (
-            f"{self.caller_text()} It was {self.size:,} bytes. If {self.query} reads data "
-            "that grows, give it an argument that narrows it, such as a period or a limit."
-        )
-
-
 @dataclass(frozen=True)
 class Handling:
     """What a server tells the inbox of the handlers it runs as items are added: `held`, asked
@@ -230,67 +204,6 @@ class Handling:
 
     held: Callable[[str], str | None] | None = None
     failed: Callable[[str, str], object] | None = None
-
-
-@dataclass(frozen=True)
-class Executed:
-    """A program that ran to its end, and what it kept."""
-
-    value: Any
-    """Its last expression, as JSON values."""
-    commit: str | None
-    """The commit that kept its change: None when it changed nothing, or ran read-only."""
-    files: list[str]
-    """The data files its change changed."""
-    calls: list[dict[str, Any]]
-    """The action calls that changed the data, in order, as its history entry lists them: each
-    `{"action": name, "arguments": {...}}`, its arguments None once they were too long to
-    keep. A call that was refused, or changed nothing, isn't listed."""
-    version: str
-    """The version of the data it left, or read when it kept nothing: `data_version`."""
-    runs: int
-    """How many times it ran: more when the data moved meanwhile, or the sandbox lost it."""
-    transaction: str | None = None
-    """The open transaction it ran in, whose branch holds each of its calls' commits: then
-    `commit` is None, `files` and `calls` are what it changed there, and `version` the
-    transaction's."""
-    acted: tuple[str, ...] = ()
-    """The functions it called that took effect at once, such as `cliquet.commit_transaction`
-    or `cliquet.dismiss`, in order: a program that calls one changes no data of its own."""
-    printed: str = ""
-    """What its last run printed, as `Finished.printed`."""
-    effects: list[dict[str, Any]] | None = None
-    """In an app with effects, those it asked for, each with its claim, then those it was
-    answered without asking, as `Runtime.effect_answer` gives them: None in any other."""
-    answered: tuple[str, ...] = ()
-    """The keys of `effects` it was answered without asking: asked already."""
-
-
-@dataclass(frozen=True)
-class NotKept:
-    """A program stopped by an exception it didn't catch, or by a limit: nothing is kept."""
-
-    failed: Failed
-    """The exception's kind and message, its line and the line's text, and the call whose
-    answer raised it, if one did."""
-    calls: list[dict[str, Any]]
-    """The action calls it made that changed its copy of the data, none of them kept, as
-    `Executed.calls` lists them."""
-    transaction: str | None = None
-    """The open transaction it ran in, which is as it was before the program, unless
-    `stayed`."""
-    stayed: bool = False
-    """Its calls stay in its transaction, where another call came between or after them."""
-    acted: tuple[str, ...] = ()
-    """The functions it called that took effect at once, and stay done, as `Executed.acted`."""
-
-
-# A run the sandbox lost after what can't be done again: it is never run again, and answers as
-# a program that stopped, saying what stays.
-LOST = "Lost"
-LOST_RUN = Failed(
-    LOST, "The sandbox lost the program while it ran, as when it restarts.", None, None
-)
 
 
 class _DataMoved(Exception):
@@ -500,8 +413,6 @@ _PROGRAM_IDLE = timedelta(hours=1)
 # The branches of the runs live in this process, by their repository's git folder.
 _LIVE: set[tuple[Path, str]] = set()
 _LIVE_LOCK = threading.Lock()
-
-
 type _FileKey = tuple[str, str, str]
 """A file a program's call takes: the action, its file argument and the reference."""
 
@@ -670,109 +581,6 @@ class _ProgramRun:
     def one_change(self) -> bool:
         """Whether the run is kept as one change when it ends, from its own branch."""
         return self.ref is not None and self.ref.startswith(_PROGRAMS)
-
-
-@dataclass
-class _Claiming:
-    """What a call of an action that claims arguments works on, and under which claims: the
-    kinds of its claimed arguments, by their names in its schema, its arguments as sent, the
-    claims it passes, and of those, the ones `given` from earlier programs, each of which must
-    be the caller's own and live.
-
-    Its check fills `relied`: each claim the call relied on, with the keys it holds for it,
-    and `unheld`: the keys nobody held.
-    """
-
-    kinds: dict[str, str]
-    # The arguments whose values make keys, by their names in its schema: those it claims,
-    # those it completes and an effect's key, which the engine gives the values of too.
-    keyed: list[str]
-    arguments: dict[str, Any]
-    passed: frozenset[str]
-    given: frozenset[str] = frozenset()
-    relied: dict[str, list[str]] = field(default_factory=dict)
-    unheld: list[str] = field(default_factory=list)
-
-    def keys(self, values: Mapping[str, Any]) -> list[str]:
-        """The keys the claimed arguments' `values` make, each `<kind>:<value>`: none for one
-        missing, or that isn't text, which the action's own check refuses, nor for one no key
-        may end with (`unkeyed`)."""
-        return [
-            f"{kind}:{values[name]}"
-            for name, kind in self.kinds.items()
-            if claim_rules.is_key_value(values.get(name))
-        ]
-
-    def unkeyed(self, values: Mapping[str, Any]) -> Refusal | None:
-        """The refusal of a call whose claimed argument's validated text no key may end with,
-        so no claim could ever hold it: None when there is none."""
-        wrong = [
-            f"{name} {cl.shown(values[name])}"
-            for name in self.kinds
-            if isinstance(values.get(name), str) and not claim_rules.is_key_value(values[name])
-        ]
-        if not wrong:
-            return None
-        return Refusal(
-            message=f"{listed(wrong)} can't be claimed as given: a key's value is "
-            f"{claim_rules.KEY_VALUE_TEXT}. Nothing was changed: give it in that form."
-        )
-
-
-@dataclass
-class _Asking:
-    """What a call of an effect asks for: the effect, by its name, the argument its key is
-    made of, the arguments whose values the engine gives (`claim_rules.key_arguments`), its
-    arguments as sent, and the keys `pending` in the change it is part of, which it answers if
-    it asks again, and those `freed` by an undo in that change, which it may ask again."""
-
-    effect: str
-    argument: str
-    keyed: list[str]
-    arguments: dict[str, Any]
-    pending: set[str] = field(default_factory=set)
-    freed: set[str] = field(default_factory=set)
-    # Whether a call on its own, kept on HEAD, claims what it asks for its caller.
-    claim: bool = False
-
-    def key(self, values: Mapping[str, Any]) -> str | None:
-        """The key the argument's `values` make, `<effect>:<value>`: None for one no key may
-        end with."""
-        value = values.get(self.argument)
-        return f"{self.effect}:{value}" if claim_rules.is_key_value(value) else None
-
-    def sent_key(self) -> str | None:
-        """The key the argument's value as sent makes, without the spaces at its ends, which
-        no key's value has: what a call is answered by before it runs. Its body runs, then is
-        answered as its value was validated, only when a validation changes it otherwise."""
-        value = self.arguments.get(self.argument)
-        return self.key({self.argument: value.strip() if isinstance(value, str) else value})
-
-
-@dataclass
-class _Completing:
-    """What a call of an action that completes arguments completes: the claimables of each of
-    its completing arguments, by its name in its schema, the arguments whose values the engine
-    gives (`claim_rules.key_arguments`), its arguments as sent, and the claims it passes, from
-    which a completed key goes once its change is kept, when the caller took them. A handler's
-    call completes the key of the inbox item it applies, its `items`, whatever its arguments."""
-
-    claimables: dict[str, list[str]]
-    keyed: list[str]
-    arguments: dict[str, Any]
-    passed: frozenset[str] = frozenset()
-    items: list[str] = field(default_factory=list)
-
-    def keys(self, values: Mapping[str, Any]) -> list[str]:
-        """The keys the completing arguments' validated `values` make, each
-        `<claimable>:<value>`: none for one left out, or whose value no claim can hold. Then
-        its `items`."""
-        keys: list[str] = []
-        for name, claimables in self.claimables.items():
-            value = values.get(name)
-            if claim_rules.is_key_value(value):
-                keys += [f"{claimable}:{value}" for claimable in claimables]
-        return list(dict.fromkeys([*keys, *self.items]))
 
 
 class Runtime:
@@ -1014,7 +822,7 @@ class Runtime:
         now = self._now()
         shown = self._shown(caller, now, query, "queries")
         data = self.engine.query_json(caller, now, query, arguments, files, state, **shown)
-        return _bounded(query, data)
+        return bounded(query, data)
 
     def _shown(self, caller: Caller, now: datetime, name: str, kind: str) -> dict[str, Any]:
         """What the query or the view `name`, of `kind` `queries` or `views`, sees of
@@ -1333,7 +1141,7 @@ class Runtime:
         """
         self._authorize(caller, None, "claims")
         # The request id's form, checked as a write checks it.
-        _trailers(request_id, None, None)
+        sent_trailers(request_id, None, None)
         wanted = self._claim_keys(caller, keys)
         length = self._claim_length(wanted, minutes)
         effect = next((key for key in wanted if fx.effect_of(key) in self._effects), None)
@@ -1507,14 +1315,14 @@ class Runtime:
         arguments: dict[str, Any],
         passed: frozenset[str],
         given: frozenset[str],
-    ) -> _Claiming | None:
+    ) -> Claiming | None:
         """What a call of `action` claims, passing the claims `passed`, of which `given` came
         from earlier programs: None for an action that claims nothing."""
         kinds = self._actions[action].get("claims")
         if not kinds:
             return None
         keyed = claim_rules.key_arguments(self._actions[action])
-        return _Claiming(kinds, keyed, arguments, passed, given)
+        return Claiming(kinds, keyed, arguments, passed, given)
 
     def _asking(
         self,
@@ -1522,7 +1330,7 @@ class Runtime:
         arguments: dict[str, Any],
         pending: Collection[str] = (),
         freed: Collection[str] = (),
-    ) -> _Asking | None:
+    ) -> Asking | None:
         """What a call of `action` asks for, in a change where the keys `pending` are asked
         already, and those `freed` were freed: None for an action that isn't an effect."""
         spec = self._effects.get(action)
@@ -1530,7 +1338,7 @@ class Runtime:
         if spec is None or argument is None:
             return None
         keyed = claim_rules.key_arguments(spec)
-        return _Asking(action, argument, keyed, arguments, set(pending), set(freed))
+        return Asking(action, argument, keyed, arguments, set(pending), set(freed))
 
     # What needs you
 
@@ -1701,14 +1509,14 @@ class Runtime:
 
     def _completing(
         self, action: str, arguments: dict[str, Any], passed: frozenset[str]
-    ) -> _Completing | None:
+    ) -> Completing | None:
         """What a call of `action` completes, passing the claims `passed`: None for an action
         that completes nothing."""
         spec = self._actions[action]
         claimables = _completes_by_argument(spec)
         if not claimables:
             return None
-        return _Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
+        return Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
 
     def _complete(
         self,
@@ -1796,7 +1604,7 @@ class Runtime:
     def _check_claims(
         self,
         caller: Caller,
-        claiming: _Claiming,
+        claiming: Claiming,
         keys: list[str],
         live: list[cl.Record],
         now: datetime,
@@ -1941,7 +1749,7 @@ class Runtime:
             "arguments": state.arguments,
             "status": status,
             "claim": claim if claimed else None,
-            "until": _second(state.until) if claimed else None,
+            "until": second(state.until) if claimed else None,
         }
 
     def effects(
@@ -1991,7 +1799,7 @@ class Runtime:
         del answer["claim"]
         return {
             **answer,
-            "asked": _second(state.asked),
+            "asked": second(state.asked),
             "result": state.result if answer["status"] == fx.DONE else None,
             "reason": state.reason if answer["status"] == fx.FAILED else None,
         }
@@ -2078,7 +1886,7 @@ class Runtime:
         if status == fx.AMBIGUOUS:
             return state
         told = {
-            fx.CLAIMED: f"is claimed until {_second(state.until or state.changed)}: the run that "
+            fx.CLAIMED: f"is claimed until {second(state.until or state.changed)}: the run that "
             "holds its claim reports it",
             fx.WAITING: "was never performed: claim it, perform it, then report it with its claim",
             fx.FAILED: "was reported failed: claim it again to perform it",
@@ -2144,7 +1952,7 @@ class Runtime:
         )
         return self.effect_answer(state, now, state.claim if mine else None)
 
-    def _is_asked(self, asking: _Asking, key: str) -> bool:
+    def _is_asked(self, asking: Asking, key: str) -> bool:
         """Whether `key` was asked already: by the change the call is part of, or kept and not
         freed since, by that change or before. It settles a state its write didn't write
         (`Outbox.asked`): hold the lock."""
@@ -2425,8 +2233,8 @@ class Runtime:
             return self.engine.run_action(caller, at, handler, arguments, files)
 
         # It completes the item it applies, whatever its arguments.
-        completing = _Completing({}, [], arguments, items=[item.key])
-        trailers = _trailers(None, None, agent)
+        completing = Completing({}, [], arguments, items=[item.key])
+        trailers = sent_trailers(None, None, agent)
         try:
             outcome = self._attempts(
                 caller, handler, now, run, trailers, None, "HEAD", None, completing=completing
@@ -2517,7 +2325,7 @@ class Runtime:
                 for item in self.inbox.waiting(kinds, now)
                 if (item.key in held) == claimed and subject in (None, item.subject)
             ][:limit]
-        return _bounded(INBOX, [self._listed(item, held) for item in found])
+        return bounded(INBOX, [self._listed(item, held) for item in found])
 
     def inbox_current(self, caller: Caller, limit: int) -> tuple[list[dict[str, Any]], int]:
         """The items waiting or claimed that the caller sees on the server's inbox page, the
@@ -2629,6 +2437,8 @@ class Runtime:
         """A time as an answer gives it: in the app's zone, to the second."""
         return moment.astimezone(self._zone).isoformat(timespec="seconds")
 
+    # For checks and tests
+
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
         files = self.store.read_declared(self.store.head(), self._files)
@@ -2711,8 +2521,8 @@ class Runtime:
         `handling` is told of the handlers of the items it adds, as `inbox_add` tells it.
         """
         self._authorize(caller, None, "programs")
-        trailers = _trailers(request_id, remark, agent)
-        version = _version(if_unchanged_since)
+        trailers = sent_trailers(request_id, remark, agent)
+        version = expected_version(if_unchanged_since)
         uploads = _ProgramUploads(files, caller.id, lambda found: self.item_file(caller, found))
         taken = _ProgramClaims(agent, request_id, claim_ids(claims))
         try:
@@ -2868,7 +2678,7 @@ class Runtime:
         assert ended is not None
         tip = run.commits[-1] if run.commits else start
         files = self.store.changed(start, tip) if run.commits else []
-        calls = _kept_calls(run.calls)
+        calls = kept_calls(run.calls)
         version = data_version(tip)
         return Executed(
             ended.value,
@@ -3014,7 +2824,7 @@ class Runtime:
         if name == HISTORY:
             limit = given.get("limit", HISTORY_LIMIT)
             entries = self._history(caller, state, limit, given.get("since"))
-            return Returned(_bounded(name, [history_entry(entry) for entry in entries]))
+            return Returned(bounded(name, [history_entry(entry) for entry in entries]))
         if name == CHANGES_SINCE:
             query, since = given["query"], given["since"]
             more = given.get("arguments", {})
@@ -3180,9 +2990,9 @@ class Runtime:
         write: _Run,
         trailers: dict[str, str],
         arguments: dict[str, Any],
-        claiming: _Claiming | None = None,
-        completing: _Completing | None = None,
-        asking: _Asking | None = None,
+        claiming: Claiming | None = None,
+        completing: Completing | None = None,
+        asking: Asking | None = None,
     ) -> Committed | Raised:
         """Run a write on a program's branch, holding the write lock only meanwhile, or in its
         transaction, as a call in it is made, and remember it as one of its calls if it changed
@@ -3331,7 +3141,7 @@ class Runtime:
             return Executed(
                 value, None, [], [], version, runs, acted=acted, printed=printed, **effects
             )
-        calls = _kept_calls(run.calls)
+        calls = kept_calls(run.calls)
         with self._locked() as now:
             self._check_base(run)
             lost = self._run_lost(caller, run, now)
@@ -3568,7 +3378,7 @@ class Runtime:
             "added": added,
             "removed": removed,
         }
-        return _bounded(query, changes, changes=True)
+        return bounded(query, changes, changes=True)
 
     def _then(self, since: object, head: str | None) -> tuple[str | None, str]:
         """The commit that holds the data `since` names, in `head`'s history, None for no
@@ -3591,7 +3401,7 @@ class Runtime:
                 f"since {since} is no version of this data. Pass a time, or the "
                 f"{DATA_VERSION} of an answer from this app."
             )
-        when = _parse_time(since)
+        when = parse_time(since)
         return (None if head is None else self.store.at(when, head)), when.isoformat()
 
     def revert(
@@ -3716,12 +3526,12 @@ class Runtime:
         remark: str | None = None,
         unchanged_since: str | None = None,
         agent: str | None = None,
-        claiming: _Claiming | None = None,
-        completing: _Completing | None = None,
-        asking: _Asking | None = None,
+        claiming: Claiming | None = None,
+        completing: Completing | None = None,
+        asking: Asking | None = None,
     ) -> Outcome:
-        trailers = {**(trailers or {}), **_trailers(request_id, remark, agent)}
-        version = _version(unchanged_since)
+        trailers = {**(trailers or {}), **sent_trailers(request_id, remark, agent)}
+        version = expected_version(unchanged_since)
         with self._locked() as now:
             if transaction is None:
                 return self._attempts(
@@ -3772,9 +3582,9 @@ class Runtime:
         request_id: str | None,
         ref: str,
         version: str | None,
-        claiming: _Claiming | None = None,
-        completing: _Completing | None = None,
-        asking: _Asking | None = None,
+        claiming: Claiming | None = None,
+        completing: Completing | None = None,
+        asking: Asking | None = None,
     ) -> Outcome:
         """Run a write on `ref`, again if someone committed meanwhile. Expects the locks.
 
@@ -3861,10 +3671,10 @@ class Runtime:
         trailers: dict[str, str],
         ref: str,
         base: str | None,
-        claiming: _Claiming | None = None,
+        claiming: Claiming | None = None,
         live: list[cl.Record] | None = None,
-        completing: _Completing | None = None,
-        asking: _Asking | None = None,
+        completing: Completing | None = None,
+        asking: Asking | None = None,
     ) -> Outcome:
         """Run a write on the data of `base`, the commit `ref` points at, and commit it on
         `ref`. Raises `Moved` if `ref` moved meanwhile.
@@ -4097,97 +3907,6 @@ def _too_much_data(files: dict[str, bytes], changes: dict[str, bytes | None]) ->
     if sentence is None:
         return None
     return Refusal(message=f"{sentence} Remove data before adding more.")
-
-
-def _parse_time(since: object) -> datetime:
-    """A caller's time: ISO 8601 with its zone. Raises `InvalidArguments` otherwise, saying
-    that a version of the data does too.
-
-    It is parsed here, so a caller's text never reaches git.
-    """
-    when = None
-    if isinstance(since, str):
-        with suppress(ValueError):
-            when = datetime.fromisoformat(since)
-    if when is None:
-        raise InvalidArguments(
-            "since must be a time in ISO 8601 with its zone, such as 2026-11-01T00:00:00+01:00, "
-            f"or the {DATA_VERSION} of an answer from this app"
-        )
-    if when.tzinfo is None:
-        raise InvalidArguments(
-            "since must be a time with its zone, such as 2026-11-01T00:00:00+01:00 or "
-            "2026-11-01T00:00:00Z"
-        )
-    return when
-
-
-def history_entry(entry: Entry) -> dict[str, Any]:
-    """A change as `history` answers it. `app` is the blob id of the app.py that checked
-    it: kept in git, not useful to a caller. `claim` is there only for a change made under a
-    claim, and `completed` for one that completed keys, so an app that declares no kind of
-    claim answers as before claims were. The effects a change asked for, and those an undo
-    freed, are `cliquet.effects`' to list, never the history's."""
-    return {
-        key: value
-        for key, value in asdict(entry).items()
-        if key not in ("app", "effects", "freed")
-        and not (key in ("claim", "completed") and value is None)
-    }
-
-
-def _kept_calls(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A program's calls as its history entry keeps them: each with its arguments while they
-    fit in what an answer shows, as a transaction's are; once one call's don't, no later call
-    keeps its own."""
-    kept: list[dict[str, Any]] = []
-    shown: list[str | None] = []
-    for call in calls:
-        text = tx.arguments_text(call["arguments"])
-        fits = tx.fits(shown, text)
-        shown.append(text if fits else None)
-        kept.append({"action": call["action"], "arguments": call["arguments"] if fits else None})
-    return kept
-
-
-def data_version(commit: str | None) -> str:
-    """The version of the data at `commit`, as a caller is given it: the commit's full id,
-    or git's `NULL_ID` before the first. A caller's version is compared with it here, and never
-    given to git."""
-    return commit or NULL_ID
-
-
-def _version(given: object) -> str | None:
-    """A caller's `if_unchanged_since`, or None when there is none: left out, or empty,
-    as a client may send an argument it has no value for. Raises `InvalidArguments` unless it
-    has the form of a version."""
-    if given is None or given == "":
-        return None
-    if not isinstance(given, str) or not FULL_ID.fullmatch(given):
-        raise InvalidArguments(
-            f"{UNCHANGED} must be the {DATA_VERSION} of a query's answer, a commit's id of 40 "
-            "lower-case hexadecimal characters: call the query again and pass the one it gives"
-        )
-    return given
-
-
-def _trailers(request_id: object, remark: object, agent: str | None) -> dict[str, str]:
-    """The trailers a write keeps of what its caller sent: its request id, its remark and the
-    agent that made it. Raises `InvalidArguments` for a request id or a remark of the wrong
-    form."""
-    trailers = {}
-    if request_id is not None:
-        if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
-            raise InvalidArguments(
-                f"{REQUEST_ID} must be 1 to 200 letters, digits or . _ : / + = -"
-            )
-        trailers[REQUEST] = request_id
-    kept = _remark(remark)
-    if kept is not None:
-        trailers[REMARK] = kept
-    if agent:
-        trailers[AGENT] = agent
-    return trailers
 
 
 @dataclass(frozen=True)
@@ -4470,7 +4189,7 @@ def _effect_began(state: fx.State, status: str, claims: cl.Claims) -> str:
     needs you says it (`_effect_since`), else when it was claimed or reported done."""
     if status in fx.NEEDING:
         return _effect_since(state, status, claims).isoformat(timespec="seconds")
-    return _second(state.changed)
+    return second(state.changed)
 
 
 def _branch_effects(
@@ -4563,50 +4282,10 @@ def _completes(spec: Mapping[str, Any]) -> list[str]:
     return [one for claimables in _completes_by_argument(spec).values() for one in claimables]
 
 
-def claim_ids(claims: object) -> frozenset[str]:
-    """The ids of the claims given to a program or a call: none for None. Raises
-    `InvalidArguments` for anything but a list of ids."""
-    if claims is None:
-        return frozenset()
-    if not isinstance(claims, list) or not all(isinstance(one, str) and one for one in claims):
-        raise InvalidArguments(
-            f'{CLAIMS} must be a list of the ids {CLIQUET}.{TAKE_CLAIM} gave, such as ["c-…"].'
-        )
-    return frozenset(claims)
-
-
 def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
     """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
     order: unchanged under none."""
     return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
-
-
-def claim_answer(record: cl.Record) -> dict[str, Any]:
-    """A claim as a program's call answers it: its id, its keys, and `until`, when it ends,
-    or when it ended once it did, to the second."""
-    until = record.ended_at if record.ended is not None and record.ended_at else record.until
-    return {"claim": record.id, "keys": list(record.keys), "until": _second(until)}
-
-
-def _second(moment: str) -> str:
-    """A time Cliquet keeps, as an answer gives it: to the second."""
-    return datetime.fromisoformat(moment).isoformat(timespec="seconds")
-
-
-def _remark(remark: object) -> str | None:
-    """A caller's remark as its commit keeps it, or None when there is none. Raises
-    `InvalidArguments` unless it is one line of at most `MAX_REMARK` characters."""
-    if remark is None:
-        return None
-    if not isinstance(remark, str):
-        raise InvalidArguments(f"{REMARK_ARGUMENT} must be a string: one line on why")
-    text = remark.strip()
-    if len(text) > MAX_REMARK or not text.isprintable():
-        raise InvalidArguments(
-            f"{REMARK_ARGUMENT} must be one line of at most {MAX_REMARK} characters: say why "
-            "the change is made, and leave the data out"
-        )
-    return text or None
 
 
 def _difference(before: Any, after: Any) -> tuple[list[Any], list[Any]]:
@@ -4642,27 +4321,9 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
-def _bounded[T](query: str, data: T, *, changes: bool = False) -> T:
-    """`data`, an answer of `query` or what changed in it, unless its JSON is past
-    `MAX_QUERY_ANSWER`: then raise `TooLarge`."""
-    size = json_length(data)
-    if size > MAX_QUERY_ANSWER:
-        raise TooLarge(query, size, changes=changes)
-    return data
-
-
 def _status(item: ib.Item, held: Collection[str]) -> str:
     """An item's status: claimed while it waits and a live claim of `held` holds it."""
     return "claimed" if item.status == ib.WAITING and item.key in held else item.status
-
-
-def refusal_text(refusal: Refusal) -> str:
-    """A refusal as one message: the action's own, then each invariant's problems."""
-    parts = [refusal.message] if refusal.message else []
-    for name, problems in refusal.invariants.items():
-        found = "; ".join(problem.rstrip(".") for problem in problems)
-        parts.append(f"Refused by {refusal.descriptions.get(name, name)}: {found}.")
-    return " ".join(parts) or "Refused."
 
 
 def _handler_failed(

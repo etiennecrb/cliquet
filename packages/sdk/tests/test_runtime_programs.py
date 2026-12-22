@@ -610,7 +610,7 @@ def test_history_lists_a_kept_program_s_calls(rt: Runtime) -> None:
 
 
 def test_an_answer_too_large_can_be_caught(rt: Runtime, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runtime, "MAX_QUERY_ANSWER", 20)
+    monkeypatch.setattr(runtime.answers, "MAX_QUERY_ANSWER", 20)
 
     def program(app: Any) -> Any:
         app.append(line="a line long enough to pass the limit")
