@@ -24,7 +24,7 @@ from cliquet_server.builder import builder_enabled
 from cliquet_server.callers import EndpointAuth
 from cliquet_server.db import Database, Right, may
 from cliquet_server.executor import LocalExecutor
-from cliquet_server.oidc import Provider
+from cliquet_server.oidc import Provider, ProviderError
 from cliquet_server.settings import Settings, SettingsError
 from cliquet_server.sign_in import development_person
 
@@ -627,6 +627,56 @@ def test_keys_are_read_where_the_discovery_document_now_says(tmp_path: Path) -> 
     assert anyio.run(verify) is not None
     assert str(provider.requests[-1].url) == f"{AUTH0_ISSUER}keys/moved"
     assert len(provider.requests) == moved + 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (httpx.Response(403, json={"error": "access_denied"}), "gave the server no token of its"),
+        (httpx.Response(200, text="<h1>Back soon</h1>"), "gave the server no token of its own"),
+        (httpx.Response(200, json={"expires_in": 60}), "answered with no access token at"),
+        (httpx.Response(200, json={"access_token": ""}), "answered with no access token at"),
+        (httpx.Response(200, json=["server-0"]), "answered with no access token at"),
+    ],
+)
+def test_an_answer_with_no_token_for_the_server_says_so(
+    tmp_path: Path, answer: httpx.Response, said: str
+) -> None:
+    provider = auth0_provider()
+    provider.answers["token_endpoint"] = answer
+    asked = Provider(oidc_settings(tmp_path), provider.transport)
+    with pytest.raises(ProviderError, match=f"^The sign-in provider {AUTH0_ISSUER} {said}"):
+        anyio.run(asked.client_token, None)
+
+
+def test_a_token_for_the_server_lasts_5_minutes_when_the_provider_doesn_t_say(
+    tmp_path: Path,
+) -> None:
+    provider = auth0_provider()
+    asked = Provider(oidc_settings(tmp_path), provider.transport)
+    assert anyio.run(asked.client_token, None) == ("server-0", 86400)
+    provider.answers["token_endpoint"] = httpx.Response(200, json={"access_token": "server-1"})
+    assert anyio.run(asked.client_token, None) == ("server-1", 300)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(503),
+        httpx.Response(200, text="<h1>Back soon</h1>"),
+        httpx.Response(200, json=["auth0|sam"]),
+    ],
+)
+def test_an_answer_that_names_nobody_is_no_profile(tmp_path: Path, answer: httpx.Response) -> None:
+    provider = auth0_provider()
+    asked = Provider(oidc_settings(tmp_path), provider.transport)
+    assert anyio.run(asked.userinfo, "opaque-sam") == {
+        "sub": "auth0|sam",
+        "email": "sam@example.com",
+        "email_verified": True,
+    }
+    provider.answers["userinfo_endpoint"] = answer
+    assert anyio.run(asked.userinfo, "opaque-sam") is None
 
 
 def test_a_document_that_can_t_be_read_again_holds_as_it_was(
