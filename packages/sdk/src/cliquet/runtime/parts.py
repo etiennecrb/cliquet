@@ -3,6 +3,7 @@
 from .arrivals import Arrivals
 from .claims import CallerClaims
 from .effects import Effects
+from .history import History
 from .items import Items
 from .needs_you import WhatNeedsYou
 from .reads import Reads
@@ -23,3 +24,4 @@ class Parts:
         self.arrivals = Arrivals(app, self.items, self.writes)
         self.transactions = CallerTransactions(app, self.claims, self.effects, self.items)
         self.reads = Reads(app, self.claims, self.effects, self.needs_you)
+        self.history = History(app, self.reads, self.writes)

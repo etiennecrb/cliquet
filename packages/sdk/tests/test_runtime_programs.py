@@ -556,7 +556,7 @@ def test_a_member_s_program_is_undone_with_a_role_for_each_of_its_actions(
 
     done = execute(rt, program, READER)
     assert isinstance(done, Executed) and done.commit is not None
-    assert rt._undo_roles(rt.history(READER)[0]) == ["owner", "reader"]
+    assert rt._parts.history.undo_roles(rt.history(READER)[0]) == ["owner", "reader"]
     undone = rt.revert(READER, done.commit)
     assert isinstance(undone, Committed) and undone.commit is not None
     rt.close()
