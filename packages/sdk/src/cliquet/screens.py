@@ -1001,7 +1001,7 @@ def _row_actions_problem(
                     return f"{where}: {wrong}"
             shown += 1
         checking.called[name] = tool
-        if "icon" in entry:
+        if entry.get("icon") is not None:
             checking.drawn.add(entry["icon"])
     if shown > 1 or bulk > _BULK_SHOWN:
         checking.drawn.add(_MORE_ICON)
