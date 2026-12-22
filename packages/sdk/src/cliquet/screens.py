@@ -335,9 +335,10 @@ def template_problems(template: str) -> tuple[str, ...]:
 
 _JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
 _ATTRIBUTE = re.compile(r"[A-Za-z][A-Za-z0-9_:.-]*")
-# A `{% raw %}` block: what it holds is written out as it is, `{{ }}` included.
-_RAW = re.compile(r"\{%-?\s*raw\s*-?%\}")
-_END_RAW = re.compile(r"\{%-?\s*endraw\s*-?%\}")
+# A `{% raw %}` block: what it holds is written out as it is, `{{ }}` included. Each end takes
+# the signs Jinja takes there, for the whitespace around it.
+_RAW = re.compile(r"\{%[-+]?\s*raw\s*-?%\}")
+_END_RAW = re.compile(r"\{%[-+]?\s*endraw\s*[-+]?%\}")
 _LITERAL_ONLY = frozenset({"data-call", "data-view"})
 
 
