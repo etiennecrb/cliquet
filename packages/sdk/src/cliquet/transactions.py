@@ -551,6 +551,9 @@ class Transactions:
         making was cut off is made, and one that an end left is dropped."""
         ended = record.ended
         if not self._settled(record, now, tip):
+            if tip is not None:
+                # Before the record goes: nothing else names the branch.
+                self.store.drop(ref(record.id))
             self.records.remove(record)
             return False
         if record.ended != ended:
