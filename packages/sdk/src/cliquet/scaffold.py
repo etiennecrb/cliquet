@@ -177,7 +177,11 @@ def set_sdk_source(source: str, sdk: Path | None) -> str:
     start = next((i for i, line in enumerate(lines) if line.rstrip() == "# /// script"), None)
     if start is None:
         raise ScaffoldError("app.py has no `# /// script` block")
-    end = next(i for i in range(start + 1, len(lines)) if lines[i].rstrip() == "# ///")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].rstrip() == "# ///"), None)
+    if end is None:
+        raise ScaffoldError(
+            "app.py's `# /// script` block is never closed: end it with a line that is `# ///`"
+        )
     block, kept, skipping = lines[start + 1 : end], [], False
     for line in block:
         header = re.match(r"^#\s*\[(.+)\]\s*$", line)

@@ -81,6 +81,16 @@ def test_a_dependency_without_a_wheel_is_refused(tmp_path: Path) -> None:
     assert "docopt" in str(error.value)
 
 
+def test_a_slip_in_the_script_block_is_the_app_s_problem(tmp_path: Path) -> None:
+    # A server locks an app before it reads anything else of it: any other error would tell the
+    # agent that Cliquet failed, not the file it wrote.
+    closed, number = HEADER.removesuffix("# ///\n"), "# /// script\n# dependencies = 3\n# ///\n"
+    for header, said in ((closed, "never closed"), (number, "dependencies must be a list")):
+        app = (header + '"""An app."""\n').encode()
+        with pytest.raises(WheelError, match=said):
+            Wheels(tmp_path / "cache").lock({"app.py": app}, *SPRITE)
+
+
 def test_a_wheel_is_checked_against_its_hash(tmp_path: Path) -> None:
     wheels = Wheels(tmp_path / "cache")
     wrong = Wheel(ANNOTATED_TYPES.name, ANNOTATED_TYPES.url, "0" * 64, ANNOTATED_TYPES.size)

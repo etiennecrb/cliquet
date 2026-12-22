@@ -102,6 +102,13 @@ def test_set_sdk_source_removes_the_source_for_an_installed_sdk() -> None:
     assert '"beancount"]\n# ///\nx = 1\n' in out
 
 
+def test_set_sdk_source_needs_a_whole_script_block() -> None:
+    with pytest.raises(ScaffoldError, match=r"has no `# /// script` block"):
+        set_sdk_source("x = 1\n", None)
+    with pytest.raises(ScaffoldError, match=r"never closed.*`# ///`"):
+        set_sdk_source(BLOCK.replace("# ///\nx", "x"), None)
+
+
 def test_sdk_pin_allows_patch_releases_only() -> None:
     assert sdk_pin() == "cliquet-sdk>=0.0.1,<0.1"
 
