@@ -14,7 +14,8 @@ from cliquet.worker import Committed
 
 from .arrivals import Handling
 from .call_keys import Marks
-from .writes import PROGRAM_BRANCHES, Write
+from .program_branches import PROGRAM_BRANCHES
+from .writes import Write
 
 
 class DataMoved(Exception):
