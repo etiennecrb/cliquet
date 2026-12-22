@@ -12,6 +12,7 @@ import urllib.request
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
@@ -423,8 +424,6 @@ class Line(BaseModel):
 
 
 def test_tojson_writes_models_and_numbers() -> None:
-    from decimal import Decimal
-
     # A timedelta is its seconds, as the duration format reads them: whole when it is.
     lengths = (timedelta(minutes=95), timedelta(seconds=1.5), timedelta(days=-1, hours=23))
     laid = lay_out(
@@ -2316,8 +2315,17 @@ def test_every_drawing_is_made_of_what_the_renderer_builds() -> None:
 
 
 def test_tojson_refuses_what_a_browser_can_t_read() -> None:
-    with pytest.raises(AppError, match="tojson can't write a number that isn't finite"):
-        lay_out(Screen("<p data-tip='{{ x | tojson }}'>a</p>", x=float("nan")), "v", _NO_ARGUMENTS)
+    def written(value: object) -> dict[str, Any]:
+        template = "<p data-tip='{{ value | tojson }}'>a</p>"
+        return lay_out(Screen(template, value=value), "v", _NO_ARGUMENTS)
+
+    for number in (float("nan"), Decimal("NaN"), Decimal("sNaN"), Decimal("-Infinity")):
+        with pytest.raises(AppError, match="tojson can't write a number that isn't finite"):
+            written(number)
+    endless: list[Any] = []
+    endless.append(endless)
+    with pytest.raises(AppError, match="the value is nested too deep for tojson"):
+        written(endless)
 
 
 def test_a_raw_block_holds_no_value() -> None:
