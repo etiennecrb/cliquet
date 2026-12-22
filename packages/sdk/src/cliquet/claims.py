@@ -209,7 +209,8 @@ class Claims:
     `transaction_end` says when a transaction ended, and `completes` names the claimables some
     action of the app completes, whose keys a claim drops when it ends. The runtime holds its
     write lock around every method that writes, and gives each the time it took the lock.
-    `live`, `holder`, `holds`, `of_request` and `ended_unswept` write nothing, and take no lock.
+    `live`, `holder`, `holds`, `settled`, `of_request` and `ended_unswept` write nothing, and
+    take no lock.
     """
 
     def __init__(

@@ -309,7 +309,7 @@ class Transactions:
 
     `app` is the git blob id of the `app.py` serving them. The runtime holds its write lock
     around every method that writes, and gives each the time it took the lock. `read_tip`,
-    `calls`, `any_open` and `stale` write nothing, and take no lock.
+    `calls`, `ended_at`, `any_open` and `stale` write nothing, and take no lock.
     """
 
     def __init__(self, store: GitStore, app: str) -> None:

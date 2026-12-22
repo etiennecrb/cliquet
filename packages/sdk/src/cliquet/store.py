@@ -599,8 +599,8 @@ class GitStore:
     def _record(self, commit: str | None) -> None:
         """Record `commit` as the commit this folder's files and their index entries match.
 
-        Never raises: it follows a write that already landed, so a record that can't be kept
-        is logged, and the next repair records the commit again.
+        One git refuses to keep is only logged: the write it follows already landed, and the
+        next repair records the commit again.
         """
         if commit is None:
             return
@@ -727,7 +727,8 @@ class GitStore:
         self._git("update-index", "--index-info", input=entries)
 
     def repair(self) -> list[str]:
-        """Finish a write cut off after its commit, and return the files still dirty.
+        """Finish a write cut off after its commit, and return the files still dirty. It may
+        write them, so the caller holds the write lock.
 
         After HEAD moves, the files on disk and their index entries follow it. If that stops
         midway, a data file holds the content it had before, on disk or in the index, and

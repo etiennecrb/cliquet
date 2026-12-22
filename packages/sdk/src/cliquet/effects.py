@@ -105,8 +105,8 @@ def effect_of(key: str) -> str | None:
 
 
 class Outbox:
-    """The effects of one repository. `save`, `settle` and `asked` write, under the runtime's
-    lock; `load`, `open` and `done` only read."""
+    """The effects of one repository. `save`, `settle`, `asked` and `free` write, under the
+    runtime's lock; `load`, `open` and `done` only read, and take none."""
 
     def __init__(self, git_dir: Path) -> None:
         self.folder = git_dir / "app" / "effects"
