@@ -5,14 +5,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cliquet import claims as cl
+from cliquet.context import Caller
 from cliquet.errors import Refused
 from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.tools import INBOX_FILE
+from cliquet.worker import Committed
 
 from .arrivals import Handling
 from .call_keys import Marks
-from .writes import PROGRAM_BRANCHES
+from .writes import PROGRAM_BRANCHES, Write
 
 
 class DataMoved(Exception):
@@ -109,55 +111,66 @@ class ProgramClaims:
 
 @dataclass
 class ProgramRun:
-    """One run of a program: the commit it began from, `ref`, where its action calls commit
-    (None for a read-only run, which writes nothing), and the action calls that changed its
-    data, with their commits and the files they took.
+    """One run of a program as `caller`: the commit it began from, `ref`, where its action calls
+    commit (None for a read-only run, which writes nothing), and what its calls did.
 
     A run on its own branch is kept as one change when it ends. One in a `transaction` makes
     each call on the transaction's branch. A `direct` run reads the data as it is at each
     call: one on HEAD keeps each change at once, as a builder's program on a preview does.
     """
 
+    caller: Caller
     base: str | None
     ref: str | None
     uploads: ProgramUploads
     claims: ProgramClaims = field(default_factory=ProgramClaims)
-    calls: list[dict[str, Any]] = field(default_factory=list)
-    commits: list[str] = field(default_factory=list)
-    taken: set[FileKey] = field(default_factory=set)
     direct: bool = False
     transaction: str | None = None
     trailers: dict[str, str] = field(default_factory=dict)
     """What each call's commit keeps of the program's remark and agent, in a transaction."""
-    acted: list[str] = field(default_factory=list)
-    """The functions it called that took effect at once, a transaction's or a dismissal: from
-    the first, it reads the data as it is, makes no change and never runs again."""
-    relied: dict[str, list[str]] = field(default_factory=dict)
-    """The claims its calls that changed data relied on, each with the keys they relied on it
-    for: a run kept as one change keeps nothing unless each still holds them."""
-    unheld: list[str] = field(default_factory=list)
-    """The keys its calls that changed data named that nobody held: a run kept as one change
-    keeps nothing once another run holds one."""
-    completed: list[str] = field(default_factory=list)
-    """The keys its calls complete, once its change is kept, or once it ends if it changed
-    nothing."""
-    asked: list[dict[str, Any]] = field(default_factory=list)
-    """The effects its calls asked for, which a run kept as one change asks for once it is
-    kept, each `{"key", "effect", "arguments"}`."""
-    answered: list[str] = field(default_factory=list)
-    """The keys of the effects its calls were answered without running: asked already."""
-    freed: dict[str, str] = field(default_factory=dict)
-    """The keys of the effects its undos freed, each with the commit that asked for it, once
-    a run kept as one change is kept."""
     handling: Handling | None = None
     """What the inbox is told of the handlers of the items it adds, as `inbox_add` takes it."""
-    reverted: list[str] = field(default_factory=list)
+    number: int = 1
+    """Which run of its program it is, from 1."""
+
+    calls: list[dict[str, Any]] = field(default_factory=list, init=False)
+    """The action calls that changed its data, in order, as its answer lists them."""
+    commits: list[str] = field(default_factory=list, init=False)
+    """The commit each of its `calls` made."""
+    taken: set[FileKey] = field(default_factory=set, init=False)
+    """The files its `calls` took."""
+    acted: list[str] = field(default_factory=list, init=False)
+    """The functions it called that took effect at once, a transaction's or a dismissal: from
+    the first, it reads the data as it is, makes no change and never runs again."""
+    relied: dict[str, list[str]] = field(default_factory=dict, init=False)
+    """The claims its calls that changed data relied on, each with the keys they relied on it
+    for: a run kept as one change keeps nothing unless each still holds them."""
+    unheld: list[str] = field(default_factory=list, init=False)
+    """The keys its calls that changed data named that nobody held: a run kept as one change
+    keeps nothing once another run holds one."""
+    completed: list[str] = field(default_factory=list, init=False)
+    """The keys its calls complete, once its change is kept, or once it ends if it changed
+    nothing."""
+    asked: list[dict[str, Any]] = field(default_factory=list, init=False)
+    """The effects its calls asked for, which a run kept as one change asks for once it is
+    kept, each `{"key", "effect", "arguments"}`."""
+    answered: list[str] = field(default_factory=list, init=False)
+    """The keys of the effects its calls were answered without running: asked already."""
+    freed: dict[str, str] = field(default_factory=dict, init=False)
+    """The keys of the effects its undos freed, each with the commit that asked for it, once
+    a run kept as one change is kept."""
+    reverted: list[str] = field(default_factory=list, init=False)
     """The commits its undos reversed, whose inbox items a run kept as one change reopens
     once it is kept."""
-    completions: list[tuple[str | None, list[str]]] = field(default_factory=list)
+    _completions: list[tuple[str | None, list[str]]] = field(default_factory=list, init=False)
     """The keys each of its calls completes, with the commit it made, None for one that
     changed nothing: `completed` is theirs, but those an undo of one of its own calls takes
     back."""
+
+    @property
+    def one_change(self) -> bool:
+        """Whether the run is kept as one change when it ends, from its own branch."""
+        return self.ref is not None and self.ref.startswith(PROGRAM_BRANCHES)
 
     @property
     def marks(self) -> Marks:
@@ -168,7 +181,27 @@ class ProgramRun:
         """The keys of the effects it asked for, not kept yet: asked again, it answers them."""
         return {one["key"] for one in self.asked}
 
-    def rely(self, relied: dict[str, list[str]], unheld: list[str]) -> None:
+    def act(self, name: str) -> None:
+        """Remember a function that took effect at once. From now on, a run that would be kept
+        as one change reads the data as it is, changes none, and never runs again."""
+        if self.one_change:
+            self.acted.append(name)
+            self.direct = True
+
+    def made(self, write: Write, outcome: Committed) -> None:
+        """Remember a call that was made: `write`, and what came of it."""
+        if outcome.commit is not None:
+            self.calls.append({"action": write.label, "arguments": write.arguments})
+            self.commits.append(outcome.commit)
+            self._rely(outcome.relied, outcome.unheld)
+            if self.one_change:
+                self._change(write.reverts, outcome)
+        self.answered += [key for key in outcome.answered if key not in self.answered]
+        # A call that changed nothing completes its keys too, once the run ends.
+        self._completions.append((outcome.commit, outcome.completed))
+        self.completed += [key for key in outcome.completed if key not in self.completed]
+
+    def _rely(self, relied: dict[str, list[str]], unheld: list[str]) -> None:
         """Remember the claims a call that changed data relied on, and the keys it named that
         nobody held."""
         for claim, keys in relied.items():
@@ -176,25 +209,28 @@ class ProgramRun:
             kept += [key for key in keys if key not in kept]
         self.unheld += [key for key in unheld if key not in self.unheld]
 
-    def complete(self, keys: list[str], commit: str | None = None) -> None:
-        """Remember the keys a call completes, with the commit it made."""
-        self.completions.append((commit, keys))
-        self.completed += [key for key in keys if key not in self.completed]
+    def _change(self, reverts: str | None, outcome: Committed) -> None:
+        """Remember what a call that changed data, or an undo of the commit `reverts`, asks
+        for and undoes, once the run is kept as one change."""
+        # An undo of one of its own calls takes back what that call asked for, and completes,
+        # which nothing counted yet: the run never asks for it.
+        self.asked += outcome.asked
+        for key, commit in outcome.freed.items():
+            if commit in self.commits:
+                self.asked = [one for one in self.asked if one["key"] != key]
+            else:
+                self.freed[key] = commit
+        if reverts is None:
+            return
+        if reverts in self.commits[:-1]:
+            self._uncomplete(reverts)
+        else:
+            # An undo of an earlier change reopens its items.
+            self.reverted.append(reverts)
 
-    def uncomplete(self, commit: str) -> None:
+    def _uncomplete(self, commit: str) -> None:
         """Forget what the call that made `commit` completes, which an undo of it takes back:
         a key another call kept completes stays completed."""
-        self.completions = [one for one in self.completions if one[0] != commit]
-        kept = (key for _, keys in self.completions for key in keys)
+        self._completions = [one for one in self._completions if one[0] != commit]
+        kept = (key for _, keys in self._completions for key in keys)
         self.completed = list(dict.fromkeys(kept))
-
-    def act(self, name: str) -> None:
-        """Remember a function that took effect at once: from now on, the run reads the data
-        as it is."""
-        self.acted.append(name)
-        self.direct = True
-
-    @property
-    def one_change(self) -> bool:
-        """Whether the run is kept as one change when it ends, from its own branch."""
-        return self.ref is not None and self.ref.startswith(PROGRAM_BRANCHES)
