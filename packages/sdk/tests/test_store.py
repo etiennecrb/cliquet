@@ -10,6 +10,7 @@ import pytest
 
 from cliquet.store import (
     FULL_ID,
+    GitFailed,
     GitStore,
     Moved,
     effect_value,
@@ -58,6 +59,15 @@ def built_not_referenced(store: GitStore, content: bytes) -> str:
     commit = store.commit(head, {"log.txt": content}, message("building"), "test", NOW, ref=BRANCH)
     store.drop(BRANCH)
     return commit
+
+
+def lose(store: GitStore, path: str) -> None:
+    """Empty the object that `path` has at HEAD, as a power cut can leave one."""
+    lost = store.blob_at("HEAD", path)
+    assert lost is not None
+    kept = store.git_dir / "objects" / lost[:2] / lost[2:]
+    kept.chmod(0o600)
+    kept.write_bytes(b"")
 
 
 @contextmanager
@@ -294,6 +304,30 @@ def test_a_record_of_a_commit_that_is_gone_counts_as_missing(
     assert store.repair() == []
     assert on_disk(store) == "one\n"
     assert store.recorded() == store.head()
+
+
+@pytest.mark.parametrize("path", ["data/log.txt", "data"])
+def test_what_git_lost_is_never_read_as_absent(store: GitStore, path: str) -> None:
+    """git says the same of a file a commit doesn't have as of one whose content, or whose
+    folder, it can't read: only the first is left out."""
+    head = store.head()
+    assert store.read(head, ("log.txt", "gone.txt")) == {"log.txt": b"start\n"}
+    lose(store, path)
+    with pytest.raises(GitFailed):
+        store.read(head, ("log.txt", "gone.txt"))
+
+
+def test_a_repair_keeps_the_file_on_disk_of_a_content_git_lost(
+    store: GitStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A power cut right after HEAD moved can lose the new content, with the one before still
+    on disk: the only copy left."""
+    with cut_off(monkeypatch), pytest.raises(KeyboardInterrupt):
+        store.commit(store.head(), {"log.txt": b"start\none\n"}, message("one"), "test", NOW)
+    lose(store, "data/log.txt")
+    with pytest.raises(GitFailed, match=r"git can't read data/log\.txt at "):
+        store.repair()
+    assert on_disk(store) == "start\n"
 
 
 def test_a_publish_reads_by_its_trailer_whatever_its_label(store: GitStore) -> None:

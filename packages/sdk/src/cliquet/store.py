@@ -365,7 +365,8 @@ class GitStore:
         return self._run("merge-base", "--is-ancestor", ancestor, commit).returncode == 0
 
     def read(self, commit: str | None, files: tuple[str, ...]) -> dict[str, bytes]:
-        """The content of the given data files at a commit. Absent files are left out."""
+        """The content of the given data files at a commit. Absent files are left out, never
+        one whose content git can't read: that raises `GitFailed`."""
         if commit is None or not files:
             return {}
         request = "".join(f"{commit}:{self._path(f)}\n" for f in files).encode()
@@ -381,6 +382,13 @@ class GitStore:
             size = int(header[2])
             contents[file] = out[position : position + size]
             position += size + 1
+        # git calls a content it lost missing too: only the commit's tree tells the two apart.
+        absent = [self._path(file) for file in files if file not in contents]
+        if absent:
+            listed = self._git("ls-tree", "-r", "-z", "--name-only", commit, "--", *absent)
+            lost = sorted(set(listed.split("\0")) & set(absent))
+            if lost:
+                raise GitFailed(f"git can't read {', '.join(lost)} at {commit}")
         return contents
 
     def read_declared(self, commit: str | None, declared: Sequence[str]) -> dict[str, bytes]:
