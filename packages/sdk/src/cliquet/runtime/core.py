@@ -19,7 +19,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import effects as fx
 from cliquet import inbox as ib
@@ -56,33 +55,20 @@ from cliquet.execution import (
 )
 from cliquet.functions import app_functions
 from cliquet.inputs import Input, Inputs, Upload
-from cliquet.limits import MAX_FILE_ARGUMENT, MAX_INBOX_ADD, amount_text, data_problem, file_too_big
+from cliquet.limits import MAX_FILE_ARGUMENT, MAX_INBOX_ADD, amount_text, file_too_big
 from cliquet.screens import finish
 from cliquet.store import (
-    ACTION,
-    AGENT,
-    CALLER,
     CALLS,
-    CLAIM,
     CODE,
-    COMPLETED,
-    EFFECT,
-    EFFECT_FREED,
     FULL_ID,
     NULL_ID,
-    REQUEST,
     REVERTS,
-    ROLE,
-    TRANSACTION,
-    UNDO,
     Entry,
     GitFailed,
     GitStore,
     Moved,
     StoreError,
     calls_value,
-    effect_value,
-    freed_value,
     trailer_value,
 )
 from cliquet.tools import (
@@ -157,16 +143,11 @@ from .answers import (
     refusal_text,
 )
 from .call_keys import Asking, Claiming, Completing
-from .declared import completes_by_argument, effect_key
 from .effects import branch_effects
 from .given import claim_ids, expected_version, parse_time, sent_trailers
 from .parts import Parts
 from .served import Everyone, ServedApp
-
-# A write's run on a copy of the data, at a time: what an action, an undo or an edit does.
-type _Run = Callable[[dict[str, bytes], datetime], Changes | Refusal]
-# How many times a write is tried when someone else commits at the same moment.
-_ATTEMPTS = 3
+from .writes import ATTEMPTS, PROGRAM_BRANCHES, Run, commit_message, with_claims
 
 
 @dataclass(frozen=True)
@@ -184,9 +165,9 @@ class _DataMoved(Exception):
     """Someone committed since a program's run began: it stops, and runs again."""
 
 
-# What a program is refused with after `_ATTEMPTS` runs, each stopped by someone's commit.
+# What a program is refused with after `ATTEMPTS` runs, each stopped by someone's commit.
 KEPT_CHANGING = (
-    f"The data kept changing while the program ran, so it ran {_ATTEMPTS} times and nothing "
+    f"The data kept changing while the program ran, so it ran {ATTEMPTS} times and nothing "
     "was kept. Run it again, or later."
 )
 # What an action call answers in a read-only program.
@@ -317,12 +298,6 @@ IN_ITS_TRANSACTION = (
     "one, and {name} wasn't called. Call {name} in a program of its own, without "
     f"{TRANSACTION_ARGUMENT}."
 )
-# What a call of an effect whose body changed no data is refused with: no commit could carry
-# what it asked for.
-NO_RECORD = (
-    "{name} is an effect, and changed no data, so nothing was asked: an effect's body records "
-    "what it means in the app's data, such as when the customer was told. Nothing was changed."
-)
 # What an undo of an undo that freed effects' keys is refused with.
 UNDO_FREED = (
     "This change undid one that asked for {keys}, and freed {them}: undoing it would bring back "
@@ -335,9 +310,7 @@ NO_REQUEST_IN_TRANSACTION = (
     "makes each call in it, and isn't one change found by its id. Leave it out; to see what a "
     f"program did in the transaction, call {CLIQUET}.{TRANSACTION_CALLS}."
 )
-# Where a program's run keeps its calls' commits: one branch per run, named by when it began.
-_PROGRAMS = "refs/app/programs/"
-_PROGRAM_REF = re.compile(re.escape(_PROGRAMS) + r"p-([0-9]{1,12})-[0-9a-f]{16}")
+_PROGRAM_REF = re.compile(re.escape(PROGRAM_BRANCHES) + r"p-([0-9]{1,12})-[0-9a-f]{16}")
 # How long a program's branch is kept after it began and after its last commit, unless its run
 # is live in this process: past it, the run that left it is taken as stopped.
 _PROGRAM_IDLE = timedelta(hours=1)
@@ -511,7 +484,7 @@ class _ProgramRun:
     @property
     def one_change(self) -> bool:
         """Whether the run is kept as one change when it ends, from its own branch."""
-        return self.ref is not None and self.ref.startswith(_PROGRAMS)
+        return self.ref is not None and self.ref.startswith(PROGRAM_BRANCHES)
 
 
 class Runtime:
@@ -648,77 +621,22 @@ class Runtime:
         claims: list[str] | None = None,
         claim_effects: bool = False,
     ) -> Outcome:
-        """Run an action as `caller`, then commit the change or refuse it.
-
-        With a `request_id`, a call already committed under that id returns its commit
-        again without running, so a client can retry safely after a timeout. That answer
-        is `replayed` and has no result: results aren't stored. With a `transaction`, the
-        action runs on that transaction's data, and commits on its branch. A `remark` is
-        kept in the commit, for the history, and so is `agent`, the name of the API token
-        that made the call: the app's code never sees either. With
-        `if_unchanged_since`, the version a query's answer gave (see `query_version`), the
-        action runs only on that version of the data: on any other, the call is refused
-        with `CHANGED`, without running. A call replayed by its `request_id` isn't checked.
-
-        `inputs` holds the upload of the call's file argument, by the argument's name: it is
-        taken once the call is known to run, after those checks, and kept if the write runs
-        again. A commit uses it up; a call that keeps nothing, or fails, gives it back. An
-        argument naming an inbox item's file, `inbox:<key>/<file name>`, takes that file
-        (`item_file`) instead.
-
-        An action that claims arguments is refused, without running, on a key that a claim not
-        among `claims`, the ids of those the caller took, holds; and so is one of `claims` that
-        isn't the caller's own, or ended (see `CallerClaims.refused`). One that completes
-        arguments completes their keys once its change is kept (`Claims.complete`): a key leaves
-        the caller's own claim among `claims`, and is marked on anyone else's. An argument it
-        claims or completes as an inbox item names it by its number, such as `i-41`: anything
-        else raises `InvalidArguments` (`Items.check_named`).
-
-        An effect a call on its own asks for, as from a screen, waits, with no claim, for an
-        agent to claim it with `take_claim`: nobody performs it for the caller. With
-        `claim_effects`, as the test harness asks, it is claimed for the caller, as a program
-        claims it.
-        """
-        spec = self.app.declared.actions.get(action)
-        if spec is None:
-            raise InvalidArguments(f"there is no action {action!r}")
-        self.app.authorize(caller, spec["roles"], f"the action {action!r}")
-        self._parts.items.check_named(spec, arguments)
-        given = claim_ids(claims)
-        claiming = self._claiming(action, arguments, given, given)
-        completing = self._completing(action, arguments, given)
-        asking = self._asking(action, arguments)
-        if asking is not None:
-            asking.claim = claim_effects
-        uploads = _Uploads(
-            {**(inputs or {}), **self._parts.items.files_of(caller, spec, arguments)}
+        """Run an action as `caller`, then commit the change or refuse it: on HEAD, or in the
+        caller's `transaction`. One made already under its `request_id` answers its commit again,
+        and one given `if_unchanged_since` runs only on that version of the data."""
+        return self._parts.writes.call(
+            caller,
+            action,
+            arguments,
+            request_id,
+            transaction=transaction,
+            remark=remark,
+            if_unchanged_since=if_unchanged_since,
+            agent=agent,
+            inputs=inputs,
+            claims=claims,
+            claim_effects=claim_effects,
         )
-
-        def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
-            given = uploads.take()
-            return self.app.engine.run_action(
-                caller, now, action, arguments, files, inputs=given or None
-            )
-
-        outcome: Outcome | None = None
-        try:
-            outcome = self._write(
-                caller,
-                action,
-                run,
-                request_id=request_id,
-                transaction=transaction,
-                arguments=arguments,
-                remark=remark,
-                unchanged_since=if_unchanged_since,
-                agent=agent,
-                claiming=claiming,
-                completing=completing,
-                asking=asking,
-            )
-        finally:
-            uploads.settle(outcome)
-        return outcome
 
     def query_json(
         self,
@@ -1106,37 +1024,6 @@ class Runtime:
         oldest first: what a replayed answer gives back. It takes no lock."""
         return self.app.claims.of_request(caller.id, request_id, self.app.now())
 
-    def _claiming(
-        self,
-        action: str,
-        arguments: dict[str, Any],
-        passed: frozenset[str],
-        given: frozenset[str],
-    ) -> Claiming | None:
-        """What a call of `action` claims, passing the claims `passed`, of which `given` came
-        from earlier programs: None for an action that claims nothing."""
-        kinds = self.app.declared.actions[action].get("claims")
-        if not kinds:
-            return None
-        keyed = claim_rules.key_arguments(self.app.declared.actions[action])
-        return Claiming(kinds, keyed, arguments, passed, given)
-
-    def _asking(
-        self,
-        action: str,
-        arguments: dict[str, Any],
-        pending: Collection[str] = (),
-        freed: Collection[str] = (),
-    ) -> Asking | None:
-        """What a call of `action` asks for, in a change where the keys `pending` are asked
-        already, and those `freed` were freed: None for an action that isn't an effect."""
-        spec = self.app.declared.effects.get(action)
-        argument = None if spec is None else effect_key(spec)
-        if spec is None or argument is None:
-            return None
-        keyed = claim_rules.key_arguments(spec)
-        return Asking(action, argument, keyed, arguments, set(pending), set(freed))
-
     # What needs you
 
     def needs_you(
@@ -1154,39 +1041,6 @@ class Runtime:
         """Forget an item of what needs you, by its key, for the app's owner: answer whether
         it was there."""
         return self._parts.needs_you.dismiss(caller, key)
-
-    def _completing(
-        self, action: str, arguments: dict[str, Any], passed: frozenset[str]
-    ) -> Completing | None:
-        """What a call of `action` completes, passing the claims `passed`: None for an action
-        that completes nothing."""
-        spec = self.app.declared.actions[action]
-        claimables = completes_by_argument(spec)
-        if not claimables:
-            return None
-        return Completing(claimables, claim_rules.key_arguments(spec), arguments, passed)
-
-    def _complete(
-        self,
-        caller: Caller,
-        keys: list[str],
-        passed: Collection[str],
-        now: datetime,
-        commit: str | None,
-    ) -> None:
-        """Count `keys` completed by a change kept now as `commit`, None for one that changed
-        nothing, under the write lock: what ended before is dropped first. A claim among
-        `passed` that the caller took lets go of them."""
-        if not keys:
-            return
-        self.app.claims.sweep(now)
-
-        def own(claim: cl.Record) -> bool:
-            return claim.id in passed and claim.taken_by(caller.id, caller.token_id)
-
-        self.app.claims.complete(keys, own, now)
-        self._parts.effects.complete(keys, now)
-        self._parts.items.complete(keys, commit, now)
 
     # Effects
 
@@ -1360,7 +1214,7 @@ class Runtime:
         completing = Completing({}, [], arguments, items=[item.key])
         trailers = sent_trailers(None, None, agent)
         try:
-            outcome = self._attempts(
+            outcome = self._parts.writes.attempts(
                 caller, handler, now, run, trailers, None, "HEAD", None, completing=completing
             )
         except Exception as error:  # the app's code, the sandbox or Cliquet itself failed
@@ -1414,11 +1268,7 @@ class Runtime:
 
     def change(self, caller: Caller, edit: Callable[[], None], label: str = CHANGE) -> Outcome:
         """Apply an edit made outside any action, through the invariants. For tests."""
-        return self._write(
-            caller,
-            label,
-            lambda files, now: self.app.worker().edit(caller, label, files, edit),
-        )
+        return self._parts.writes.change(caller, edit, label)
 
     def check(self) -> Refusal | None:
         """Run every invariant on the current data. Returns the refusal, if any."""
@@ -1454,12 +1304,12 @@ class Runtime:
         catch; anything else, such as the app's code failing, goes on to the caller of
         `execute`, and nothing is kept.
 
-        When it ends, its change is kept as one commit on the commit it began from, whose
-        history entry lists its calls, so one undo reverses it all. An uncaught exception or
-        a limit keeps nothing: the answer is `NotKept`. If someone commits meanwhile, it runs
-        again from the start on the new data, up to `_ATTEMPTS` runs, then is refused; so it
-        does when the sandbox lost it (`Lost`), then raises it. One lost after it acted at once,
-        or lost in a transaction, isn't run again: it is `NotKept`, with `LOST_RUN`. With
+        When it ends, its change is kept as one commit on the commit it began from, whose history
+        entry lists its calls, so one undo reverses it all. An uncaught exception or a limit
+        keeps nothing: the answer is `NotKept`. If someone commits meanwhile, it runs again from
+        the start on the new data, up to `ATTEMPTS` runs, then is refused; so it does when the
+        sandbox lost it (`Lost`), then raises it. One lost after it acted at once, or lost in a
+        transaction, isn't run again: it is `NotKept`, with `LOST_RUN`. With
         `if_unchanged_since`, it runs only on that version, and is refused with `CHANGED` on any
         other, as a write is.
 
@@ -1547,10 +1397,10 @@ class Runtime:
         if not read_only:
             self._sweep_programs()
         lost: Lost | None = None
-        for runs in range(1, _ATTEMPTS + 1):
+        for runs in range(1, ATTEMPTS + 1):
             base = self.app.store.head()
             known = None if read_only else request_id
-            answered = self._answered(caller, EXECUTE_ACTION, known, version, base)
+            answered = self._parts.writes.answered(caller, EXECUTE_ACTION, known, version, base)
             if answered is not None:
                 return answered
             branch = None if read_only else self._program_branch(base)
@@ -1752,9 +1602,9 @@ class Runtime:
         spec = self.app.declared.actions[name]
         self.app.authorize(caller, spec["roles"], f"the action {name!r}")
         self._parts.items.check_named(spec, arguments)
-        claiming = self._claiming(name, arguments, run.claims.passed, run.claims.given)
-        completing = self._completing(name, arguments, run.claims.passed)
-        asking = self._asking(name, arguments, run.pending(), run.freed)
+        claiming = self._parts.writes.claiming(name, arguments, run.claims.passed, run.claims.given)
+        completing = self._parts.writes.completing(name, arguments, run.claims.passed)
+        asking = self._parts.writes.asking(name, arguments, run.pending(), run.freed)
         argument = spec.get("file_argument")
         reference = arguments.get(argument) if isinstance(argument, str) else None
         key: _FileKey | None = None
@@ -1966,7 +1816,7 @@ class Runtime:
         caller: Caller,
         run: _ProgramRun,
         label: str,
-        write: _Run,
+        write: Run,
         trailers: dict[str, str],
         arguments: dict[str, Any],
         claiming: Claiming | None = None,
@@ -1985,7 +1835,7 @@ class Runtime:
             return Raised(DENIED, told.format(name=label, acted=acted))
         if run.transaction is not None:
             lines = {**trailers, **run.trailers}
-            outcome = self._write(
+            outcome = self._parts.writes.write(
                 caller,
                 label,
                 write,
@@ -2000,7 +1850,7 @@ class Runtime:
         else:
             with self.app.locked() as now:
                 self._check_base(run)
-                outcome = self._attempts(
+                outcome = self._parts.writes.attempts(
                     caller,
                     label,
                     now,
@@ -2111,7 +1961,9 @@ class Runtime:
                     # Never on a stale run: one whose data moved runs again, as any other.
                     self._check_base(run)
                     if self._run_lost(caller, run, now) is None:
-                        self._complete(caller, run.completed, run.claims.passed, now, None)
+                        self._parts.writes.complete(
+                            caller, run.completed, run.claims.passed, now, None
+                        )
             at = self.app.store.head() if acted else run.base
             version = data_version(at)
             effects = self._run_effects(run)
@@ -2135,7 +1987,9 @@ class Runtime:
             self.app.store.check_clean()
             trailers = with_claims(trailers, list(run.relied))
             lines = {CODE: self.app.code, **trailers, CALLS: calls_value(calls)}
-            message = _message(EXECUTE_ACTION, caller, lines, run.completed, run.asked, run.freed)
+            message = commit_message(
+                EXECUTE_ACTION, caller, lines, run.completed, run.asked, run.freed
+            )
             commit = self.app.store.squash(run.base, tip, message, caller.id, now)
             self.app.store.advance(commit, run.base)
             self.app.outbox.free(run.freed, now)
@@ -2155,7 +2009,7 @@ class Runtime:
                 run.claims.request_id,
                 completed=run.completed,
             )
-            self._complete(caller, run.completed, run.claims.passed, now, commit)
+            self._parts.writes.complete(caller, run.completed, run.claims.passed, now, commit)
         effects = self._run_effects(run, asked)
         return Executed(value, commit, files, calls, commit, runs, printed=printed, **effects)
 
@@ -2215,7 +2069,7 @@ class Runtime:
     def _program_branch(self, base: str | None) -> str:
         """Make a branch for a program's run from `base`, and mark it live in this process.
         With no data yet, the branch is made by its first commit."""
-        name = f"{_PROGRAMS}p-{int(self.app.now().timestamp())}-{secrets.token_hex(8)}"
+        name = f"{PROGRAM_BRANCHES}p-{int(self.app.now().timestamp())}-{secrets.token_hex(8)}"
         # Made before it is marked live: a sweep meanwhile spares it, named as begun now.
         if base is not None:
             self.app.store.branch(name, base)
@@ -2237,7 +2091,7 @@ class Runtime:
         now = self.app.now()
         with _LIVE_LOCK:
             live = {name for git_dir, name in _LIVE if git_dir == self.app.store.git_dir}
-        for name, tip in self.app.store.tips(_PROGRAMS).items():
+        for name, tip in self.app.store.tips(PROGRAM_BRANCHES).items():
             found = _PROGRAM_REF.fullmatch(name)
             began = datetime.fromtimestamp(int(found[1]), UTC) if found else tip.time
             if name not in live and max(began, tip.time) + _PROGRAM_IDLE <= now:
@@ -2409,7 +2263,7 @@ class Runtime:
         """
         self.app.authorize(caller, None, "the history")
         run, trailers, arguments = self._undo(caller, commit, self.app.state(caller, transaction))
-        return self._write(
+        return self._parts.writes.write(
             caller,
             REVERT_ACTION,
             run,
@@ -2423,7 +2277,7 @@ class Runtime:
 
     def _undo(
         self, caller: Caller, commit: str, head: str | None
-    ) -> tuple[_Run, dict[str, str], dict[str, Any]]:
+    ) -> tuple[Run, dict[str, str], dict[str, Any]]:
         """What undoes `commit`, one of `head`'s changes the caller may undo: the write, its
         trailers and the arguments a transaction keeps of it. Raises `Denied` or `StoreError`
         when the caller can't undo it."""
@@ -2499,359 +2353,6 @@ class Runtime:
             return None
         return full, entry
 
-    # The write path
-
-    def _write(
-        self,
-        caller: Caller,
-        label: str,
-        run: _Run,
-        trailers: dict[str, str] | None = None,
-        request_id: str | None = None,
-        transaction: str | None = None,
-        arguments: dict[str, Any] | None = None,
-        remark: str | None = None,
-        unchanged_since: str | None = None,
-        agent: str | None = None,
-        claiming: Claiming | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        trailers = {**(trailers or {}), **sent_trailers(request_id, remark, agent)}
-        version = expected_version(unchanged_since)
-        with self.app.locked() as now:
-            if transaction is None:
-                return self._attempts(
-                    caller,
-                    label,
-                    now,
-                    run,
-                    trailers,
-                    request_id,
-                    "HEAD",
-                    version,
-                    claiming,
-                    completing,
-                    asking,
-                )
-            record = self.app.transactions.open(caller.id, transaction, now)
-            trailers[TRANSACTION] = record.id
-            ref = tx.ref(record.id)
-            if asking is not None:
-                # What the transaction's own calls asked for is asked once it is committed.
-                asked, freed = self._parts.effects.asked_in(record)
-                asking.pending |= asked
-                asking.freed |= freed
-            outcome = self._attempts(
-                caller,
-                label,
-                now,
-                run,
-                trailers,
-                request_id,
-                ref,
-                version,
-                claiming,
-                completing,
-                asking,
-            )
-            passed = () if completing is None else completing.passed
-            self.app.transactions.called(record, outcome, label, arguments or {}, passed)
-            return outcome
-
-    def _attempts(
-        self,
-        caller: Caller,
-        label: str,
-        now: datetime,
-        run: _Run,
-        trailers: dict[str, str],
-        request_id: str | None,
-        ref: str,
-        version: str | None,
-        claiming: Claiming | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        """Run a write on `ref`, again if someone committed meanwhile. Expects the locks.
-
-        Each attempt reads `ref` once: the request id is looked for in its history, the
-        change runs on its data, and with a `version`, only if that is its version. So a
-        write that runs again is checked again, against the commit it would then build on.
-
-        With `claiming`, each attempt reads the live claims once, then refuses, before the
-        change runs, a call on a key held by a claim it doesn't pass: by the keys its
-        arguments make as sent, then, once it ran, as the action validated them.
-
-        With `asking`, a call of an effect whose key, as sent, was asked already answers it
-        without running: then, once it ran, as the action validated it (`_attempt`).
-        """
-        for attempt in range(1, _ATTEMPTS + 1):
-            try:
-                base = self.app.store.head(ref)
-                answered = self._answered(caller, label, request_id, version, base)
-                if answered is not None:
-                    return answered
-                key = None if asking is None else asking.sent_key()
-                if (
-                    asking is not None
-                    and key is not None
-                    and self._parts.effects.is_asked(asking, key)
-                ):
-                    return self._parts.effects.answered(key, ref, now)
-                live = None
-                if claiming is not None:
-                    keys = claiming.keys(claiming.arguments)
-                    live = self.app.claims.live(now) if keys or claiming.given else None
-                    refused = self._parts.claims.refused(caller, claiming, keys, live or [], now)
-                    if refused is not None:
-                        return refused
-                return self._attempt(
-                    caller, label, now, run, trailers, ref, base, claiming, live, completing, asking
-                )
-            except Moved:
-                self.app.outbox.forget()
-                # Someone committed outside Cliquet meanwhile. Actions have no other
-                # effect than their commit, so running it again on the new state is safe.
-                if attempt == _ATTEMPTS:
-                    raise
-        raise AssertionError("unreachable")
-
-    def _answered(
-        self,
-        caller: Caller,
-        label: str,
-        request_id: str | None,
-        version: str | None,
-        base: str | None,
-    ) -> Outcome | None:
-        """What a write on `base` answers without running: the outcome of the request id it
-        already made, or `CHANGED` when `base` isn't the version it was decided on."""
-        if request_id is not None:
-            done = self._already_done(caller, label, request_id, base)
-            if done is not None:
-                return done
-        if version is not None and version != data_version(base):
-            return Refusal(message=CHANGED)
-        return None
-
-    def _already_done(
-        self, caller: Caller, label: str, request_id: str, base: str | None
-    ) -> Committed | None:
-        """The outcome of a call already committed under this request id, if any, in the
-        history of `base`."""
-        entry = self.app.store.find_request(request_id, base)
-        if entry is None:
-            return None
-        own = entry.caller == trailer_value(caller.id)
-        if entry.action != label or not own:
-            # Who used it, and for what, is someone else's history.
-            mine = own or self.app.is_owner(caller)
-            how = f" by {entry.caller} for {entry.action} ({entry.commit[:7]})" if mine else ""
-            raise InvalidArguments(
-                f"{REQUEST_ID} {request_id!r} was already used{how}. Use a new id for a new call."
-            )
-        return Committed(entry.commit, entry.files, replayed=True)
-
-    def _attempt(
-        self,
-        caller: Caller,
-        label: str,
-        now: datetime,
-        run: _Run,
-        trailers: dict[str, str],
-        ref: str,
-        base: str | None,
-        claiming: Claiming | None = None,
-        live: list[cl.Record] | None = None,
-        completing: Completing | None = None,
-        asking: Asking | None = None,
-    ) -> Outcome:
-        """Run a write on the data of `base`, the commit `ref` points at, and commit it on
-        `ref`. Raises `Moved` if `ref` moved meanwhile.
-
-        With `claiming`, the keys the action's validated arguments make are checked against
-        the `live` claims, read once for the attempt, before anything is kept: a commit made
-        under claims carries their ids. With `completing`, its commit carries the keys it
-        completes, which count at once on HEAD: elsewhere, once a program or a transaction
-        keeps it. A call that changes nothing has no commit, yet completes its keys all the
-        same on HEAD, and in a program kept as one change; in a transaction, it completes
-        nothing, as nothing of it is kept.
-
-        With `asking`, a call of an effect whose key, as validated, was asked already answers
-        it, and nothing of its run is kept. One that changed no data is refused: no commit
-        would carry it. Its commit carries the effect, which is asked at once on HEAD, with a
-        claim for the caller: elsewhere, once a program or a transaction keeps it.
-
-        An undo of a change that asked for effects is refused unless each is waiting or was
-        reported failed (`Effects.undo_refused`). Its commit frees their keys, at once on HEAD:
-        elsewhere, once a program or a transaction keeps it."""
-        if ref == "HEAD":
-            # It finishes a write cut off after its commit, which leaves HEAD where it is.
-            self.app.store.check_clean()
-        # A transaction's branch is in git only: the files on disk are HEAD's.
-        files = self.app.store.read_declared(base, self.app.declared.files)
-        try:
-            result = run(files, now)
-        except Refused as e:
-            return Refusal(message=e.message)
-        if isinstance(result, Refusal):
-            return result
-        relied: dict[str, list[str]] = {}
-        unheld: list[str] = []
-        if claiming is not None:
-            if not claim_rules.validated_values_cover(
-                result.keyed, claiming.keyed, claiming.arguments
-            ):
-                raise AppFailed(f"the engine gave no values for the arguments {label} claims")
-            assert result.keyed is not None
-            refused = claiming.unkeyed(result.keyed)
-            if refused is not None:
-                return refused
-            keys = claiming.keys(result.keyed)
-            if live is None and (keys or claiming.given):
-                live = self.app.claims.live(now)
-            refused = self._parts.claims.refused(caller, claiming, keys, live or [], now)
-            if refused is not None:
-                return refused
-            relied, unheld = claiming.relied, claiming.unheld
-            trailers = with_claims(trailers, list(relied))
-        completed: list[str] = []
-        if completing is not None:
-            if completing.claimables and not claim_rules.validated_values_cover(
-                result.keyed, completing.keyed, completing.arguments
-            ):
-                raise AppFailed(f"the engine gave no values for the arguments {label} completes")
-            completed = completing.keys(result.keyed or {})
-        asked: list[dict[str, Any]] = []
-        if asking is not None:
-            if not claim_rules.validated_values_cover(result.keyed, asking.keyed, asking.arguments):
-                raise AppFailed(f"the engine gave no value for the argument {label}'s key is of")
-            assert result.keyed is not None
-            key = asking.key(result.keyed)
-            if key is None:
-                return Refusal(
-                    message=f"{asking.argument} {cl.shown(result.keyed.get(asking.argument))} "
-                    f"can't make the key of {label}: a key's value is "
-                    f"{claim_rules.KEY_VALUE_TEXT}. Nothing was changed: give it in that form."
-                )
-            if self._parts.effects.is_asked(asking, key):
-                return self._parts.effects.answered(key, ref, now)
-            if not result.files:
-                return Refusal(message=NO_RECORD.format(name=label))
-            # Recorded with its key's argument as validated, as its key is.
-            arguments = {**asking.arguments, asking.argument: result.keyed[asking.argument]}
-            asked = [{"key": key, "effect": asking.effect, "arguments": arguments}]
-            if ref == "HEAD":
-                refused = self._parts.effects.ask_refused(
-                    caller, asked, now, claim=asking.claim, completed=completed
-                )
-                if refused is not None:
-                    return refused
-        if not result.files:
-            # Nothing to commit, but the work is done: on HEAD it counts at once, and in a
-            # program once its run ends. A transaction keeps nothing of it.
-            if ref == "HEAD" and completing is not None:
-                self._complete(caller, completed, completing.passed, now, None)
-            done = completed if ref == "HEAD" or ref.startswith(_PROGRAMS) else []
-            return Committed(None, [], result.result, completed=done)
-        refused = _too_much_data(files, result.files)
-        if refused is not None:
-            return refused
-        freed = {} if REVERTS not in trailers else self._parts.effects.freed_by(trailers[REVERTS])
-        refused = self._parts.effects.undo_refused(freed, now)
-        if refused is not None:
-            return refused
-        # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
-        stored = UNDO if REVERTS in trailers else label
-        lines = {CODE: self.app.code, **trailers}
-        message = _message(stored, caller, lines, completed, asked, freed)
-        commit = self.app.store.commit(base, result.files, message, caller.id, now, ref=ref)
-        effects = None
-        if ref == "HEAD":
-            self.app.outbox.free(freed, now)
-            if REVERTS in trailers:
-                self._parts.items.reopen(trailers[REVERTS], now)
-            # Its effects first, then the keys it completes, as a program keeps them: one it
-            # completes too is done. A call on its own, as from a screen, has no agent to
-            # perform what it asks: each effect waits, for an agent to claim, but in the test
-            # harness.
-            if self.app.declared.effects:
-                agent, request = trailers.get(AGENT), trailers.get(REQUEST)
-                claim = asking is not None and asking.claim
-                effects = self._parts.effects.ask(
-                    caller, commit, asked, now, agent, request, completed=completed, claim=claim
-                )
-            if completing is not None:
-                self._complete(caller, completed, completing.passed, now, commit)
-        return Committed(
-            commit,
-            list(result.files),
-            result.result,
-            relied=relied,
-            unheld=unheld,
-            completed=completed,
-            asked=asked,
-            freed=freed,
-            effects=effects,
-        )
-
-
-class _Uploads:
-    """The files one call takes, each once, the first time the call runs: a write that runs
-    again gets the same."""
-
-    def __init__(self, inputs: Mapping[str, Upload]) -> None:
-        self._inputs = dict(inputs)
-        self._taken: dict[str, Upload] = {}
-        self._given: dict[str, Input] | None = None
-
-    def take(self) -> dict[str, Input]:
-        """The files, taken now if they weren't yet. Raises `Refused` for one that can't be
-        had, or that is past `MAX_FILE_ARGUMENT`."""
-        if self._given is None:
-            given = {}
-            for argument, upload in self._inputs.items():
-                given[argument] = upload.take()
-                self._taken[argument] = upload
-                if len(given[argument].content) > MAX_FILE_ARGUMENT:
-                    raise Refused(file_too_big("changed"))
-            self._given = given
-        return self._given
-
-    def settle(self, outcome: Outcome | None) -> None:
-        """Use the files up after a commit, and give them back after anything else."""
-        used = isinstance(outcome, Committed) and outcome.commit is not None
-        for upload in self._taken.values():
-            if used:
-                upload.use()
-            else:
-                upload.release()
-
-
-def _too_much_data(files: dict[str, bytes], changes: dict[str, bytes | None]) -> Refusal | None:
-    """The refusal of `changes` to the app's data `files`, when they would make it larger than
-    an app keeps, and larger than it is.
-
-    Only the files the app's declaration matches count. A migration also gets any other file
-    left in the repository, but publish refuses a version that leaves one behind.
-    """
-    before = sum(len(content) for content in files.values())
-    after = before + sum(
-        (0 if content is None else len(content)) - len(files.get(name, b""))
-        for name, content in changes.items()
-    )
-    sentence = data_problem("This change", before, after)
-    if sentence is None:
-        return None
-    return Refusal(message=f"{sentence} Remove data before adding more.")
-
-
-def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
-    """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
-    order: unchanged under none."""
-    return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
-
 
 def _difference(before: Any, after: Any) -> tuple[list[Any], list[Any]]:
     """What was added and removed between two answers of a query, compared as JSON values.
@@ -2922,28 +2423,3 @@ def inbox_files(files: object) -> dict[str, bytes]:
         return {name: base64.b64decode(content, validate=True) for name, content in files.items()}
     except binascii.Error:
         raise InvalidArguments(told) from None
-
-
-def _message(
-    label: str,
-    caller: Caller,
-    trailers: dict[str, str],
-    completed: Collection[str] = (),
-    asked: Collection[dict[str, Any]] = (),
-    freed: Collection[str] = (),
-) -> str:
-    """A commit's message: its label, then its trailers, with an `App-Completed` for each key
-    it completes, an `App-Effect` for each effect it asks for, and an `App-Effect-Freed` for
-    each key it frees."""
-    lines = {ACTION: label, CALLER: caller.id}
-    if caller.role is not None:
-        lines[ROLE] = caller.role
-    lines.update(trailers)
-    pairs = [
-        *lines.items(),
-        *((COMPLETED, key) for key in completed),
-        *((EFFECT, effect_value(one["key"], one["effect"], one["arguments"])) for one in asked),
-        *((EFFECT_FREED, freed_value(key)) for key in freed),
-    ]
-    body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in pairs)
-    return f"{label}\n\n{body}\n"
