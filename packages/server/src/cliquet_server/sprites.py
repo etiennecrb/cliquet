@@ -19,7 +19,7 @@ import threading
 import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -28,6 +28,7 @@ import httpx
 from cliquet.errors import report
 from cliquet.launcher import SERVICE, launcher_script, sudoers_rule
 from cliquet.wheels import Wheels, default_cache
+from cliquet_server.clock import utc_now
 from cliquet_server.db import AccountDeleted, Database, Shard
 from cliquet_server.executor import (
     DELETED,
@@ -40,6 +41,7 @@ from cliquet_server.executor import (
     SandboxFault,
     SdkArchive,
     Traffic,
+    new_sandbox_token,
     owned,
     save_or_destroy,
     wait_until_healthy,
@@ -443,7 +445,7 @@ class SpritesExecutor:
         self._token = token
         self._prefix = prefix
         self._shared_by = owners_per_sprite
-        self._clock = clock or (lambda: datetime.now(UTC))
+        self._clock = clock or utc_now
         self._wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
         # How every request reaches a Sprite's sandbox: the network, unless given.
         self._transport = transport
@@ -626,7 +628,7 @@ class SpritesExecutor:
         for _ in range(3):
             try:
                 shard = self._database.assign_shard(
-                    owner, self._new_name(owner), secrets.token_hex(24), shared_by=self._shared_by
+                    owner, self._new_name(owner), new_sandbox_token(), shared_by=self._shared_by
                 )
             except AccountDeleted as error:
                 raise SandboxFault(
@@ -697,7 +699,7 @@ class SpritesExecutor:
         assigned to it meanwhile: it is then kept as not set up, for their call to do so.
         Expects the Sprite's lock."""
         self._database.drop_shard(shard.id)
-        self._database.shard_torn_down(shard.id, secrets.token_hex(24))
+        self._database.shard_torn_down(shard.id, new_sandbox_token())
         self._forget(shard.name)
 
     def _leave(self, shard: Shard, owner: str) -> None:
@@ -769,7 +771,7 @@ class SpritesExecutor:
         ones back until it is ready, and point its owners' clients at it, with the token
         `setup` says. For `owner`, it must still be theirs once set up. Expects the Sprite's
         lock."""
-        token = secrets.token_hex(24) if setup.fresh else shard.token
+        token = new_sandbox_token() if setup.fresh else shard.token
         with sprite.traffic.hold(self._idle_wait) as idle:
             if not idle:
                 _log.warning(

@@ -745,7 +745,7 @@ class LocalExecutor:
             self._stop()
             self.root.mkdir(parents=True, exist_ok=True)
             port = _free_port()
-            token = secrets.token_hex(16)
+            token = new_sandbox_token()
             log = (self.root / "sandbox.log").open("ab")
             try:
                 process = subprocess.Popen(
@@ -859,6 +859,11 @@ def save_or_destroy(
     if saved is None or not saved.owners:
         destroy()
     raise OwnerGone(DELETED)
+
+
+def new_sandbox_token() -> str:
+    """A new token, which a sandbox asks of every call."""
+    return secrets.token_hex(24)
 
 
 def sandbox_environment(token: str, sdk_root: Path | None = None) -> dict[str, str]:
