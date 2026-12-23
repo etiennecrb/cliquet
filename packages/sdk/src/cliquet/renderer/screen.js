@@ -2956,47 +2956,10 @@
     });
     const filtered = tools.has("filters") ? grid.columns.filter((column) => column.filter) : [];
     const bar = make("div", "s-grid-bar");
-    // The search is a field of its own, with a magnifier and a button that empties it, set
-    // apart from the Filters button, so that nobody takes the button for its submit.
-    if (tools.has("search")) {
-      const search = make("input");
-      search.type = "search";
-      search.placeholder = words.search;
-      search.setAttribute("aria-label", words.searchRows);
-      search.value = grid.search;
-      const searched = () => {
-        grid.search = search.value;
-        grid.page = 0;
-        renderGrid(grid);
-      };
-      search.addEventListener("input", searched);
-      parts.unsearch = pageButton("ghost small icon s-grid-unsearch", "", () => {
-        search.value = "";
-        searched();
-        search.focus();
-      });
-      parts.unsearch.setAttribute("aria-label", words.clearSearch);
-      parts.unsearch.append(...gridIcon(grid, "x"));
-      const field = make("label", "s-grid-search");
-      field.append(...gridIcon(grid, "search"), search, parts.unsearch);
-      bar.append(field);
-      parts.search = search;
-    }
-    if (filtered.length) {
-      const toggle = pageButton("ghost small s-grid-toggle", "", () => {
-        grid.open = !grid.open;
-        renderGrid(grid);
-      });
-      toggle.setAttribute("aria-controls", `${grid.id}-filters`);
-      parts.count = make("span", "badge s-grid-count");
-      // A phone shows the icon and the count alone: cliquet.css hides the word from sight only.
-      const word = make("span", "s-grid-word", words.filters);
-      toggle.append(...gridIcon(grid, "funnel"), word, parts.count);
-      parts.toggle = toggle;
-      bar.append(toggle);
-    }
+    if (tools.has("search")) bar.append(searchField(grid));
+    if (filtered.length) bar.append(filtersToggle(grid));
     if (bar.childElementCount) box.append(bar);
-    if (parts.toggle) {
+    if (filtered.length) {
       // Each filter on shows under the bar, panel open or closed, as a chip that removes it.
       parts.chips = make("div", "s-grid-chips");
       parts.chips.setAttribute("role", "group");
@@ -3005,11 +2968,70 @@
       box.append(parts.chips, parts.panel);
     }
     if (grid.bulk.length) box.append(selectionBar(grid));
-    const scroll = make("div", "layout-scroll-x s-grid-scroll");
+    box.append(scrollBox(grid, label || words.table));
+    // How many rows show, said aloud as a search or a filter changes them: in sight with the
+    // pages, and to a screen reader alone without them.
+    if (tools.has("pages") || tools.has("search") || parts.toggle) {
+      parts.shown = make("span", tools.has("pages") ? "s-grid-shown" : "s-grid-shown s-sr-only");
+      parts.shown.setAttribute("aria-live", "polite");
+    }
+    if (tools.has("pages")) box.append(gridPager(grid));
+    else if (parts.shown) box.append(parts.shown);
+    return box;
+  }
+
+  // A grid's search: a field of its own, with a magnifier and a button that empties it, set
+  // apart from the Filters button, so that nobody takes the button for its submit.
+  function searchField(grid) {
+    const { parts } = grid;
+    const search = make("input");
+    search.type = "search";
+    search.placeholder = words.search;
+    search.setAttribute("aria-label", words.searchRows);
+    search.value = grid.search;
+    const searched = () => {
+      grid.search = search.value;
+      grid.page = 0;
+      renderGrid(grid);
+    };
+    search.addEventListener("input", searched);
+    parts.unsearch = pageButton("ghost small icon s-grid-unsearch", "", () => {
+      search.value = "";
+      searched();
+      search.focus();
+    });
+    parts.unsearch.setAttribute("aria-label", words.clearSearch);
+    parts.unsearch.append(...gridIcon(grid, "x"));
+    const field = make("label", "s-grid-search");
+    field.append(...gridIcon(grid, "search"), search, parts.unsearch);
+    parts.search = search;
+    return field;
+  }
+
+  // The button that opens a grid's filters, with how many are on.
+  function filtersToggle(grid) {
+    const { parts } = grid;
+    const toggle = pageButton("ghost small s-grid-toggle", "", () => {
+      grid.open = !grid.open;
+      renderGrid(grid);
+    });
+    toggle.setAttribute("aria-controls", `${grid.id}-filters`);
+    parts.count = make("span", "badge s-grid-count");
+    // A phone shows the icon and the count alone: cliquet.css hides the word from sight only.
+    const word = make("span", "s-grid-word", words.filters);
+    toggle.append(...gridIcon(grid, "funnel"), word, parts.count);
+    parts.toggle = toggle;
+    return toggle;
+  }
+
+  // The box a grid's table scrolls in.
+  function scrollBox(grid, label) {
+    const { parts } = grid;
+    const scroll = make("div", "layout-scroll-x s-grid-scroll", gridTable(grid));
     // A box that scrolls is reached by the keyboard, to scroll it with the arrows.
     scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-label", label || words.table);
+    scroll.setAttribute("aria-label", label);
     // Each edge the table scrolls under shows a shadow: on the left, the pinned column's
     // border; on the right, a sign that more columns wait there.
     const edges = () => {
@@ -3018,46 +3040,26 @@
       scroll.classList.toggle("s-grid-more", left + scroll.clientWidth < scroll.scrollWidth - 1);
     };
     scroll.addEventListener("scroll", edges);
-    const thead = make("thead");
     // A group's title is pinned just under the header row, as tall as cliquet.css is told.
     grid.watch = new ResizeObserver(() => {
       edges();
-      scroll.style.setProperty("--s-grid-head", `${thead.getBoundingClientRect().height}px`);
+      scroll.style.setProperty("--s-grid-head", `${parts.head.getBoundingClientRect().height}px`);
     });
     grid.watch.observe(scroll);
-    grid.watch.observe(thead);
+    grid.watch.observe(parts.head);
     parts.scroll = scroll;
+    return scroll;
+  }
+
+  // A grid's table without its rows: the row of its headers, and one of totals when a column
+  // has one.
+  function gridTable(grid) {
+    const { parts } = grid;
     // A compact grid has the short rows of a small table.
     const table = make("table", grid.compact ? "small" : "");
     const head = make("tr");
-    parts.headers = grid.columns.map((column) => {
-      const th = make("th", column.kind === "number" ? "layout-end" : "");
-      th.setAttribute("scope", "col");
-      // The first header ticks every row the search and the filters leave, on every page.
-      if (column.index === 0 && grid.bulk.length) {
-        parts.all = tick(words.selectAll, () => {
-          const matching = grid.matching.filter((row) => row.key !== null);
-          const all = matching.every((row) => grid.selected.has(row.key));
-          for (const row of matching) {
-            if (all) grid.selected.delete(row.key);
-            else grid.selected.add(row.key);
-          }
-          renderSelection(grid);
-        });
-        th.append(parts.all);
-      }
-      if (tools.has("sort")) {
-        const sort = pageButton("s-grid-sort", column.header, () => sortBy(grid, column.index));
-        const arrow = make("span", "s-grid-arrow");
-        arrow.setAttribute("aria-hidden", "true");
-        sort.append(arrow);
-        th.append(sort);
-      } else {
-        th.append(column.header);
-      }
-      head.append(th);
-      return th;
-    });
+    parts.headers = grid.columns.map((column) => headerCell(grid, column));
+    head.append(...parts.headers);
     // The actions' column has no header of its own, and no sort: its name is for screen readers.
     if (grid.actions.length) {
       const th = make("th", "s-grid-actions");
@@ -3065,58 +3067,77 @@
       th.setAttribute("aria-label", words.actions);
       head.append(th);
     }
-    thead.append(head);
-    table.append(thead);
-    parts.head = thead;
+    parts.head = make("thead", "", head);
+    table.append(parts.head);
     parts.bodies = [];
     if (grid.columns.some((column) => column.total)) {
       parts.totals = make("tr");
-      const tfoot = make("tfoot");
-      tfoot.append(parts.totals);
-      table.append(tfoot);
+      table.append(make("tfoot", "", parts.totals));
     }
-    scroll.append(table);
-    box.append(scroll);
-    // How many rows show, said aloud as a search or a filter changes them: in sight with the
-    // pages, and to a screen reader alone without them.
-    if (tools.has("pages") || tools.has("search") || parts.toggle) {
-      parts.shown = make("span", tools.has("pages") ? "s-grid-shown" : "s-grid-shown s-sr-only");
-      parts.shown.setAttribute("aria-live", "polite");
-    }
-    if (tools.has("pages")) {
-      const pager = make("div", "s-grid-pager");
-      pager.append(parts.shown);
-      if (grid.rows.length > GRID_PAGE) {
-        // Each page button is a chevron named by its label, which a script's click reads too.
-        const turn = (name, word, to) => {
-          const kind = `outline small icon s-grid-page ${name}`;
-          const button = pageButton(kind, "", () => {
-            grid.page = to(grid);
-            renderGrid(grid);
-          });
-          button.setAttribute("aria-label", word);
-          button.title = word;
-          return button;
-        };
-        parts.previous = turn("s-grid-previous", words.previous, (g) => g.page - 1);
-        parts.next = turn("s-grid-next", words.next, (g) => g.page + 1);
-        parts.pages = make("div", "group");
-        // A grid of more than two pages also goes straight to its first and its last.
-        if (grid.rows.length > 2 * GRID_PAGE) {
-          parts.first = turn("s-grid-first", words.first, () => 0);
-          parts.last = turn("s-grid-last", words.last, () => Infinity);
-          parts.pages.append(parts.first, parts.previous, parts.next, parts.last);
-        } else {
-          parts.pages.append(parts.previous, parts.next);
+    return table;
+  }
+
+  // The header of a grid's column, a button when the grid sorts.
+  function headerCell(grid, column) {
+    const { parts } = grid;
+    const th = make("th", column.kind === "number" ? "layout-end" : "");
+    th.setAttribute("scope", "col");
+    // The first header ticks every row the search and the filters leave, on every page.
+    if (column.index === 0 && grid.bulk.length) {
+      parts.all = tick(words.selectAll, () => {
+        const matching = grid.matching.filter((row) => row.key !== null);
+        const all = matching.every((row) => grid.selected.has(row.key));
+        for (const row of matching) {
+          if (all) grid.selected.delete(row.key);
+          else grid.selected.add(row.key);
         }
-        pager.append(parts.pages);
-      }
-      parts.pager = pager;
-      box.append(pager);
-    } else if (parts.shown) {
-      box.append(parts.shown);
+        renderSelection(grid);
+      });
+      th.append(parts.all);
     }
-    return box;
+    if (grid.tools.has("sort")) {
+      const sort = pageButton("s-grid-sort", column.header, () => sortBy(grid, column.index));
+      const arrow = make("span", "s-grid-arrow");
+      arrow.setAttribute("aria-hidden", "true");
+      sort.append(arrow);
+      th.append(sort);
+    } else {
+      th.append(column.header);
+    }
+    return th;
+  }
+
+  // A grid's pager: which of its rows show, and buttons to its other pages.
+  function gridPager(grid) {
+    const { parts } = grid;
+    const pager = make("div", "s-grid-pager", parts.shown);
+    if (grid.rows.length > GRID_PAGE) {
+      // Each page button is a chevron named by its label, which a script's click reads too.
+      const turn = (name, word, to) => {
+        const kind = `outline small icon s-grid-page ${name}`;
+        const button = pageButton(kind, "", () => {
+          grid.page = to(grid);
+          renderGrid(grid);
+        });
+        button.setAttribute("aria-label", word);
+        button.title = word;
+        return button;
+      };
+      parts.previous = turn("s-grid-previous", words.previous, (g) => g.page - 1);
+      parts.next = turn("s-grid-next", words.next, (g) => g.page + 1);
+      parts.pages = make("div", "group");
+      // A grid of more than two pages also goes straight to its first and its last.
+      if (grid.rows.length > 2 * GRID_PAGE) {
+        parts.first = turn("s-grid-first", words.first, () => 0);
+        parts.last = turn("s-grid-last", words.last, () => Infinity);
+        parts.pages.append(parts.first, parts.previous, parts.next, parts.last);
+      } else {
+        parts.pages.append(parts.previous, parts.next);
+      }
+      pager.append(parts.pages);
+    }
+    parts.pager = pager;
+    return pager;
   }
 
   // The drawing of an icon a grid shows, as a list to append: none when the screen lacks it.
