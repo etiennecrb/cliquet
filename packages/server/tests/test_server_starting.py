@@ -3,7 +3,9 @@
 import threading
 import time
 import traceback
+from collections.abc import Generator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -23,7 +25,7 @@ from cliquet_server.apps import Apps, AppStarting, Live, SandboxStarting, Unknow
 from cliquet_server.builder import Builder
 from cliquet_server.builder.steps import STEPS
 from cliquet_server.db import SandboxInfo
-from cliquet_server.executor import BuildProblems, SandboxError
+from cliquet_server.executor import BuildProblems, SandboxAway, SandboxError
 from cliquet_server.me import DESCRIBE, LIST
 from cliquet_server.pages import starting
 from cliquet_server.settings import Settings
@@ -829,4 +831,27 @@ def test_a_sandbox_set_up_cut_off_by_a_close_is_not_unexpected(
     monkeypatch.setattr(apps.executor, "sandbox", closed_meanwhile)
     with pytest.raises(SandboxError):
         other._owner_sandbox("etienne")
+    assert unexpected(caplog) == []
+
+
+@pytest.mark.parametrize("starts", ["the app", "the sandbox"])
+def test_a_start_that_reaches_the_sandbox_after_a_close_is_not_unexpected(
+    apps: Apps, monkeypatch, caplog: pytest.LogCaptureFixture, starts: str
+) -> None:
+    other = Apps(apps.settings, apps.database, apps.executor, clock=lambda: NOW)
+
+    @contextmanager
+    def closed_as_it_begins(login: str) -> Generator[None]:
+        other.close()
+        yield
+
+    def stopped(login: str) -> None:
+        raise SandboxAway("the server is stopping")
+
+    monkeypatch.setattr(other, "busy", closed_as_it_begins)
+    monkeypatch.setattr(apps.executor, "sandbox", stopped)
+    start = (
+        other.start("etienne", "shop") if starts == "the app" else other._sandbox_start("etienne")
+    )
+    assert isinstance(start.exception(timeout=60), SandboxAway)
     assert unexpected(caplog) == []

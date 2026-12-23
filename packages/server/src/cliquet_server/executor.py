@@ -703,12 +703,16 @@ class LocalExecutor:
         self.wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
         self.sdk_root = sdk_root
         self._lock = threading.Lock()
+        self._closed = False
         self._process: subprocess.Popen[bytes] | None = None
         self._client: SandboxClient | None = None
 
     def sandbox(self, owner: str) -> SandboxClient:
-        """The one client, starting the sandbox if it isn't running."""
+        """The one client, starting the sandbox if it isn't running. Once the executor is
+        closed, it starts none, which nothing would stop."""
         with self._lock:
+            if self._closed:
+                raise SandboxAway("the server is stopping: try again in a minute")
             if (
                 self._client is not None
                 and self._process is not None
@@ -774,6 +778,7 @@ class LocalExecutor:
     def close(self) -> None:
         """Stop the sandbox and close its client. Safe to call twice."""
         with self._lock:
+            self._closed = True
             self._stop()
 
     def _stop(self) -> None:
