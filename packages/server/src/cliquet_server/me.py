@@ -793,8 +793,6 @@ def make_me(
     `builder`, the builder's tools for those who may build. With `limits`, each person's calls
     are counted, the builder's apart, and their runs in their sandbox. `webhook_calls` is told
     of the webhooks the owner's tools make and delete, and checks their addresses."""
-
-    person = partial(caller, apps)
     mcp = FastMCP(
         "cliquet",
         instructions=INSTRUCTIONS,
@@ -803,6 +801,41 @@ def make_me(
         website_url=settings.website_url,
     )
     core = Me(apps, registry, settings.base_url, builder)
+    mcp.add_middleware(PlainArguments())
+    # A token limited to a group calls only the tools that reach the group's apps.
+    mcp.add_middleware(GroupTokens(GROUP_TOOLS))
+    # First, for a newcomer only, who chooses a login before any other tool works.
+    add_newcomers(mcp, apps, settings)
+    # In the order an assistant lists them.
+    _add_app_tools(mcp, core)
+    _add_share_tools(mcp, core)
+    _add_file_tools(mcp, core)
+
+    @mcp.resource(
+        views.renderer_uri(),
+        name="Cliquet screens",
+        description="Draws the screens of every Cliquet app.",
+        mime_type=views.MIME_TYPE,
+    )
+    def renderer() -> ResourceResult:
+        page = ResourceContent(views.renderer_html(), mime_type=views.MIME_TYPE)
+        return ResourceResult([page])
+
+    # The builder's tools, for a builder, after the person's.
+    built = frozenset[str]()
+    if builder is not None:
+        built = add_builder(mcp, apps, builder, limits) | add_access_tools(mcp, apps, webhook_calls)
+        mcp.add_middleware(BuildersOnly(apps, built, BUILDER_INSTRUCTIONS))
+    if limits is not None:
+        elsewhere = dict.fromkeys(built, "the builder")
+        counted = PersonLimits(limits, "your apps", partial(counted_as, apps), elsewhere)
+        mcp.add_middleware(counted)
+    return mcp
+
+
+def _add_app_tools(mcp: FastMCP, core: Me) -> None:
+    """Add the tools that list the person's apps, describe one and use it."""
+    person = partial(caller, core.apps)
     # What the tools' descriptions promise of the web pages, which a server has only with web
     # sign-in.
     listed_page, listed_console = (
@@ -814,11 +847,6 @@ def make_me(
         if core.pages
         else f"and you answer with {RUN}."
     )
-    mcp.add_middleware(PlainArguments())
-    # A token limited to a group calls only the tools that reach the group's apps.
-    mcp.add_middleware(GroupTokens(GROUP_TOOLS))
-    # First, for a newcomer only, who chooses a login before any other tool works.
-    add_newcomers(mcp, apps, settings)
 
     @mcp.tool(
         name=LIST,
@@ -957,6 +985,11 @@ def make_me(
         )
         return await answered(SCREEN, called)
 
+
+def _add_share_tools(mcp: FastMCP, core: Me) -> None:
+    """Add the tools that accept or decline what waits for the person, and leave a group."""
+    person = partial(caller, core.apps)
+
     @mcp.tool(
         name=ACCEPT,
         title="Accept a share",
@@ -996,6 +1029,12 @@ def make_me(
         group: Annotated[str, Field(description="Its name.")],
     ) -> types.CallToolResult:
         return await answered(LEAVE, core.leave_group(person(), group))
+
+
+def _add_file_tools(mcp: FastMCP, core: Me) -> None:
+    """Add the tool that asks the person for a file an action takes, with its panel and the
+    tool the panel sends the file to."""
+    person = partial(caller, core.apps)
 
     @mcp.tool(
         name=ASK_FILE,
@@ -1048,27 +1087,6 @@ def make_me(
     )
     def file_panel() -> str:
         return file_panel_html()
-
-    @mcp.resource(
-        views.renderer_uri(),
-        name="Cliquet screens",
-        description="Draws the screens of every Cliquet app.",
-        mime_type=views.MIME_TYPE,
-    )
-    def renderer() -> ResourceResult:
-        page = ResourceContent(views.renderer_html(), mime_type=views.MIME_TYPE)
-        return ResourceResult([page])
-
-    # The builder's tools, for a builder, after the person's.
-    built = frozenset[str]()
-    if builder is not None:
-        built = add_builder(mcp, apps, builder, limits) | add_access_tools(mcp, apps, webhook_calls)
-        mcp.add_middleware(BuildersOnly(apps, built, BUILDER_INSTRUCTIONS))
-    if limits is not None:
-        elsewhere = dict.fromkeys(built, "the builder")
-        counted = PersonLimits(limits, "your apps", partial(counted_as, apps), elsewhere)
-        mcp.add_middleware(counted)
-    return mcp
 
 
 def _waiting_for(database: Database, person: PersonInfo) -> list[dict[str, Any]]:
