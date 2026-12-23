@@ -931,15 +931,15 @@ class Console:
             return found
         person, live = found
         form = await request.form()
-        partial = request.headers.get("HX-Request") == "true"
+        htmx = request.headers.get("HX-Request") == "true"
         expired = self.site.expired(request, form)
         if expired is not None:
-            if not partial:
+            if not htmx:
                 return expired
             code, message = None, "The form expired. Reload the page and try again."
         else:
             code, message = await change(live, form)
-        if not partial and code is not None:
+        if not htmx and code is not None:
             done = f"/manage/{live.info.login}/{live.info.name}/sharing?notice={code}"
             return RedirectResponse(done, status_code=303)
         context = manage_context(live, "sharing")
@@ -947,7 +947,7 @@ class Console:
             _sharing_context, self.apps.database, live, person, request, self.auth, message
         )
         context["sharing"]["refused"] = code is None
-        if partial:
+        if htmx:
             return render(request, "sharing.html", context)
         page = "manage_sharing.html"
         return await self.site.console(request, person, page, context, status=400)
