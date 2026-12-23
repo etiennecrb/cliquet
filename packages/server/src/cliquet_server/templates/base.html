@@ -13,7 +13,7 @@
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 {% endblock %}
 <script>
-  // Follow the system's light or dark setting, as the screens do.
+  // Follow the system's light or dark setting, which a screen takes only as it loads.
   (() => {
     const dark = window.matchMedia("(prefers-color-scheme: dark)");
     const follow = () => { document.documentElement.dataset.theme = dark.matches ? "dark" : "light"; };

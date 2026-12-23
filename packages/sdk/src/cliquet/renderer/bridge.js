@@ -1,7 +1,7 @@
 // Cliquet's bridge to an MCP Apps host, shared by its trusted pages: the renderer, which draws
-// every screen, and the server's upload panel. It sends the host JSON-RPC messages, answers
-// its pings, shakes hands, and tells it how big the page is. Each page's own script gives
-// `start` what to do with a tool's result and with a change of the host's context.
+// every screen, and the server's panels, for a file or a token. It sends the host JSON-RPC
+// messages, answers its pings, shakes hands, and tells it how big the page is. Each page's own
+// script gives `start` what to do with a tool's result and with a change of the host's context.
 window.CliquetBridge = (() => {
   "use strict";
 
@@ -103,9 +103,9 @@ window.CliquetBridge = (() => {
   // Listen to the host, shake hands as `app` ({name, version}), and watch the page's size.
   // `onHostContext` gets the handshake's context, then each change of it; `onToolResult`
   // gets each tool's result the host hands on; `onShowView` each view the app's page asks
-  // for. Gives the host's capabilities, or null when
-  // it refused the handshake: it may still send the tool's result. They come before any
-  // message the host sends once told the page is initialized, which is a task of its own.
+  // for. Gives the host's capabilities, or null when it refused the handshake: it may still
+  // send the tool's result. They come before any message the host sends once told the page is
+  // initialized, which is a task of its own.
   async function start(app, given) {
     handlers = { ...handlers, ...given };
     window.addEventListener("message", onMessage);
