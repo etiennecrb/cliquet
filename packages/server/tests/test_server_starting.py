@@ -181,6 +181,33 @@ def test_a_failed_start_is_tried_again(shop, apps: Apps, monkeypatch) -> None:
     assert apps.live("etienne", "shop").runtime.manifest["name"] == "shop"
 
 
+def test_a_start_the_server_has_no_thread_for_ends_and_is_tried_again(
+    shop, apps: Apps, monkeypatch, caplog
+) -> None:
+    apps.forget("etienne", "shop")
+    said = "the server can't start it now (can't start new thread): try again in a minute"
+
+    def none_left(thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", none_left)
+        start = apps.start("etienne", "shop")
+        assert start.done() and str(start.exception()) == said
+        with pytest.raises(SandboxError) as raised:
+            apps.own_sandbox("etienne")
+        assert str(raised.value) == said
+    assert [record.getMessage() for record in unexpected(caplog)] == [
+        "unexpected: etienne/shop can't be started: can't start new thread",
+        "unexpected: etienne's sandbox can't be started: can't start new thread",
+    ]
+    # The app's failure is kept a while, as any other. The sandbox's isn't.
+    assert apps.failed("etienne", "shop") is start.exception()
+    assert apps.start("etienne", "shop") is start
+    assert apps.own_sandbox("etienne").health()["ok"] is True
+    assert apps.live("etienne", "shop").runtime.manifest["name"] == "shop"
+
+
 def test_a_publish_during_a_start_is_what_is_served(shop, apps: Apps, monkeypatch) -> None:
     apps.forget("etienne", "shop")
     code = example_code()
