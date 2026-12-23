@@ -23,8 +23,7 @@ over it, with the builder's over `Builder`.
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from functools import cached_property, partial
+from functools import partial
 from typing import Annotated, Any, Literal
 from urllib.parse import urlencode
 
@@ -37,7 +36,7 @@ from pydantic import Field
 
 from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
-from cliquet.mcp_server import REFERENCE_WORKS, AppServer, compact, from_the_author, relayed
+from cliquet.mcp_server import REFERENCE_WORKS, compact, from_the_author, relayed
 from cliquet.tools import (
     EXECUTE,
     REMARK,
@@ -53,7 +52,6 @@ from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.apps import (
     Apps,
     AppStarting,
-    Live,
     UnknownApp,
 )
 from cliquet_server.arguments import (
@@ -88,6 +86,7 @@ from cliquet_server.endpoints import (
     NoRole,
     NotStarted,
     NotYours,
+    Opened,
     Registry,
     UnknownRole,
     app_key,
@@ -101,7 +100,7 @@ from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
-from cliquet_server.roles import NO_ROLE, groups_through, held_roles, role_label
+from cliquet_server.roles import groups_through, held_roles, role_label
 from cliquet_server.sandbox_time import runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
@@ -199,27 +198,6 @@ _TRANSACTION = Annotated[
     str | None, Field(description=programs.TRANSACTION_SCHEMA_FOR_PROGRAMS["description"])
 ]
 _CLAIMS = Annotated[list[str] | None, Field(description=tools.CLAIMS_SCHEMA["description"])]
-
-
-@dataclass
-class Opened:
-    """An app opened for one of the person's roles: its live version and its server."""
-
-    live: Live
-    role: str | None
-    roles: list[str]
-    server: AppServer
-
-    @cached_property
-    def tools(self) -> dict[str, types.Tool]:
-        """The role's tools, by name, as the app's own endpoint lists them: its views,
-        `execute`, `screen_call` and maybe `ask_for_file`."""
-        return {tool.name: tool for tool in self.server.tools}
-
-    @property
-    def app(self) -> str:
-        """The app as this endpoint names it: owner/name."""
-        return f"{self.live.info.login}/{self.live.info.name}"
 
 
 class Me:
@@ -333,7 +311,7 @@ class Me:
         data = {
             "app": opened.app,
             "role": opened.role,
-            "roles": opened.roles,
+            "roles": opened.held,
             "description": opened.live.info.description,
             "instructions": opened.live.instructions,
             "call": call,
@@ -701,15 +679,14 @@ class Me:
             return self._with_page(result, opened, name)
         # A screen wears the app's bar, in `_meta`, which the model never reads.
         if how == SHOW or (how == SCREEN and given["kind"] == "view"):
-            address = opened.role or NO_ROLE
             bar = app_bar(
                 "assistant",
                 self.base_url,
                 person,
                 info,
                 opened.server,
-                address,
-                opened.roles,
+                opened.address,
+                opened.held,
                 pages=self.pages,
                 owner=as_owner(agent),
             )
@@ -724,9 +701,7 @@ class Me:
         has none: the answer stays as it is."""
         if not self.pages:
             return result
-        info = opened.live.info
-        role = opened.role or NO_ROLE
-        page = f"{self.base_url}/apps/{info.login}/{info.name}/{role}?{urlencode({'view': view})}"
+        page = f"{self.base_url}/apps/{opened.app}/{opened.address}?{urlencode({'view': view})}"
         said = f"The person uses it on its page, {page}. {OPEN_PAGE}"
         # One block, as every answer of Cliquet's: the view's words, then its page.
         if not result.content:
@@ -759,7 +734,7 @@ class Me:
         # A role left out is the only one the person holds.
         address = None if role in (None, "") else role
         try:
-            opened = await self.registry.open_for(
+            return await self.registry.open_for(
                 person, login, name, address, only=True, agent=agent
             )
         except NotYours:
@@ -784,7 +759,6 @@ class Me:
             if error.role is None:
                 raise Refusal(name_your_role(app, error.held)) from None
             raise Refusal(not_held(app, error.role, error.held)) from None
-        return Opened(opened.live, opened.role, opened.held, opened.server)
 
 
 # What a call through the wrong one of the person's tools answers, by the right one.
