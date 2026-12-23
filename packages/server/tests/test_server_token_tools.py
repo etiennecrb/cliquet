@@ -98,7 +98,7 @@ def test_a_limited_token_makes_no_token(server: Starlette, address: str) -> None
 
     assert refused.status_code == 403
     staff = (TokenLimit("etienne", "shop", "staff"),)
-    assert refused.json() == {"error": limited_elsewhere("http://127.0.0.1:8800", staff)}
+    assert refused.json() == {"error": limited_elsewhere(server.state.settings, staff)}
     database = server.state.apps.database
     assert len(database.tokens(database.person_by_login("etienne").id)) == 1
 

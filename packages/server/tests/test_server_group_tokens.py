@@ -243,7 +243,7 @@ def test_a_group_token_s_screens_offer_no_manage(server: Starlette) -> None:
 def test_a_group_token_works_at_the_person_s_endpoint_only(server: Starlette, address: str) -> None:
     _, token = chat(server)
     base = server.state.settings.base_url
-    said = group_elsewhere(base, "family")
+    said = group_elsewhere(server.state.settings, "family")
     assert said == (
         f"This token is limited to the group family, at {base}/me/mcp only: connect an "
         f"assistant at {base}/me/mcp, or make another token at {base}/tokens, to reach the rest."

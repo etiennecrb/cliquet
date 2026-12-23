@@ -48,6 +48,7 @@ from cliquet_server.settings import Settings, has_web_sign_in
 from cliquet_server.token_words import (
     expired_token,
     group_elsewhere,
+    invalid_token,
     limited_elsewhere,
     needs_limited_token,
     token_giver,
@@ -726,9 +727,8 @@ class AppEndpoint:
         valid, one that expired, one for everywhere, one limited to a group, or one limited to
         other apps. No answer names an authorization server. A person who must verify their
         email first is told so."""
-        base = self._auth.settings.base_url
-        giver = token_giver(self._auth.settings)
-        needs = needs_limited_token(base, login, name, giver=giver)
+        settings = self._auth.settings
+        needs = needs_limited_token(settings, login, name)
         token = bearer(scope)
         if token is None or not tokens.is_token(token):
             await _unauthorized(scope, receive, send, needs, token is not None)
@@ -736,12 +736,11 @@ class AppEndpoint:
         access = await self._auth.access(token)
         if access is not None and access.expired is not None:
             await self._registry.tell_expired(login, name, access.expired)
-            message = expired_token(base, access.expired.at, giver=giver)
+            message = expired_token(settings, access.expired.at)
             await _unauthorized(scope, receive, send, message, True)
             return None
         if access is None or access.person is None:
-            message = f"The token is invalid or was revoked. {needs}"
-            await _unauthorized(scope, receive, send, message, True)
+            await _unauthorized(scope, receive, send, invalid_token(needs), True)
             return None
         if access.locked_out is not None:
             await _error(scope, receive, send, 403, access.locked_out)
@@ -751,12 +750,11 @@ class AppEndpoint:
             await _error(scope, receive, send, 403, needs)
             return None
         if access.group is not None:
-            refused = group_elsewhere(base, access.group, giver=giver)
-            await _error(scope, receive, send, 403, refused)
+            await _error(scope, receive, send, 403, group_elsewhere(settings, access.group))
             return None
         role = next((one.role for one in limits if (one.login, one.name) == (login, name)), None)
         if role is None:
-            await _error(scope, receive, send, 403, limited_elsewhere(base, limits, giver=giver))
+            await _error(scope, receive, send, 403, limited_elsewhere(settings, limits))
             return None
         return access, role
 

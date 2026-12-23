@@ -25,7 +25,7 @@ from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
 from cliquet_server.roles import NO_ROLE, roles_by_app
 from cliquet_server.sign_in import verify_first
-from cliquet_server.token_words import limits_label, maker_expiring, token_giver
+from cliquet_server.token_words import limits_label, maker_expiring
 
 
 @dataclass(frozen=True)
@@ -127,8 +127,7 @@ async def create_token(
             make, person.id, name, apps.now(), limits, made_by, days
         )
     except MakerExpiring as expiring:
-        giver = token_giver(apps.settings)
-        raise ValueError(maker_expiring(apps.settings.base_url, expiring.at, giver=giver)) from None
+        raise ValueError(maker_expiring(apps.settings, expiring.at)) from None
 
 
 async def check_token(
