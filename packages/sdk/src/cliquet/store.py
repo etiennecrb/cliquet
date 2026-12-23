@@ -889,12 +889,8 @@ def _action(action: str, reverts: str, version: str) -> str | None:
 
 
 def calls_value(calls: list[dict[str, Any]]) -> str:
-    """A program's calls as its commit's `App-Calls` trailer holds them: JSON on one line,
-    whose every space is escaped, so a trailer's single spaces leave it as it is."""
-    text = json.dumps(calls, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
-    # With these separators, a space can only be inside a string, where it is never part of
-    # an escape: `\u0020` reads as the same space.
-    return text.replace(" ", "\\u0020")
+    """A program's calls as its commit's `App-Calls` trailer holds them."""
+    return json_value(calls, sort_keys=True)
 
 
 def _calls(value: str) -> list[dict[str, Any]] | None:
@@ -911,10 +907,10 @@ def _calls(value: str) -> list[dict[str, Any]] | None:
     return calls
 
 
-def json_value(value: Any) -> str:
+def json_value(value: Any, *, sort_keys: bool = False) -> str:
     """A JSON value as a commit's trailer holds it: on one line, every space escaped, so a
     trailer's single spaces leave it as it is."""
-    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
+    text = json.dumps(value, ensure_ascii=True, separators=(",", ":"), sort_keys=sort_keys)
     # With these separators, a space can only be inside a string, where it is never part of
     # an escape: `\u0020` reads as the same space.
     return text.replace(" ", "\\u0020")
