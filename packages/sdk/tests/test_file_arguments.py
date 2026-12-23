@@ -22,7 +22,7 @@ from cliquet.functions import app_functions
 from cliquet.inputs import Asked, Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.manifest import FILE_TOLD, build_manifest
-from cliquet.mcp_server import NO_FILES, AppServer
+from cliquet.mcp_server import NO_FILES, AppServer, Hosting
 from cliquet.runtime import EVERYONE, Committed, Refusal, Runtime
 from cliquet.screens import check, parse
 from cliquet.store import GitStore
@@ -381,7 +381,7 @@ def everything(result: types.CallToolResult) -> str:
 
 def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
     store = Store()
-    server = AppServer(runtime, OWNER, files=store)
+    server = AppServer(runtime, OWNER, hosting=Hosting(files=store))
     tools = {tool.name: tool for tool in server.tools}
     assert ASK_FOR_FILE in tools
     function = app_functions(runtime.manifest, OWNER.role).functions["import_rows"]
@@ -417,7 +417,7 @@ def test_the_file_s_contents_never_reach_the_agent(runtime: Runtime) -> None:
 
 
 def test_a_reference_is_asked_for_an_action_that_takes_a_file(runtime: Runtime) -> None:
-    server = AppServer(runtime, OWNER, files=Store())
+    server = AppServer(runtime, OWNER, hosting=Hosting(files=Store()))
 
     wrong = mcp_call(server, ASK_FOR_FILE, {"action": "listed"})
     other = mcp_call(server, ASK_FOR_FILE, {"action": "import_rows", "argument": "rows"})
@@ -439,8 +439,8 @@ def test_a_server_without_a_store_takes_no_file(runtime: Runtime) -> None:
 
 
 def test_a_server_with_no_upload_page_tells_no_one_to_ask_for_a_file(runtime: Runtime) -> None:
-    pages = AppServer(runtime, OWNER, files=Store())
-    pageless = AppServer(runtime, OWNER, files=Store(), upload_pages=False)
+    pages = AppServer(runtime, OWNER, hosting=Hosting(files=Store()))
+    pageless = AppServer(runtime, OWNER, hosting=Hosting(files=Store(), upload_pages=False))
     told, untold = pages.server.instructions or "", pageless.server.instructions or ""
 
     advice = (
@@ -464,7 +464,7 @@ def test_a_role_without_a_file_action_gets_no_ask_for_file(tmp_path: Path) -> No
     source = (Path(__file__).parent / "tally_app.py").read_text()
     runtime = make_app(tmp_path / "tally", source, {"amounts.txt": ""}, owner=EVERYONE)
     try:
-        server = AppServer(runtime, OWNER, files=Store())
+        server = AppServer(runtime, OWNER, hosting=Hosting(files=Store()))
         assert ASK_FOR_FILE not in {tool.name for tool in server.tools}
     finally:
         runtime.close()

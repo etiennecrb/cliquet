@@ -9,7 +9,7 @@ import pytest
 from inbox_app import ACCOUNT_OWNER, COLLECTOR, DESK, INTAKE, OWNER, READER, Desk, desk_at
 
 from cliquet.errors import Refused
-from cliquet.mcp_server import AppServer
+from cliquet.mcp_server import AppServer, Hosting
 
 MB = 1024 * 1024
 # The desk, whose handler fails as the app's code may.
@@ -84,7 +84,7 @@ def test_a_handler_that_fails_leaves_the_item_kept(tmp_path: Path) -> None:
         kept.append(error)
 
     for desk in desk_at(tmp_path / "desk", FAILING):
-        server = AppServer(desk.rt, COLLECTOR, keep_error=keep)
+        server = AppServer(desk.rt, COLLECTOR, hosting=Hosting(keep_error=keep))
         added = server.inbox_add_from_page("status", "Solved", "", {})
         assert isinstance(added, dict)
         assert added == {
