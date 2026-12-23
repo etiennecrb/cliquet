@@ -1,7 +1,7 @@
 import re
 import sqlite3
-import threading
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 import anyio
 import httpx
@@ -21,6 +21,7 @@ from .server_helpers import (
     act_as,
     app_status,
     app_token,
+    at_once,
     csrf_for,
     member,
     rpc_refusal,
@@ -134,21 +135,8 @@ def test_tokens_made_at_once_never_pass_the_most_nor_repeat(database: Database) 
         database.create_token(sam.id, f"token {number}", NOW)
     # Sixteen requests at the same moment: one more fits, and one name once.
     makes = [(sam.id, f"more {number}") for number in range(8)] + [(ann.id, "laptop")] * 8
-    start = threading.Barrier(len(makes))
-    refused: list[str] = []
-
-    def make(person_id: int, name: str) -> None:
-        start.wait()
-        try:
-            database.create_token(person_id, name, NOW)
-        except ValueError as error:
-            refused.append(str(error))
-
-    threads = [threading.Thread(target=make, args=one) for one in makes]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    raised = at_once(*(partial(database.create_token, *one, NOW) for one in makes))
+    refused = [str(error) for error in raised if error is not None]
 
     assert len(database.tokens(sam.id)) == tokens.MAX_TOKENS
     assert [one.name for one in database.tokens(ann.id)] == ["laptop"]

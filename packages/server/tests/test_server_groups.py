@@ -3,9 +3,6 @@ through the one rule that says who reaches what. A member who leaves loses it, a
 of their own apps with it go. A token limited to a group is kept with its group: what it
 reaches is in test_server_group_tokens.py."""
 
-import threading
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
 
@@ -41,6 +38,7 @@ from .server_helpers import (
     app_client,
     app_token,
     at_app,
+    at_once,
     call,
     member,
     program,
@@ -453,22 +451,6 @@ def test_the_embedding_app_sets_a_group_s_members(database: Database) -> None:
     assert not database.delete_group("family")
     with pytest.raises(GroupRefused, match="There is no group family here"):
         database.add_to_group("family", "ann", NOW)
-
-
-def at_once(*calls: Callable[[], object]) -> list[Exception | None]:
-    """Run the calls in threads that start together, and give what each raised, or None."""
-    start = threading.Barrier(len(calls))
-
-    def run(call: Callable[[], object]) -> Exception | None:
-        start.wait(timeout=10)
-        try:
-            call()
-        except Exception as error:
-            return error
-        return None
-
-    with ThreadPoolExecutor(len(calls)) as pool:
-        return list(pool.map(run, calls))
 
 
 def test_two_adds_of_one_person_at_once_both_hold(database: Database) -> None:

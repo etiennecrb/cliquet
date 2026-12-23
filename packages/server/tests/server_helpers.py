@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -90,6 +91,22 @@ def network_loads(page: str) -> list[str]:
 APPS = Path(__file__).parents[2] / "sdk" / "tests" / "apps"
 EXAMPLES = Path(__file__).parents[1] / "src" / "cliquet_server" / "builder" / "examples"
 SDK = Path(__file__).parents[3] / "packages" / "sdk"
+
+
+def at_once(*calls: Callable[[], object]) -> list[Exception | None]:
+    """Run the calls in threads that start together, and give what each raised, or None."""
+    start = threading.Barrier(len(calls))
+
+    def run(call: Callable[[], object]) -> Exception | None:
+        start.wait(timeout=30)
+        try:
+            call()
+        except Exception as error:
+            return error
+        return None
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(run, calls))
 
 
 def sdk_copy(target: Path, changed: str | None = None) -> Path:

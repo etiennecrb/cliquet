@@ -2,14 +2,14 @@
 never a secret. At most `MAX_WEBHOOKS` per app, and they go with their app."""
 
 import re
-import threading
 from datetime import timedelta
+from functools import partial
 
 import pytest
 
 from cliquet_server.db import MAX_WEBHOOK_STATUS, MAX_WEBHOOKS, Database, WebhookInfo
 
-from .server_helpers import NOW
+from .server_helpers import NOW, at_once
 
 INTAKE = "https://runner.example.com/webhooks/intake"
 
@@ -77,21 +77,8 @@ def test_webhooks_added_at_once_never_pass_the_most_nor_repeat(database: Databas
         ("support", "intake", f"{INTAKE}/more/{number}") for number in range(8)
     ]
     adds += [("notes", None, INTAKE)] * 8
-    start = threading.Barrier(len(adds))
-    refused: list[str] = []
-
-    def add(name: str, role: str | None, url: str) -> None:
-        start.wait()
-        try:
-            database.add_webhook("sam", name, role, url, NOW)
-        except ValueError as error:
-            refused.append(str(error))
-
-    threads = [threading.Thread(target=add, args=one) for one in adds]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    raised = at_once(*(partial(database.add_webhook, "sam", *one, NOW) for one in adds))
+    refused = [str(error) for error in raised if error is not None]
 
     assert len(database.webhooks("sam", "support")) == MAX_WEBHOOKS
     assert len(database.webhooks("sam", "notes")) == 1
