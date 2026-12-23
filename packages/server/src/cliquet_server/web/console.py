@@ -1201,7 +1201,7 @@ def _files(apps: Apps, live: Live) -> dict[str, Any]:
     return {"files": files, "more_files": max(0, len(listed) - _SHOWN_FILES)}
 
 
-# The four kinds of things an app is made of, in the order the console shows them.
+# The kinds of tools an app has, in the order the console shows them.
 _KINDS = [
     ("action", "Actions", "Change the data. Each change is checked against the rules, then kept."),
     ("query", "Queries", "Answer questions. They read the data and change nothing."),

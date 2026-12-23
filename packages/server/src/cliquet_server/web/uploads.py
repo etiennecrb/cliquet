@@ -138,7 +138,6 @@ class FileUploads:
             "here": "",
             "app": f"{pending.login}/{pending.name}",
             "action": pending.action,
-            "argument": pending.argument,
             "reference": pending.reference,
             "file_name": pending.file_name,
             "size": None if pending.size is None else readable_size(pending.size),

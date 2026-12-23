@@ -1,8 +1,8 @@
 """The server's web pages: the console, where people build and manage apps, and each app's own
 pages, where people use it.
 
-Each area is in its own module: `console`, `data_files`, `app_pages`, `build` and `download`,
-with what they share in `common`. This module puts their routes together.
+Each area is in its own module, with what they share in `common`. This module puts their routes
+together.
 """
 
 import hashlib
