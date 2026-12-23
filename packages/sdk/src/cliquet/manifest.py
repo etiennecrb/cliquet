@@ -250,6 +250,8 @@ def _field_names(
 
 @dataclass(frozen=True)
 class LoadedApp:
+    """An app, with the module and the file it was read from."""
+
     app: App
     module: ModuleType
     path: Path
@@ -298,6 +300,7 @@ def build_manifest(path: str | Path, module_name: str = "app") -> dict[str, Any]
 
 
 def manifest_of(loaded: LoadedApp) -> dict[str, Any]:
+    """The manifest of a loaded app. Raises `AppError` with every problem found."""
     app, file = loaded.app, loaded.path.name
     problems: list[Problem] = []
     script = _script(loaded.source, file, problems)

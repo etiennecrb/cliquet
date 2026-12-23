@@ -21,11 +21,11 @@ from .formats import (
 )
 from .grid_calls import row_actions_problem, row_edits_problem
 
-# A grid's columns: a field each, shown in the charts' formats, as text or as a date.
 _GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by", "actions"})
 # The tools a grid can show, and how close its rows sit.
 _GRID_TOOLS = ("sort", "search", "filters", "pages")
 _GRID_DENSITIES = ("normal", "compact")
+# A grid's columns: a field each, shown in the charts' formats, as text or as a date.
 _COLUMN_KEYS = frozenset(
     {"field", "header", "format", "total", "tone", "tones", "link", "detail", "edit"}
 )
