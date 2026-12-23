@@ -539,15 +539,19 @@ class _Tail:
                         del self._data[: len(self._data) - self.size]
 
     def kept(self) -> bytes:
-        """The bytes kept, once the process stopped. Read to the end first, unless a process
-        that got away holds the output open: that one is waited for 5 seconds at most."""
-        self._reader.join(timeout=5)
+        """The bytes kept so far."""
         with self._lock:
             return bytes(self._data)
 
+    def at_end(self) -> bytes:
+        """The bytes kept of a process that stopped, once the rest is read. When one that got
+        away holds the output open, its end is waited for 5 seconds at most."""
+        self._reader.join(timeout=5)
+        return self.kept()
+
     def tail(self, characters: int = 2000) -> str:
-        """The last characters kept, as text, once the process stopped."""
-        return self.kept().decode(errors="replace")[-characters:]
+        """The last characters of a process that stopped, as text."""
+        return self.at_end().decode(errors="replace")[-characters:]
 
 
 @dataclass
@@ -1013,7 +1017,7 @@ def _run_limited(
         code = started.code(max(deadline - time.monotonic(), 0))
     finally:
         started.stop()
-    return code, out.kept(), b"" if err is None else err.kept()
+    return code, out.at_end(), b"" if err is None else err.at_end()
 
 
 # The sandbox
