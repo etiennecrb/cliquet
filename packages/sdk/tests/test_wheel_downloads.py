@@ -6,27 +6,30 @@ import io
 import socket
 import ssl
 import urllib.error
+from collections.abc import Sequence
 from email.message import Message
 from pathlib import Path
 
 import pytest
 
 from cliquet import wheels as wheels_module
-from cliquet.wheels import Wheel, Wheels, WheelUnavailable
+from cliquet.wheels import Wheel, WheelError, Wheels, WheelUnavailable
 
 
 def _flaky_index(
-    monkeypatch: pytest.MonkeyPatch, failures: list[Exception], content: bytes
+    monkeypatch: pytest.MonkeyPatch, failures: Sequence[Exception | bytes], content: bytes
 ) -> list[str]:
-    """Make the index fail with each of `failures` in turn, then answer `content`, and give
-    the list of the URLs asked for. Nothing reaches the network."""
+    """Make the index fail with each of `failures` in turn, an error or an answer cut short,
+    then answer `content`, and give the list of the URLs asked for. Nothing reaches the
+    network."""
     asked: list[str] = []
 
     def urlopen(url: str, timeout: float) -> io.BytesIO:
         asked.append(url)
-        if len(asked) <= len(failures):
-            raise failures[len(asked) - 1]
-        return io.BytesIO(content)
+        answer = failures[len(asked) - 1] if len(asked) <= len(failures) else content
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
 
     monkeypatch.setattr(wheels_module.urllib.request, "urlopen", urlopen)
     return asked
@@ -61,6 +64,30 @@ def test_a_download_that_keeps_failing_says_so_after_its_tries(
         wheels.path(_wheel_of(content))
     assert len(asked) == 3
     assert not any(path.is_file() for path in (tmp_path / "cache").rglob("*"))
+
+
+def test_a_download_cut_short_is_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"a wheel"
+    asked = _flaky_index(monkeypatch, [b"a wh"], content)
+    found = Wheels(tmp_path / "cache", retry_delays=(0, 0)).path(_wheel_of(content))
+    assert found.read_bytes() == content
+    assert len(asked) == 2
+
+
+def test_a_download_cut_short_each_time_says_so_rather_than_blame_the_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"a wheel"
+    asked = _flaky_index(monkeypatch, [b"a wh"] * 3, content)
+    with pytest.raises(WheelUnavailable, match=r"can't be downloaded: .* after 4 of 7 bytes"):
+        Wheels(tmp_path / "cache", retry_delays=(0, 0)).path(_wheel_of(content))
+    assert len(asked) == 3
+    # A whole file with another content is still the wheel's own problem.
+    _flaky_index(monkeypatch, [], b"a whale")
+    with pytest.raises(WheelError, match="doesn't match its hash"):
+        Wheels(tmp_path / "cache").path(_wheel_of(content))
 
 
 def test_a_wheel_the_index_hasn_t_got_is_not_asked_for_again(

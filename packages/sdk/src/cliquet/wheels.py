@@ -209,6 +209,9 @@ class Wheels:
                 digest.update(chunk)
                 out.write(chunk)
         if digest.hexdigest() != wheel.sha256:
+            if size < wheel.size:
+                # `read` says nothing of a connection that closed early.
+                raise ConnectionError(f"the answer ended after {size} of {wheel.size} bytes")
             raise WheelError(f"{wheel.name} doesn't match its hash: it was not kept")
 
     def _lock_now(
