@@ -890,9 +890,8 @@ class Console:
         """Take one role of the app back from a member: their row's, the others stay."""
 
         async def remove(live: Live, form: Any) -> Said:
-            role = request.path_params["role"]
+            person_id, role = request.path_params["person_id"], request.path_params["role"]
             try:
-                person_id = int(request.path_params["person_id"])
                 await anyio.to_thread.run_sync(
                     self.apps.database.remove_member,
                     live.info.login,
