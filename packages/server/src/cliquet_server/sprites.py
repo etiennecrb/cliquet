@@ -41,6 +41,7 @@ from cliquet_server.executor import (
     SandboxFault,
     SdkArchive,
     Traffic,
+    call_of,
     new_sandbox_token,
     owned,
     save_or_destroy,
@@ -260,20 +261,17 @@ class SpritesApi:
     def get(self, name: str, timeout: httpx.Timeout | float = API_TIMEOUT) -> dict[str, Any] | None:
         """The Sprite, or None when it doesn't exist."""
         response = self._request("GET", f"/v1/sprites/{name}", timeout=timeout)
-        if response.status_code == 404:
-            return None
-        return self._json(response, "GET", f"/v1/sprites/{name}")
+        return None if response.status_code == 404 else self._json(response)
 
     def create(self, name: str) -> dict[str, Any]:
         """Make a Sprite, and return it."""
-        response = self._request("POST", "/v1/sprites", json={"name": name})
-        return self._json(response, "POST", "/v1/sprites")
+        return self._json(self._request("POST", "/v1/sprites", json={"name": name}))
 
     def destroy(self, name: str) -> None:
         """Destroy the Sprite. A missing one is fine."""
         response = self._request("DELETE", f"/v1/sprites/{name}")
         if response.status_code != 404:
-            self._answer(response, "DELETE", f"/v1/sprites/{name}")
+            self._check(response)
 
     def exec(
         self,
@@ -288,30 +286,25 @@ class SpritesApi:
         for key, value in (env or {}).items():
             params.append(("env", f"{key}={value}"))
         path = f"/v1/sprites/{name}/exec"
-        response = self._request("POST", path, params=params, timeout=timeout)
-        self._answer(response, "POST", path)
+        response = self._check(self._request("POST", path, params=params, timeout=timeout))
         return parse_exec(response.content)
 
     def write(self, name: str, path: str, content: bytes) -> None:
         """Write a file in the Sprite."""
         target = f"/v1/sprites/{name}/fs/write"
-        response = self._request("PUT", target, params={"path": path}, content=content)
-        self._answer(response, "PUT", target)
+        self._check(self._request("PUT", target, params={"path": path}, content=content))
 
     def set_policy(self, name: str, kind: str, body: dict[str, Any]) -> None:
         """Set one of the Sprite's policies: `network` or `resources`."""
         if kind not in POLICY_KINDS:
             raise ValueError(f"no such policy: {kind}. The policies are network and resources")
-        path = f"/v1/sprites/{name}/policy/{kind}"
-        response = self._request("POST", path, json=body)
-        self._answer(response, "POST", path)
+        self._check(self._request("POST", f"/v1/sprites/{name}/policy/{kind}", json=body))
 
     def policy(self, name: str, kind: str) -> dict[str, Any]:
         """One of the Sprite's policies, as it reads back."""
         if kind not in POLICY_KINDS:
             raise ValueError(f"no such policy: {kind}. The policies are network and resources")
-        path = f"/v1/sprites/{name}/policy/{kind}"
-        return self._json(self._request("GET", path), "GET", path)
+        return self._json(self._request("GET", f"/v1/sprites/{name}/policy/{kind}"))
 
     def close(self) -> None:
         """Close the HTTP connection."""
@@ -324,18 +317,21 @@ class SpritesApi:
             error_id = report(error, f"can't reach Sprites: {error}")
             raise SandboxAway(f"can't reach Sprites. Error {error_id} has the details.") from error
 
-    def _answer(self, response: httpx.Response, method: str, path: str) -> None:
-        if 200 <= response.status_code < 300:
-            return
-        message = response.text[:300]
-        raise SandboxError(f"Sprites answered {response.status_code} to {method} {path}: {message}")
+    def _check(self, response: httpx.Response) -> httpx.Response:
+        """The same response, when Sprites did what was asked of it."""
+        if response.is_success:
+            return response
+        raise SandboxError(
+            f"Sprites answered {response.status_code} to {call_of(response)}: {response.text[:300]}"
+        )
 
-    def _json(self, response: httpx.Response, method: str, path: str) -> Any:
-        self._answer(response, method, path)
+    def _json(self, response: httpx.Response) -> Any:
         try:
-            return response.json()
+            return self._check(response).json()
         except ValueError as error:
-            raise SandboxError(f"Sprites answered {method} {path} with no JSON: {error}") from error
+            raise SandboxError(
+                f"Sprites answered {call_of(response)} with no JSON: {error}"
+            ) from error
 
 
 def _wake_told(health: dict[str, Any], failure: SandboxError | None, awake: float) -> str:

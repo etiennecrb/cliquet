@@ -861,6 +861,11 @@ def save_or_destroy(
     raise OwnerGone(DELETED)
 
 
+def call_of(response: httpx.Response) -> str:
+    """The call that a response answers, as an error names it: its method and its path."""
+    return f"{response.request.method} {response.request.url.path}"
+
+
 def new_sandbox_token() -> str:
     """A new token, which a sandbox asks of every call."""
     return secrets.token_hex(24)
