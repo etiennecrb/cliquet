@@ -74,19 +74,7 @@ class CallerClaims:
         sent_trailers(request_id, None, None)
         wanted = self._keys(caller, keys)
         length = self._length(wanted, minutes)
-        effect = next(
-            (key for key in wanted if claim_rules.key_kind(key) in self.app.declared.effects), None
-        )
-        if effect is not None and len(wanted) > 1:
-            raise InvalidArguments(
-                f"{effect} is an effect's key, which is claimed alone: take one claim per effect."
-            )
-        if effect is not None and transaction is not None:
-            # A claim that ends with its transaction would leave the effect ambiguous.
-            raise InvalidArguments(
-                f"{effect} is an effect's key, whose claim outlives any transaction: claim it "
-                f"without {TRANSACTION_ARGUMENT}."
-            )
+        effect = self._effect(wanted, transaction)
         with self.app.locked() as now:
             if transaction is not None:
                 transaction = self.app.transactions.open(caller.id, transaction, now).id
@@ -111,15 +99,35 @@ class CallerClaims:
                 transaction=transaction,
                 owner=self.app.is_owner(caller),
             )
-            if isinstance(record, cl.Record):
-                # Claimed, an item dismissed from what needs you is no longer.
-                for key in filter(self.items.kind_of, wanted):
-                    self.app.inbox.dismiss(key, False)
-            if state is not None and isinstance(record, cl.Record) and state.claim != record.id:
+            if not isinstance(record, cl.Record):
+                return record
+            # Claimed, an item dismissed from what needs you is no longer.
+            for key in filter(self.items.kind_of, wanted):
+                self.app.inbox.dismiss(key, False)
+            if state is not None and state.claim != record.id:
                 # Claimed again: its state names the claim, once the claim is written.
                 state.set(fx.CLAIMED, now, claim=record.id, until=record.until)
                 self.app.outbox.save(state)
             return record
+
+    def _effect(self, wanted: list[str], transaction: str | None) -> str | None:
+        """The effect's key among those wanted, or None. Raises `InvalidArguments` when it isn't
+        claimed alone, or in a transaction."""
+        effects = self.app.declared.effects
+        effect = next((key for key in wanted if claim_rules.key_kind(key) in effects), None)
+        if effect is None:
+            return None
+        if len(wanted) > 1:
+            raise InvalidArguments(
+                f"{effect} is an effect's key, which is claimed alone: take one claim per effect."
+            )
+        if transaction is not None:
+            # A claim that ends with its transaction would leave the effect ambiguous.
+            raise InvalidArguments(
+                f"{effect} is an effect's key, whose claim outlives any transaction: claim it "
+                f"without {TRANSACTION_ARGUMENT}."
+            )
+        return effect
 
     def renew(self, caller: Caller, claim: object, minutes: object = None) -> cl.Record | Refusal:
         """Make a live claim the caller took, with the same token, end `minutes` from now, by
