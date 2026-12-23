@@ -1219,9 +1219,9 @@ def _refuse_if_not_theirs(owner_id: str, owner: _Owner, login: str) -> None:
         )
 
 
-# The work a route about one version does, in a thread: with the owner the request names, the
+# The work a route about one version does, in a thread: with what starts its owner's app code, the
 # version's folder and the request's body, it gives the answer and its status.
-type _VersionWork = Callable[[_Owner, Path, dict[str, Any]], tuple[dict[str, Any], int]]
+type _VersionWork = Callable[[Starter, Path, dict[str, Any]], tuple[dict[str, Any], int]]
 
 
 def create_sandbox(
@@ -1291,7 +1291,7 @@ def create_sandbox(
                 raise _Refusal(422, "not JSON")
             folder = owner.folder / app_name / version
             answer, status = await anyio.to_thread.run_sync(
-                work, owner, folder, body, limiter=threads
+                work, owner.starter, folder, body, limiter=threads
             )
             return _Answer(answer, status_code=status)
 
@@ -1619,7 +1619,7 @@ class _Building:
 def _put(
     building: _Building,
     lock_for: Callable[[Path], threading.Lock],
-    owner: _Owner,
+    starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
@@ -1638,7 +1638,7 @@ def _put(
         found = version_id(bundle)
         if found != version:
             return {"error": f"these files are version {found}, not {version}"}, 422
-        return _build(building, owner.starter, folder, bundle, body)
+        return _build(building, starter, folder, bundle, body)
 
 
 def _unbase64(name: str, text: Any) -> bytes:
@@ -1859,13 +1859,13 @@ def _lock_text(folder: Path) -> str:
 
 
 def _run(
-    pool: WorkerPool, owner: _Owner, folder: Path, body: dict[str, Any]
+    pool: WorkerPool, starter: Starter, folder: Path, body: dict[str, Any]
 ) -> tuple[dict[str, Any], int]:
     python = _built(folder)["python"]
-    return pool.request(folder, body, python=python, starter=owner.starter), 200
+    return pool.request(folder, body, python=python, starter=starter), 200
 
 
-def _test(owner: _Owner, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+def _test(starter: Starter, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     python = _built(folder)["python"]
     command = [python, "-c", _IN_APP, "test", str(folder), "-q", "--color=no"]
     only = body.get("only")
@@ -1873,7 +1873,7 @@ def _test(owner: _Owner, folder: Path, body: dict[str, Any]) -> tuple[dict[str, 
         command += ["-k", str(only)]
     # Four bytes per character at most: the last characters are all kept.
     code, output, _ = _run_limited(
-        command, folder, TEST_SECONDS, MEMORY_LIMIT, TEST_OUTPUT * 4, True, owner.starter
+        command, folder, TEST_SECONDS, MEMORY_LIMIT, TEST_OUTPUT * 4, True, starter
     )
     if code is None:
         return {
@@ -1966,7 +1966,7 @@ def _preview_answer(stdout: str) -> dict[str, Any]:
 
 def _pictures(
     semaphore: threading.Semaphore,
-    owner: _Owner,
+    starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
@@ -1980,7 +1980,7 @@ def _pictures(
         arguments += ["--view", str(view)]
     with semaphore:
         code, stdout, stderr = _run_preview(
-            python, arguments, folder, 180, {"files": body["files"]}, owner.starter
+            python, arguments, folder, 180, {"files": body["files"]}, starter
         )
         taken = _preview_answer(stdout)
         if code != 0:
@@ -2003,7 +2003,7 @@ def _pictures(
 
 def _script(
     semaphore: threading.Semaphore,
-    owner: _Owner,
+    starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
@@ -2019,7 +2019,7 @@ def _script(
     script = {"view": view, "width": body.get("width", 768), "steps": steps}
     given = {"files": body["files"], "script": script}
     with semaphore:
-        code, stdout, stderr = _run_preview(python, arguments, folder, 120, given, owner.starter)
+        code, stdout, stderr = _run_preview(python, arguments, folder, 120, given, starter)
         if code != 0:
             return {"error": stderr[-2000:]}, 422
         result = _preview_answer(stdout)
