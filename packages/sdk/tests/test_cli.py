@@ -475,13 +475,14 @@ def test_serve_without_monty_says_how_to_install_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from cliquet import cli, sandbox
+    from cliquet.cli.serving import NO_MONTY
 
     app = new_app(tmp_path / "groceries", lock=False)
     monkeypatch.setattr(sandbox, "monty_binary", lambda: None)
     monkeypatch.delenv("CLIQUET_PROGRAMS_PYTHON", raising=False)
     assert cli.main(["serve", str(app)]) == 1
-    assert capsys.readouterr().err == f"cliquet: {cli.NO_MONTY}\n"
-    assert "cliquet-sdk[interpreter]" in cli.NO_MONTY
+    assert capsys.readouterr().err == f"cliquet: {NO_MONTY}\n"
+    assert "cliquet-sdk[interpreter]" in NO_MONTY
 
 
 @pytest.mark.usefixtures("in_app_env")
@@ -628,7 +629,7 @@ def test_the_sandbox_takes_its_launcher_and_its_shard_from_flags_or_the_environm
 
 
 def test_a_stale_socket_is_replaced() -> None:
-    from cliquet.cli import clear_socket
+    from cliquet.cli.sandbox import clear_socket
 
     # A unix socket's path is short: a test's own folder is too long for one.
     folder = Path(tempfile.mkdtemp(prefix="cliquet-socket-"))
