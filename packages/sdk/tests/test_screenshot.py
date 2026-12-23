@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import struct
@@ -232,6 +233,21 @@ def test_a_program_that_exits_before_the_first_command_is_reported(
     monkeypatch.setattr(screenshot.Browser, "_send", after_its_exit)
     with pytest.raises(StoreError, match=f"{program} didn't answer"):
         screenshot.Browser(str(program))
+
+
+def test_a_browser_that_can_t_be_started_leaves_nothing_open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def refuse(*args: Any, **options: Any) -> None:
+        raise BlockingIOError("Resource temporarily unavailable")
+
+    monkeypatch.setattr(screenshot.subprocess, "Popen", refuse)
+    monkeypatch.setattr(screenshot.tempfile, "tempdir", str(tmp_path))
+    before = os.listdir("/dev/fd")
+    with pytest.raises(StoreError, match="/a/browser can't be started: Resource temporarily"):
+        screenshot.Browser("/a/browser")
+    assert os.listdir("/dev/fd") == before
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_browser_stays_off_the_network(tmp_path: Path) -> None:
