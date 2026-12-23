@@ -6,6 +6,8 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any, TypeIs
 
+from cliquet.json_schema import defined
+
 DEFAULT_MINUTES = 30
 """A claim's length, in minutes, when its kind gives none."""
 
@@ -143,6 +145,5 @@ def is_text_schema(schema: Any, defs: Any) -> bool:
     `None`, nor a string with a format, such as a date or a file, whose text has several
     forms for one value."""
     if isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
-        name = schema["$ref"].removeprefix("#/$defs/")
-        schema = defs.get(name) if isinstance(defs, dict) else None
+        schema = defined(schema["$ref"], {"$defs": defs})
     return isinstance(schema, dict) and schema.get("type") == "string" and "format" not in schema

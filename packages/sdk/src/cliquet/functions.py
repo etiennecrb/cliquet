@@ -15,6 +15,7 @@ from typing import Any, Final, Literal
 from pydantic import TypeAdapter
 
 from cliquet.execution import Namespace, by_position, keyword_only
+from cliquet.json_schema import properties_of, required_of
 from cliquet.schema_types import (
     NONE,
     TYPING,
@@ -558,13 +559,11 @@ class _Source:
 
 def _parameters(schema: Any, types: Types, hint: str) -> tuple[_Parameter, ...]:
     """The parameters a function's arguments' schema gives, in its order."""
-    if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
-        return ()
-    required = schema.get("required", [])
+    required = required_of(schema)
     found = []
-    for name, sub in schema["properties"].items():
+    for name, sub in properties_of(schema).items():
         kind = types.of(sub, schema, hint + class_name(name))
-        needed = isinstance(required, list) and name in required
+        needed = name in required
         default = sub.get("default", _NO_DEFAULT) if isinstance(sub, dict) else _NO_DEFAULT
         if not needed and default is _NO_DEFAULT:
             kind = union([kind, NONE])

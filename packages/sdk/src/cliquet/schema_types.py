@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from cliquet.execution import ALIASES
+from cliquet.json_schema import properties_of, required_of
 
 
 @dataclass(frozen=True)
@@ -342,8 +343,8 @@ class Types:
         return Named("list", (ANY,))
 
     def _object(self, schema: dict[str, Any], walk: _Walk, hint: str) -> PyType:
-        properties = schema.get("properties")
-        if isinstance(properties, dict) and properties:
+        properties = properties_of(schema)
+        if properties:
             return Named(self._record(schema, properties, walk, hint))
         values = schema.get("additionalProperties")
         if isinstance(values, dict):
@@ -362,8 +363,7 @@ class Types:
         if walk.ref is not None:
             self._pending[walk.ref] = name
         inside = replace(walk, ref=None)
-        required = schema.get("required", [])
-        required = required if isinstance(required, list) else []
+        required = required_of(schema)
         keys = tuple(
             Key(
                 key,

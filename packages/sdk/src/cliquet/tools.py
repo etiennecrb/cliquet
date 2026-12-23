@@ -20,6 +20,7 @@ from typing import Any, Final, get_args
 from pydantic_core.core_schema import ErrorType
 
 from cliquet import claim_rules
+from cliquet.json_schema import properties_of
 from cliquet.limits import MAX_INBOX_ADD, amount_text
 
 # What no name of an app's own may start with: what Cliquet does itself has names that do,
@@ -1130,9 +1131,7 @@ def view_problem(view: dict[str, Any]) -> str | None:
             f"The view {name} can't be offered: {listed(list(CLIQUET_TOOLS))} are the names of "
             "Cliquet's own tools on every app's endpoint, beside one per view. Rename the view."
         )
-    schema = view.get("input_schema")
-    properties = schema.get("properties") if isinstance(schema, dict) else None
-    if isinstance(properties, dict) and TRANSACTION in properties:
+    if TRANSACTION in properties_of(view.get("input_schema")):
         return (
             f"The view {name} can't be offered: it takes an argument named {TRANSACTION}, "
             "which Cliquet adds to every view's tool, for the transaction it is shown in. Rename "

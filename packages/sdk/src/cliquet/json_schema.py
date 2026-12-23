@@ -9,6 +9,20 @@ from datetime import datetime, time
 from typing import Any, Literal
 
 
+def properties_of(schema: object) -> dict[str, Any]:
+    """The schema of each property an object's schema names, by name: none for any other."""
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    return properties if isinstance(properties, dict) else {}
+
+
+def required_of(schema: object) -> set[str]:
+    """The names of the properties an object's schema requires: none for any other."""
+    required = schema.get("required") if isinstance(schema, dict) else None
+    if not isinstance(required, list):
+        return set()
+    return {name for name in required if isinstance(name, str)}
+
+
 def result_is_wrapped(output_schema: dict[str, Any] | None) -> bool:
     """MCP results are objects: a query returning anything else is served as {"result": ...}."""
     return output_schema is not None and output_schema.get("type") != "object"
@@ -37,16 +51,13 @@ def result_fields(output_schema: object) -> tuple[set[str], bool] | None:
             model = _model_of(others[0], output_schema) if len(others) == 1 else None
     if model is None:
         return {WHOLE_RESULT}, True
-    properties = model.get("properties")
-    return {str(name) for name in properties} if isinstance(properties, dict) else set(), False
+    return set(properties_of(model)), False
 
 
 def _model_of(schema: object, root: dict[str, Any]) -> dict[str, Any] | None:
     """The object schema `schema` is, or refers to within `root`'s `$defs`, or None."""
     if isinstance(schema, dict) and isinstance(ref := schema.get("$ref"), str):
-        defs = root.get("$defs")
-        name = ref.removeprefix("#/$defs/")
-        schema = defs.get(name) if isinstance(defs, dict) and name != ref else None
+        schema = defined(ref, root)
     if isinstance(schema, dict) and schema.get("type") == "object":
         return schema
     return None
@@ -196,11 +207,9 @@ def _fits_type(
     if kind == "object":
         if not isinstance(value, dict):
             return False
-        properties = schema.get("properties")
-        properties = properties if isinstance(properties, dict) else {}
-        required = schema.get("required")
-        if isinstance(required, list) and any(name not in value for name in required):
+        if any(name not in value for name in required_of(schema)):
             return False
+        properties = properties_of(schema)
         # A dict's values fit `additionalProperties`; a model's other keys are left to the call.
         others = schema.get("additionalProperties")
         return all(

@@ -1063,8 +1063,7 @@ def _bulk_items(args: dict[str, str], schema: Any) -> object | None:
 
 def _property(schema: Any, name: str) -> object:
     """The schema of the argument `name` of a function's input schema, or None."""
-    properties = schema.get("properties") if isinstance(schema, dict) else None
-    return properties.get(name) if isinstance(properties, dict) else None
+    return json_schema.properties_of(schema).get(name)
 
 
 def _bulk_problem(
@@ -1231,8 +1230,7 @@ def _row_arguments_problem(
     with `fix`."""
     if "when" in entry and row.get(entry["when"]) is not True:
         return None
-    properties = schema.get("properties") if isinstance(schema, dict) else None
-    properties = properties if isinstance(properties, dict) else {}
+    properties = json_schema.properties_of(schema)
     for argument, field in entry.get("args", {}).items():
         value = row.get(field)
         if value is None:
