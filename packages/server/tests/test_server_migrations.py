@@ -6,9 +6,9 @@ from typing import Any
 import pytest
 
 from cliquet.context import Caller
+from cliquet.outcomes import Committed
 from cliquet.sandbox import version_id
 from cliquet.transactions import TransactionEnded
-from cliquet.worker import Committed
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.publishing import Publishing

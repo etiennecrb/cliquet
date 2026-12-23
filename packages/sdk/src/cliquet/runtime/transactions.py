@@ -11,8 +11,8 @@ from typing import Any
 from cliquet import claims as cl
 from cliquet import transactions as tx
 from cliquet.context import Caller
+from cliquet.outcomes import Committed, Outcome, Refusal
 from cliquet.store import Entry
-from cliquet.worker import Committed, Outcome, Refusal
 
 from .call_keys import Marks, Reliance
 from .claims import CallerClaims

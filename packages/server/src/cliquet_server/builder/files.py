@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from cliquet.files import Kind
 from cliquet.limits import MAX_DATA_FILE, MAX_QUERY_ANSWER, amount_text
-from cliquet.worker import json_length
+from cliquet.wire import json_length
 from cliquet_server.db import AppInfo
 
 from .drafts import MAX_FILE, check_path

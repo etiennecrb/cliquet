@@ -9,9 +9,10 @@ from cliquet import transactions as tx
 from cliquet.errors import SafeError
 from cliquet.execution import Failed
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
+from cliquet.outcomes import Refusal
 from cliquet.store import HIDDEN_FIELDS, NULL_ID, Entry
 from cliquet.tools import DATA_VERSION
-from cliquet.worker import Refusal, json_length
+from cliquet.wire import json_length
 
 # What an action called with the version of data that changed since is refused with: Cliquet's
 # fixed words, for every caller. It says nothing of what changed.

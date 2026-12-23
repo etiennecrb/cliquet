@@ -23,13 +23,10 @@ from cliquet.errors import (
 from cliquet.files import data_name_problem, declares
 from cliquet.inputs import Input
 from cliquet.limits import MAX_DATA, MAX_RESULT, amount_text, size_text
-from cliquet.worker import (
+from cliquet.outcomes import Changes, Checked, Refusal, WrongArguments
+from cliquet.wire import (
     MAX_TRACEBACK,
     NAMED_OPS,
-    Changes,
-    Checked,
-    Refusal,
-    WrongArguments,
     claims_json,
     effects_json,
     json_length,

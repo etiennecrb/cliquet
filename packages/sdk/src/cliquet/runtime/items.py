@@ -14,6 +14,7 @@ from cliquet import inbox as ib
 from cliquet.context import Caller
 from cliquet.errors import Denied, Refused
 from cliquet.inputs import Input, Upload
+from cliquet.outcomes import InvalidArguments, Refusal
 from cliquet.tools import (
     CLIQUET,
     INBOX,
@@ -24,7 +25,6 @@ from cliquet.tools import (
     INBOX_STATUSES,
     listed,
 )
-from cliquet.worker import InvalidArguments, Refusal
 
 from .answers import bounded
 from .declared import completes_by_argument

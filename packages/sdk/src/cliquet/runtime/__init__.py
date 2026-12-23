@@ -7,7 +7,7 @@ in a sandbox. The runtime relies on the manifest, and otherwise only calls the e
 """
 
 from cliquet.context import Caller
-from cliquet.worker import Committed, InvalidArguments, Outcome, Refusal
+from cliquet.outcomes import Committed, InvalidArguments, Outcome, Refusal
 
 from .answers import (
     CHANGED,

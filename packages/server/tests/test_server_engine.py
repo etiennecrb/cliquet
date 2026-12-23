@@ -16,9 +16,10 @@ from cliquet.errors import AppError, Denied, Problem, Refused, from_app
 from cliquet.icons import drawings
 from cliquet.limits import MAX_DATA
 from cliquet.mcp_server import AppServer
+from cliquet.outcomes import Changes, Checked
 from cliquet.runtime import Committed, InvalidArguments, Refusal, Runtime
 from cliquet.scaffold import new_app
-from cliquet.worker import MAX_TRACEBACK, Changes, Checked, effects_of, needs_you_of
+from cliquet.wire import MAX_TRACEBACK, effects_of, needs_you_of
 from cliquet_server.engine import MAX_RESULT, AppFailed, SandboxEngine, UnknownName
 from cliquet_server.executor import (
     MAX_ERROR,

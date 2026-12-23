@@ -28,8 +28,9 @@ from cliquet import effects as fx
 from cliquet.errors import AppFailed
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
+from cliquet.outcomes import Changes, InvalidArguments
 from cliquet.runtime import Committed, Executed, NotKept, Refusal, Runtime
-from cliquet.worker import Changes, InvalidArguments, Worker
+from cliquet.worker import Worker
 
 TOLD = {"key": "tell_customer:d-7", "effect": "tell_customer"}
 

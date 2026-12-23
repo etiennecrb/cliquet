@@ -27,7 +27,7 @@ from cliquet.store import (
     trailer_line,
 )
 from cliquet.tools import PUBLISH
-from cliquet.worker import undo_files
+from cliquet.undo import undo_files
 
 # The subject of a publish's commit, before its note.
 _PUBLISH = "Publish"

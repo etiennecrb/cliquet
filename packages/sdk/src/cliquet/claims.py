@@ -27,8 +27,8 @@ from typing import TypeIs
 
 from cliquet import claim_rules
 from cliquet.dropped import Dropped, claimable_of
+from cliquet.outcomes import InvalidArguments, Refusal
 from cliquet.store import write_atomically
-from cliquet.worker import InvalidArguments, Refusal
 
 # An ended claim is kept this long, with how it ended, then forgotten.
 KEPT = timedelta(days=1)

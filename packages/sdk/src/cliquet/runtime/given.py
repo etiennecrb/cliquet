@@ -4,6 +4,7 @@ import re
 from contextlib import suppress
 from datetime import datetime
 
+from cliquet.outcomes import InvalidArguments
 from cliquet.store import AGENT, FULL_ID, REMARK, REQUEST
 from cliquet.tools import (
     CLAIMS,
@@ -15,7 +16,6 @@ from cliquet.tools import (
     UNCHANGED,
 )
 from cliquet.tools import REMARK as REMARK_ARGUMENT
-from cliquet.worker import InvalidArguments
 
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._:/+=-]{1,200}")
 

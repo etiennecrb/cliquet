@@ -11,10 +11,10 @@ from cliquet import limits
 from cliquet.execution import Limits, Namespace, Program
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
+from cliquet.outcomes import Committed
 from cliquet.runtime import Replaced
 from cliquet.sandbox import version_id
 from cliquet.store import GitStore, Moved
-from cliquet.worker import Committed
 from cliquet_server import apps as apps_module
 from cliquet_server.apps import Apps, UnknownApp
 from cliquet_server.candidate import PublishRefused

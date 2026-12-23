@@ -25,8 +25,8 @@ from cliquet.execution import (
     Raised,
     Returned,
 )
+from cliquet.outcomes import InvalidArguments
 from cliquet.runtime import CHANGED, Committed, Runtime
-from cliquet.worker import InvalidArguments
 
 
 @dataclass
