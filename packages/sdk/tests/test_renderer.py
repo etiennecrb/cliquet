@@ -3251,6 +3251,46 @@ def test_a_grid_keeps_its_sort_and_search_when_the_view_is_laid_out_again(
     assert before[0][0] == "Shop 19"
 
 
+def test_a_layout_leaves_the_focus_in_the_field_the_person_types_in(
+    browser: Browser, host: str
+) -> None:
+    # A form's field and a grid's, in the second tab: they show once it does.
+    tabs = [["button", {"role": "tab", "id": name}, name.title()] for name in ("first", "second")]
+    form = ["form", {"data-call": "add"}, ["input", {"name": "task", "aria-label": "Task"}]]
+    body = [
+        AGAIN,
+        ["div", {"role": "tablist", "aria-label": "Section"}, *tabs],
+        ["div", {"role": "tabpanel"}, "First"],
+        ["div", {"role": "tabpanel"}, form, ["div", {"data-grid": json.dumps(expenses_grid(42))}]],
+    ]
+    show(browser, host, {"board": screen("board", body)}, "board")
+    wait_for(browser, "window.calls.length === 1")
+    wait_handled(browser)
+    focused = f"{DOC}.activeElement"
+
+    def lay_out_again() -> None:
+        browser.evaluate(f"{GRID}.dataset.before = ''; {DOC}.getElementById('again').click()")
+        wait_for(browser, f"{GRID}.dataset.before === undefined")
+
+    # What the person types next goes where the caret was.
+    browser.evaluate(f"{DOC}.getElementById('second').click(); frame.focus()")
+    for field in ("[name=task]", "input[type=search]"):
+        browser.evaluate(f"{DOC}.querySelector({json.dumps(field)}).focus()")
+        browser.type("Shop 1")
+        browser.evaluate(f"{focused}.setSelectionRange(2, 4)")
+        lay_out_again()
+        browser.type("e")
+        assert browser.evaluate(f"{focused}.value") == "She 1"
+
+    # A grid's filters too: their texts, dates, choices and amounts.
+    press(browser, "Filters")
+    fields = f"[...{GRID}.querySelectorAll('.s-grid-panel input')]"
+    for at in range(browser.evaluate(f"{fields}.length")):
+        browser.evaluate(f"{fields}[{at}].focus()")
+        lay_out_again()
+        assert browser.evaluate(f"{fields}.indexOf({focused})") == at
+
+
 # The actions of a grid of expenses: the first two by turns, as each row says it is paid or
 # not, and Remove on every row. A role that may not call Archive has no tool for it.
 PAYING = [
