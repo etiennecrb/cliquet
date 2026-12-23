@@ -70,7 +70,14 @@ from cliquet.errors import Denied, Refused, shortened
 from cliquet.files import declares
 from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
-from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime
+from cliquet.runtime import (
+    EVERYONE,
+    Committed,
+    InvalidArguments,
+    Refusal,
+    Runtime,
+    checked_limit,
+)
 from cliquet.store import scratch_repository
 from cliquet.tools import (
     EFFECTS_LIMIT,
@@ -79,6 +86,8 @@ from cliquet.tools import (
     INBOX_STATUSES,
     NEEDS_YOU_LIMIT,
     NEEDS_YOU_MOST,
+    Access,
+    access,
 )
 
 if TYPE_CHECKING:
@@ -334,10 +343,8 @@ class Connection:
         item, and anyone else those of their roles.
         Raises `InvalidArguments` for a limit out of range."""
         self._completing()
-        whole = isinstance(limit, int) and not isinstance(limit, bool)
-        if not whole or not 1 <= limit <= NEEDS_YOU_MOST:
-            raise InvalidArguments(f"limit must be a whole number from 1 to {NEEDS_YOU_MOST}.")
-        return self.world.runtime.needs_you(self.caller, limit=limit)
+        most = checked_limit(limit, NEEDS_YOU_MOST)
+        return self.world.runtime.needs_you(self.caller, limit=most)
 
     def dismiss(self, key: str) -> bool:
         """Take the item of `key`, such as `investigation:r-12`, off what needs you, for work
@@ -436,19 +443,23 @@ class Connection:
         claimed._transaction, claimed._unchanged = self._transaction, self._unchanged
         return claimed
 
+    @property
+    def _declared(self) -> Access:
+        """What the app declares, whatever this caller's role."""
+        return access(self.world.runtime.manifest, None)
+
     def _claimable(self) -> None:
         """Raise `TypeError` when the app declares no kind of claim, no effect and no kind
         of item, each of which is one, so has no claims."""
-        app = self.world.app
-        if not app.claimables and not _has_effect(app) and not app.inbox_kinds:
+        if not self._declared.claims:
             raise TypeError(
-                f"{app.name} declares no kind of claim, so it has no claims: declare one with "
-                "App.claimable, and name it in an action's claims."
+                f"{self.world.app.name} declares no kind of claim, so it has no claims: declare "
+                "one with App.claimable, and name it in an action's claims."
             )
 
     def _effecting(self) -> None:
         """Raise `TypeError` when the app has no effect, so no outbox."""
-        if not _has_effect(self.world.app):
+        if not self._declared.effects:
             raise TypeError(
                 f"{self.world.app.name} has no effect, so nothing to report or list: declare "
                 "one with App.effect."
@@ -456,7 +467,7 @@ class Connection:
 
     def _inboxing(self) -> None:
         """Raise `TypeError` when the app declares no kind of item, so has no inbox."""
-        if not self.world.app.inbox_kinds:
+        if not self._declared.inbox:
             raise TypeError(
                 f"{self.world.app.name} declares no kind of item, so it has no inbox: declare "
                 "one with App.inbox_kind."
@@ -465,9 +476,8 @@ class Connection:
     def _completing(self) -> None:
         """Raise `TypeError` when no action of the app completes anything, it has no effect
         and no inbox, so nothing needs anyone."""
-        app = self.world.app
-        completes = any(action.completes for action in app.actions)
-        if not _has_effect(app) and not completes and not app.inbox_kinds:
+        declared = self._declared
+        if not declared.completes and not declared.effects and not declared.inbox:
             raise TypeError(
                 f"No action of {self.world.app.name} completes anything, so nothing needs you: "
                 "name the kinds an action finishes in its completes."
@@ -697,11 +707,6 @@ def _rebuilder[R](fn: Callable[..., R], has_result: bool) -> Callable[[Any], R]:
             ) from None
 
     return rebuild
-
-
-def _has_effect(app: App) -> bool:
-    """Whether the app declares an effect, each a kind of claim, which lists what needs you."""
-    return any(action.effect for action in app.actions)
 
 
 def _module_of(app: App) -> ModuleType:

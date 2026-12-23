@@ -600,7 +600,7 @@ class AppServer:
                 f"Call it again without `{TRANSACTION}`."
             )
         if transaction is not None and not isinstance(transaction, str):
-            return _error(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
+            return _error(_TRANSACTION_ID)
         return transaction
 
     def _screen_called(
@@ -789,7 +789,7 @@ class AppServer:
         if not isinstance(read_only, bool | None):
             raise WrongArguments("read_only must be true or false.")
         if transaction is not None and not isinstance(transaction, str):
-            raise WrongArguments(f"{TRANSACTION} must be the id {_BEGUN} gave, such as t-…")
+            raise WrongArguments(_TRANSACTION_ID)
         program = Program(code, self.functions.namespaces, programs.LIMITS)
         try:
             outcome = self.runtime.execute(
@@ -1085,8 +1085,10 @@ _SCREEN_CALL_SCHEMA: dict[str, Any] = {
     "required": ["kind", "name"],
 }
 
-# What gives a transaction's id, as a program calls it.
-_BEGUN = f"{CLIQUET}.{tools.BEGIN_TRANSACTION}()"
+# Why a transaction's id can't be one: what gives it, as a program calls it.
+_TRANSACTION_ID = (
+    f"{TRANSACTION} must be the id {CLIQUET}.{tools.BEGIN_TRANSACTION}() gave, such as t-…"
+)
 
 # What a reference's answer says of it: what the person sees, and how long it lasts.
 REFERENCE_WORKS = (
