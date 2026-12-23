@@ -30,7 +30,15 @@ from cliquet_server.limiter import Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
-from cliquet_server.tooling import DESTROYS, OPEN_PAGE, READS, WRITES, answer, idempotent
+from cliquet_server.tooling import (
+    DESTROYS,
+    OPEN_PAGE,
+    READS,
+    WRITES,
+    answer,
+    fault,
+    idempotent,
+)
 
 from .core import Builder
 from .docs import Topic
@@ -549,8 +557,4 @@ def crashed(name: str, error: Exception) -> ToolError:
     """What a builder's tool, `name`, answers for a crash: logged as unexpected under an id
     the assistant is given with Cliquet's fixed words, never the crash's text."""
     error_id = report_unexpected(error, f"the builder's tool {name} failed: {described(error)[1]}")
-    return ToolError(
-        "Cliquet failed on this call, not the app. Try again in a moment. If it fails again, "
-        f"give the person error {error_id} for the server's operator: builder.read_error can't "
-        "read it."
-    )
+    return ToolError(fault(error_id, ": builder.read_error can't read it"))

@@ -1,6 +1,6 @@
 """What the tools on the person's endpoint share, the builder's among them: the hints that tell
 a host what each tool does, the sentences that keep access the person's to give, and the shape
-of an answer."""
+of an answer, a fault's too."""
 
 from typing import Any
 
@@ -54,3 +54,12 @@ def answer(text: str, data: dict[str, Any] | None = None) -> CallToolResult:
     structured content. Never a list of strings: FastMCP sends one as a JSON text, `["..."]`,
     which a model reads as code."""
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
+
+
+def fault(error_id: str, more: str = "") -> str:
+    """What a tool answers for a fault of Cliquet's own, in place of the fault's text, with the
+    id its traceback is logged under. `more` ends its last sentence."""
+    return (
+        "Cliquet failed on this call, not the app. Try again in a moment. If it fails again, "
+        f"give the person error {error_id} for the server's operator{more}."
+    )
