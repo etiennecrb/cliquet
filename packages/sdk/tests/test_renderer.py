@@ -3294,6 +3294,17 @@ def test_a_grid_writes_a_date_in_a_label_s_format_and_sorts_by_it(
     assert browser.evaluate(GRID_TOTALS)[1] == "Max Dec"
 
 
+def test_a_date_s_year_is_written_as_it_is(browser: Browser, host: str) -> None:
+    # A browser's date field takes the year 26 for a date typed too fast: no other century's
+    # year hides the slip.
+    days = {"0026-11-09": "9 Nov 26", "0099-02-28": "28 Feb 99", "2024-02-29": "29 Feb 2024"}
+    column = {"field": "day", "header": "Day", "format": "date"}
+    grid = {"columns": [column], "rows": [{"day": day} for day in days]}
+    body = [["div", {"data-grid": json.dumps(grid)}]]
+    show(browser, host, {"board": screen("board", body)}, "board")
+    assert browser.evaluate(GRID_ROWS) == [[written] for written in days.values()]
+
+
 def test_a_grid_keeps_its_sort_and_search_when_the_view_is_laid_out_again(
     browser: Browser, host: str
 ) -> None:

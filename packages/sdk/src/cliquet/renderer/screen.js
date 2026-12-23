@@ -2511,8 +2511,10 @@
     if (kind === "date") {
       const found = ISO_DATE.exec(label);
       if (!found) return null;
-      const day = Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3]));
-      return Number.isFinite(day) ? day : null;
+      // Not `Date.UTC`, which reads the year 26 as 1926.
+      const [year, month, day] = found.slice(1).map(Number);
+      const time = new Date(0).setUTCFullYear(year, month - 1, day);
+      return Number.isFinite(time) ? time : null;
     }
     if (!LABEL_NUMBER.test(label)) return null;
     const number = Number(label);
