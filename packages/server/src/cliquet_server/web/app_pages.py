@@ -19,6 +19,7 @@ from cliquet.inbox import WAITING
 from cliquet.limits import MAX_INBOX_CONTENT, MAX_INBOX_FILE, MAX_INBOX_FILES, MB
 from cliquet.mcp_server import AppServer
 from cliquet.tools import INBOX_PAGE, listed
+from cliquet_server.admission import app_key
 from cliquet_server.app_bar import app_bar
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path
 from cliquet_server.db import PersonInfo, Right, may
@@ -30,7 +31,6 @@ from cliquet_server.endpoints import (
     ShareWaiting,
     UnknownRole,
     Unopened,
-    app_key,
 )
 from cliquet_server.manifest import accent, language
 from cliquet_server.pages import problem, render

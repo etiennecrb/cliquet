@@ -17,6 +17,7 @@ from cliquet.files import is_pattern, matches
 from cliquet.tools import REVERT, NoSuchRole, access, app_role
 from cliquet_server import person_tokens, sharing
 from cliquet_server import tokens as api_tokens
+from cliquet_server.admission import app_key
 from cliquet_server.app_auth import limit_value
 from cliquet_server.app_errors import summary
 from cliquet_server.apps import Apps, AppStarting, Live, UnknownApp
@@ -37,11 +38,7 @@ from cliquet_server.db import (
     may,
 )
 from cliquet_server.diffs import change_entry
-from cliquet_server.endpoints import (
-    Registry,
-    app_key,
-    cant_start,
-)
+from cliquet_server.endpoints import Registry, cant_start
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
 from cliquet_server.pages import problem, render
