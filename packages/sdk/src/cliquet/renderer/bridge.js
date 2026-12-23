@@ -7,6 +7,7 @@ window.CliquetBridge = (() => {
 
   const PROTOCOL = "2026-01-26";
   const html = document.documentElement;
+  // Whether a value the host sent is an object: the panels' scripts ask it too.
   const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
@@ -127,5 +128,5 @@ window.CliquetBridge = (() => {
     return capabilities;
   }
 
-  return Object.freeze({ request, notify, watchSize, start });
+  return Object.freeze({ request, notify, watchSize, start, isObject });
 })();
