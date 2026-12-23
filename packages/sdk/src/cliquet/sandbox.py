@@ -847,13 +847,13 @@ def _start(folder: Path, python: str, starter: Starter, cpu_seconds: int) -> _Wa
     command = [python, "-m", "cliquet.worker", str(folder)]
     # The worker allows itself `cpu_seconds` of CPU before each call, from the limit it starts
     # with. Without prlimit (macOS), a warm worker gets none: its time limit is all it has there.
-    limited = hasattr(resource, "prlimit")
-    if limited:
+    limits_cpu = hasattr(resource, "prlimit")
+    if limits_cpu:
         command.append(str(cpu_seconds))
     started = starter.start(
         command,
         memory=MEMORY_LIMIT,
-        cpu=CPU_SECONDS if limited else None,
+        cpu=CPU_SECONDS if limits_cpu else None,
         stdin=subprocess.PIPE,
     )
     return _held(folder, python, starter, started)
