@@ -736,7 +736,7 @@ class AppServer:
                 agent=self.agent,
                 inputs=self._uploads(name, arguments),
             )
-            return results.outcome(outcome, self._actions[name]["output_schema"] is not None)
+            return results.write_answer(outcome, self._actions[name]["output_schema"] is not None)
         if kind == "query":
             data, version = self.runtime.query_version(self.caller, name, arguments, transaction)
             structured = {"result": data} if self._wrapped[name] else data
@@ -748,7 +748,7 @@ class AppServer:
                     # One that ended answers how, as for any other call.
                     self.runtime.check_transaction(self.caller, transaction)
                 return results.no_screen(view)
-            return results.screen(
+            return results.view_answer(
                 view, self.runtime.view(self.caller, name, arguments, transaction)
             )
         return None
@@ -796,7 +796,7 @@ class AppServer:
                 "Send it again in a minute."
             )
         if isinstance(outcome, Refusal):
-            return results.outcome(outcome, has_result=False)
+            return results.write_answer(outcome, has_result=False)
         claims = effects = None
         if isinstance(outcome, Committed) and isinstance(request_id, str) and self._access.claims:
             # A replayed program gives back the claims it took, live or ended.
@@ -807,14 +807,7 @@ class AppServer:
             commit = outcome.commit or ""
             effects = self.runtime.effects_of_request(self.caller, request_id, commit)
         said = programs.answer(outcome, bool(read_only), claims, effects)
-        # What it printed is text only: the structured answer keeps its shape.
-        texts = [types.TextContent(type="text", text=one) for one in said.texts()]
-        if said.data is None:
-            return types.CallToolResult(content=texts, is_error=True)
-        return types.CallToolResult(
-            content=results.content(results.compact(said.data)) + texts,
-            structured_content=said.data,
-        )
+        return results.program_answer(said)
 
     def _execute_schema(self) -> dict[str, Any]:
         """What this caller's `execute` takes: `claims` only in a role that may take one."""

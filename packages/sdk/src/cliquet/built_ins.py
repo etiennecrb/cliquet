@@ -104,7 +104,7 @@ class BuiltIns:
         outcome = self.runtime.revert(
             self.caller, arguments["commit"], request_id, transaction, remark, self.agent
         )
-        return results.outcome(outcome, has_result=False)
+        return results.write_answer(outcome, has_result=False)
 
     def _ask_for_file(
         self, arguments: dict[str, Any], transaction: str | None
@@ -139,7 +139,7 @@ class BuiltIns:
             "limit": MAX_FILE_ARGUMENT,
             "expires": asked.expires.isoformat(),
         }
-        return types.CallToolResult(content=results.content(text), structured_content=structured)
+        return results.answer(text, structured)
 
     def _begin(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         record = self.runtime.begin_record(self.caller)
@@ -154,7 +154,7 @@ class BuiltIns:
                 f"with `since` {base}."
             )
         structured = {"transaction": t, DATA_VERSION: base}
-        return types.CallToolResult(content=results.content(text), structured_content=structured)
+        return results.answer(text, structured)
 
     def _transaction_calls(
         self, arguments: dict[str, Any], transaction: str | None
@@ -166,7 +166,7 @@ class BuiltIns:
         t = arguments[TRANSACTION]
         outcome = self.runtime.commit_transaction(self.caller, t, self.agent)
         if not isinstance(outcome, Committed):
-            return results.outcome(outcome, has_result=False)
+            return results.write_answer(outcome, has_result=False)
         # The same answer the first time and again: every commit it kept, so each can be undone,
         # and the version of the data it left, which is the commit that kept them.
         text = tx.committed_text(t, outcome.commits, outcome.files, outcome.commit)
@@ -176,14 +176,12 @@ class BuiltIns:
         if outcome.effects is not None:
             structured["effects"] = outcome.effects
             text += programs.effects_text(outcome.effects)
-        return types.CallToolResult(content=results.content(text), structured_content=structured)
+        return results.answer(text, structured)
 
     def _rollback(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         t = arguments[TRANSACTION]
         self.runtime.rollback(self.caller, t)
-        return types.CallToolResult(
-            content=results.content(f"Rolled back transaction {t}. Nothing it did was kept.")
-        )
+        return results.answer(f"Rolled back transaction {t}. Nothing it did was kept.")
 
     def _take_claim(
         self, arguments: dict[str, Any], transaction: str | None
@@ -221,9 +219,7 @@ class BuiltIns:
         key = arguments["key"]
         found = self.runtime.dismiss(self.caller, key)
         text = f"Dismissed {key}." if found else f"Nothing needs you on {key}: nothing changed."
-        return types.CallToolResult(
-            content=results.content(text), structured_content={"dismissed": found}
-        )
+        return results.answer(text, {"dismissed": found})
 
     def _effect_done(
         self, arguments: dict[str, Any], transaction: str | None
@@ -250,7 +246,7 @@ class BuiltIns:
                 f"{effect['key']} is {effect['status']}: another change completed it while you "
                 "held its claim, so it stays done. Your claim ended."
             )
-        return types.CallToolResult(content=results.content(text), structured_content=effect)
+        return results.answer(text, effect)
 
     def _effects(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         limit = arguments.get("limit", tools.EFFECTS_LIMIT)

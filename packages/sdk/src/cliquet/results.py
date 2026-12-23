@@ -27,21 +27,26 @@ def inside(result: types.CallToolResult, transaction: str) -> types.CallToolResu
     )
 
 
-def content(text: str) -> list[types.TextContent]:
-    """A text, as the content of an answer."""
-    return [types.TextContent(type="text", text=text)]
+def answer(text: str, structured: dict[str, Any] | None = None) -> types.CallToolResult:
+    """An answer in words, with its `structured` form beside it, if it has one."""
+    return types.CallToolResult(content=_content(text), structured_content=structured)
 
 
 def error(text: str) -> types.CallToolResult:
     """The answer to a call that was refused or failed: `text` says why."""
-    return types.CallToolResult(content=content(text), is_error=True)
+    return types.CallToolResult(content=_content(text), is_error=True)
 
 
-def as_json(data: Any, structured: Any) -> types.CallToolResult:
+def as_json(data: Any, structured: dict[str, Any]) -> types.CallToolResult:
     """`data` as the JSON an agent reads, with its `structured` form beside it."""
     # Compact, as the size caps measure it: a person never reads it, and an agent that
     # wants it laid out can do it.
-    return types.CallToolResult(content=content(compact(data)), structured_content=structured)
+    return answer(compact(data), structured)
+
+
+def _content(*texts: str) -> list[types.ContentBlock]:
+    """Texts as an answer's content, each a block of its own."""
+    return [types.TextContent(type="text", text=text) for text in texts]
 
 
 def query_answer(data: Any, structured: dict[str, Any], version: str) -> types.CallToolResult:
@@ -52,12 +57,23 @@ def query_answer(data: Any, structured: dict[str, Any], version: str) -> types.C
         f"{DATA_VERSION}: {version}. For a change that depends on this answer, pass it as "
         f"`{UNCHANGED}`: the change is refused if the data changed meanwhile."
     )
-    answer = as_json(data, {**structured, DATA_VERSION: version})
-    answer.content.extend(content(told))
-    return answer
+    result = as_json(data, {**structured, DATA_VERSION: version})
+    result.content.extend(_content(told))
+    return result
 
 
-def screen(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResult:
+def program_answer(said: programs.Answered) -> types.CallToolResult:
+    """A program's answer: its data, then Cliquet's words on it, then what it printed, which is
+    text only, so the structured answer keeps its shape."""
+    texts = said.texts()
+    if said.data is None:
+        return types.CallToolResult(content=_content(*texts), is_error=True)
+    return types.CallToolResult(
+        content=_content(compact(said.data), *texts), structured_content=said.data
+    )
+
+
+def view_answer(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResult:
     """A view's result: the screen for the client to draw, and a line for the agent."""
     given = screen.get("arguments") or {}
     laid_out = f", laid out with {compact(given)}" if given else ""
@@ -66,7 +82,7 @@ def screen(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResult
         "Don't repeat what it shows. To answer a question about the data, call the app's queries "
         "in a program."
     )
-    return types.CallToolResult(content=content(text), structured_content=screen)
+    return answer(text, screen)
 
 
 def wraps(output_schema: Any) -> bool:
@@ -89,13 +105,12 @@ def no_screen(view: dict[str, Any]) -> types.CallToolResult:
         f"The screen {view['name']!r} can't be shown here: this client doesn't draw MCP Apps. "
         f"It shows: {view['description']}\n\n"
         "Answer from the app's queries instead, in a program. To see the screen, the person can "
-        "open the "
-        "app in a client that draws MCP Apps, such as Claude Desktop."
+        "open the app in a client that draws MCP Apps, such as Claude Desktop."
     )
-    return types.CallToolResult(content=content(text))
+    return answer(text)
 
 
-def outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
+def write_answer(outcome: Outcome, has_result: bool) -> types.CallToolResult:
     """A write's answer. `has_result` says the action declares a result (`-> None` doesn't)."""
     if isinstance(outcome, Refusal):
         # Only the reasons: a person may read this under a button. The server's instructions
@@ -123,18 +138,19 @@ def outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
     # Always the same shape, its commit, files and result, so a screen's result after an action
     # is always this object.
     structured = {"commit": outcome.commit, "files": outcome.files, "result": result}
-    return types.CallToolResult(content=content(text), structured_content=structured)
+    return answer(text, structured)
 
 
 def claimed(record: ClaimRecord | Refusal) -> types.CallToolResult:
     """A claim's answer: its id, its keys and until when, or the refusal."""
     if isinstance(record, Refusal):
-        return outcome(record, has_result=False)
-    answer = claim_answer(record)
-    return as_json(answer, answer)
+        return write_answer(record, has_result=False)
+    taken = claim_answer(record)
+    return as_json(taken, taken)
 
 
 def changes(entries: list[Entry]) -> types.CallToolResult:
+    """The history's answer: each change as an agent reads it."""
     data = [history_entry(entry) for entry in entries]
     return as_json(data, {"changes": data})
 
