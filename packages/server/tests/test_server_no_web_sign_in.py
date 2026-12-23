@@ -26,7 +26,7 @@ from starlette.testclient import TestClient
 from cliquet import screenshot
 from cliquet.mcp_server import NO_UPLOAD_PAGE
 from cliquet.tools import ASK_FOR_FILE
-from cliquet_server import cli
+from cliquet_server import cli, serving
 from cliquet_server.app import create_app
 from cliquet_server.builder.core import Builder
 from cliquet_server.builder.describing import SHOW_MCP_ADDRESSES
@@ -232,9 +232,11 @@ def test_start_opens_no_console(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     # Where a browser always shows, as `start` sees it.
     monkeypatch.setattr(sys, "platform", "darwin")
     asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(cli, "_open_console", lambda address, base: asked.append((address, base)))
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: None)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(
+        serving, "_open_console", lambda address, base: asked.append((address, base))
+    )
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: None)
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: None)
     assert cli.main(["start", "--port", str(free_port())]) == 0
     for thread in threading.enumerate():
         if thread.name == "browser":

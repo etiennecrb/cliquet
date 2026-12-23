@@ -53,7 +53,6 @@ from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.builder.drafts import Drafts
-from cliquet_server.cli import _port_taken
 from cliquet_server.db import Database, PersonInfo, SandboxInfo, TokenLimit
 from cliquet_server.endpoints import Registry
 from cliquet_server.engine import SandboxEngine
@@ -69,6 +68,7 @@ from cliquet_server.me.server import answered
 from cliquet_server.me.shares import Shares
 from cliquet_server.me.using import Using
 from cliquet_server.repos import AppRepo
+from cliquet_server.serving import port_taken
 from cliquet_server.settings import Settings
 from cliquet_server.webhook_calls import WebhookCalls
 
@@ -315,7 +315,7 @@ def free_port() -> int:
     system's range, in a block of this worker's own, so only this worker's tests take them.
     """
     for port in itertools.islice(_worker_ports(), _PORT_BLOCK):
-        if not _port_taken("127.0.0.1", port):
+        if not port_taken("127.0.0.1", port):
             return port
     raise RuntimeError("no free port in this worker's block: stop the servers its tests left")
 

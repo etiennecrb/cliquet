@@ -21,7 +21,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from cliquet_server import cli, db
+from cliquet_server import db, serving
 from cliquet_server.app import create_app
 from cliquet_server.bridge import Server, bridge
 from cliquet_server.build import this_build
@@ -48,8 +48,8 @@ def test_the_server_logs_its_lines_and_the_sdk_s_with_one_prefix(
             logging.getLogger("cliquet_server.apps").exception("unexpected: it failed")
         logging.getLogger("cliquet.errors").warning("Error e-0123456789ab: the app's")
 
-    monkeypatch.setattr(cli, "create_app", lambda settings: None)
-    monkeypatch.setattr(cli.uvicorn, "run", run)
+    monkeypatch.setattr(serving, "create_app", lambda settings: None)
+    monkeypatch.setattr(serving.uvicorn, "run", run)
     assert main(["run"]) == 0
     error = capsys.readouterr().err
     assert "cliquet-server: listening on http://127.0.0.1:8800" in error
@@ -79,8 +79,8 @@ def test_only_a_root_local_executor_warns_about_the_read_only_modes(
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(os, "geteuid", lambda: euid)
-    monkeypatch.setattr(cli, "create_app", lambda settings: None)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(serving, "create_app", lambda settings: None)
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: None)
     assert main(["run"]) == 0
     assert ("the server runs as root" in capsys.readouterr().err) is said
 
@@ -92,8 +92,8 @@ def test_a_server_on_a_local_address_checks_the_host_of_each_request(
     monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
     made = object()
     served: list[object] = []
-    monkeypatch.setattr(cli, "create_app", lambda settings: made)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: served.append(app))
+    monkeypatch.setattr(serving, "create_app", lambda settings: made)
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: served.append(app))
     assert main(["run", "--host", host]) == 0
     [app] = served
     # A server on every address, as in a container, is reached by any name.
@@ -404,7 +404,7 @@ def test_the_server_refuses_to_serve_a_database_it_doesn_t_know(
     with contextlib.closing(sqlite3.connect(data / "server.db")) as raw, raw:
         raw.execute("update alembic_version set version_num = 'f00dfeedbeef'")
     capsys.readouterr()
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: pytest.fail("it served"))
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: pytest.fail("it served"))
     assert main(["run"]) == 1
     assert capsys.readouterr().err.splitlines() == [
         "cliquet-server: the database is at revision f00dfeedbeef, which this server doesn't "
@@ -424,7 +424,7 @@ def test_a_failed_migration_is_logged_as_unexpected(
 
     monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(db.database, "migrate", fail)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: pytest.fail("it served"))
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: pytest.fail("it served"))
     assert main(["run"]) == 1
     error = capsys.readouterr().err
     # One search finds it with the server's other failures, with the revision's traceback.
@@ -463,8 +463,10 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
         made.append(settings)
         return "app"
 
-    monkeypatch.setattr(cli, "create_app", create_app)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: served.append((app, options)))
+    monkeypatch.setattr(serving, "create_app", create_app)
+    monkeypatch.setattr(
+        serving.uvicorn, "run", lambda app, **options: served.append((app, options))
+    )
     port = free_port()
     assert main(["start", "--port", str(port), "--no-browser"]) == 0
 
@@ -499,11 +501,11 @@ def test_start_serves_a_first_try_and_says_how_to_connect_an_agent(
 
 @pytest.mark.usefixtures("first_try")
 def test_start_in_a_terminal_says_to_press_ctrl_c(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = cli._start_settings(8800)
+    settings = serving._start_settings(8800)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    assert cli._start_text(settings, 8800).endswith("\n\nPress Ctrl+C to stop.")
+    assert serving._start_text(settings, 8800).endswith("\n\nPress Ctrl+C to stop.")
     monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
-    assert cli._start_text(settings, 8800).endswith("\n\nRun cliquet-server stop to stop it.")
+    assert serving._start_text(settings, 8800).endswith("\n\nRun cliquet-server stop to stop it.")
 
 
 @pytest.mark.usefixtures("first_try")
@@ -512,11 +514,11 @@ def test_start_without_web_sign_in_says_how_the_server_is_used(
 ) -> None:
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("CLIQUET_AUTH", "none")
-    plain = cli._start_text(cli._start_settings(8800), 8800)
+    plain = serving._start_text(serving._start_settings(8800), 8800)
     monkeypatch.setenv("CLIQUET_SECRET_KEY", "a-secret-key-that-is-at-least-32-characters")
     monkeypatch.setenv("CLIQUET_EMBED_TOKEN", "an-embed-token-that-is-at-least-32-characters")
     monkeypatch.delenv("CLIQUET_AUTH")
-    embedded = cli._start_text(cli._start_settings(8800), 8800)
+    embedded = serving._start_text(serving._start_settings(8800), 8800)
     # No console to name: the address alone, and how the server is used, as its one page says.
     assert plain.splitlines()[0] == (
         "Cliquet starts at http://127.0.0.1:8800. This server is used from an assistant or an "
@@ -541,8 +543,8 @@ def test_start_takes_the_environment_s_settings_over_its_own(
     # An empty one is unset, as everywhere else.
     monkeypatch.setenv("CLIQUET_EXECUTOR", "")
     made: list[Settings] = []
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: made.append(settings))
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: made.append(settings))
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: None)
     assert main(["start", "--port", str(free_port()), "--no-browser"]) == 0
     [settings] = made
     assert settings.data_dir == (tmp_path / "data").resolve()
@@ -555,17 +557,17 @@ def test_start_takes_the_environment_s_settings_over_its_own(
 def test_start_gives_no_development_login_beside_another_sign_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert cli._start_settings(8800).dev_login == "sam-smith"
+    assert serving._start_settings(8800).dev_login == "sam-smith"
     secret = "a-secret-key-that-is-at-least-32-characters"
     monkeypatch.setenv("CLIQUET_SECRET_KEY", secret)
     monkeypatch.setenv("CLIQUET_EMBED_TOKEN", "an-embed-token-that-is-at-least-32-characters")
-    embedded = cli._start_settings(8800)
+    embedded = serving._start_settings(8800)
     assert (embedded.auth, embedded.dev_login) == ("embed", None)
     monkeypatch.delenv("CLIQUET_EMBED_TOKEN")
     monkeypatch.setenv("CLIQUET_OIDC_ISSUER", "https://example.eu.auth0.com/")
     monkeypatch.setenv("CLIQUET_OIDC_CLIENT_ID", "id")
     monkeypatch.setenv("CLIQUET_OIDC_CLIENT_SECRET", "the-client-secret")
-    signed = cli._start_settings(8800)
+    signed = serving._start_settings(8800)
     assert (signed.auth, signed.dev_login) == ("oidc", None)
 
 
@@ -580,7 +582,7 @@ def test_start_needs_a_login_when_the_user_name_makes_none(
         return user
 
     monkeypatch.setattr(getpass, "getuser", getuser)
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: pytest.fail("it started"))
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: pytest.fail("it started"))
     assert main(["start", "--no-browser"]) == 1
     said = repr(user or "")
     assert capsys.readouterr().err == (
@@ -593,7 +595,7 @@ def test_start_needs_a_login_when_the_user_name_makes_none(
 def test_start_says_plainly_that_its_port_is_in_use(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: pytest.fail("it started"))
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: pytest.fail("it started"))
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         taken.listen()
@@ -629,9 +631,11 @@ def test_start_opens_the_console_only_where_a_browser_can_show(
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "platform", platform)
     asked: list[tuple[str, str]] = []
-    monkeypatch.setattr(cli, "_open_console", lambda address, base: asked.append((address, base)))
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: None)
-    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(
+        serving, "_open_console", lambda address, base: asked.append((address, base))
+    )
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: None)
+    monkeypatch.setattr(serving.uvicorn, "run", lambda app, **options: None)
     port = free_port()
     assert main(["start", "--port", str(port), *args]) == 0
     base = f"http://127.0.0.1:{port}"
@@ -644,24 +648,24 @@ def test_start_opens_the_console_only_where_a_browser_can_show(
 
 def test_the_console_opens_once_the_server_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     opened: list[str] = []
-    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
+    monkeypatch.setattr(serving.webbrowser, "open", opened.append)
     healthy = Starlette(
         routes=[Route("/healthz", lambda request: JSONResponse({"ok": False}, 503))]
     )
     port = free_port()
     address = f"http://127.0.0.1:{port}"
-    waiting = threading.Thread(target=cli._open_console, args=(address, "http://localhost:1"))
+    waiting = threading.Thread(target=serving._open_console, args=(address, "http://localhost:1"))
     waiting.start()
     # Nothing answers yet: the browser waits for the server.
     assert opened == []
     server = uvicorn.Server(
         uvicorn.Config(healthy, host="127.0.0.1", port=port, log_level="warning")
     )
-    serving = threading.Thread(target=server.run, daemon=True)
-    serving.start()
+    running = threading.Thread(target=server.run, daemon=True)
+    running.start()
     waiting.join(timeout=30)
     server.should_exit = True
-    serving.join(timeout=10)
+    running.join(timeout=10)
     # Even a server that says a part fails: its pages say which.
     assert opened == ["http://localhost:1/"]
 
@@ -670,9 +674,9 @@ def test_the_console_doesn_t_open_when_the_server_never_answers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     opened: list[str] = []
-    monkeypatch.setattr(cli.webbrowser, "open", opened.append)
-    monkeypatch.setattr(cli, "_BROWSER_WAIT", 0.3)
-    cli._open_console(f"http://127.0.0.1:{free_port()}", "http://127.0.0.1:1")
+    monkeypatch.setattr(serving.webbrowser, "open", opened.append)
+    monkeypatch.setattr(serving, "_BROWSER_WAIT", 0.3)
+    serving._open_console(f"http://127.0.0.1:{free_port()}", "http://127.0.0.1:1")
     assert opened == []
 
 
@@ -685,13 +689,13 @@ def test_start_names_its_process_in_a_pid_file_while_it_serves(
     while_serving: list[object] = []
 
     def serve(app: object, **options: object) -> None:
-        assert cli._running(pid_file) == (os.getpid(), port)
-        while_serving.append(cli._holder(pid_file))
+        assert serving._running(pid_file) == (os.getpid(), port)
+        while_serving.append(serving._holder(pid_file))
         # A second start on the same data waits for this one to stop.
         while_serving.append(main(["start", "--port", str(free_port()), "--no-browser"]))
 
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: "app")
-    monkeypatch.setattr(cli.uvicorn, "run", serve)
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: "app")
+    monkeypatch.setattr(serving.uvicorn, "run", serve)
     assert main(["start", "--port", str(port), "--no-browser"]) == 0
     assert while_serving[1:] == [1]
     # Started in a terminal: nothing says an agent's `mcp` started it.
@@ -710,9 +714,11 @@ def test_a_start_by_an_agent_s_mcp_says_so_in_its_pid_file(
     port = free_port()
     pid_file = Path(platformdirs.user_data_dir("cliquet")) / "server.pid"
     while_serving: list[object] = []
-    monkeypatch.setattr(cli, "create_app", lambda settings, **_: "app")
+    monkeypatch.setattr(serving, "create_app", lambda settings, **_: "app")
     monkeypatch.setattr(
-        cli.uvicorn, "run", lambda app, **options: while_serving.append(cli._holder(pid_file))
+        serving.uvicorn,
+        "run",
+        lambda app, **options: while_serving.append(serving._holder(pid_file)),
     )
     assert main(["start", "--port", str(port), "--no-browser", "--by-mcp"]) == 0
     assert while_serving == [
@@ -723,7 +729,7 @@ def test_a_start_by_an_agent_s_mcp_says_so_in_its_pid_file(
 @contextlib.contextmanager
 def _held(pid_file: Path, port: int, *, by_mcp: bool) -> Generator[None]:
     """Hold the pid file, as a `start` on the port does while it serves."""
-    handle = cli._claim(pid_file, port, by_mcp=by_mcp)
+    handle = serving._claim(pid_file, port, by_mcp=by_mcp)
     assert handle is not None
     with handle:
         yield
@@ -738,12 +744,12 @@ def test_the_bridge_stops_only_a_server_that_an_agent_s_mcp_started_here(
         stopped.append(pid)
         return True
 
-    monkeypatch.setattr(cli, "_stopped", stop)
+    monkeypatch.setattr(serving, "_stopped", stop)
     # What answers on the port: the server whose build the bridge saw, until it stops.
     answering: list[dict[str, object]] = []
-    monkeypatch.setattr(cli, "health", lambda address: answering[0] if answering else None)
-    pid_file = cli._pid_file(settings)
-    replace = cli._replacer(settings, 8800)
+    monkeypatch.setattr(serving, "health", lambda address: answering[0] if answering else None)
+    pid_file = serving._pid_file(settings)
+    replace = serving._replacer(settings, 8800)
     own = this_build().id
     refused = f"{pid_file} doesn't say that cliquet-server mcp started it"
     # None holds the pid file, but it still answers: a server that `run` serves, say, or one
@@ -767,8 +773,10 @@ def test_the_bridge_stops_only_a_server_that_an_agent_s_mcp_started_here(
         assert stopped == []
         assert replace(own) is None
         assert stopped == [os.getpid()]
-        monkeypatch.setattr(cli, "_stopped", lambda pid_file, pid: False)
-        with pytest.raises(TimeoutError, match=f"^it didn't stop within {cli._STOP_WAIT} seconds$"):
+        monkeypatch.setattr(serving, "_stopped", lambda pid_file, pid: False)
+        with pytest.raises(
+            TimeoutError, match=f"^it didn't stop within {serving._STOP_WAIT} seconds$"
+        ):
             replace(own)
     # Gone already, as another agent's bridge stopped it.
     answering.clear()
@@ -847,7 +855,7 @@ def test_the_bridge_starts_one_server_for_two_agents_and_stop_stops_it(
 
     try:
         found = anyio.run(two_agents)
-        running_now = cli._running(data / "server.pid")
+        running_now = serving._running(data / "server.pid")
     finally:
         assert main(["stop", "--port", str(port)]) == 0
     # Each agent lists the builder's tools, from the one server that took the port.
@@ -856,7 +864,7 @@ def test_the_bridge_starts_one_server_for_two_agents_and_stop_stops_it(
     log = (data / "server.log").read_text()
     assert log.count("Cliquet starts at") == 1
     assert capsys.readouterr().out == f"Stopped the Cliquet server on port {port}.\n"
-    assert cli.health(f"http://127.0.0.1:{port}") is None
+    assert serving.health(f"http://127.0.0.1:{port}") is None
     assert not (data / "server.pid").exists()
 
 
@@ -876,7 +884,7 @@ def test_stop_says_when_no_server_runs_or_one_it_didn_t_start(
             f"its data in {Path(data).resolve()}: stop it where it runs.\n"
         )
         # It still answers.
-        assert cli.health(address) is not None
+        assert serving.health(address) is not None
 
 
 def test_the_bridge_says_once_that_a_server_from_before_builds_is_older(
@@ -935,17 +943,17 @@ def test_the_bridge_moves_a_large_log_aside_before_it_starts_the_server(
     monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:
     started: list[list[str]] = []
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **_: started.append(command))
+    monkeypatch.setattr(serving.subprocess, "Popen", lambda command, **_: started.append(command))
     log = settings.data_dir / "server.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("small\n")
-    cli._start_in_background(settings, 8800, browser=False)
+    serving._start_in_background(settings, 8800, browser=False)
     assert log.read_text() == "small\n"
 
-    large = "x" * cli._LOG_LIMIT + "\n"
+    large = "x" * serving._LOG_LIMIT + "\n"
     log.write_text(large)
     (settings.data_dir / "server.log.1").write_text("older\n")
-    cli._start_in_background(settings, 8800, browser=False)
+    serving._start_in_background(settings, 8800, browser=False)
     assert (settings.data_dir / "server.log.1").read_text() == large
     assert log.read_text() == ""
     assert len(started) == 2
@@ -957,8 +965,8 @@ def test_only_the_bridge_s_first_start_opens_the_console(
     monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:
     started: list[list[str]] = []
-    monkeypatch.setattr(cli.subprocess, "Popen", lambda command, **_: started.append(command))
-    start = cli._starter(settings, 8800, browser=True)
+    monkeypatch.setattr(serving.subprocess, "Popen", lambda command, **_: started.append(command))
+    start = serving._starter(settings, 8800, browser=True)
     start()
     start()
     assert ["--no-browser" in command for command in started] == [False, True]

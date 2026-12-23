@@ -39,7 +39,7 @@ class Machine:
         self.answers = answers
         self.started = 0
         self.stopped: list[str] = []
-        # What `stop` says, as `cli._replacer` does: None once it stopped the server. With
+        # What `stop` says, as `serving._replacer` does: None once it stopped the server. With
         # `late`, the server doesn't stop in time.
         self.refusal: str | None = None
         self.late = False
