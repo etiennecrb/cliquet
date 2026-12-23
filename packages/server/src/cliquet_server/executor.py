@@ -123,6 +123,11 @@ class WrongShard(SandboxAway):
     has its address for owners it placed elsewhere, or it was set up for another server."""
 
 
+class OwnerGone(SandboxFault):
+    """The owner's account was deleted while their sandbox was set up or woken: none is made
+    for them again."""
+
+
 class CaptureFailed(SandboxError):
     """A view was laid out, but the browser couldn't take its picture."""
 
@@ -833,7 +838,7 @@ def save_or_destroy(
 ) -> Shard:
     """Keep the record of a sandbox just set up or woken with `save`, and return it as kept.
 
-    When an account was deleted meanwhile, `destroy` what was set up and raise `SandboxFault`:
+    When an account was deleted meanwhile, `destroy` what was set up and raise `OwnerGone`:
     `save` raised `AccountDeleted`, or found the record gone with its last owner's account.
     When it no longer has `owner`, whose account was deleted while others stay on it, that is
     said too, and nothing destroyed. Expects the owner's lock, or the sandbox's."""
@@ -845,7 +850,7 @@ def save_or_destroy(
         return saved
     if saved is None or not saved.owners:
         destroy()
-    raise SandboxFault(DELETED)
+    raise OwnerGone(DELETED)
 
 
 def sandbox_environment(token: str, sdk_root: Path | None = None) -> dict[str, str]:
