@@ -37,6 +37,16 @@ def held_roles(roles: Iterable[HeldRole]) -> dict[tuple[str, str], list[str]]:
     return held
 
 
+def groups_through(roles: Iterable[HeldRole]) -> dict[tuple[str, str], list[str]]:
+    """The groups each app reaches a person through, by its owner and name, each group once,
+    from `Database.roles`: none for an app shared only with them."""
+    through: dict[tuple[str, str], list[str]] = {}
+    for one in roles:
+        named = through.setdefault((one.app.login, one.app.name), [])
+        named.extend(group for group in one.groups if group not in named)
+    return through
+
+
 def roles_by_app(roles: Iterable[tuple[str, str, str]]) -> dict[tuple[str, str], list[str]]:
     """Group (owner, app, role) into one entry per app, with its roles in the order given."""
     apps: dict[tuple[str, str], list[str]] = {}
