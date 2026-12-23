@@ -144,6 +144,9 @@ class WorkerPool:
             warm = _start_program(key, starter, seconds)
             with self._lock:
                 self._workers[key] = warm
+                unwanted = start.unwanted
+            if unwanted:
+                self._stop(warm)
             start.said.set_result(self._said(warm, {"op": "start", "program": program}))
         except BaseException as error:
             start.said.set_exception(error)
@@ -194,9 +197,14 @@ class WorkerPool:
         return said
 
     def stop_program(self, key: Path) -> bool:
-        """Stop the program under `key`, and say whether one was there."""
+        """Stop the program under `key`, and say whether one was there. One whose process is
+        being made is stopped as soon as it is: the server gives up a start whose answer it
+        lost, and the program would keep its place."""
         with self._lock:
-            warm = self._workers.get(key)
+            warm, start = self._workers.get(key), self._programs_starting.get(key)
+            if warm is None and start is not None:
+                start.unwanted = True
+                return True
             if warm is None or warm.program is None:
                 return False
             del self._workers[key]
@@ -462,11 +470,13 @@ class _Running:
 
 @dataclass
 class _ProgramStart:
-    """A program being started: whose it is, and what its process will have `said` first, or
-    why it couldn't start, which the same start sent again waits for."""
+    """A program being started: whose it is, what its process will have `said` first, or why it
+    couldn't start, which the same start sent again waits for, and whether it was stopped before
+    it had a process."""
 
     owner: str | None
     said: Future[dict[str, Any]] = field(default_factory=Future)
+    unwanted: bool = False
 
 
 def _signal_name(code: int) -> str:

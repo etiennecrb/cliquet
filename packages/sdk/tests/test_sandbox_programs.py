@@ -150,6 +150,34 @@ def test_a_program_is_stopped_when_asked(tmp_path: Path) -> None:
             assert (again.status_code, again.json()) == (404, {"error": "unknown program"})
 
 
+def test_a_program_is_stopped_while_its_process_is_being_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start, made = sandbox.pool._start_program, []
+    begun, go_on = threading.Event(), threading.Event()
+
+    def held_back(key: Path, starter: Starter, seconds: float) -> Any:
+        begun.set()
+        assert go_on.wait(30)
+        made.append(start(key, starter, seconds))
+        return made[0]
+
+    monkeypatch.setattr(sandbox.pool, "_start_program", held_back)
+    execution = "0" * 32
+    with TestClient(create_sandbox(tmp_path / "root")) as client, ThreadPoolExecutor(1) as threads:
+        # As the server does with a start whose answer it lost.
+        asked_for = {"id": execution, "program": program()}
+        started = threads.submit(client.post, STARTS, json=asked_for)
+        try:
+            assert begun.wait(30)
+            assert client.delete(f"{STARTS}/{execution}").status_code == 200
+        finally:
+            go_on.set()
+        assert started.result().status_code == 500
+        assert not made[0].started.alive() and running(client) == []
+        assert client.delete(f"{STARTS}/{execution}").status_code == 404
+
+
 def test_a_program_whose_process_dies_is_told_so_in_its_own_words(tmp_path: Path) -> None:
     with TestClient(create_sandbox(tmp_path / "root")) as client:
         execution = client.post(STARTS, json={"program": program()}).json()["id"]
