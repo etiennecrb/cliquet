@@ -45,8 +45,9 @@ from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
-from cliquet_server.endpoints import role_label, why_not_started
+from cliquet_server.endpoints import why_not_started
 from cliquet_server.executor import SandboxError
+from cliquet_server.roles import role_label
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
 from cliquet_server.webhook_calls import WebhookCalls, forget_webhook, how_to_give, make_webhook
 

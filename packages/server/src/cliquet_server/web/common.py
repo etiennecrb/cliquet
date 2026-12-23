@@ -4,7 +4,7 @@ that refuse, and the checks on forms and calls."""
 import contextlib
 import json
 import re
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -20,12 +20,12 @@ from cliquet_server.app_auth import app_address, local_agents, me_address, token
 from cliquet_server.apps import Apps, Live, UnknownApp
 from cliquet_server.builder.previews import Previews
 from cliquet_server.db import AppInfo, Database, HeldRole, PersonInfo, Right, may
-from cliquet_server.endpoints import role_label
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
 from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.manifest import accent, icon, label, letter, title, view_label
 from cliquet_server.pages import problem, render
+from cliquet_server.roles import role_label, roles_by_app
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import days_left, reminder
 from cliquet_server.web_sign_in import WebAuth
@@ -330,14 +330,6 @@ def _nav(
                 }
             )
     return {"own": own, "shared": shared, "drafts": drafts}
-
-
-def roles_by_app(roles: Iterable[tuple[str, str, str]]) -> dict[tuple[str, str], list[str]]:
-    """Group (owner, app, role) into one entry per app, with its roles in the order given."""
-    apps: dict[tuple[str, str], list[str]] = {}
-    for login, name, role in roles:
-        apps.setdefault((login, name), []).append(role)
-    return apps
 
 
 def app_identity(info: AppInfo, manifest: Mapping[str, Any] | None = None) -> dict[str, Any]:

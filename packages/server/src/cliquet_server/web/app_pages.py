@@ -31,10 +31,10 @@ from cliquet_server.endpoints import (
     UnknownRole,
     Unopened,
     app_key,
-    role_label,
 )
 from cliquet_server.manifest import accent, language
 from cliquet_server.pages import problem, render
+from cliquet_server.roles import role_label
 from cliquet_server.sandbox_time import HANDLER_HELD
 
 from .build import TOO_LARGE

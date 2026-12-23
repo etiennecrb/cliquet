@@ -41,15 +41,13 @@ from cliquet_server.diffs import change_entry
 from cliquet_server.endpoints import (
     Registry,
     app_key,
-    held_roles,
-    role_label,
-    role_of,
     why_not_started,
 )
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
 from cliquet_server.pages import problem, render
 from cliquet_server.repos import is_publish
+from cliquet_server.roles import held_roles, role_label, role_of, roles_by_app
 from cliquet_server.settings import is_local
 from cliquet_server.web_sign_in import WebAuth
 from cliquet_server.webhook_calls import (
@@ -76,7 +74,6 @@ from .common import (
     readable_size,
     readable_time,
     refusal_text,
-    roles_by_app,
     short_day,
     to_login,
     view_labels,

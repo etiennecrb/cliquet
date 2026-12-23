@@ -94,8 +94,6 @@ from cliquet_server.endpoints import (
     UnknownRole,
     app_key,
     as_owner,
-    held_roles,
-    role_label,
     why_not_started,
 )
 from cliquet_server.executor import SandboxError
@@ -104,6 +102,7 @@ from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
+from cliquet_server.roles import held_roles, role_label
 from cliquet_server.sandbox_time import PROGRAM_GRACE, runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
