@@ -20,6 +20,16 @@ from .previews import Previews
 
 
 @dataclass(frozen=True)
+class DraftCode:
+    """A draft's code as it was read: its files, the version they make, and the draft's code
+    revision (`Drafts.code_revision`) read before them."""
+
+    files: dict[str, bytes]
+    version: str
+    revision: int
+
+
+@dataclass(frozen=True)
 class Build:
     """A draft built in the sandbox: its version, manifest, engine and code, and the draft's
     code revision (`Drafts.code_revision`) read before its code was."""
@@ -29,7 +39,7 @@ class Build:
     engine: SandboxEngine
     code: dict[str, bytes]
     migration: bytes | None
-    revision: int = -1
+    revision: int
 
     @property
     def app_py(self) -> str:
@@ -79,26 +89,20 @@ class Workshop:
             != self.apps.repo(login, info.name).version()
         )
 
-    def build(
-        self,
-        login: str,
-        app: str,
-        code: dict[str, bytes] | None = None,
-        version: str = "",
-        revision: int = -1,
-    ) -> Build:
-        """Build the draft's code in the owner's sandbox. Raises `BuildProblems`, for a view
-        too that takes a name or an argument Cliquet keeps for its own (`view_problems`).
+    def read_code(self, login: str, app: str, info: AppInfo | None = None) -> DraftCode:
+        """The code of the app's draft, started from the live code when there is none."""
+        self.ensure_draft(login, app, info)
+        revision = self.drafts.code_revision(login, app)
+        files = self.drafts.code(login, app)
+        return DraftCode(files, version_id(files), revision)
 
-        `code`, its `version` and the code `revision` read before it are the draft's, when the
-        caller has read them already.
-        """
+    def build(self, login: str, app: str, code: DraftCode | None = None) -> Build:
+        """Build the draft in the owner's sandbox, from its `code` when the caller has read it
+        already. Raises `BuildProblems`, for a view too that takes a name or an argument Cliquet
+        keeps for its own (`view_problems`)."""
         if code is None:
-            self.ensure_draft(login, app)
-            revision = self.drafts.code_revision(login, app)
-            code = self.drafts.code(login, app)
-            version = version_id(code)
-        files = dict(code)
+            code = self.read_code(login, app)
+        files = dict(code.files)
         lock = self.drafts.lock_file(login, app)
         if lock is not None:
             files[LOCK] = lock
@@ -106,7 +110,7 @@ class Workshop:
         if migration is not None:
             files[MIGRATION] = migration
         with self.apps.sandbox(login) as client:
-            built = client.put_version(login, app, version, files)
+            built = client.put_version(login, app, code.version, files)
         reserved = view_problems(built.manifest)
         if reserved:
             raise BuildProblems(reserved)
@@ -117,25 +121,17 @@ class Workshop:
             client,
             login,
             app,
-            version,
+            code.version,
             built.manifest,
             lambda: files,
             used=lambda: self.apps.busy(login),
         )
-        return Build(version, built.manifest, engine, code, migration, revision)
+        return Build(code.version, built.manifest, engine, code.files, migration, code.revision)
 
-    def built(
-        self,
-        login: str,
-        app: str,
-        what: str,
-        code: dict[str, bytes] | None = None,
-        version: str = "",
-        revision: int = -1,
-    ) -> Build:
+    def built(self, login: str, app: str, what: str, code: DraftCode | None = None) -> Build:
         """The draft, built, or a BuilderError that starts with `what`."""
         try:
-            return self.build(login, app, code, version, revision)
+            return self.build(login, app, code)
         except BuildProblems as error:
             raise BuilderError(
                 "The app can't be prepared. Call builder.check() to see why."

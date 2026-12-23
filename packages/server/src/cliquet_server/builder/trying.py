@@ -13,7 +13,6 @@ from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised, named_call,
 from cliquet.functions import app_functions
 from cliquet.mcp_server import relayed
 from cliquet.runtime import PROGRAM_BUILT_INS
-from cliquet.sandbox import version_id
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
 from cliquet.tools import (
@@ -367,18 +366,15 @@ class Trying:
         failure, checks = session.failure, session.checks
         if failure is not None and failure[0] == revision:
             raise BuilderError(failure[1])
-        self.workshop.ensure_draft(login, app, info)
-        revision = self.drafts.code_revision(login, app)
-        code = self.drafts.code(login, app)
-        version = version_id(code)
-        if version == current.version:
-            build = replace(current, revision=revision)
+        code = self.workshop.read_code(login, app, info)
+        if code.version == current.version:
+            build = replace(current, revision=code.revision)
         else:
             try:
-                build = self.workshop.built(login, app, what, code, version, revision)
+                build = self.workshop.built(login, app, what, code)
             except BuilderError as error:
                 if isinstance(error.__cause__, BuildProblems) and session.checks == checks:
-                    session.failure = (revision, str(error))
+                    session.failure = (code.revision, str(error))
                 raise
         session.follow(build)
         return session.build
