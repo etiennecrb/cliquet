@@ -555,7 +555,10 @@ def ago(text: str, now: datetime) -> str:
     return f"{days} day{'' if days == 1 else 's'} ago"
 
 
-def readable_time(text: str) -> str:
-    """A time in ISO 8601, as a page shows it, to the minute."""
-    moment = datetime.fromisoformat(text)
+def readable_time(at: datetime | str | None) -> str:
+    """A time, given as one or in ISO 8601, as a page shows it, to the minute: nothing for
+    None."""
+    if at is None:
+        return ""
+    moment = datetime.fromisoformat(at) if isinstance(at, str) else at
     return f"{moment.day} {moment:%b %Y, %H:%M}"

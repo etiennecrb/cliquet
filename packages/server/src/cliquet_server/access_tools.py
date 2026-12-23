@@ -17,7 +17,6 @@ runner: Cliquet keeps none, and derives it from its own secret key each time it 
 """
 
 from collections.abc import Callable
-from datetime import datetime
 from functools import partial
 from typing import Annotated, Any
 
@@ -39,6 +38,7 @@ from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
+from cliquet_server.clock import iso
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.roles import NO_ROLE, role_label
 from cliquet_server.settings import has_web_sign_in
@@ -317,8 +317,8 @@ class AccessTools:
                 "where": person_tokens.where(self.base_url, one.limits, one.group),
                 "group": one.group,
                 "created_at": one.created_at.isoformat(),
-                "last_used_at": _iso(one.last_used_at),
-                "expires_at": _iso(one.expires_at),
+                "last_used_at": iso(one.last_used_at),
+                "expires_at": iso(one.expires_at),
                 "expired": one.expired(now),
                 "made_by": one.made_by,
                 "current": current is not None and current.id == one.public_id,
@@ -401,9 +401,9 @@ class AccessTools:
                 "url": one.url,
                 "made_by": one.made_by,
                 "created_at": one.created_at.isoformat(),
-                "last_called_at": _iso(one.last_called_at),
+                "last_called_at": iso(one.last_called_at),
                 "last_status": one.last_status,
-                "failing_since": _iso(one.failing_since),
+                "failing_since": iso(one.failing_since),
             }
             for one in found
         ]
@@ -633,11 +633,6 @@ def _through(held: list[HeldRole]) -> str:
     )
 
 
-def _iso(at: datetime | None) -> str | None:
-    """A time as ISO text, or None."""
-    return None if at is None else at.isoformat()
-
-
 def _asked(limit: TokenLimit) -> dict[str, str]:
     """One app of a token the panel creates, as `create_token` and `issue_token` take it."""
     app = {"app": f"{limit.login}/{limit.name}"}
@@ -668,5 +663,5 @@ def _made_data(info: TokenInfo, secret: str, where: dict[str, Any]) -> dict[str,
         "token_id": info.public_id,
         "token": secret,
         "where": where,
-        "expires_at": _iso(info.expires_at),
+        "expires_at": iso(info.expires_at),
     }

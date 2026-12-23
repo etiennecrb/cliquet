@@ -1,7 +1,6 @@
 """The Webhooks tab: an app's webhooks, with how each one's last call went, and the forms that
 add one, with its secret shown this once, and delete one."""
 
-from datetime import datetime
 from typing import Any
 
 import anyio
@@ -164,11 +163,6 @@ def _webhook_row(hook: WebhookInfo) -> dict[str, Any]:
         "status": status,
         # Its status says why it isn't called, and its last call went before.
         "skipped": status.startswith(SKIPPED),
-        "called": _readable(hook.last_called_at),
-        "failing": _readable(hook.failing_since),
+        "called": readable_time(hook.last_called_at),
+        "failing": readable_time(hook.failing_since),
     }
-
-
-def _readable(at: datetime | None) -> str:
-    """A time as a page shows it, or nothing."""
-    return "" if at is None else readable_time(at.isoformat())

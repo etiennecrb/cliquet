@@ -548,4 +548,4 @@ def _files(apps: Apps, live: Live) -> dict[str, Any]:
 
 def _error_row(error: ErrorInfo) -> dict[str, Any]:
     """One error of the app's code, as the console shows it, without its traceback."""
-    return {**summary(error), "when": readable_time(error.at.isoformat())}
+    return {**summary(error), "when": readable_time(error.at)}

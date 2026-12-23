@@ -24,7 +24,6 @@ import functools
 import hmac
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime
 from typing import Any, Literal
 
 import anyio
@@ -42,6 +41,7 @@ from cliquet_server.accounts import Accounts
 from cliquet_server.apps import Apps, AppStarting
 from cliquet_server.arguments import Refusal
 from cliquet_server.callers import bearer, unauthorized
+from cliquet_server.clock import iso
 from cliquet_server.db import (
     AppInfo,
     EmailTaken,
@@ -502,14 +502,9 @@ def _token(info: TokenInfo) -> dict[str, Any]:
         "apps": apps,
         "group": info.group,
         "created_at": info.created_at.isoformat(),
-        "last_used_at": _iso(info.last_used_at),
-        "expires_at": _iso(info.expires_at),
+        "last_used_at": iso(info.last_used_at),
+        "expires_at": iso(info.expires_at),
     }
-
-
-def _iso(at: datetime | None) -> str | None:
-    """A time as ISO text, or None."""
-    return None if at is None else at.isoformat()
 
 
 def _error(status: int, message: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
