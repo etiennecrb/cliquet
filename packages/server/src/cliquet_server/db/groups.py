@@ -4,7 +4,6 @@ from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from cliquet_server.identity import login_problem
@@ -19,7 +18,7 @@ from .infos import (
     WaitingMember,
     may,
 )
-from .refusals import GroupRefused, Raced
+from .refusals import GroupRefused
 from .rows import (
     Records,
     aware,
@@ -29,6 +28,7 @@ from .rows import (
     count,
     held_app,
     hold,
+    hold_names,
     membership_of,
     name_taken,
     owned_app,
@@ -54,12 +54,8 @@ class GroupRecords(Records):
         `MAX_GROUPS` groups."""
         aware(now)
         name = _group_name(name)
-        try:
-            with self._sessions.begin() as session:
-                return _group_info(session, _new_group(session, name, now, by))
-        except IntegrityError:
-            # Another request took the name meanwhile.
-            raise _name_refused(name) from None
+        with self._sessions.begin() as session:
+            return _group_info(session, _new_group(session, name, now, by))
 
     def group(self, name: str) -> GroupInfo | None:
         """The group with this name, or None. Who may read what of it is the caller's to
@@ -168,29 +164,14 @@ class GroupRecords(Records):
         aware(now)
         name = _group_name(name)
         wanted = {login.strip().lower() for login in logins}
-        try:
-            return self._set_group_members(name, wanted, now)
-        except IntegrityError, Raced:
-            # Another request made it or deleted it meanwhile, and nothing was kept: it is set
-            # as one found, or as one that isn't there.
-            return self._set_group_members(name, wanted, now)
-
-    def _set_group_members(self, name: str, wanted: set[str], now: datetime) -> bool:
-        """Set the group's members, as `set_group_members` says, in one transaction."""
         with self._sessions.begin() as session:
-            made = _group_row(session, name) is None
-            if made:
-                try:
-                    group = _new_group(session, name, now, None)
-                except GroupRefused:
-                    if _group_row(session, name) is None:
-                        raise
-                    raise Raced from None
-            else:
-                group = _managed(session, name, None)
-            hold(session, Group, group.id)
-            if _group_row(session, group.name) is None:
-                raise Raced
+            # Before looking for it, so that only one of two calls says it made the group.
+            hold_names(session)
+            found = _group_row(session, name)
+            if found is not None and not hold(session, Group, found.id):
+                # Deleted meanwhile.
+                found = None
+            group = found or _new_group(session, name, now, None)
             for member, login in session.execute(
                 select(GroupMember, Person.login)
                 .join(Person, Person.id == GroupMember.person_id)
@@ -201,7 +182,7 @@ class GroupRecords(Records):
             for login in sorted(wanted):
                 _add_accepted(session, group, login, now)
             _settle(session, group)
-            return made
+            return found is None
 
     def accept_group(self, person_id: int, name: str, now: datetime) -> bool:
         """Accept the group the person was invited to, so that every app shared with it reaches
@@ -376,16 +357,12 @@ def _group_name(name: str) -> str:
     return name
 
 
-def _name_refused(name: str) -> GroupRefused:
-    """Why a group can't take a name a person or a group has."""
-    return GroupRefused(f"The name {name!r} is taken: choose another one.")
-
-
 def _new_group(session: Session, name: str, now: datetime, by: int | None) -> Group:
     """Make a group, as `Database.make_group` says, its name already checked. Raises
-    `GroupRefused`, and `IntegrityError` when another request takes the name meanwhile."""
+    `GroupRefused`."""
+    hold_names(session)
     if name_taken(session, name):
-        raise _name_refused(name)
+        raise GroupRefused(f"The name {name!r} is taken: choose another one.")
     if by is not None:
         maker = session.get(Person, by)
         if maker is None or not may(person_info(maker), Right.BUILD):

@@ -16,7 +16,16 @@ from .access import drop_access
 from .groups import quit_group
 from .infos import Forgotten, PersonInfo, Right, may
 from .refusals import AccountDeleted, EmailTaken, LoginRefused, LoginTaken, account_deleted
-from .rows import Records, aware, checked_email, exists, hold, name_taken, person_info
+from .rows import (
+    Records,
+    aware,
+    checked_email,
+    exists,
+    hold,
+    hold_names,
+    name_taken,
+    person_info,
+)
 from .tables import (
     LIVE,
     App,
@@ -70,6 +79,8 @@ class PersonRecords(Records):
         login = login.strip().lower()
         try:
             with self._sessions.begin() as session:
+                # Before reading anyone, so that whoever signs up at the same time is seen.
+                hold_names(session)
                 person = _known_person(session, issuer, subject, email, now)
                 if person is not None:
                     return person_info(person)
@@ -90,11 +101,8 @@ class PersonRecords(Records):
                 session.flush()
                 return person_info(person)
         except IntegrityError:
-            # Another request made this person, or took this login, meanwhile.
-            known = self.known_person(issuer, subject, email, now)
-            if known is None:
-                raise _taken(login) from None
-            return known
+            # A sign-in verified this email for someone else meanwhile, which holds no name.
+            raise EmailTaken(f"another identity already uses the email {email!r}") from None
 
     def known_person(
         self, issuer: str, subject: str, email: str | None, now: datetime
@@ -133,36 +141,31 @@ class PersonRecords(Records):
         aware(now)
         email = checked_email(email)
         subject = f"{EMBED_SUBJECT}{login}"
-        for tried in range(2):
-            try:
-                with self._sessions.begin() as session:
-                    holder = session.scalar(select(Person).where(Person.login == login))
-                    if holder is not None:
-                        _embeddable(holder, email, subject)
-                    try:
-                        person = _known_person(session, EMBED_ISSUER, subject, email, now)
-                    except EmailTaken:
-                        raise EmailTaken(
-                            f"Another account already has the email {email!r}: give each "
-                            "person their own."
-                        ) from None
-                    if person is None:
-                        person = person_for_login(session, login, now, email)
-                        person.issuer, person.subject = EMBED_ISSUER, subject
-                        person.email_verified = True
-                    elif person.login != login:
-                        # An account waiting for the email under another login: left as it was.
-                        raise EmailTaken(
-                            f"The account {person.login} already has the email {email!r}, and "
-                            f"waits for it: make the account with the login {person.login} "
-                            "to take it over."
-                        )
-                break
-            except IntegrityError:
-                # Another request made this account, or took its email, meanwhile: once more
-                # finds it, or says why not.
-                if tried:
-                    raise
+        taken = f"Another account already has the email {email!r}: give each person their own."
+        try:
+            with self._sessions.begin() as session:
+                # Before reading anyone, so that only one of two calls says it made the account.
+                hold_names(session)
+                holder = _person_row(session, login)
+                if holder is not None:
+                    _embeddable(holder, email, subject)
+                try:
+                    person = _known_person(session, EMBED_ISSUER, subject, email, now)
+                except EmailTaken:
+                    raise EmailTaken(taken) from None
+                if person is None:
+                    person = person_for_login(session, login, now, email)
+                    person.issuer, person.subject = EMBED_ISSUER, subject
+                    person.email_verified = True
+                elif person.login != login:
+                    # An account waiting for the email under another login: left as it was.
+                    raise EmailTaken(
+                        f"The account {person.login} already has the email {email!r}, and waits "
+                        f"for it: make the account with the login {person.login} to take it over."
+                    )
+        except IntegrityError:
+            # A sign-in verified the email for someone else meanwhile, which holds no name.
+            raise EmailTaken(taken) from None
         right = self.grant if builds else self.withdraw
         return right(login, Right.BUILD), holder is None
 
@@ -215,7 +218,7 @@ class PersonRecords(Records):
     def _set_right(self, login: str, right: Right, *, held: bool) -> PersonInfo:
         """Grant or withdraw a right. Raises ValueError when nobody has this login."""
         with self._sessions.begin() as session:
-            person = session.scalar(select(Person).where(Person.login == login))
+            person = _person_row(session, login)
             if person is None:
                 raise ValueError(
                     f"Nobody has the login {login!r} on this server: check it, or wait until "
@@ -271,7 +274,7 @@ class PersonRecords(Records):
         """
         aware(now)
         with self._sessions.begin() as session:
-            person = session.scalar(select(Person).where(Person.login == login))
+            person = _person_row(session, login)
             return _close(session, person, now) if person is not None else None
 
     def deleted_logins(self) -> list[str]:
@@ -290,6 +293,11 @@ class PersonRecords(Records):
             )
             query = select(Person.login).where(Person.deleted_at.is_not(None), or_(app, sandbox))
             return list(session.scalars(query.order_by(Person.login)))
+
+
+def _person_row(session: Session, login: str) -> Person | None:
+    """The person with this login, a deleted account's too, or None."""
+    return session.scalar(select(Person).where(Person.login == login))
 
 
 def _known_person(
@@ -394,7 +402,11 @@ def person_for_login(
     `LoginTaken`. With `email`, a person with no identity yet waits for that email. A deleted
     account's login is refused with `AccountDeleted`.
     """
-    person = session.scalar(select(Person).where(Person.login == login))
+    person = _person_row(session, login)
+    if person is None:
+        # Looked for again once nobody else can take the login.
+        hold_names(session)
+        person = _person_row(session, login)
     if person is not None and person.deleted_at is not None:
         raise account_deleted(login)
     if email is not None and (person is None or person.email != email):
@@ -447,7 +459,7 @@ def _check_free(session: Session, login: str) -> None:
     refusal = login_problem(login)
     if refusal is not None:
         raise LoginRefused(refusal)
-    holder = session.scalar(select(Person).where(Person.login == login))
+    holder = _person_row(session, login)
     if holder is not None and holder.deleted_at is not None:
         raise AccountDeleted(str(_taken(login)))
     if holder is not None:

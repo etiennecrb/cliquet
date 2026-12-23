@@ -1,19 +1,26 @@
 """Two requests at once: what another one changes once this one has read, before its first
 write. On SQLite nothing comes between them later, as that write takes the file's lock."""
 
-from collections.abc import Callable, Iterator
-from typing import Any
+from functools import partial
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import delete
 
 from cliquet_server import sharing
-from cliquet_server.db import AppExists, Database, GroupRefused, Right, TokenLimit
+from cliquet_server.db import (
+    AppExists,
+    Database,
+    GroupRefused,
+    LoginTaken,
+    PersonInfo,
+    Right,
+    TokenLimit,
+)
+from cliquet_server.db.tables import Person
 
-from .server_helpers import NOW
+from .server_helpers import NOW, Meanwhile
 
 ISSUER = "https://example.eu.auth0.com/"
-type Meanwhile = Callable[[Callable[[], Any]], list[Any]]
 
 
 @pytest.fixture
@@ -24,30 +31,81 @@ def database(database: Database) -> Database:
     return database
 
 
-@pytest.fixture
-def meanwhile(database: Database) -> Iterator[Meanwhile]:
-    """`meanwhile(other)` runs `other`, another request, right before the next write of this
-    one, on a connection of its own. The list it gives then holds what `other` returned."""
-    waiting: list[Callable[[], Any]] = []
-    said: list[Any] = []
-
-    def before(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-        if waiting and statement.startswith(("INSERT", "UPDATE", "DELETE")):
-            said.append(waiting.pop()())
-
-    def meanwhile(other: Callable[[], Any]) -> list[Any]:
-        waiting.append(other)
-        return said
-
-    event.listen(database._engine, "before_cursor_execute", before)
-    yield meanwhile
-    assert not waiting, "nothing was written, so the other request never ran"
-
-
 def id_of(database: Database, login: str) -> int:
     found = database.person_by_login(login)
     assert found is not None
     return found.id
+
+
+def sign_up(database: Database, login: str, subject: str | None = None) -> PersonInfo:
+    """Someone new, who chooses `login`."""
+    subject = subject or login
+    return database.person_for(ISSUER, subject, f"{subject}@example.com", login, NOW)
+
+
+def test_only_one_of_two_people_who_sign_up_first_may_build(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    # As on a server where nobody has signed up yet.
+    with database._sessions.begin() as session:
+        session.execute(delete(Person))
+    others = meanwhile(lambda: sign_up(database, "lou"))
+    assert sign_up(database, "sam").rights == set()
+    assert [one.rights for one in others] == [{Right.BUILD}]
+
+
+@pytest.mark.parametrize("way", ["sign-up", "embedding app", "app of a new owner"])
+def test_a_name_a_group_takes_meanwhile_is_no_login(
+    database: Database, meanwhile: Meanwhile, way: str
+) -> None:
+    meanwhile(lambda: database.make_group("family", NOW))
+    with pytest.raises(LoginTaken, match="A group is named 'family', and no login may be"):
+        if way == "sign-up":
+            sign_up(database, "family")
+        elif way == "embedding app":
+            database.embedded_person("family", "family@example.com", NOW, builds=False)
+        else:
+            database.create_app("family", "shop", NOW)
+    assert database.person_by_login("family") is None
+
+
+@pytest.mark.parametrize("taken_by", ["a login", "a group"])
+def test_a_name_taken_meanwhile_is_no_group_s(
+    database: Database, meanwhile: Meanwhile, taken_by: str
+) -> None:
+    take = sign_up if taken_by == "a login" else partial(Database.make_group, now=NOW)
+    meanwhile(lambda: take(database, "family"))
+    with pytest.raises(GroupRefused, match="The name 'family' is taken"):
+        database.make_group("family", NOW, by=id_of(database, "ann"))
+    assert (database.group("family") is None) == (taken_by == "a login")
+
+
+def test_a_login_someone_else_takes_meanwhile_is_refused(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    meanwhile(lambda: sign_up(database, "lou", "another"))
+    with pytest.raises(LoginTaken, match="Someone already has the login 'lou'"):
+        sign_up(database, "lou")
+
+
+def test_someone_made_twice_at_once_is_one_person(database: Database, meanwhile: Meanwhile) -> None:
+    others = meanwhile(lambda: sign_up(database, "lou"))
+    assert [sign_up(database, "lou")] == others
+    make = partial(database.embedded_person, "kid", "kid@example.com", NOW, builds=False)
+    others = meanwhile(make)
+    kid, made = make()
+    # Only one of the two answers says that it was made.
+    assert others[-1] == (kid, True) and not made
+
+
+def test_a_group_s_members_set_twice_at_once_are_the_last_ones(
+    database: Database, meanwhile: Meanwhile
+) -> None:
+    others = meanwhile(lambda: database.set_group_members("family", ["bob"], NOW))
+    made = database.set_group_members("family", ["sam"], NOW)
+    assert (others, made) == ([True], False)
+    found = database.group("family")
+    assert found is not None and [one.login for one in found.members] == ["sam"]
 
 
 def published(database: Database, login: str, name: str) -> None:
