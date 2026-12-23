@@ -25,6 +25,28 @@ class PublishRefused(Exception):
         super().__init__("\n".join(reasons))
 
 
+def check_given(
+    code: dict[str, bytes],
+    *,
+    live: bool,
+    data: dict[str, bytes] | None,
+    migration: bytes | None,
+    restores: str | None,
+) -> None:
+    """Refuse a publish that can't be, whatever its code: one without an `app.py`, a migration
+    of an app that isn't `live`, a restore with data or a migration, or too much first data."""
+    if migration is not None and not live:
+        raise PublishRefused(["a migration is for an app that is live"])
+    if restores is not None and (migration is not None or data is not None):
+        raise PublishRefused(["a restore runs no migration, and brings no first data"])
+    if "app.py" not in code:
+        raise PublishRefused(["the app has no app.py"])
+    if data is not None:
+        problem = data_problem("The first data", 0, sum(len(one) for one in data.values()))
+        if problem is not None:
+            raise PublishRefused([f"{problem} Start with less data."])
+
+
 @dataclass(frozen=True)
 class Migrated:
     """What a migration made of all the live data at the commit `base`: None before the
