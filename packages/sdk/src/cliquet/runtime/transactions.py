@@ -149,7 +149,7 @@ class CallerTransactions:
         # Its items, call by call, oldest first: each done with the commit that completed it.
         for entry in reversed(entries):
             if entry.reverts is not None:
-                self.items.reopen(entry.reverts, now)
+                self.items.reopen(entry.reverts)
             self.items.complete(entry.completed or [], entry.commit, now)
 
         def own(claim: cl.Record) -> bool:

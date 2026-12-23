@@ -451,7 +451,7 @@ class Writes:
         settled from the commit's trailers."""
         self.app.outbox.free(marks.freed, now)
         for one in reverted:
-            self.items.reopen(one, now)
+            self.items.reopen(one)
         effects = None
         if self.app.declared.effects:
             effects = self.effects.ask(caller, commit, marks, now, agent, request_id, claim=claim)

@@ -121,10 +121,8 @@ class History:
         # the data's.
         seen = self.reads.shown(caller, now, query, "queries")
         then, shown = self._then(since, head)
-        current = self.app.store.read_declared(head, self.app.declared.files)
-        old = (
-            current if then == head else self.app.store.read_declared(then, self.app.declared.files)
-        )
+        current = self.app.files(head)
+        old = current if then == head else self.app.files(then)
         added: list[Any] = []
         removed: list[Any] = []
         if old != current:
@@ -222,9 +220,8 @@ class History:
         self.app.authorize(
             caller, self.undo_roles(entry), f"undoing {entry.action or 'this change'}"
         )
-        parent = self.app.store.parent(entry.commit)
-        before = self.app.store.read_declared(parent, self.app.declared.files)
-        after = self.app.store.read_declared(entry.commit, self.app.declared.files)
+        before = self.app.files(self.app.store.parent(entry.commit))
+        after = self.app.files(entry.commit)
 
         def run(files: dict[str, bytes], now: datetime) -> Changes | Refusal:
             if entry.freed:

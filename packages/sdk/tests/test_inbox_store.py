@@ -181,7 +181,7 @@ def test_a_stop_between_any_two_writes_of_a_move_leaves_one_status(
         if change == "complete":
             inbox.complete("ticket:i-1", "abc123", NOW)
         else:
-            inbox.reopen("ticket:i-1", NOW)
+            inbox.reopen("ticket:i-1")
 
     target = ib.DONE if change == "complete" else ib.WAITING
     counted = prepared(tmp_path / "count")
@@ -332,11 +332,11 @@ def test_complete_reopen_and_refused(inbox: ib.Inbox) -> None:
     assert done is not None
     assert done.done_commit == "abc123"
 
-    assert inbox.reopen(item.key, later)
+    assert inbox.reopen(item.key)
     back = inbox.load(item.key)
     assert back is not None
     assert (back.status, back.done_at, back.done_commit) == (ib.WAITING, None, None)
-    assert not inbox.reopen(item.key, later)
+    assert not inbox.reopen(item.key)
     assert inbox.complete(item.key, None, later)
     done = inbox.load(item.key)
     assert done is not None
@@ -346,7 +346,7 @@ def test_complete_reopen_and_refused(inbox: ib.Inbox) -> None:
     before = tree(inbox.folder)
     for key in ("ticket:i-9", "note:i-1", "ticket:i-01", "ticket:1", "../x:i-1", "Ticket:i-1"):
         assert not inbox.complete(key, "abc123", NOW)
-        assert not inbox.reopen(key, NOW)
+        assert not inbox.reopen(key)
         assert not inbox.refused(key, "no", NOW)
         assert inbox.load(key) is None
     assert tree(inbox.folder) == before

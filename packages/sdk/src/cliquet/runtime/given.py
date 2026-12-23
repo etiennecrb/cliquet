@@ -76,6 +76,14 @@ def sent_trailers(request_id: object, remark: object, agent: str | None) -> dict
     return trailers
 
 
+def checked_limit(limit: object, most: int) -> int:
+    """How many items of a list a caller asks for. Raises `InvalidArguments` for anything but
+    a whole number from 1 to `most`."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= most:
+        raise InvalidArguments(f"limit must be a whole number from 1 to {most}.")
+    return limit
+
+
 def claim_ids(claims: object) -> frozenset[str]:
     """The ids of the claims given to a program or a call: none for None. Raises
     `InvalidArguments` for anything but a list of ids."""

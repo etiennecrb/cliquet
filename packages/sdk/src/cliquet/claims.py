@@ -19,7 +19,7 @@ key it still holds that isn't completed, of a claimable the app completes, is ke
 import json
 import re
 import secrets
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -334,7 +334,7 @@ class Claims:
                     "was claimed. Release the claims whose work is done, or wait for some to end."
                 )
             )
-        held = {key: record for record in live for key in record.keys}
+        held = by_key(live)
         lines = [held_text(key, held[key], now, owner) for key in keys if key in held]
         if lines:
             told = "\n".join(lines)
@@ -436,6 +436,19 @@ class Claims:
         since = datetime.fromisoformat(record.ended_at or record.until)
         for key in record.dropped(self.completes):
             self.dropped.add(key, record.ended or EXPIRED, since)
+
+
+def by_key(live: Iterable[Record]) -> dict[str, Record]:
+    """Claims by each key they hold: only one live claim holds a key."""
+    return {key: record for record in live for key in record.keys}
+
+
+def held_lines(
+    keys: Iterable[str], held: Mapping[str, Record], now: datetime, owner: bool
+) -> list[str]:
+    """What says who holds each of `keys` that a claim of `held`, by key, holds: `held_text`
+    without its full stop, to go on in a sentence."""
+    return [held_text(key, held[key], now, owner).removesuffix(".") for key in keys if key in held]
 
 
 def held_text(key: str, record: Record, now: datetime, owner: bool) -> str:
