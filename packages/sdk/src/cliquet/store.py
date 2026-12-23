@@ -16,7 +16,7 @@ import re
 import subprocess
 import tempfile
 import threading
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -803,18 +803,12 @@ class GitStore:
         may be a commit's full id, as HEAD read once by the caller: git then reads no ref."""
         if not FULL_ID.fullmatch(ref) and self.head(ref) is None:
             return []
-        values = [
-            trailer_format(key, separator="%x0A" if key in _REPEATED else "%x2C")
-            for key in _TRAILERS
-        ]
-        # The committer date: the one `at` reads. `_logged` reads what this format writes.
-        fmt = "%x00" + "%x00".join(["%H", "%cI", "%s", *values])
         # The first commit's files too, whatever `log.showRoot` says. Each call of a kept
         # transaction is listed, but not the merge that kept it (`merge`), which changed
         # nothing of its own: so every commit, not only those of the parent the data came
         # from. Each before its parents, whatever their dates: by date alone, the data a
         # transaction began from would come before its calls made in the same second.
-        args = ["log", "-z", f"--format={fmt}", "--name-only", "--no-renames", "--root"]
+        args = ["log", *LOG_OPTIONS, "--no-renames", "--root"]
         args += ["--full-history", "--no-merges", "--topo-order"]
         if limit is not None:
             args.append(f"-{limit}")
@@ -826,38 +820,9 @@ class GitStore:
         if patterns:
             args += ["--extended-regexp", *(f"--grep={p}" for p in patterns), "--all-match"]
         args.append(ref if since is None else f"{since}..{ref}")
-        # `-z` gives each name as it is, where git would quote one with an accent. A name another
-        # tool committed may be in bytes that aren't text.
+        # A name another tool committed may be in bytes that aren't text.
         out = self._git_bytes(*args, "--", self.prefix).decode(errors="replace")
-        entries = []
-        for (commit, time, subject, *found), names in _logged(out, 3 + len(_TRAILERS)):
-            trailers = dict(zip(_TRAILERS, found, strict=True))
-            one = {key: value.strip() or None for key, value in trailers.items()}
-            entries.append(
-                Entry(
-                    commit=commit,
-                    # Git 2.56 writes UTC as Z, and 2.43 as +00:00: answer in one form.
-                    time=datetime.fromisoformat(time).isoformat(),
-                    subject=subject,
-                    action=_action(one),
-                    caller=one[CALLER],
-                    role=one[ROLE],
-                    reverts=one[REVERTS],
-                    app=one[CODE],
-                    request=one[REQUEST],
-                    files=[self._file(name) for name in names],
-                    transaction=one[TRANSACTION],
-                    remark=one[REMARK],
-                    version=one[VERSION],
-                    restores=one[RESTORES],
-                    agent=one[AGENT],
-                    calls=_calls(trailers[CALLS]),
-                    claim=one[CLAIM],
-                    completed=_completed(trailers[COMPLETED]),
-                    effects=_effects(trailers[EFFECT]),
-                    freed=_freed(trailers[EFFECT_FREED]),
-                )
-            )
+        entries = read_log(out, self._file)
         if whose is not None:
             entries = [entry for entry in entries if entry.caller == whose]
         return entries
@@ -877,18 +842,53 @@ class GitStore:
         return entries[0] if entries and entries[0].commit == full else None
 
 
-def _logged(out: str, fields: int) -> Iterator[tuple[list[str], list[str]]]:
-    """Each commit in the output of `GitStore.log`'s command: its `fields` fields, then the names
-    of the files it changed. A NUL ends each, which none of them can hold, whatever another tool
-    committed. An empty one comes before each commit, as no file has an empty name."""
+def read_log(out: str, file: Callable[[str], str]) -> list[Entry]:
+    """The commits in the output of `git log` with `LOG_OPTIONS`: `file` gives the name of a
+    data file from its path in the repository."""
+    entries = []
+    for (commit, time, subject, *found), paths in _logged(out):
+        trailers = dict(zip(_TRAILERS, found, strict=True))
+        one = {key: value.strip() or None for key, value in trailers.items()}
+        entries.append(
+            Entry(
+                commit=commit,
+                # Git 2.56 writes UTC as Z, and 2.43 as +00:00: answer in one form.
+                time=datetime.fromisoformat(time).isoformat(),
+                subject=subject,
+                action=_action(one),
+                caller=one[CALLER],
+                role=one[ROLE],
+                reverts=one[REVERTS],
+                app=one[CODE],
+                request=one[REQUEST],
+                files=[file(path) for path in paths],
+                transaction=one[TRANSACTION],
+                remark=one[REMARK],
+                version=one[VERSION],
+                restores=one[RESTORES],
+                agent=one[AGENT],
+                calls=_calls(trailers[CALLS]),
+                claim=one[CLAIM],
+                completed=_completed(trailers[COMPLETED]),
+                effects=_effects(trailers[EFFECT]),
+                freed=_freed(trailers[EFFECT_FREED]),
+            )
+        )
+    return entries
+
+
+def _logged(out: str) -> Iterator[tuple[list[str], list[str]]]:
+    """Each commit in that output: its fields, then the paths of the files it changed. A NUL
+    ends each, which none of them can hold, whatever another tool committed. An empty one comes
+    before each commit, as no file has an empty name."""
     pieces = iter(out.split("\0"))
     next(pieces)
-    while found := list(islice(pieces, fields)):
-        names = list(takewhile(bool, pieces))
-        if names:
+    while found := list(islice(pieces, len(_FIELDS))):
+        paths = list(takewhile(bool, pieces))
+        if paths:
             # Git writes a line break between the fields and the names.
-            names[0] = names[0].removeprefix("\n")
-        yield found, names
+            paths[0] = paths[0].removeprefix("\n")
+        yield found, paths
 
 
 def _action(trailers: Mapping[str, str | None]) -> str | None:
@@ -1009,6 +1009,19 @@ def trailer_format(key: str, separator: str | None = None) -> str:
     by `separator`, a `git log` format such as `%x2C`."""
     spec = "valueonly" if separator is None else f"valueonly,separator={separator}"
     return "".join(f"%(trailers:key={name},{spec})" for name in _names(key))
+
+
+# The fields `read_log` reads of a commit: its id, its committer date, the one `GitStore.at`
+# reads, its subject, then each trailer's values.
+_FIELDS = [
+    "%H",
+    "%cI",
+    "%s",
+    *(trailer_format(key, "%x0A" if key in _REPEATED else "%x2C") for key in _TRAILERS),
+]
+# What `git log` is asked for them, with the names of the files changed. `-z` gives each name
+# as it is, where git would quote one with an accent.
+LOG_OPTIONS = ("-z", f"--format=%x00{'%x00'.join(_FIELDS)}", "--name-only")
 
 
 def trailer_line(key: str) -> str:
