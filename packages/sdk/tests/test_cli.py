@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -376,6 +377,45 @@ def test_a_command_waits_for_the_write_another_process_is_at(
     monkeypatch.setitem(sys.modules, "app", sys)
     del sys.modules["app"]
     assert cli.main([command, str(app)]) == 0
+
+
+@pytest.mark.parametrize("command", ["serve", "preview"])
+def test_a_command_told_to_stop_leaves_no_copy_of_the_data(tmp_path: Path, command: str) -> None:
+    app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    port = ["--port", "0"] if command == "preview" else []
+    process = subprocess.Popen(
+        [sys.executable, "-m", "cliquet.cli", command, str(app), "--role", "owner", *port],
+        env={**os.environ, "CLIQUET_IN_APP_ENV": "1", "TMPDIR": str(copies)},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdin and process.stdout and process.stderr
+    try:
+        assert "shop: " in process.stderr.readline()
+        if command == "serve":
+            # The first read keeps a copy for the next ones.
+            hello = {"protocolVersion": "2025-06-18", "capabilities": {}}
+            hello["clientInfo"] = {"name": "test", "version": "1"}
+            read = {"name": "execute", "arguments": {"code": "len(app.stock())", "read_only": True}}
+            for asked in (
+                {"id": 1, "method": "initialize", "params": hello},
+                {"method": "notifications/initialized"},
+                {"id": 2, "method": "tools/call", "params": read},
+            ):
+                print(json.dumps({"jsonrpc": "2.0", **asked}), file=process.stdin, flush=True)
+                if "id" in asked:
+                    assert "error" not in json.loads(process.stdout.readline())
+        assert list(copies.iterdir())
+        process.terminate()
+        assert process.wait(timeout=20) == -signal.SIGTERM
+    finally:
+        process.kill()
+        process.communicate()
+    assert list(copies.iterdir()) == []
 
 
 def test_serve_takes_the_only_role_and_the_git_user(tmp_path: Path) -> None:
