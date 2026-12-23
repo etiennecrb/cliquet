@@ -222,7 +222,7 @@ def test_a_command_that_doesn_t_read_what_it_is_given_is_stopped_in_time(tmp_pat
     command, given = [sys.executable, "-c", code], b"x" * 200_000
     with ThreadPoolExecutor() as threads:
         running = threads.submit(
-            sandbox._run_limited, command, tmp_path, 1, None, 100, starter=OnceLeft(), given=given
+            sandbox.run_limited, command, tmp_path, 1, None, 100, starter=OnceLeft(), given=given
         )
         try:
             ended, _, _ = running.result(timeout=40)
@@ -265,7 +265,7 @@ def test_a_process_that_can_t_start_leaves_no_folder(
 
 def test_the_end_of_what_a_process_wrote_is_kept_however_late_it_is_read(tmp_path: Path) -> None:
     command = ["/bin/sh", "-c", "head -c 60000 /dev/zero >&2"]
-    code, _, err = sandbox._run_limited(command, tmp_path, 30, None, 1 << 20, starter=ReadLate())
+    code, _, err = sandbox.run_limited(command, tmp_path, 30, None, 1 << 20, starter=ReadLate())
     assert (code, len(err)) == (0, 60000)
 
 

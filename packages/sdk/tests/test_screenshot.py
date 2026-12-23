@@ -206,7 +206,7 @@ def test_a_preview_is_told_to_run_the_browser_without_its_sandbox(
         return 0, b"", b""
 
     monkeypatch.setattr(sandbox, "find_browser", lambda: "/usr/bin/chromium")
-    monkeypatch.setattr(sandbox, "_run_limited", run)
+    monkeypatch.setattr(sandbox, "run_limited", run)
     monkeypatch.setattr(sandbox, "no_sandbox_asked", lambda: True)
     sandbox._run_preview(sys.executable, ["--view", "till"], tmp_path, 10)
     assert seen[0][-3:] == ["--browser", "/usr/bin/chromium", "--browser-no-sandbox"]

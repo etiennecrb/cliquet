@@ -312,7 +312,7 @@ def test_a_person_s_programs_keep_room_for_the_workers_they_call_and_are_never_s
     for worker in (first, second):
         wait_until(lambda w=worker: not w.started.alive(), "a worker let go of still runs")
     # A third would leave no room for the workers they call: it is refused, and nothing stops.
-    with pytest.raises(sandbox._Refusal) as refused:
+    with pytest.raises(sandbox.Refusal) as refused:
         pool.start_program(Path("/sam/.programs/3"), sam, {}, 5)
     assert refused.value.status == 429
     assert "runs as many programs at once as it may" in refused.value.error
@@ -360,7 +360,7 @@ def test_a_program_has_its_place_from_the_moment_its_process_starts(
     assert processes(pool, "7") == 5 and "/sam/rooms" in held(pool)
 
 
-@pytest.mark.parametrize("failure", [None, sandbox._Refusal(500, "no more processes")])
+@pytest.mark.parametrize("failure", [None, sandbox.Refusal(500, "no more processes")])
 def test_a_start_sent_again_waits_for_the_first_one(
     monkeypatch: pytest.MonkeyPatch, failure: Exception | None
 ) -> None:
@@ -422,7 +422,7 @@ def test_the_sandbox_s_programs_count_among_all_its_processes(
     # The sandbox is full: the least recently used worker goes, whoever's it is.
     pool.start_program(Path("/ann/.programs/1"), Of("9"), {}, 5)
     assert held(pool) == ["/ann/.programs/1", "/sam/.programs/1"]
-    with pytest.raises(sandbox._Refusal):
+    with pytest.raises(sandbox.Refusal):
         pool.start_program(Path("/ann/.programs/2"), Of("9"), {}, 5)
     for login in ("eve", "ann"):
         pool._worker(Path(f"/{login}/stock"), "python", Of("8" if login == "eve" else "9"))
