@@ -395,7 +395,7 @@ class Worker:
         fn = self._functions[query]
         kwargs = self._validate(query, fn, QueryContext, arguments)
         ctx = self._context(caller, now, claims, needs_you, effects, unbuilt, f"query {query}")
-        with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot), _app_code():
+        with _APP_CODE, self._snapshot(files, state) as snapshot, chdir(snapshot), _app_code():
             result = fn(ctx, **kwargs)
         return result_json(fn, result, f"query {query}", bounded=False)
 
@@ -423,7 +423,7 @@ class Worker:
         fn = self._functions[view]
         kwargs = self._validate(view, fn, QueryContext, arguments)
         ctx = self._context(caller, now, claims, needs_you, effects, unbuilt, f"view {view}")
-        with self._snapshot(files, state) as snapshot, _APP_CODE, chdir(snapshot):
+        with _APP_CODE, self._snapshot(files, state) as snapshot, chdir(snapshot):
             with _app_code():
                 screen = fn(ctx, **kwargs)
             # The template may read the values' properties, which are the app's code too.
@@ -565,7 +565,8 @@ class Worker:
 
     @contextmanager
     def _snapshot(self, files: dict[str, bytes], state: str | None) -> Generator[Path]:
-        """A read-only folder holding `files`, kept per `state` when it names one."""
+        """A read-only folder holding `files`, kept per `state` when it names one: until a
+        read of another state, so whoever takes one holds `_APP_CODE` until it is done."""
         if state is None:
             with _workspace(files) as root, _read_only(root):
                 yield root
