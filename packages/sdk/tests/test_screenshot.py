@@ -5,6 +5,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -294,6 +295,20 @@ def test_closing_outlasts_the_browser_writing_its_profile(monkeypatch: pytest.Mo
     browser.close()
     assert len(tries) == 2
     assert not profile.exists()
+
+
+@needs_browser
+def test_a_closed_browser_leaves_nothing_in_the_temporary_folder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = screenshot.find_browser()
+    assert path is not None
+    # Chrome makes a socket in it, whose path must stay short.
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        monkeypatch.setenv("TMPDIR", folder)
+        monkeypatch.setattr(screenshot.tempfile, "tempdir", folder)
+        screenshot.Browser(path).close()
+        assert os.listdir(folder) == []
 
 
 @needs_browser

@@ -50,6 +50,8 @@ _BECOME = (
 # fonts and the frame's own height settle after the first drawing.
 _QUIET_MS = 600
 _TIMEOUT = 40.0
+# How long a browser whose pipe is closed has to exit by itself, before it is stopped.
+_EXIT_SECONDS = 2.0
 # How long close() keeps trying to remove a profile that Chrome's helpers still write to.
 _CLEANUP_SECONDS = 5.0
 # What the preview page knows about the view it shows. The height is the screen's own, not the
@@ -192,13 +194,17 @@ class Browser:
 
     def close(self) -> None:
         """Stop the browser and its helpers, and remove its profile."""
+        # Its pipe closed, Chrome exits by itself, and removes the folder it made for a socket
+        # in the temporary folder. Stopped by a signal, it leaves that one behind.
+        os.close(self._commands)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self._process.wait(timeout=_EXIT_SECONDS)
         self._signal(signal.SIGTERM)
         try:
             self._process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self._signal(signal.SIGKILL)
             self._process.wait(timeout=5)
-        os.close(self._commands)
         os.close(self._events)
         # A helper can still be writing to the profile for a moment after Chrome exits.
         deadline = time.monotonic() + _CLEANUP_SECONDS
