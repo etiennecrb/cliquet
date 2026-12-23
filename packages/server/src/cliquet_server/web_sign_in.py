@@ -17,10 +17,8 @@ a sign-in reads their verified email: all but their account page, with its form 
 the account, and their apps' downloads.
 """
 
-import base64
 import hashlib
 import hmac
-import json
 import secrets
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
@@ -46,6 +44,7 @@ from cliquet_server.sign_in import (
     free_login,
     locked_out,
 )
+from cliquet_server.signed_cookies import SignedCookies, unpadded
 from cliquet_server.verification_email import VerificationEmails
 
 SESSION_COOKIE = "session"
@@ -77,13 +76,9 @@ class WebAuth:
         # What finishes deleting an account a sign-in closed, as `person_from_claims` says.
         self.retire = retire
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._cookies = SignedCookies(settings, self._clock)
         # What sends a person their verification email again, when the settings name a call.
         self.emails = VerificationEmails.of(settings, provider, self._clock)
-        if settings.secret_key is not None:
-            self._secret = settings.secret_key.get_secret_value().encode()
-        else:
-            self._secret = secrets.token_bytes(32)
-        self._secure = settings.base_url.startswith("https://")
 
     async def person(self, request: Request, *, even_locked_out: bool = False) -> PersonInfo | None:
         """The signed-in person, or None when there is no valid session. Raises `LockedOut`
@@ -94,7 +89,7 @@ class WebAuth:
         if not has_web_sign_in(self.settings):
             return None
         value = request.cookies.get(SESSION_COOKIE)
-        data = self._read(value)
+        data = self._cookies.read(value)
         if data is None:
             return None
         person_id = data.get("pid")
@@ -118,41 +113,24 @@ class WebAuth:
         return self.emails is not None and self.emails.offered(person)
 
     def session_cookie(self, person: PersonInfo) -> str:
-        """A signed cookie value for this person, used by the login and by tests."""
-        expires = int(self._clock().timestamp()) + SESSION_AGE
-        return self._sign({"pid": person.id, "exp": expires})
+        """The value of this person's session cookie, for the tests: `sign_in` sets it."""
+        return self._cookies.value({"pid": person.id}, SESSION_AGE)
 
     def csrf_for_session(self, value: str | None) -> str | None:
         """A form token bound to a session cookie, or None when the session is not valid."""
-        data = self._read(value)
-        if value is None or data is None:
-            return None
-        signature = hmac.new(self._secret, b"csrf:" + value.encode(), hashlib.sha256).digest()
-        return _b64(signature)
+        return self._cookies.form_token(value)
 
     def csrf_token(self, request: Request, cookie: str = SESSION_COOKIE) -> str | None:
         """The form token for the request's session, or the cookie named, if it has one."""
-        return self.csrf_for_session(request.cookies.get(cookie))
+        return self._cookies.form_token(request.cookies.get(cookie))
 
     def csrf_ok(self, request: Request, token: object, cookie: str = SESSION_COOKIE) -> bool:
         """Whether the form token belongs to the request's session, or the cookie named."""
-        expected = self.csrf_token(request, cookie)
-        if expected is None or not isinstance(token, str):
-            return False
-        # As bytes: it refuses to compare text that isn't ASCII.
-        return hmac.compare_digest(expected.encode(), token.encode())
+        return self._cookies.is_form_token(token, request.cookies.get(cookie))
 
     def sign_in(self, response: Response, person: PersonInfo) -> None:
         """Put the person's session on a response."""
-        response.set_cookie(
-            SESSION_COOKIE,
-            self.session_cookie(person),
-            max_age=SESSION_AGE,
-            path="/",
-            httponly=True,
-            samesite="lax",
-            secure=self._secure,
-        )
+        self._cookies.put(response, SESSION_COOKIE, {"pid": person.id}, SESSION_AGE)
         response.delete_cookie(NEW_PERSON_COOKIE, path="/")
 
     def clear(self, response: Response) -> None:
@@ -197,7 +175,7 @@ class WebAuth:
         params = {**dict(extra), **_authorize_params(self.settings, state, _challenge(verifier))}
         response = RedirectResponse(_with_query(found.authorization_endpoint, params), 302)
         oauth = {"state": state, "verifier": verifier, "next": next_path}
-        self._set_cookie(response, OAUTH_COOKIE, oauth, OAUTH_AGE)
+        self._cookies.put(response, OAUTH_COOKIE, oauth, OAUTH_AGE)
         return response
 
     async def callback(self, request: Request) -> Response:
@@ -235,7 +213,7 @@ class WebAuth:
                 "Sign-in failed",
                 "The sign-in answer was incomplete. Start again.",
             )
-        oauth = self._read(request.cookies.get(OAUTH_COOKIE))
+        oauth = self._cookies.read(request.cookies.get(OAUTH_COOKIE))
         if oauth is None:
             return problem(
                 request,
@@ -289,7 +267,7 @@ class WebAuth:
                 "email": person.email,
                 "next": next_path,
             }
-            self._set_cookie(response, NEW_PERSON_COOKIE, new_person, NEW_PERSON_AGE)
+            self._cookies.put(response, NEW_PERSON_COOKIE, new_person, NEW_PERSON_AGE)
         else:
             response = RedirectResponse(next_path, status_code=303)
             self.sign_in(response, person)
@@ -346,7 +324,7 @@ class WebAuth:
     def _new_person(self, request: Request) -> dict[str, str] | None:
         """The identity waiting to choose its login, from its cookie, if it is still valid:
         its email is empty when the provider verified none."""
-        data = self._read(request.cookies.get(NEW_PERSON_COOKIE))
+        data = self._cookies.read(request.cookies.get(NEW_PERSON_COOKIE))
         if data is None:
             return None
         fields = {key: data.get(key) for key in ("iss", "sub", "email", "next")}
@@ -365,7 +343,7 @@ class WebAuth:
     def _login_page(
         self, request: Request, login: str, refusal: str | None, status: int
     ) -> Response:
-        csrf = self.csrf_for_session(request.cookies.get(NEW_PERSON_COOKIE))
+        csrf = self.csrf_token(request, NEW_PERSON_COOKIE)
         context = {"login": login, "refusal": refusal, "csrf": csrf, "max_login": MAX_LOGIN}
         response = render(request, "choose_login.html", context)
         response.status_code = status
@@ -414,49 +392,6 @@ class WebAuth:
     def _dev_person(self) -> PersonInfo:
         return development_person(self.database, self.settings, self._clock())
 
-    def _set_cookie(self, response: Response, name: str, data: dict[str, Any], age: int) -> None:
-        payload = {**data, "exp": int(self._clock().timestamp()) + age}
-        response.set_cookie(
-            name,
-            self._sign(payload),
-            max_age=age,
-            path="/",
-            httponly=True,
-            samesite="lax",
-            secure=self._secure,
-        )
-
-    def _sign(self, data: dict[str, Any]) -> str:
-        payload = json.dumps(data, separators=(",", ":")).encode()
-        signature = hmac.new(self._secret, payload, hashlib.sha256).digest()
-        return f"{_b64(payload)}.{_b64(signature)}"
-
-    def _read(self, value: str | None) -> dict[str, Any] | None:
-        """A signed cookie's data, or None when its signature is wrong or it has expired."""
-        if not value:
-            return None
-        parts = value.split(".")
-        if len(parts) != 2:
-            return None
-        try:
-            payload = _unb64(parts[0])
-            signature = _unb64(parts[1])
-        except ValueError:
-            return None
-        expected = hmac.new(self._secret, payload, hashlib.sha256).digest()
-        if not hmac.compare_digest(signature, expected):
-            return None
-        try:
-            data = json.loads(payload)
-        except UnicodeDecodeError, json.JSONDecodeError:
-            return None
-        if not isinstance(data, dict):
-            return None
-        expires = data.get("exp")
-        if not isinstance(expires, int) or expires <= int(self._clock().timestamp()):
-            return None
-        return data
-
 
 def _back_at(settings: Settings) -> str:
     """Where the provider sends the browser back to, with its answer."""
@@ -484,7 +419,7 @@ def _with_query(address: str, params: dict[str, str]) -> str:
 
 def _challenge(verifier: str) -> str:
     """The PKCE S256 challenge for a verifier."""
-    return _b64(hashlib.sha256(verifier.encode()).digest())
+    return unpadded(hashlib.sha256(verifier.encode()).digest())
 
 
 def safe_next(value: Any) -> str:
@@ -494,12 +429,3 @@ def safe_next(value: Any) -> str:
     if value.startswith("//") or "\\" in value:
         return "/"
     return value
-
-
-def _b64(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
-
-
-def _unb64(value: str) -> bytes:
-    padding = "=" * (-len(value) % 4)
-    return base64.urlsafe_b64decode(value + padding)
