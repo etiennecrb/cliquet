@@ -8,7 +8,7 @@ import pytest
 
 from cliquet.sandbox import version_id
 from cliquet.scaffold import IGNORE
-from cliquet.store import GitStore, Moved
+from cliquet.store import GitStore, Moved, scratch_repository
 from cliquet_server.repos import AppRepo, changed, publish_note
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
@@ -98,6 +98,13 @@ def test_data_is_read_at_head(tmp_path: Path) -> None:
         when=NOW,
     )
     assert repo.data(["items.json", "missing.json"]) == {"items.json": b"[]"}
+
+
+def test_a_name_git_would_quote_is_listed_as_it_is(tmp_path: Path) -> None:
+    # Cliquet's own rule for a data file's name lets no such name in, but another tool may.
+    scratch_repository(tmp_path, {"dépenses.csv": b"1\n", "log.txt": b"one\n"})
+
+    assert AppRepo(tmp_path).data_names() == ["dépenses.csv", "log.txt"]
 
 
 def test_a_later_publish_changes_and_removes_files(tmp_path: Path) -> None:

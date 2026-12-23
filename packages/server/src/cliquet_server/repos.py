@@ -242,7 +242,9 @@ class AppRepo:
         """The path of every file of the commit: none without a commit."""
         if commit is None:
             return []
-        return self._read("ls-tree", "-r", "--name-only", commit).splitlines()
+        # `-z` gives each name as it is, where git would quote one with an accent.
+        listed = self._read("ls-tree", "-r", "-z", "--name-only", commit)
+        return [path for path in listed.split("\0") if path]
 
     def _read(self, *args: str) -> str:
         """What git prints when it runs with these arguments, to read the repository."""
