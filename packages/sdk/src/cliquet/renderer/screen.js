@@ -598,13 +598,9 @@
 
   // An alert that shows a problem, in the error tone's soft colours.
   function problemAlert(text) {
-    const alert = document.createElement("div");
-    alert.className = "s-problem";
+    const alert = make("div", "s-problem", make("span", "", text));
     alert.setAttribute("role", "alert");
     alert.setAttribute("data-variant", "error");
-    const words = document.createElement("span");
-    words.append(text);
-    alert.append(words);
     return alert;
   }
 
@@ -1634,11 +1630,9 @@
       if (!Array.isArray(spec.labels)) return;
       spec.series = spec.series.filter((one) => isObject(one) && Array.isArray(one.values));
     }
-    const plot = document.createElement("div");
-    plot.className = spec.kind === "donut" ? "s-plot s-plot-donut" : "s-plot";
+    const canvas = make("canvas");
+    const plot = make("div", spec.kind === "donut" ? "s-plot s-plot-donut" : "s-plot", canvas);
     plot.setAttribute("aria-hidden", "true");
-    const canvas = document.createElement("canvas");
-    plot.append(canvas);
     const last = element.lastElementChild;
     if (last && last.tagName === "FIGCAPTION") element.insertBefore(plot, last);
     else element.append(plot);
@@ -1656,64 +1650,58 @@
     return spec.labels.map((label) => write(String(label)));
   }
 
-  // The numbers of a chart as a table, hidden from sight but read by screen readers: one row
-  // per label, one column per series. A scatter has one row per point instead: its series,
-  // its label, its x and its y.
+  // The numbers of a chart as a table, hidden from sight but read by screen readers.
   function chartTable(spec, axes, labels) {
-    const formats = seriesFormats(spec, axes);
-    const table = document.createElement("table");
-    table.className = "s-sr-only";
-    if (isText(spec.title)) {
-      const caption = document.createElement("caption");
-      caption.append(spec.title);
-      table.append(caption);
-    }
+    const { heads, rows } =
+      spec.kind === "scatter" ? pointTexts(spec, axes) : seriesTexts(spec, axes, labels);
     const cell = (tag, text, scope) => {
-      const element = document.createElement(tag);
+      const element = make(tag, "", text);
       if (scope) element.setAttribute("scope", scope);
-      element.append(text);
       return element;
     };
-    const head = document.createElement("tr");
-    const body = document.createElement("tbody");
-    if (spec.kind === "scatter") {
-      const labelled = spec.series.some((series) =>
-        series.points.some((point) => isText(point.label)),
-      );
-      head.append(cell("th", words.series, "col"));
-      if (labelled) head.append(cell("th", words.label, "col"));
-      head.append(cell("th", axes.x.title ?? "x", "col"));
-      head.append(cell("th", axes.y.title ?? "y", "col"));
-      spec.series.forEach((series, index) => {
-        for (const point of series.points) {
-          const row = document.createElement("tr");
-          row.append(cell("th", String(series.name ?? ""), "row"));
-          if (labelled) row.append(cell("td", isText(point.label) ? point.label : ""));
-          row.append(cell("td", axes.x.write(point.x)), cell("td", formats[index](point.y)));
-          body.append(row);
-        }
-      });
-    } else {
-      head.append(cell("th", axes.x.title ?? "", "col"));
-      for (const series of spec.series) head.append(cell("th", String(series.name ?? ""), "col"));
-      labels.forEach((label, index) => {
-        const row = document.createElement("tr");
-        // A row's name is its label as the x axis writes it, under the same ticks.
-        row.append(cell("th", label, "row"));
-        spec.series.forEach((series, column) =>
-          row.append(cell("td", formats[column](series.values[index]))),
-        );
-        body.append(row);
-      });
+    const table = make("table", "s-sr-only");
+    if (isText(spec.title)) table.append(make("caption", "", spec.title));
+    const head = make("tr");
+    head.append(...heads.map((text) => cell("th", text, "col")));
+    const body = make("tbody");
+    for (const [name, ...numbers] of rows) {
+      const row = make("tr", "", cell("th", name, "row"));
+      row.append(...numbers.map((text) => cell("td", text)));
+      body.append(row);
     }
-    const thead = document.createElement("thead");
-    thead.append(head);
-    table.append(thead, body);
+    table.append(make("thead", "", head), body);
     // A table grows to its rows whatever its height: a box around it keeps it to one pixel.
-    const box = document.createElement("div");
-    box.className = "s-sr-only";
-    box.append(table);
-    return box;
+    return make("div", "s-sr-only", table);
+  }
+
+  // The texts of a chart's table: one row per label, under the name the x axis gives it, and
+  // one column per series.
+  function seriesTexts(spec, axes, labels) {
+    const formats = seriesFormats(spec, axes);
+    return {
+      heads: [axes.x.title ?? "", ...spec.series.map((series) => String(series.name ?? ""))],
+      rows: labels.map((label, index) => [
+        label,
+        ...spec.series.map((series, column) => formats[column](series.values[index])),
+      ]),
+    };
+  }
+
+  // The texts of a scatter's table: one row per point, with its series, its label, when any
+  // point has one, its x and its y.
+  function pointTexts(spec, axes) {
+    const formats = seriesFormats(spec, axes);
+    const labelled = spec.series.some(({ points }) => points.some(({ label }) => isText(label)));
+    const optional = (text) => (labelled ? [text] : []);
+    return {
+      heads: [words.series, ...optional(words.label), axes.x.title ?? "x", axes.y.title ?? "y"],
+      rows: spec.series.flatMap((series, index) => series.points.map((point) => [
+        String(series.name ?? ""),
+        ...optional(isText(point.label) ? point.label : ""),
+        axes.x.write(point.x),
+        formats[index](point.y),
+      ])),
+    };
   }
 
   // Draw every chart again, in the colours of the theme now.
@@ -2939,22 +2927,6 @@
     }
   }
 
-  // A small helper: an element of this tag with these classes, and its text or child, if any.
-  function make(tag, className, text) {
-    const element = document.createElement(tag);
-    if (className) element.className = className;
-    if (text !== undefined) element.append(text);
-    return element;
-  }
-
-  // A button that does something in the page, never a form's submit.
-  function pageButton(className, text, onPress) {
-    const button = make("button", className, text);
-    button.type = "button";
-    button.addEventListener("click", onPress);
-    return button;
-  }
-
   // Build a grid's parts: its search and filters, a table that scrolls in its own box with its
   // header row and its first column pinned, and its pages, each as its tools say. `renderGrid`
   // fills in the rows.
@@ -4070,6 +4042,22 @@
   }
 
   // ---------------------------------------------------------------- Small helpers
+
+  // An element of this tag with these classes, and its text or child, if any.
+  function make(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.append(text);
+    return element;
+  }
+
+  // A button that does something in the page, never a form's submit.
+  function pageButton(className, text, onPress) {
+    const button = make("button", className, text);
+    button.type = "button";
+    button.addEventListener("click", onPress);
+    return button;
+  }
 
   // Whether a value is a plain object, not null nor a list.
   function isObject(value) {
