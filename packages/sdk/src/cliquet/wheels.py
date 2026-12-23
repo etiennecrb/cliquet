@@ -245,7 +245,7 @@ class Wheels:
                 folder,
                 "list the app's libraries",
                 "export", "--script", "app.py", "--format", "requirements-txt",
-                "--no-emit-package", "cliquet-sdk", "--output-file", "app.txt",
+                "--no-emit-package", SDK_DISTRIBUTION, "--output-file", "app.txt",
             )  # fmt: skip
             tools = [*TEST_TOOLS, *_build_backend(sdk)]
             (folder / "tools.txt").write_text("".join(f"{tool}\n" for tool in tools))
