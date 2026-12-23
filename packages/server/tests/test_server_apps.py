@@ -7,17 +7,19 @@ from typing import Any
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from cliquet import limits
 from cliquet.execution import Limits, Namespace, Program
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
 from cliquet.runtime import Replaced
 from cliquet.sandbox import version_id
-from cliquet.store import GitStore
+from cliquet.store import GitStore, Moved
 from cliquet.worker import Committed
 from cliquet_server import apps as apps_module
 from cliquet_server.apps import Apps, PublishRefused, UnknownApp
 from cliquet_server.db import AppExists, Right, may
 from cliquet_server.executor import BuildProblems, UnknownVersion
+from cliquet_server.repos import AppRepo
 
 from .server_helpers import (
     APPS,
@@ -225,6 +227,59 @@ def test_a_new_version_whose_transactions_don_t_end_is_not_served(
     live = apps.live("etienne", "shop")
     assert live.runtime is not failed[0]
     assert live.runtime is not shop.runtime
+
+
+@pytest.mark.parametrize(
+    ("brings", "refusal"),
+    [
+        ({"code": {"instructions.md": b"Hello"}}, "the app has no app.py"),
+        ({"restores": "abc", "migration": b""}, "a restore runs no migration, and brings no first"),
+        ({"restores": "abc", "data": {}}, "a restore runs no migration, and brings no first data"),
+        ({"data": {"products.csv": b"sku\n"}}, "The first data"),
+    ],
+)
+def test_what_can_t_be_published_is_refused_before_a_build(
+    shop, apps, monkeypatch: pytest.MonkeyPatch, brings: dict[str, Any], refusal: str
+) -> None:
+    def build(login: str) -> None:
+        raise AssertionError("nothing is built")
+
+    monkeypatch.setattr(apps.executor, "sandbox", build)
+    monkeypatch.setattr(limits, "MAX_APP_DATA", 3)
+    with pytest.raises(PublishRefused, match=refusal):
+        apps.publish("etienne", "shop", **{"code": example_code(), "note": "", **brings})
+    with pytest.raises(UnknownApp, match="etienne has no app called nope"):
+        apps.publish("etienne", "nope", example_code(), note="")
+
+
+@pytest.mark.parametrize("changes", [2, 3])
+def test_a_publish_begins_again_when_the_data_changes_under_it(
+    shop, apps, monkeypatch: pytest.MonkeyPatch, changes: int
+) -> None:
+    bases: list[str | None] = []
+    publish = AppRepo.publish
+
+    def overtaken(self: AppRepo, base: str | None, *args: Any, **kwargs: Any) -> str:
+        # Someone sets a price once the publish has read the data and checked it.
+        bases.append(base)
+        if len(bases) <= changes:
+            price = {"sku": "TEA-SEN", "price": f"{len(bases)}.00"}
+            assert isinstance(shop.runtime.call(OWNER, "set_price", price), Committed)
+        return publish(self, base, *args, **kwargs)
+
+    monkeypatch.setattr(AppRepo, "publish", overtaken)
+    code = {**example_code(), "instructions.md": b"Another way to say it."}
+    if changes < 3:
+        live = apps.publish("etienne", "shop", code, note="Again")
+        assert live.instructions == "Another way to say it."
+    else:
+        # The third time, it gives up: the version before is served, as nothing was committed.
+        with pytest.raises(Moved):
+            apps.publish("etienne", "shop", code, note="Again")
+        assert apps.current("etienne", "shop") is shop
+    assert len(set(bases)) == 3
+    repo = apps.repo("etienne", "shop")
+    assert f"{changes}.00".encode() in repo.data(["products.csv"])["products.csv"]
 
 
 def lose_the_registry_once(apps: Apps, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
