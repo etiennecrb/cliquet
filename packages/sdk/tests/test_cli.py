@@ -8,14 +8,19 @@ import socket
 import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from cliquet import scaffold
+from cliquet.context import Caller
 from cliquet.logs import log_to_stderr
+from cliquet.mcp_server import AppServer
 from cliquet.scaffold import ScaffoldError, local_sdk, new_app, sdk_pin, set_sdk_source
+from cliquet.script import ScriptResult
 from cliquet.store import GitStore
 
 REPO = Path(__file__).parents[3]
@@ -34,6 +39,16 @@ GIT_ENV = {
 def git_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     for key, value in GIT_ENV.items():
         monkeypatch.setenv(key, value)
+
+
+@pytest.fixture
+def in_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commands run in this process, as in the app's environment."""
+    monkeypatch.setenv("CLIQUET_IN_APP_ENV", "1")
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    # A command loads the app under this name, which is free again after the test.
+    monkeypatch.setitem(sys.modules, "app", sys)
+    del sys.modules["app"]
 
 
 def test_cliquet_s_log_goes_to_stderr_once(
@@ -328,6 +343,123 @@ def test_preview_refuses_a_time_it_can_t_read() -> None:
     assert "'Monday' isn't a time: give one such as 2026-11-23T09:00+01:00" in result.stderr
 
 
+@pytest.mark.usefixtures("in_app_env")
+def test_preview_says_what_is_wrong_one_thing_at_a_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cliquet import cli
+
+    app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
+    script, data = tmp_path / "steps.json", tmp_path / "data"
+    flags = ["--data", str(data), "--script", str(script)]
+
+    def told(*more: str) -> str:
+        assert cli.main(["preview", str(app), *flags, *more]) == 1
+        return capsys.readouterr().err.removeprefix("cliquet: ").removesuffix("\n")
+
+    # Everything is wrong at first: each time, one thing less.
+    both = told("--screenshot", str(tmp_path / "shots"))
+    assert both == "use --script or --screenshot, not both"
+    assert told() == "--script needs --out FOLDER"
+    flags += ["--out", str(tmp_path / "out")]
+    assert told().startswith("can't read the script: ")
+    for wrong in ('["cellar"]', '{"steps": [], "width": 0}'):
+        script.write_text(wrong)
+        assert told() == 'a script is {"view": "<name>", "steps": [...]}.'
+    for width in ("0", "true", '"768"'):
+        script.write_text(f'{{"view": "cellar", "width": {width}}}')
+        assert told() == "a script's width is a whole number of pixels."
+    script.write_text('{"view": "cellar"}')
+    assert told().startswith("steps must be a list.")
+    script.write_text('{"view": "cellar", "steps": []}')
+    assert told() == f"{data} isn't a folder"
+    data.mkdir()
+    assert told() == "this app has several roles: choose one with --role (owner, staff)"
+    flags += ["--role", "staff"]
+    assert told() == "no view cellar. The views are: till, shelves, delivery."
+    # The script's view is the one that counts.
+    assert told("--view", "till") == "no view cellar. The views are: till, shelves, delivery."
+    flags = ["--role", "staff", "--view", "till", "--view", "takings"]
+    assert told() == "no view takings. The views are: till, shelves, delivery."
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.usefixtures("in_app_env")
+def test_preview_runs_a_script_or_takes_pictures_or_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cliquet import cli, preview, script
+
+    app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
+    asked: list[Any] = []
+
+    @contextmanager
+    def server(server: AppServer, views: list[str], *, driver: bool) -> Generator[str]:
+        asked.append((server.caller, views, driver))
+        yield "http://here"
+
+    def run(*given: Any) -> ScriptResult:
+        asked.append(given)
+        return ScriptResult(b"a picture", [{"name": "stock"}], None, 900)
+
+    def pictures(server: AppServer, *given: Any) -> list[tuple[Path, int]]:
+        asked.append(given)
+        return [(Path("shots/till.png"), 800)]
+
+    def serve(server: AppServer, *given: Any) -> None:
+        store = server.runtime.store
+        head = store.head()
+        asked.append((store.read_declared(head, server.runtime.manifest["files"]), given))
+
+    monkeypatch.setattr(preview, "preview_server", server)
+    monkeypatch.setattr(script, "run_script", run)
+    monkeypatch.setattr(preview, "screenshot_preview", pictures)
+    monkeypatch.setattr(preview, "serve_preview", serve)
+
+    steps, out = [{"click": "Sell"}], tmp_path / "out"
+    (tmp_path / "steps.json").write_text(json.dumps({"view": "till", "steps": steps}))
+    how = ["--browser", "chrome", "--browser-no-sandbox", "--theme", "dark"]
+    scripted = ["--script", str(tmp_path / "steps.json"), "--out", str(out)]
+    assert cli.main(["preview", str(app), "--role", "staff", "--id", "sam", *how, *scripted]) == 0
+    assert asked == [
+        (Caller("sam", "staff", owner=True), ["till"], True),
+        ("http://here", "till", steps, 768, "chrome", True, "dark"),
+    ]
+    assert capsys.readouterr().out == f"{out / 'screen.png'}\n{out / 'result.json'}\n"
+    assert (out / "screen.png").read_bytes() == b"a picture"
+    result = json.loads((out / "result.json").read_text())
+    assert result == {"calls": [{"name": "stock"}], "error": None, "height": 900}
+
+    asked.clear()
+    shots = tmp_path / "shots"
+    flags = ["--role", "owner", "--view", "till", "--view", "takings", "--screenshot", str(shots)]
+    assert cli.main(["preview", str(app), *flags]) == 0
+    assert asked == [(["till", "takings"], shots, None, False, "light")]
+    assert capsys.readouterr().out == "shots/till.png\n"
+
+    asked.clear()
+    files = {path.name: path.read_bytes() for path in (app / "data").iterdir()}
+    where = ["--host", "localhost", "--port", "1"]
+    assert cli.main(["preview", str(app), "--role", "staff", *where]) == 0
+    assert asked == [(files, ("localhost", 1, ["till", "shelves", "delivery"]))]
+    text = "shop: previewing on a copy of the data. Changes made here are thrown away.\n"
+    address = "  http://localhost:1/?view="
+    lines = [f"{address}{view}\n" for view in ("till", "shelves", "delivery")]
+    assert capsys.readouterr() == ("", text + "".join(lines))
+
+    # On the files of a folder: those the app declares, in place of its own.
+    asked.clear()
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "movements.csv").write_bytes(files["movements.csv"].splitlines(keepends=True)[0])
+    (data / "notes.txt").write_text("not the app's")
+    given = ["--role", "staff", "--view", "till", "--data", str(data), "--theme", "dark"]
+    assert cli.main(["preview", str(app), *given, *where]) == 0
+    here = {"movements.csv": (data / "movements.csv").read_bytes()}
+    assert asked == [(here, ("localhost", 1, ["till"]))]
+    assert capsys.readouterr().err == f"{text}{address}till&theme=dark\n"
+
+
 def test_serve_needs_a_role_when_the_app_has_several(tmp_path: Path) -> None:
     app = new_app(tmp_path / "shop", source=APPS / "stock", lock=False)
     result = cliquet("serve", str(app))
@@ -351,6 +483,7 @@ def test_serve_without_monty_says_how_to_install_it(
     assert "cliquet-sdk[interpreter]" in cli.NO_MONTY
 
 
+@pytest.mark.usefixtures("in_app_env")
 @pytest.mark.parametrize("command", ["check", "serve"])
 def test_a_command_waits_for_the_write_another_process_is_at(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
@@ -371,11 +504,6 @@ def test_a_command_waits_for_the_write_another_process_is_at(
 
     monkeypatch.setattr(GitStore, "dirty", midway)
     monkeypatch.setattr("cliquet.mcp_server.serve_stdio", lambda server: None)
-    monkeypatch.setattr(sys, "path", [*sys.path])
-    monkeypatch.setenv("CLIQUET_IN_APP_ENV", "1")
-    # The command loads the app under this name, which is free again after the test.
-    monkeypatch.setitem(sys.modules, "app", sys)
-    del sys.modules["app"]
     assert cli.main([command, str(app)]) == 0
 
 
