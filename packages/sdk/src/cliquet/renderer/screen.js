@@ -788,14 +788,15 @@
     state.tablists = context.tablists.filter((tablist) => root.contains(tablist));
     wireTabs(state.tablists);
     anchorPopovers(context.popoverButtons.filter((button) => root.contains(button)));
-    // A grid's box scrolls once it is in the page: it goes back to where the person left it.
-    for (const grid of context.grids) {
-      grid.parts.scroll.scrollTop = grid.top;
-      grid.parts.scroll.scrollLeft = grid.left;
-    }
     state.charts = context.charts;
     state.grids = context.grids;
     restoreState(kept);
+    // A grid's box scrolls once it shows, in the tab the person chose: it goes back to where
+    // they left it.
+    for (const grid of state.grids) {
+      grid.parts.scroll.scrollTop = grid.top;
+      grid.parts.scroll.scrollLeft = grid.left;
+    }
     for (const item of state.charts) item.chart = makeChart(item);
     drawBar(screen.view);
     tellModel(screen);
