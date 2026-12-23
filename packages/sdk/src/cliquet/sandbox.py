@@ -1632,16 +1632,21 @@ def _put(
         for name, text in files.items():
             if not isinstance(name, str) or kind_of(name) not in VERSION_KINDS:
                 return {"error": f"not a file of a version: {name}"}, 422
-            try:
-                bundle[name] = base64.b64decode(text, validate=True)
-            except binascii.Error, ValueError, TypeError:
-                return {"error": f"{name} is not base64"}, 422
+            bundle[name] = _unbase64(name, text)
         if "app.py" not in bundle:
             return {"error": "there is no app.py"}, 422
         found = version_id(bundle)
         if found != version:
             return {"error": f"these files are version {found}, not {version}"}, 422
         return _build(building, owner.starter, folder, bundle, body)
+
+
+def _unbase64(name: str, text: Any) -> bytes:
+    """A file's content, which every request carries in base64."""
+    try:
+        return base64.b64decode(text, validate=True)
+    except binascii.Error, ValueError, TypeError:
+        raise _Refusal(422, f"{name} is not base64") from None
 
 
 def _build(
@@ -1840,6 +1845,14 @@ def _ready(folder: Path) -> dict[str, Any] | None:
     return ready if Path(ready["python"]).is_file() else None
 
 
+def _built(folder: Path) -> dict[str, Any]:
+    """What `.ready.json` says of a version, refused as unknown when it isn't built here."""
+    ready = _ready(folder)
+    if ready is None:
+        raise _Refusal(404, "unknown version")
+    return ready
+
+
 def _lock_text(folder: Path) -> str:
     path = folder / LOCK
     return base64.b64encode(path.read_bytes()).decode() if path.is_file() else ""
@@ -1848,17 +1861,13 @@ def _lock_text(folder: Path) -> str:
 def _run(
     pool: WorkerPool, owner: _Owner, folder: Path, body: dict[str, Any]
 ) -> tuple[dict[str, Any], int]:
-    ready = _ready(folder)
-    if ready is None:
-        return {"error": "unknown version"}, 404
-    return pool.request(folder, body, python=ready["python"], starter=owner.starter), 200
+    python = _built(folder)["python"]
+    return pool.request(folder, body, python=python, starter=owner.starter), 200
 
 
 def _test(owner: _Owner, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
-    ready = _ready(folder)
-    if ready is None:
-        return {"error": "unknown version"}, 404
-    command = [ready["python"], "-c", _IN_APP, "test", str(folder), "-q", "--color=no"]
+    python = _built(folder)["python"]
+    command = [python, "-c", _IN_APP, "test", str(folder), "-q", "--color=no"]
     only = body.get("only")
     if only is not None:
         command += ["-k", str(only)]
@@ -1875,19 +1884,25 @@ def _test(owner: _Owner, folder: Path, body: dict[str, Any]) -> tuple[dict[str, 
     return {"passed": code == 0, "output": text}, 200
 
 
-def _preview_files(files: Any) -> str | None:
-    """Why `files` aren't data files in base64 by name, or None."""
+def _check_data(files: Any) -> None:
+    """Refuse the `files` of a preview unless they are data files, in base64, by name."""
     if not isinstance(files, dict):
-        return "there is no files mapping"
+        raise _Refusal(422, "there is no files mapping")
     for name, text in files.items():
         problem = data_name_problem(name) if isinstance(name, str) else "it isn't a string"
         if problem is not None:
-            return f"not a data file: {problem}"
-        try:
-            base64.b64decode(text, validate=True)
-        except binascii.Error, ValueError, TypeError:
-            return f"{name} is not base64"
-    return None
+            raise _Refusal(422, f"not a data file: {problem}")
+        _unbase64(name, text)
+
+
+def _preview_arguments(folder: Path, body: dict[str, Any]) -> list[str]:
+    """What `cliquet preview` is told for pictures and for a script alike: the version, and the
+    theme and the role a request asks for."""
+    theme, role = body.get("theme", "light"), body.get("role")
+    if theme not in THEMES:
+        raise _Refusal(422, 'theme must be "light" or "dark"')
+    arguments = [str(folder), "--piped", "--theme", theme]
+    return arguments if role is None else [*arguments, "--role", str(role)]
 
 
 # What a preview answers on its pipe: the pictures it took, in base64, and no more than the
@@ -1949,37 +1964,23 @@ def _preview_answer(stdout: str) -> dict[str, Any]:
     return answer if isinstance(answer, dict) else {}
 
 
-# Why a picture or a script asked for a theme the host page doesn't draw.
-_NOT_A_THEME = 'theme must be "light" or "dark"'
-
-
 def _pictures(
     semaphore: threading.Semaphore,
     owner: _Owner,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    ready = _ready(folder)
-    if ready is None:
-        return {"error": "unknown version"}, 404
-    error = _preview_files(body.get("files"))
-    if error is not None:
-        return {"error": error}, 422
-    role = body.get("role")
+    python = _built(folder)["python"]
+    _check_data(body.get("files"))
     views = body.get("views")
     if views is not None and not isinstance(views, list):
         return {"error": "views must be a list or null"}, 422
-    theme = body.get("theme", "light")
-    if theme not in THEMES:
-        return {"error": _NOT_A_THEME}, 422
+    arguments = _preview_arguments(folder, body)
+    for view in views or []:
+        arguments += ["--view", str(view)]
     with semaphore:
-        arguments = [str(folder), "--piped", "--theme", theme]
-        if role is not None:
-            arguments += ["--role", str(role)]
-        for view in views or []:
-            arguments += ["--view", str(view)]
         code, stdout, stderr = _run_preview(
-            ready["python"], arguments, folder, 180, {"files": body["files"]}, owner.starter
+            python, arguments, folder, 180, {"files": body["files"]}, owner.starter
         )
         taken = _preview_answer(stdout)
         if code != 0:
@@ -2006,34 +2007,19 @@ def _script(
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    ready = _ready(folder)
-    if ready is None:
-        return {"error": "unknown version"}, 404
-    error = _preview_files(body.get("files"))
-    if error is not None:
-        return {"error": error}, 422
+    python = _built(folder)["python"]
+    _check_data(body.get("files"))
     view = body.get("view")
     if not isinstance(view, str):
         return {"error": "there is no view"}, 422
     steps = body.get("steps")
     if not isinstance(steps, list):
         return {"error": "steps must be a list"}, 422
-    width = body.get("width", 768)
-    role = body.get("role")
-    theme = body.get("theme", "light")
-    if theme not in THEMES:
-        return {"error": _NOT_A_THEME}, 422
+    arguments = _preview_arguments(folder, body)
+    script = {"view": view, "width": body.get("width", 768), "steps": steps}
+    given = {"files": body["files"], "script": script}
     with semaphore:
-        arguments = [str(folder), "--piped", "--theme", theme]
-        if role is not None:
-            arguments += ["--role", str(role)]
-        given = {
-            "files": body["files"],
-            "script": {"view": view, "width": width, "steps": steps},
-        }
-        code, stdout, stderr = _run_preview(
-            ready["python"], arguments, folder, 120, given, owner.starter
-        )
+        code, stdout, stderr = _run_preview(python, arguments, folder, 120, given, owner.starter)
         if code != 0:
             return {"error": stderr[-2000:]}, 422
         result = _preview_answer(stdout)
