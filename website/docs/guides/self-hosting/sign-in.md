@@ -252,7 +252,7 @@ Then remove them all. Each person who uses Claude connects it again once, and Cl
 docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh get clients -r cliquet --fields id,name \
   | python3 -c "import json, sys; [print(c['id']) for c in json.load(sys.stdin) if c.get('name') == 'Claude']" \
   | while read -r id; do
-      docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh delete "clients/$id" -r cliquet
+      docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh delete "clients/$id" -r cliquet < /dev/null
     done
 ```
 
