@@ -1,3 +1,4 @@
+import fcntl
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ import pytest
 from cliquet import scaffold
 from cliquet.logs import log_to_stderr
 from cliquet.scaffold import ScaffoldError, local_sdk, new_app, sdk_pin, set_sdk_source
+from cliquet.store import GitStore
 
 REPO = Path(__file__).parents[3]
 # The test apps, as conftest names them: a file with a `# /// script` block in a string
@@ -346,6 +348,34 @@ def test_serve_without_monty_says_how_to_install_it(
     assert cli.main(["serve", str(app)]) == 1
     assert capsys.readouterr().err == f"cliquet: {cli.NO_MONTY}\n"
     assert "cliquet-sdk[interpreter]" in cli.NO_MONTY
+
+
+@pytest.mark.parametrize("command", ["check", "serve"])
+def test_a_command_waits_for_the_write_another_process_is_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    from cliquet import cli
+
+    app = new_app(tmp_path / "groceries", lock=False)
+    status = GitStore.dirty
+
+    def midway(store: GitStore) -> list[str]:
+        """What git says while another process writes, which holds the lock until it is done."""
+        with (store.git_dir / "app.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return status(store)  # the command holds it, so nobody writes
+        return ["items.json"]
+
+    monkeypatch.setattr(GitStore, "dirty", midway)
+    monkeypatch.setattr("cliquet.mcp_server.serve_stdio", lambda server: None)
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    monkeypatch.setenv("CLIQUET_IN_APP_ENV", "1")
+    # The command loads the app under this name, which is free again after the test.
+    monkeypatch.setitem(sys.modules, "app", sys)
+    del sys.modules["app"]
+    assert cli.main([command, str(app)]) == 0
 
 
 def test_serve_takes_the_only_role_and_the_git_user(tmp_path: Path) -> None:
