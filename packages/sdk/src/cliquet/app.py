@@ -231,9 +231,7 @@ class App:
         """
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
-            spec = ActionSpec(
-                f, None if roles is None else tuple(roles), destructive, claims, completes
-            )
+            spec = ActionSpec(f, _role_names(roles), destructive, claims, completes)
             self.actions.append(spec)
             return f
 
@@ -262,9 +260,7 @@ class App:
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
             effect = Effect(key, minutes)
-            spec = ActionSpec(
-                f, None if roles is None else tuple(roles), False, claims, completes, effect
-            )
+            spec = ActionSpec(f, _role_names(roles), False, claims, completes, effect)
             self.actions.append(spec)
             return f
 
@@ -289,9 +285,7 @@ class App:
         most `max_minutes`: 30 and 120 when not given, from 1 minute to a day. Pass what it
         returns to an action's `claims`.
         """
-        kind = Claimable(
-            name, description, None if roles is None else tuple(roles), minutes, max_minutes
-        )
+        kind = Claimable(name, description, _role_names(roles), minutes, max_minutes)
         self.claimables.append(kind)
         return kind
 
@@ -351,7 +345,7 @@ class App:
         """Register a question about the data, which the given roles may ask."""
 
         def register(f: Callable[..., Any]) -> Callable[..., Any]:
-            self.queries.append(QuerySpec(f, None if roles is None else tuple(roles)))
+            self.queries.append(QuerySpec(f, _role_names(roles)))
             return f
 
         return register(fn) if fn is not None else register
@@ -380,7 +374,7 @@ class App:
         """
 
         def register(f: View) -> View:
-            self.views.append(ViewSpec(f, None if roles is None else tuple(roles), title))
+            self.views.append(ViewSpec(f, _role_names(roles), title))
             return f
 
         return register(fn) if fn is not None else register
@@ -396,6 +390,11 @@ class App:
 
     def find_view(self, fn: object) -> ViewSpec | None:
         return next((v for v in self.views if v.fn is fn), None)
+
+
+def _role_names(roles: list[str] | None) -> tuple[str, ...] | None:
+    """The roles a function or a kind of claim was given, or None when it names none."""
+    return None if roles is None else tuple(roles)
 
 
 def _check_app(name: str, files: list[str], roles: list[str] | None) -> list[Problem]:
