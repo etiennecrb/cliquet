@@ -558,6 +558,57 @@ def test_a_refusal_shows_at_the_top_of_a_view_followed_meanwhile(
     assert tools == ["add", "other"]
 
 
+def test_a_choice_made_while_a_call_runs_is_laid_out_after_it(browser: Browser, host: str) -> None:
+    options = [["option", {}, "2026"], ["option", {}, "2025"]]
+    year = {"class": "select", "name": "note", "id": "year", "aria-label": "Year"}
+    then = {"data-call": "add", "data-then": '{"day": "monday"}'}
+    body = [
+        ["form", then, ["button", {}, "Add"]],
+        ["form", {"data-view": ""}, ["select", year, *options]],
+    ]
+    show_laid_out(browser, host, {"board": screen("board", body)}, "board", 390)
+    before = browser.evaluate("window.calls.length")
+    browser.evaluate("window.holding = true")
+    submit(browser, "form")
+    browser.evaluate(fill("year", ["2025"]))
+    wait_for(browser, f"window.calls.length === {before + 2}")
+    # The call ends first. The year is laid out again, with what the call changed, and the
+    # form's data-then beside it.
+    answer_in_turn(browser, before)
+    wait_for(browser, f"window.calls.length === {before + 3}")
+    answer_in_turn(browser, before + 1, before + 2)
+    wait_idle(browser)
+    assert calls_since(browser, before) == [
+        {},
+        {"note": "2025"},
+        {"note": "2025", "day": "monday"},
+    ]
+
+
+@pytest.mark.parametrize("answers", [(1, 0), (0, 1)], ids=["view-first", "call-first"])
+def test_a_link_followed_while_a_call_runs_opens_its_view_with_its_own_arguments(
+    browser: Browser, host: str, answers: tuple[int, int]
+) -> None:
+    form = ["form", {"data-call": "add", "data-then": '{"note": "added"}'}, ["button", {}, "Add"]]
+    away = {"id": "away", "data-view": "other", "data-args": '{"day": "monday"}'}
+    board = screen("board", [form, ["a", away, "Other"]])
+    other = screen("other", [["p", {"id": "there"}, "There"]])
+    show_laid_out(browser, host, {"board": board, "other": other}, "board", 390)
+    before = browser.evaluate("window.calls.length")
+    browser.evaluate("window.holding = true")
+    submit(browser, "form")
+    browser.evaluate(f"{DOC}.getElementById('away').click()")
+    wait_for(browser, f"window.calls.length === {before + 2}")
+    answer_in_turn(browser, *[before + n for n in answers])
+    wait_for(browser, f"window.calls.length === {before + 3}")
+    answer_in_turn(browser, before + 2)
+    # The form's data-then is for the view it was on, which may take arguments this one doesn't.
+    assert browser.evaluate(f"{DOC}.getElementById('there') !== null")
+    monday = {"tool": "other", "arguments": {"day": "monday"}}
+    calls = browser.evaluate(f"window.calls.slice({before})")
+    assert calls == [{"tool": "add", "arguments": {}}, monday, monday]
+
+
 def test_a_link_tab_keeps_its_role_and_is_followed(browser: Browser, host: str) -> None:
     def tab(name: str) -> list[Any]:
         args = json.dumps({"note": name})
