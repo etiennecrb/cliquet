@@ -120,6 +120,93 @@ class Migrated:
 
 
 @dataclass(frozen=True)
+class Candidate:
+    """A version built in its owner's sandbox, that a publish may make live, and what it makes
+    of the app's data: the first `data` given with it, what its `migration` makes of the live
+    data, or what the restore of an earlier version, which the commit `restores` published,
+    puts back. With none of them, the data stays as it is."""
+
+    login: str
+    repo: AppRepo
+    version: str
+    # Without its lock and its migration.
+    code: dict[str, bytes]
+    lock: bytes
+    engine: SandboxEngine
+    data: dict[str, bytes] | None = None
+    migration: bytes | None = None
+    # What the migration already made of the live data, if it ran before.
+    migrated: Migrated | None = None
+    restores: str | None = None
+
+    def check_files(self, *, live: bool) -> None:
+        """Refuse a version that doesn't declare the files it is given, or leaves some of the
+        live data undeclared, and data given to an app that is `live`."""
+        declared = self.engine.manifest["files"]
+        if self.data is not None:
+            undeclared = sorted(file for file in self.data if not declares(declared, file))
+            if undeclared:
+                raise PublishRefused(
+                    [f"the app doesn't declare the data file {file}" for file in undeclared]
+                )
+            if live:
+                raise PublishRefused(
+                    [
+                        "the app is live: its data changes through its actions, "
+                        "or through a migration"
+                    ]
+                )
+        elif self.migration is None and self.restores is None:
+            # Only declared files count toward the cap: a file kept but no longer declared
+            # could be declared again later, past it.
+            left = left_behind(self.repo.data_names(), declared)
+            if left:
+                raise PublishRefused(left)
+
+    def changes(self, base: str | None, now: datetime) -> dict[str, bytes | None]:
+        """The files a publish changes on top of `base`, the live history's last commit: the
+        code, the data the version makes of the data there, and its migration. It makes that
+        data and checks it: `PublishRefused` when the app refuses it."""
+        # A publish that says what all the data is reads every file, declared or not.
+        every = self.data is not None or self.migration is not None or self.restores is not None
+        files = self.repo.data_names(base) if every else self.engine.manifest["files"]
+        current = self.repo.data(files, base)
+        new = self._new_data(base, current)
+        self._check_data(new, now)
+        changes = changed(self.repo.code(), {**self.code, LOCK: self.lock})
+        if every:
+            changes |= {f"data/{file}": content for file, content in changed(current, new).items()}
+        if self.migration is not None:
+            number = len(self.repo.migration_names()) + 1
+            changes[f"migrations/{number:04d}-{self.version}.py"] = self.migration
+        return changes
+
+    def _new_data(self, base: str | None, current: dict[str, bytes]) -> dict[str, bytes]:
+        """What the version makes of `current`, the data at `base`."""
+        if self.data is not None:
+            return self.data
+        if self.migration is not None:
+            if self.migrated is not None and self.migrated.base == base:
+                return self.migrated.data
+            return migrate(self.engine, self.login, current)
+        if self.restores is not None:
+            assert base is not None
+            return restore(self.repo, self.restores, base, current, self.engine.manifest["files"])
+        return current
+
+    def _check_data(self, data: dict[str, bytes], now: datetime) -> None:
+        """Refuse the data when an invariant or a view of the version fails on it."""
+        try:
+            checked = self.engine.check(now, data)
+        except AppFailed as error:
+            raise PublishRefused([f"An invariant failed on the data: {error}"]) from error
+        reasons = [] if checked.refusal is None else [str(checked.refusal)]
+        reasons += [str(problem) for problem in checked.views]
+        if reasons:
+            raise PublishRefused(reasons)
+
+
+@dataclass(frozen=True)
 class Live:
     """A published app, ready to be served."""
 
@@ -814,9 +901,7 @@ class Apps:
             raise PublishRefused(["a migration is for an app that is live"])
         if restores is not None and (migration is not None or data is not None):
             raise PublishRefused(["a restore runs no migration, and brings no first data"])
-        code = dict(code)
-        code.pop(LOCK, None)
-        code.pop(MIGRATION, None)
+        code = {path: content for path, content in code.items() if path not in (LOCK, MIGRATION)}
         if "app.py" not in code:
             raise PublishRefused(["the app has no app.py"])
         if data is not None:
@@ -824,10 +909,10 @@ class Apps:
             if problem is not None:
                 raise PublishRefused([f"{problem} Start with less data."])
         version = version_id(code)
-        version_code = {**code, MIGRATION: migration} if migration is not None else code
+        built_from = {**code, MIGRATION: migration} if migration is not None else code
         with self.busy(login):
             client = self._owner_sandbox(login)
-            built = client.put_version(login, name, version, version_code)
+            built = client.put_version(login, name, version, built_from)
         reserved = view_problems(built.manifest)
         if reserved:
             raise PublishRefused(reserved)
@@ -837,80 +922,60 @@ class Apps:
             name,
             version,
             built.manifest,
-            lambda: version_code,
+            lambda: built_from,
             used=lambda: self.busy(login),
         )
-        declared = built.manifest["files"]
-        if data is not None:
-            undeclared = sorted(file for file in data if not declares(declared, file))
-            if undeclared:
-                raise PublishRefused(
-                    [f"the app doesn't declare the data file {file}" for file in undeclared]
-                )
-            if live:
-                raise PublishRefused(
-                    [
-                        "the app is live: its data changes through its actions, "
-                        "or through a migration"
-                    ]
-                )
-        elif migration is None and restores is None:
-            # Only declared files count toward the cap: a file kept but no longer declared
-            # could be declared again later, past it.
-            left = left_behind(repo.data_names(), declared)
-            if left:
-                raise PublishRefused(left)
+        candidate = Candidate(
+            login=login,
+            repo=repo,
+            version=version,
+            code=code,
+            lock=built.lock,
+            engine=engine,
+            data=data,
+            migration=migration,
+            migrated=migrated,
+            restores=restores,
+        )
+        candidate.check_files(live=live)
         now = self._clock()
-        # A publish that says what all the data is reads every file, declared or not.
-        every = data is not None or migration is not None or restores is not None
-        for attempt in range(3):
+        # From the commit on, the version is live, whatever fails next.
+        new_version = self._commit(candidate, name, note, now)
+        self._keep_published(login, name, built.manifest, now)
+        return self._replace(login, name, new_version=new_version)
+
+    def _commit(self, candidate: Candidate, name: str, note: str, now: datetime) -> bool:
+        """Commit the version, with what it makes of the data, on top of the live history:
+        False when the code and the data were already these. When the data changes while it is
+        checked, it begins again on the newest, three times at most."""
+        repo, login = candidate.repo, candidate.login
+        tries = 0
+        while True:
+            tries += 1
             base = repo.head()
-            current = repo.data(repo.data_names(base), base) if every else repo.data(declared)
-            new = data if data is not None else current
-            if migration is not None:
-                if migrated is not None and migrated.base == base:
-                    new = migrated.data
-                else:
-                    new = migrate(engine, login, current)
-            elif restores is not None:
-                assert base is not None
-                new = restore(repo, restores, base, current, declared)
-            try:
-                checked = engine.check(now, new)
-            except AppFailed as error:
-                raise PublishRefused([f"An invariant failed on the data: {error}"]) from error
-            reasons = []
-            if checked.refusal is not None:
-                reasons.append(str(checked.refusal))
-            reasons += [str(problem) for problem in checked.views]
-            if reasons:
-                raise PublishRefused(reasons)
-            changes = changed(repo.code(), {**code, LOCK: built.lock})
-            if every:
-                changes |= {
-                    f"data/{file}": content for file, content in changed(current, new).items()
-                }
-            if migration is not None:
-                number = len(repo.migration_names()) + 1
-                changes[f"migrations/{number:04d}-{version}.py"] = migration
+            changes = candidate.changes(base, now)
             if not changes:
-                break
+                return False
             try:
                 repo.publish(
                     base,
                     changes,
-                    version=version,
+                    version=candidate.version,
                     note=note,
                     login=login,
                     when=now,
-                    restores=restores,
+                    restores=candidate.restores,
                 )
             except Moved:
-                if attempt == 2:
+                if tries == 3:
                     raise
-                continue
-            break
-        manifest = built.manifest
+            else:
+                return True
+
+    def _keep_published(
+        self, login: str, name: str, manifest: dict[str, Any], now: datetime
+    ) -> None:
+        """Keep in the database that the version went live, and what the lists show of it."""
         try:
             self.database.mark_published(
                 login,
@@ -927,8 +992,6 @@ class Apps:
             # request starts the new one, which keeps its manifest.
             self.forget(login, name)
             raise
-        # A new version went live, unless the code and the data were already these.
-        return self._replace(login, name, new_version=bool(changes))
 
     def delete(self, login: str, name: str, *, in_sandbox: bool = True) -> None:
         """Forget an app, remove it from the sandbox, its repository and the database: under
