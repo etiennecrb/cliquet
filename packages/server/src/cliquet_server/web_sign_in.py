@@ -29,14 +29,13 @@ from typing import Any
 from urllib.parse import urlencode
 
 import anyio
-import httpx
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.app_auth import AuthRefused, Newcomer, has_web_sign_in, person_from_claims
 from cliquet_server.db import Database, EmailTaken, LoginRefused, PersonInfo
 from cliquet_server.identity import MAX_LOGIN, login_problem
-from cliquet_server.oidc import Discovery, Provider, ProviderError
+from cliquet_server.oidc import NobodyNamed, Provider, ProviderError
 from cliquet_server.pages import problem, render
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import (
@@ -258,16 +257,11 @@ class WebAuth:
                 "The sign-in took too long or came from another browser. Start again.",
             )
         try:
-            profile = await self._profile(found, code, verifier)
-        except ProviderError as error:
+            profile = await self.provider.signed_in(code, verifier, _back_at(self.settings))
+        except NobodyNamed as error:
             return problem(request, 403, "Sign-in refused", error.message)
-        except httpx.HTTPError, ValueError:
-            return problem(
-                request,
-                502,
-                "Sign-in failed",
-                "The sign-in provider did not answer. Try again in a moment.",
-            )
+        except ProviderError as error:
+            return problem(request, 502, "Sign-in failed", error.message)
         # The person's email, when the provider verified it, as at the person's endpoint: one
         # that isn't verified yet, or none, signs them in with no email.
         claims = {**profile, "iss": self.provider.issuer}
@@ -420,42 +414,6 @@ class WebAuth:
     def _dev_person(self) -> PersonInfo:
         return development_person(self.database, self.settings, self._clock())
 
-    async def _profile(self, found: Discovery, code: str, verifier: str) -> dict[str, Any]:
-        """Exchange a code at the provider's token endpoint, then read the person from its
-        userinfo endpoint. Raises `ProviderError` when it doesn't say who they are, and
-        `httpx.HTTPError` or `ValueError` when it doesn't answer, or not with JSON."""
-        assert self.provider is not None
-        if found.userinfo_endpoint is None:
-            raise ProviderError(
-                "The sign-in provider has no userinfo endpoint, which Cliquet reads who you "
-                "are from. Tell the server's operator."
-            )
-        data, headers = self.provider.authenticated(
-            found,
-            {
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": f"{self.settings.base_url}/auth/callback",
-                "code_verifier": verifier,
-            },
-        )
-        async with self.provider.client() as client:
-            token_response = await client.post(found.token_endpoint, data=data, headers=headers)
-            token_response.raise_for_status()
-            token = token_response.json()
-            access_token = token.get("access_token") if isinstance(token, dict) else None
-            if not isinstance(access_token, str):
-                raise ProviderError("The sign-in provider did not return an access token.")
-            info_response = await client.get(
-                found.userinfo_endpoint,
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            info_response.raise_for_status()
-            profile = info_response.json()
-        if not isinstance(profile, dict):
-            raise ProviderError("The sign-in provider did not return who you are.")
-        return profile
-
     def _set_cookie(self, response: Response, name: str, data: dict[str, Any], age: int) -> None:
         payload = {**data, "exp": int(self._clock().timestamp()) + age}
         response.set_cookie(
@@ -500,13 +458,18 @@ class WebAuth:
         return data
 
 
+def _back_at(settings: Settings) -> str:
+    """Where the provider sends the browser back to, with its answer."""
+    return f"{settings.base_url}/auth/callback"
+
+
 def _authorize_params(settings: Settings, state: str, challenge: str) -> dict[str, str]:
     """The parameters of the provider's authorization endpoint: no audience or resource, since
     the token serves only to read who the person is."""
     return {
         "response_type": "code",
         "client_id": settings.oidc_client_id or "",
-        "redirect_uri": f"{settings.base_url}/auth/callback",
+        "redirect_uri": _back_at(settings),
         "scope": "openid email profile",
         "state": state,
         "code_challenge": challenge,

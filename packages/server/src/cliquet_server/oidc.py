@@ -62,6 +62,10 @@ class ProviderError(Exception):
         super().__init__(message)
 
 
+class NobodyNamed(ProviderError):
+    """The sign-in provider answers, but doesn't say who is signing in."""
+
+
 @dataclass(frozen=True)
 class Discovery:
     """What Cliquet reads in the provider's discovery document."""
@@ -215,24 +219,60 @@ class Provider:
             if endpoint is None:
                 return None
             async with self.client() as client:
-                response = await client.get(endpoint, headers={"Authorization": f"Bearer {token}"})
-                response.raise_for_status()
-                profile = response.json()
+                profile = await _profile(client, endpoint, token)
         except ProviderError, httpx.HTTPError, ValueError:
             return None
         return profile if isinstance(profile, dict) else None
 
-    def authenticated(
-        self, found: Discovery, data: dict[str, str]
-    ) -> tuple[dict[str, str], dict[str, str]]:
-        """A request to the token endpoint's form `data` and headers, with the client's ID
-        and secret where the provider takes them."""
+    async def signed_in(self, code: str, verifier: str, address: str) -> dict[str, Any]:
+        """Who signed in, as the userinfo endpoint says it, for the authorization `code` the
+        provider sent to `address` and the PKCE `verifier`. The access token it gives serves
+        that one read. Raises `NobodyNamed` when the provider doesn't say who, and
+        `ProviderError` when it doesn't answer, or not with JSON."""
+        found = await self.discovery()
+        if found.userinfo_endpoint is None:
+            raise NobodyNamed(
+                "The sign-in provider has no userinfo endpoint, which Cliquet reads who you "
+                "are from. Tell the server's operator."
+            )
+        form = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": address,
+            "code_verifier": verifier,
+        }
+        try:
+            async with self.client() as client:
+                answer = await self._grant(client, found, form)
+                token = answer.get("access_token") if isinstance(answer, dict) else None
+                if not isinstance(token, str):
+                    raise NobodyNamed("The sign-in provider did not return an access token.")
+                profile = await _profile(client, found.userinfo_endpoint, token)
+        except (httpx.HTTPError, ValueError) as error:
+            raise ProviderError(
+                "The sign-in provider did not answer. Try again in a moment."
+            ) from error
+        if not isinstance(profile, dict):
+            raise NobodyNamed("The sign-in provider did not return who you are.")
+        return profile
+
+    async def _grant(
+        self, client: httpx.AsyncClient, found: Discovery, form: dict[str, str]
+    ) -> Any:
+        """What the token endpoint answers to a grant's `form`, sent with the client's ID and
+        secret where the provider takes them. Raises `httpx.HTTPError` or `ValueError` when it
+        refuses it, or doesn't answer with JSON."""
         client_id = self.settings.oidc_client_id or ""
-        secret = self.settings.oidc_client_secret
-        value = secret.get_secret_value() if secret is not None else ""
+        kept = self.settings.oidc_client_secret
+        secret = kept.get_secret_value() if kept is not None else ""
+        headers = {}
         if found.secret_in_form:
-            return data | {"client_id": client_id, "client_secret": value}, {}
-        return data, {"Authorization": _basic(client_id, value)}
+            form = form | {"client_id": client_id, "client_secret": secret}
+        else:
+            headers["Authorization"] = _basic(client_id, secret)
+        response = await client.post(found.token_endpoint, data=form, headers=headers)
+        response.raise_for_status()
+        return response.json()
 
     async def client_token(self, audience: str | None) -> tuple[str, int]:
         """An access token for the server itself, by OAuth's client credentials grant, with
@@ -240,14 +280,12 @@ class Provider:
         lasts, 5 minutes when the provider doesn't say. Raises `ProviderError` when the
         provider gives none."""
         found = await self.discovery()
-        data, headers = self.authenticated(found, {"grant_type": "client_credentials"})
+        form = {"grant_type": "client_credentials"}
         if audience is not None:
-            data["audience"] = audience
+            form["audience"] = audience
         try:
             async with self.client() as client:
-                response = await client.post(found.token_endpoint, data=data, headers=headers)
-                response.raise_for_status()
-                answer = response.json()
+                answer = await self._grant(client, found, form)
         except (httpx.HTTPError, ValueError) as error:
             raise ProviderError(
                 f"The sign-in provider {self.issuer} gave the server no token of its own at "
@@ -302,6 +340,14 @@ class _Verifier(JWTVerifier):
             # What the verifier takes for keys it can't read: the token is refused.
             raise ValueError(error.message) from error
         return keys if isinstance(keys, dict) else {}
+
+
+async def _profile(client: httpx.AsyncClient, endpoint: str, token: str) -> Any:
+    """What the userinfo endpoint says of the person an access token names. Raises
+    `httpx.HTTPError` or `ValueError` when it refuses the token, or doesn't answer with JSON."""
+    response = await client.get(endpoint, headers={"Authorization": f"Bearer {token}"})
+    response.raise_for_status()
+    return response.json()
 
 
 def _algorithm(token: str) -> str | None:
