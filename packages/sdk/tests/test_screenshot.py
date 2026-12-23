@@ -354,6 +354,26 @@ def test_a_failed_capture_names_the_view_and_its_size(
     runtime.close()
 
 
+def test_a_list_of_pictures_that_can_t_be_written_still_stops_the_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped: list[str] = []
+
+    class Started:
+        def __init__(self, path: str, no_sandbox: bool) -> None:
+            self.path = path
+
+        def close(self) -> None:
+            stopped.append(self.path)
+
+    monkeypatch.setattr(screenshot, "Browser", Started)
+    # A folder holds the file's name: the write fails, as it does on a full disk.
+    (tmp_path / "pictures.json").mkdir()
+    with pytest.raises(IsADirectoryError):
+        screenshot.take_screenshots("http://127.0.0.1", [], tmp_path, browser_path="chrome")
+    assert stopped == ["chrome"]
+
+
 @needs_browser
 def test_a_view_with_problems_gives_no_picture(tmp_path: Path) -> None:
     # As in `cliquet preview`: the view's problems are the owner's to read.

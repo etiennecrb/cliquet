@@ -411,6 +411,6 @@ def take_screenshots(
                     {"file": target.name, "view": view, "width": width, "height": height}
                 )
     finally:
-        (folder / "pictures.json").write_text(json.dumps(listed))
-        browser.close()
+        with contextlib.closing(browser):  # stopped even when the list can't be written
+            (folder / "pictures.json").write_text(json.dumps(listed))
     return saved
