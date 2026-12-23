@@ -489,8 +489,9 @@ def person_from_claims(
     A person whose email wasn't verified, and another account has it once it is, keeps none:
     `notices` tells them once. When that account was waiting for it and theirs held nothing,
     they are that account from now on, and `retire` is given their closed account's login, to
-    finish deleting it. Raises `AuthRefused` when the claims name nobody, or a new identity's
-    verified email is another identity's, with `EMAIL_ELSEWHERE`."""
+    finish deleting it. Raises `AuthRefused` when the claims name nobody, and, with
+    `EMAIL_ELSEWHERE`, when another account has their verified email: for a new identity, unless
+    that account waits for it, and for a person who has an email already."""
     issuer = str(claims.get("iss") or settings.oidc_issuer)
     subject = str(claims.get("sub") or subject or "")
     if not subject:
