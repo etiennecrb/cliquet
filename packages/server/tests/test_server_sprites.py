@@ -158,6 +158,16 @@ def test_a_missing_sprite_is_none() -> None:
     api.close()
 
 
+def test_a_page_in_place_of_sprites_answer_is_its_failure() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, html="<h1>Back soon</h1>")
+
+    api = SpritesApi("the-token", transport=httpx.MockTransport(handler))
+    with pytest.raises(SandboxError, match="Sprites answered POST /v1/sprites with no JSON"):
+        api.create("s")
+    api.close()
+
+
 def test_the_archive_is_the_sdk_alone() -> None:
     first = sdk_archive(SDK)
     assert sdk_archive(SDK) == first

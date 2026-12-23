@@ -332,7 +332,10 @@ class SpritesApi:
 
     def _json(self, response: httpx.Response, method: str, path: str) -> Any:
         self._answer(response, method, path)
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as error:
+            raise SandboxError(f"Sprites answered {method} {path} with no JSON: {error}") from error
 
 
 def _wake_told(health: dict[str, Any], failure: SandboxError | None, awake: float) -> str:
@@ -1020,7 +1023,7 @@ class SpritesExecutor:
         has no such Sprite: a reading that never fails."""
         try:
             sprite = self._api.get(name, timeout=STATE_TIMEOUT)
-        except SandboxError, ValueError:
+        except SandboxError:
             # Sprites may be away, or answer a page that isn't JSON: that says nothing of it.
             return "state unknown"
         if sprite is None:
