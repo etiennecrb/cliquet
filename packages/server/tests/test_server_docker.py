@@ -24,16 +24,8 @@ from cliquet.scaffold import sdk_code_hash
 from cliquet_server import docker
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, SandboxInfo, Shard
-from cliquet_server.docker import (
-    SETUP,
-    SETUP_DONE,
-    SUBPATH_API,
-    DockerApi,
-    DockerExecutor,
-    parse_stdcopy,
-    stdcopy_text,
-    wait_for_socket,
-)
+from cliquet_server.docker import SETUP, SETUP_DONE, DockerExecutor, wait_for_socket
+from cliquet_server.docker_api import SUBPATH_API, DockerApi, parse_stdcopy, stdcopy_text
 from cliquet_server.executor import (
     ExecResult,
     SandboxAway,

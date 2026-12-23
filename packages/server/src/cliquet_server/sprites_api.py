@@ -1,7 +1,7 @@
 """A client of the Sprites API, which makes Sprites, writes files and runs commands in them, and
 sets their policies.
 
-What Sprites refuses raises `SandboxError`, and `SandboxAway` when it can't be reached.
+What Sprites refuses raises `SandboxError`, a `SandboxAway` when it can't be reached.
 """
 
 from collections.abc import Mapping

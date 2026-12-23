@@ -906,7 +906,8 @@ def make_executor(settings: Settings, database: Database) -> Executor:
                 wheels=wheels,
             )
         case "docker":
-            from cliquet_server.docker import DockerApi, DockerExecutor
+            from cliquet_server.docker import DockerExecutor
+            from cliquet_server.docker_api import DockerApi
 
             return DockerExecutor(
                 DockerApi(settings.docker_socket),
