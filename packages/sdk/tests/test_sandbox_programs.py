@@ -94,6 +94,28 @@ def test_the_answer_to_a_call_sent_again_is_answered_again(tmp_path: Path) -> No
         assert ended.json()["ended"] == {"finished": {"value": "moved"}}
 
 
+def test_a_start_sent_again_answers_what_the_first_one_did(tmp_path: Path) -> None:
+    execution = "0123456789abcdef" * 2
+    start = {"id": execution, "program": program()}
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        started = client.post(STARTS, json=start)
+        assert started.json()["id"] == execution and started.json()["step"] == 1
+        (held,) = running(client)
+        # The server lost the answer, and sends the same start again: the same program answers.
+        again = client.post(STARTS, json=start)
+        assert (again.status_code, again.json()) == (200, started.json())
+        assert running(client) == [held]
+        moved = client.post(f"{STARTS}/{execution}", json=returned("b1 in pine", 1))
+        assert moved.json()["step"] == 2
+        for wrong in ("", "abc", execution.upper(), execution + "\n", 7, [execution]):
+            refused = client.post(STARTS, json={"id": wrong, "program": program()})
+            assert (refused.status_code, refused.json()) == (
+                422,
+                {"error": "a program's id is 32 hexadecimal digits, in lower case"},
+            )
+        assert running(client) == [held]
+
+
 def test_a_program_that_makes_no_call_ends_at_its_start(tmp_path: Path) -> None:
     with TestClient(create_sandbox(tmp_path / "root")) as client:
         ended = client.post(STARTS, json={"program": program("sum(range(5))")}).json()
@@ -336,6 +358,42 @@ def test_a_program_has_its_place_from_the_moment_its_process_starts(
     refused = [start.exception() for start in starts if start.exception() is not None]
     assert [getattr(error, "status", error) for error in refused] == [429]
     assert processes(pool, "7") == 5 and "/sam/rooms" in held(pool)
+
+
+@pytest.mark.parametrize("failure", [None, sandbox._Refusal(500, "no more processes")])
+def test_a_start_sent_again_waits_for_the_first_one(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception | None
+) -> None:
+    pool, sam = pool_of_recorded(monkeypatch, limit=3, total=40), Of("7")
+    start, expire = sandbox._start_program, pool._expire
+    begun, arrived, go_on = [], [], threading.Event()
+
+    def held_back(key: Path, starter: Starter, seconds: float) -> Any:
+        begun.append(key)
+        assert go_on.wait(30)
+        if failure is not None:
+            raise failure
+        return start(key, starter, seconds)
+
+    monkeypatch.setattr(sandbox, "_start_program", held_back)
+    monkeypatch.setattr(pool, "_expire", lambda: (arrived.append(1), expire()))
+    with ThreadPoolExecutor(3) as threads:
+        # One id, sent three times: it takes the place of one program, all that sam has.
+        starts = [
+            threads.submit(pool.start_program, Path("/sam/.programs/1"), sam, {}, 5)
+            for _ in range(3)
+        ]
+        try:
+            wait_until(lambda: (len(begun), len(arrived)) == (1, 3), "a start didn't arrive")
+        finally:
+            go_on.set()
+    if failure is None:
+        assert [one.result() for one in starts] == [{"call": {}, "step": 1}] * 3
+        assert held(pool) == ["/sam/.programs/1"]
+    else:
+        assert [one.exception() for one in starts] == [failure] * 3
+        assert held(pool) == []
+    assert len(begun) == 1
 
 
 def test_a_program_that_can_t_start_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:

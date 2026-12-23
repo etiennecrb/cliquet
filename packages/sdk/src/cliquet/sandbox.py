@@ -39,6 +39,7 @@ import time
 import zlib
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from concurrent.futures import Future
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
@@ -174,8 +175,8 @@ class WorkerPool:
         # One lock per version, held by the call that starts its worker. Never dropped: a call
         # that still waited for it would start a worker beside the next call's.
         self._starting: defaultdict[Path, threading.Lock] = defaultdict(threading.Lock)
-        # The owner of each program whose process is starting, by the program's key.
-        self._programs_starting: dict[Path, str | None] = {}
+        # The programs being started, each until its process has answered.
+        self._programs_starting: dict[Path, _ProgramStart] = {}
         self._lock = threading.Lock()
 
     def request(
@@ -202,29 +203,39 @@ class WorkerPool:
     ) -> dict[str, Any]:
         """Start the program, kept under `key`, in a process of its own started by `starter`,
         and answer what its process said first: its first call, or how it ended. A program
-        that ended is forgotten. Raises `_Refusal` when its owner, or the sandbox, runs as
-        many processes as it may and none is a worker to stop."""
+        that ended is forgotten. Under the key of one that is starting, or that runs, it starts
+        nothing and answers what that one said, as the server sends a start again when it lost
+        the first answer. Raises `_Refusal` when its owner, or the sandbox, runs as many
+        processes as it may and none is a worker to stop."""
         self._expire()
         with self._lock:
-            victims = self._make_room(starter.owner, program=True)
-            if victims is None:
-                raise _Refusal(
-                    429,
-                    "this sandbox runs as many programs at once as it may: wait for one to end, "
-                    "then run this one again.",
-                )
-            self._programs_starting[key] = starter.owner
-        warm = None
+            before, warm = self._programs_starting.get(key), self._workers.get(key)
+            if before is None and warm is not None and warm.program is not None:
+                return warm.program.said
+            if before is None:
+                victims = self._make_room(starter.owner, program=True)
+                if victims is None:
+                    raise _Refusal(
+                        429,
+                        "this sandbox runs as many programs at once as it may: wait for one to "
+                        "end, then run this one again.",
+                    )
+                start = self._programs_starting[key] = _ProgramStart(starter.owner)
+        if before is not None:
+            return before.said.result()
         try:
             for victim in victims:
                 _retire(victim)
             warm = _start_program(key, starter, seconds)
+            with self._lock:
+                self._workers[key] = warm
+            start.said.set_result(self._said(warm, {"op": "start", "program": program}))
+        except BaseException as error:
+            start.said.set_exception(error)
         finally:
             with self._lock:
                 del self._programs_starting[key]
-                if warm is not None:
-                    self._workers[key] = warm
-        return self._said(warm, {"op": "start", "program": program})
+        return start.said.result()
 
     def answer_program(self, key: Path, step: int, answer: dict[str, Any]) -> dict[str, Any] | None:
         """Hand the program under `key` the answer to its call number `step`, and answer what
@@ -355,9 +366,13 @@ class WorkerPool:
         program, None, letting go of none, when the programs already there, or starting, leave
         no room. Holds the pool's lock."""
         slots = PROGRAM_SLOTS if program else 1
-        # Whose each program is.
+        # Whose each program is. One that is starting is among the workers once it has a process.
         programs = [warm.owner for warm in self._workers.values() if warm.program is not None]
-        programs += self._programs_starting.values()
+        programs += [
+            start.owner
+            for key, start in self._programs_starting.items()
+            if key not in self._workers
+        ]
         scopes = ((lambda whose: whose == owner, self.limit), (lambda whose: True, self.total))
         if program:
             for belongs, cap in scopes:
@@ -562,6 +577,15 @@ class _Running:
     timeout: float
     said: dict[str, Any] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+@dataclass
+class _ProgramStart:
+    """A program being started: whose it is, and what its process will have `said` first, or
+    why it couldn't start, which the same start sent again waits for."""
+
+    owner: str | None
+    said: Future[dict[str, Any]] = field(default_factory=Future)
 
 
 def sandbox_environment(tmp: Path) -> dict[str, str]:
@@ -1318,13 +1342,16 @@ def create_sandbox(
 
     async def start_program(request: Request) -> _Answer:
         owner = await person_of(request)
-        body = await _body(request)
-        sent = None if body is None else body.get("program")
+        body = await _body(request) or {}
+        sent = body.get("program")
         try:
             seconds = program_of(sent).limits.seconds
         except ValueError as error:
             raise _Refusal(422, f"not a program: {error}") from None
-        execution = secrets.token_hex(16)
+        # Under an id that the server made, a start is safe to send again.
+        execution = body.get("id", secrets.token_hex(16))
+        if not isinstance(execution, str) or not _PROGRAM_ID.fullmatch(execution):
+            raise _Refusal(422, "a program's id is 32 hexadecimal digits, in lower case")
         key = _program_key(owner, execution)
         said = await anyio.to_thread.run_sync(pool.start_program, key, owner.starter, sent, seconds)
         return _program_said(execution, said)
