@@ -64,7 +64,45 @@ _LOG_LIMIT = 1_000_000
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    """Run one command, from the process's own arguments unless given, and return its exit code."""
+    args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
+    # The server's own lines and the SDK's, such as how long each app took to start, or an
+    # error's id and traceback: uvicorn sets up only its own loggers. One prefix for both, so
+    # `cliquet-server: unexpected:` finds every failure of Cliquet's own.
+    log_to_stderr(("cliquet_server", "cliquet"), "cliquet-server: %(message)s")
+    try:
+        match args.command:
+            case "run":
+                return _run(args.host, args.port)
+            case "start":
+                return _start(args.port, browser=not args.no_browser, by_mcp=args.by_mcp)
+            case "mcp":
+                return _mcp(args.port, browser=not args.no_browser)
+            case "stop":
+                return _stop(args.port)
+            case "import":
+                return _import(args.folder, args.owner, args.name, args.email)
+            case "grant" | "withdraw":
+                return _change_right(args.command, args.login, args.right)
+            case "forget-sandbox":
+                return _forget_sandbox(args.login)
+            case "delete-account":
+                return _delete_account(args.login, args.confirm)
+    except SettingsError as e:
+        print(f"cliquet-server: {e}", file=sys.stderr)
+        return 1
+    except DatabaseRefused as e:
+        if e.__cause__ is None:
+            _log.error("%s", e)
+        else:
+            # A revision that failed is a fault of Cliquet's own.
+            _log.error("unexpected: %s", e, exc_info=e.__cause__)
+        return 1
+    return 2
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The commands, and what each takes."""
     parser = argparse.ArgumentParser(prog="cliquet-server", description="Run the Cliquet server.")
     parser.add_argument("--version", action=_Version)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -123,41 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     delete.add_argument("login", help="the person's login")
     delete.add_argument("--confirm", required=True, help="the same login again, to confirm")
-
-    args = parser.parse_args(argv)
-    # The server's own lines and the SDK's, such as how long each app took to start, or an
-    # error's id and traceback: uvicorn sets up only its own loggers. One prefix for both, so
-    # `cliquet-server: unexpected:` finds every failure of Cliquet's own.
-    log_to_stderr(("cliquet_server", "cliquet"), "cliquet-server: %(message)s")
-    try:
-        match args.command:
-            case "run":
-                return _run(args.host, args.port)
-            case "start":
-                return _start(args.port, browser=not args.no_browser, by_mcp=args.by_mcp)
-            case "mcp":
-                return _mcp(args.port, browser=not args.no_browser)
-            case "stop":
-                return _stop(args.port)
-            case "import":
-                return _import(args.folder, args.owner, args.name, args.email)
-            case "grant" | "withdraw":
-                return _change_right(args.command, args.login, args.right)
-            case "forget-sandbox":
-                return _forget_sandbox(args.login)
-            case "delete-account":
-                return _delete_account(args.login, args.confirm)
-    except SettingsError as e:
-        print(f"cliquet-server: {e}", file=sys.stderr)
-        return 1
-    except DatabaseRefused as e:
-        if e.__cause__ is None:
-            _log.error("%s", e)
-        else:
-            # A revision that failed is a fault of Cliquet's own.
-            _log.error("unexpected: %s", e, exc_info=e.__cause__)
-        return 1
-    return 2
+    return parser
 
 
 class _Version(argparse.Action):
