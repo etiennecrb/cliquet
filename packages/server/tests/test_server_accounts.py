@@ -49,7 +49,7 @@ def test_deleting_an_account_removes_all_it_owns_and_every_access(server: Starle
     # Two apps: one published and shared, with an invitation waiting, and a draft on preview.
     apps.import_folder(APPS / "stock", "ann", "store")
     member(database, sam, "ann", "store", "staff")
-    database.invite("ann", "store", "kim@example.com", "staff", NOW)
+    database.share("ann", "store", "kim@example.com", "staff", NOW)
     sams_token = app_token(server, "staff", "store", sam, login="ann")
     builder.create_app("ann", "notes")
     builder.start_preview("ann", "notes")

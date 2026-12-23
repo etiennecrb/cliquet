@@ -238,10 +238,10 @@ def may(person: PersonInfo, right: Right) -> bool:
 
 @dataclass(frozen=True)
 class MembershipInfo:
+    """One role of an app, and a person who holds it by a share they accepted."""
+
     person: PersonInfo
-    app: AppInfo
     role: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -283,7 +283,6 @@ class GroupShareInfo:
     login: str
     name: str
     role: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -324,7 +323,6 @@ class PendingShare:
     login: str
     name: str
     role: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -335,7 +333,6 @@ class WaitingShare:
     email: str
     person: PersonInfo
     role: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -401,10 +398,10 @@ class MakerExpiring(ValueError):
 
 @dataclass(frozen=True)
 class InvitationInfo:
-    app: AppInfo
+    """A role of an app shared with an email no account has yet: its first sign-in claims it."""
+
     email: str
     role: str
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -1340,21 +1337,18 @@ class Database:
             return [_info(row, login) for row in rows]
 
     def members(self, app_login: str, app_name: str) -> list[MembershipInfo]:
-        """Members and their roles for an app."""
+        """The app's members, by login, one for each role they hold."""
         with self._sessions.begin() as session:
             app = _app_row(session, app_login, app_name)
             if app is None:
                 raise ValueError(f"there is no app {app_login}/{app_name}")
-            member, owner = aliased(_Person), aliased(_Person)
             rows = session.execute(
-                select(_Membership, member, _App, owner)
-                .join(member, _Membership.person_id == member.id)
-                .join(_App, _Membership.app_id == _App.id)
-                .join(owner, _App.owner_id == owner.id)
-                .where(_App.id == app.id)
-                .order_by(member.login, _Membership.role)
+                select(_Person, _Membership.role)
+                .join(_Membership, _Membership.person_id == _Person.id)
+                .where(_Membership.app_id == app.id)
+                .order_by(_Person.login, _Membership.role)
             )
-            return [_membership_info(*row) for row in rows]
+            return [MembershipInfo(_person_info(person), role) for person, role in rows]
 
     def share(
         self,
@@ -1430,16 +1424,14 @@ class Database:
         """The shares of published apps waiting for this person to accept them, by app."""
         with self._sessions.begin() as session:
             rows = session.execute(
-                select(_Share, _App, _Person)
+                select(_Person.login, _App.name, _Share.role)
+                .select_from(_Share)
                 .join(_App, _Share.app_id == _App.id)
                 .join(_Person, _App.owner_id == _Person.id)
                 .where(_Share.person_id == person_id, _App.published_at.is_not(None))
                 .order_by(_Person.login, _App.name, _Share.role)
             )
-            return [
-                PendingShare(owner.login, app.name, share.role, share.created_at)
-                for share, app, owner in rows
-            ]
+            return [PendingShare(login, name, role) for login, name, role in rows]
 
     def waiting_shares(self, app_login: str, app_name: str) -> list[WaitingShare]:
         """The shares of an app that their people haven't accepted yet, by email and role."""
@@ -1454,25 +1446,9 @@ class Database:
                 .order_by(_Share.email, _Share.role)
             )
             return [
-                WaitingShare(share.email, _person_info(person), share.role, share.created_at)
+                WaitingShare(share.email, _person_info(person), share.role)
                 for share, person in rows
             ]
-
-    def invite(
-        self,
-        owner_login: str,
-        app_name: str,
-        email: str,
-        role: str,
-        now: datetime,
-    ) -> None:
-        """Leave an invitation for an email, whether or not it is known yet."""
-        _aware(now)
-        email = _email(email)
-        role = _role(role)
-        with self._sessions.begin() as session:
-            app = _owned_app(session, owner_login, app_name)
-            _add_invitation(session, app, email, role, now)
 
     def pending_invitations(self, app_login: str, app_name: str) -> list[InvitationInfo]:
         """Invitations waiting for this app, sorted by email and role."""
@@ -1481,16 +1457,11 @@ class Database:
             if app is None:
                 raise ValueError(f"there is no app {app_login}/{app_name}")
             rows = session.execute(
-                select(_Invitation, _App, _Person)
-                .join(_App, _Invitation.app_id == _App.id)
-                .join(_Person, _App.owner_id == _Person.id)
-                .where(_App.id == app.id)
+                select(_Invitation.email, _Invitation.role)
+                .where(_Invitation.app_id == app.id)
                 .order_by(_Invitation.email, _Invitation.role)
             )
-            return [
-                InvitationInfo(_info(app_row, owner.login), row.email, row.role, row.created_at)
-                for row, app_row, owner in rows
-            ]
+            return [InvitationInfo(email, role) for email, role in rows]
 
     def claim_invitations(self, person: PersonInfo, now: datetime) -> list[PendingShare]:
         """Turn this person's invitations into shares for them to accept, and those to groups
@@ -1522,7 +1493,7 @@ class Database:
                     _add_share(
                         session, person.id, app_row.id, invitation.email, invitation.role, now
                     )
-                    claimed.append(PendingShare(owner.login, app_row.name, invitation.role, now))
+                    claimed.append(PendingShare(owner.login, app_row.name, invitation.role))
             _claim_groups(session, person.id, person.email)
             return claimed
 
@@ -1688,35 +1659,34 @@ class Database:
             group = _held_group(session, name, None)
             _add_accepted(session, group, login, now)
 
-    def set_group_members(
-        self, name: str, logins: Collection[str], now: datetime, *, make: bool = False
-    ) -> bool:
+    def set_group_members(self, name: str, logins: Collection[str], now: datetime) -> bool:
         """Make the group's members exactly the people with these logins, for the embedding app:
         those missing are added, accepted, those waiting accept it, and anyone else in it is
-        removed, as `leave_group` removes them. The same list again changes nothing. With
-        `make`, a group that isn't there is made first, with no managers, in the same
-        transaction, and True says it was. Raises `GroupRefused`, and changes nothing, makes
-        nothing, when there is no such group, or one can't be made as `make_group` says, a
-        login is nobody's, or someone added is in `MAX_GROUPS` groups, or the list and the
-        group's invitations hold more than `MAX_GROUP_MEMBERS`."""
+        removed, as `leave_group` removes them. The same list again changes nothing. A group
+        that isn't there is made first, with no managers, in the same transaction, and True
+        says it was. Raises `GroupRefused`, and changes nothing, makes nothing, when the group
+        can't be made as `make_group` says, a login is nobody's, or someone added is in
+        `MAX_GROUPS` groups, or the list and the group's invitations hold more than
+        `MAX_GROUP_MEMBERS`."""
         _aware(now)
+        name = _group_name(name)
         wanted = {login.strip().lower() for login in logins}
         try:
-            return self._set_group_members(name, wanted, now, make)
+            return self._set_group_members(name, wanted, now)
         except IntegrityError, _Raced:
             # Another request made it or deleted it meanwhile, and nothing was kept: it is set
             # as one found, or as one that isn't there.
-            return self._set_group_members(name, wanted, now, make)
+            return self._set_group_members(name, wanted, now)
 
-    def _set_group_members(self, name: str, wanted: set[str], now: datetime, make: bool) -> bool:
+    def _set_group_members(self, name: str, wanted: set[str], now: datetime) -> bool:
         """Set the group's members, as `set_group_members` says, in one transaction."""
         with self._sessions.begin() as session:
-            made = make and _group_row(session, _group_name(name)) is None
+            made = _group_row(session, name) is None
             if made:
                 try:
-                    group = _new_group(session, _group_name(name), now, None)
+                    group = _new_group(session, name, now, None)
                 except GroupRefused:
-                    if _group_row(session, _group_name(name)) is None:
+                    if _group_row(session, name) is None:
                         raise
                     raise _Raced from None
             else:
@@ -3145,17 +3115,6 @@ def _limit_app(session: Session, person: _Person, limit: TokenLimit) -> _App:
     return app
 
 
-def _membership_info(
-    membership: _Membership, person: _Person, app: _App, owner: _Person
-) -> MembershipInfo:
-    return MembershipInfo(
-        person=_person_info(person),
-        app=_info(app, owner.login),
-        role=membership.role,
-        created_at=membership.created_at,
-    )
-
-
 def _app_row(session: Session, login: str, name: str) -> _App | None:
     return session.scalar(
         select(_App).join(_Person).where(_Person.login == login, _App.name == name)
@@ -3459,9 +3418,10 @@ def _group_info(session: Session, group: _Group) -> GroupInfo:
     waiting += [WaitingMember(one.email, one.created_at) for one in invited]
     owner = aliased(_Person)
     shares = [
-        GroupShareInfo(login, name, share.role, share.created_at)
-        for share, name, login in session.execute(
-            select(_GroupShare, _App.name, owner.login)
+        GroupShareInfo(login, name, role)
+        for login, name, role in session.execute(
+            select(owner.login, _App.name, _GroupShare.role)
+            .select_from(_GroupShare)
             .join(_App, _App.id == _GroupShare.app_id)
             .join(owner, owner.id == _App.owner_id)
             .where(_GroupShare.group_id == group.id)

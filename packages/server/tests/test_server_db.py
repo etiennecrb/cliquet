@@ -536,7 +536,7 @@ def test_visible_apps_include_owned_and_member_apps(database: Database) -> None:
 
 def test_an_invitation_waits_for_the_person(database: Database) -> None:
     database.create_app("etienne", "shop", NOW)
-    database.invite("etienne", "shop", "Sam@Example.com", "reader", NOW)
+    database.share("etienne", "shop", "Sam@Example.com", "reader", NOW)
     assert database.may_use("sam", "etienne", "shop", "reader") is False
     pending = database.pending_invitations("etienne", "shop")
     assert [(item.email, item.role) for item in pending] == [("sam@example.com", "reader")]
@@ -545,7 +545,7 @@ def test_an_invitation_waits_for_the_person(database: Database) -> None:
 def test_an_invitation_is_claimed_once(database: Database) -> None:
     database.create_app("etienne", "shop", NOW)
     database.mark_published("etienne", "shop", NOW)
-    database.invite("etienne", "shop", "sam@example.com", "reader", NOW)
+    database.share("etienne", "shop", "sam@example.com", "reader", NOW)
     sam = make_person(database)
 
     claimed = database.claim_invitations(sam, NOW)
@@ -574,7 +574,7 @@ def test_two_sign_ins_at_once_claim_an_invitation_once(database: Database) -> No
     for n in range(20):
         login = f"kid-{n}"
         for name, role in invited:
-            database.invite("etienne", name, f"{login}@example.com", role, NOW)
+            database.share("etienne", name, f"{login}@example.com", role, NOW)
         kid = make_person(database, f"{login}@example.com", login, f"subject-{login}")
         # Both must succeed: list() raises what either one raised.
         with ThreadPoolExecutor(2) as pool:
@@ -592,7 +592,7 @@ def test_an_invitation_withdrawn_while_a_sign_in_waits_gives_nothing(
 
     database.create_app("etienne", "shop", NOW)
     database.mark_published("etienne", "shop", NOW)
-    database.invite("etienne", "shop", "sam@example.com", "reader", NOW)
+    database.share("etienne", "shop", "sam@example.com", "reader", NOW)
     sam = make_person(database)
     real = db._hold
 
@@ -616,7 +616,6 @@ def test_members_are_listed_with_their_roles(database: Database) -> None:
     database.accept_share(sam.id, "etienne", "shop", NOW)
     members = database.members("etienne", "shop")
     assert [(item.person.login, item.role) for item in members] == [("sam", "reader")]
-    assert members[0].app.name == "shop"
 
 
 def test_only_the_owner_can_share(database: Database) -> None:
@@ -624,8 +623,6 @@ def test_only_the_owner_can_share(database: Database) -> None:
     sam = make_person(database)
     with pytest.raises(ValueError, match="owner"):
         database.share("sam", "shop", "other@example.com", "reader", NOW)
-    with pytest.raises(ValueError, match="owner"):
-        database.invite("sam", "shop", "other@example.com", "reader", NOW)
     with pytest.raises(ValueError, match="owner"):
         database.remove_member("sam", "shop", sam.id)
     with pytest.raises(ValueError, match="owner"):
@@ -721,7 +718,7 @@ def test_a_share_keeps_the_email_typed_last(database: Database) -> None:
 
 def test_removing_an_invitation(database: Database) -> None:
     database.create_app("etienne", "shop", NOW)
-    database.invite("etienne", "shop", "sam@example.com", "reader", NOW)
+    database.share("etienne", "shop", "sam@example.com", "reader", NOW)
     database.remove_invitation("etienne", "shop", "SAM@example.com", "reader")
     assert database.pending_invitations("etienne", "shop") == []
 
@@ -733,7 +730,7 @@ def test_invalid_people_and_roles_are_refused(database: Database) -> None:
     with pytest.raises(ValueError, match="login"):
         database.person_for("issuer", "subject", "sam@example.com", "Not A Login", NOW)
     with pytest.raises(ValueError, match="role"):
-        database.invite("etienne", "shop", "sam@example.com", "", NOW)
+        database.share("etienne", "shop", "sam@example.com", "", NOW)
 
 
 def test_an_owner_gets_a_provider_identity_on_first_sign_in(database: Database) -> None:
@@ -815,19 +812,22 @@ def test_an_imported_login_follows_the_rules(database: Database) -> None:
 
 def _closing(database: Database) -> tuple[PersonInfo, PersonInfo]:
     """ann, who owns a shared app, holds a role in sam's, a share and a token; and sam."""
-    ann = database.person_for("issuer", "subject-ann", "ann@example.com", "ann", NOW)
     sam = database.person_for("issuer", "subject-sam", "sam@example.com", "sam", NOW)
+    for name in ("shop", "till"):
+        database.create_app("sam", name, NOW)
+        database.mark_published("sam", name, NOW)
+    # An invitation: nobody has the email yet.
+    database.share("sam", "till", "ann@example.com", "owner", NOW)
+    ann = database.person_for("issuer", "subject-ann", "ann@example.com", "ann", NOW)
     database.grant("ann", Right.BUILD)
-    for login, name in (("ann", "notes"), ("sam", "shop"), ("sam", "till")):
-        database.create_app(login, name, NOW)
-        database.mark_published(login, name, NOW)
+    database.create_app("ann", "notes", NOW)
+    database.mark_published("ann", "notes", NOW)
     database.share("ann", "notes", "sam@example.com", "reader", NOW)
     database.accept_share(sam.id, "ann", "notes", NOW)
-    database.invite("ann", "notes", "kim@example.com", "reader", NOW)
+    database.share("ann", "notes", "kim@example.com", "reader", NOW)
     database.share("sam", "shop", "ann@example.com", "staff", NOW)
     database.accept_share(ann.id, "sam", "shop", NOW)
     database.share("sam", "till", "ann@example.com", "staff", NOW)
-    database.invite("sam", "till", "ann@example.com", "owner", NOW)
     database.create_token(ann.id, "laptop", NOW)
     # sam's token reaches ann's app too: its limit there goes, its other one stays.
     limits = [TokenLimit("ann", "notes", "reader"), TokenLimit("sam", "shop", "owner")]
