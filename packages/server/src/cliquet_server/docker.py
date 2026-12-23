@@ -38,6 +38,7 @@ from cliquet_server.settings import (
     DEFAULT_SANDBOX_IMAGE,
     DEFAULT_SANDBOX_MEMORY_MB,
 )
+from cliquet_server.threads import KeyedLocks
 
 _log = logging.getLogger(__name__)
 
@@ -342,8 +343,10 @@ class DockerExecutor:
         self._prefix = prefix
         self._clock = clock or (lambda: datetime.now(UTC))
         self._wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
-        self._locks: dict[str, threading.Lock] = {}
-        self._locks_guard = threading.Lock()
+        # Each owner's, held while their container is made, started or removed.
+        self._locks: KeyedLocks[str, threading.Lock] = KeyedLocks(threading.Lock)
+        # Held for a moment, to read or change what is kept of every owner.
+        self._guard = threading.Lock()
         self._clients: dict[str, SandboxClient] = {}
         self._sdk = SdkArchive(sdk_root)
         # How many owners' containers are set up at once, since each takes a while.
@@ -362,7 +365,7 @@ class DockerExecutor:
 
     def sandbox(self, owner: str) -> SandboxClient:
         """The client for this owner's container, started or set up again if it isn't there."""
-        with self._lock_for(owner):
+        with self._locks[owner]:
             return self._set_up(owner)
 
     def close(self) -> None:
@@ -370,7 +373,7 @@ class DockerExecutor:
         self._stopping.set()
         if self._sweeper is not None:
             self._sweeper.join(timeout=5)
-        with self._locks_guard:
+        with self._guard:
             clients = list(self._clients.values())
             self._clients.clear()
         for client in clients:
@@ -382,7 +385,7 @@ class DockerExecutor:
         if self._idle <= 0:
             return
         now = self._monotonic()
-        with self._locks_guard:
+        with self._guard:
             owners = list(self._clients)
         for owner in owners:
             # A call that comes while its container is being stopped waits, then wakes it.
@@ -555,12 +558,12 @@ class DockerExecutor:
     def destroy(self, owner: str) -> None:
         """Remove the owner's container, the one its record names with another prefix, both
         its volumes and its socket's folder, and forget its client."""
-        with self._lock_for(owned(owner)):
+        with self._locks[owned(owner)]:
             self._destroy(owner)
 
     def _destroy(self, owner: str) -> None:
         """What `destroy` does. Expects the owner's lock."""
-        with self._locks_guard:
+        with self._guard:
             client = self._clients.pop(owner, None)
         if client is not None:
             client.close()
@@ -592,7 +595,7 @@ class DockerExecutor:
                 self._note_used(owner)
 
     def _traffic_in(self, owner: str) -> Traffic:
-        with self._locks_guard:
+        with self._guard:
             return self._traffic.setdefault(owner, Traffic())
 
     def _ready(
@@ -782,10 +785,6 @@ class DockerExecutor:
     def _socket(self, owner: str) -> Path:
         """This owner's socket, which only its sandbox can be reached on."""
         return self._sockets / owner / "sandbox.sock"
-
-    def _lock_for(self, owner: str) -> threading.Lock:
-        with self._locks_guard:
-            return self._locks.setdefault(owner, threading.Lock())
 
 
 def _said(response: httpx.Response) -> str:

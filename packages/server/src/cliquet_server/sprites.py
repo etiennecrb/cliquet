@@ -47,6 +47,7 @@ from cliquet_server.executor import (
 from cliquet_server.identity import MAX_LOGIN
 from cliquet_server.limiter import Once
 from cliquet_server.settings import DEFAULT_OWNERS_PER_SPRITE, DEFAULT_PREFIX
+from cliquet_server.threads import KeyedLocks
 
 _log = logging.getLogger(__name__)
 
@@ -446,11 +447,12 @@ class SpritesExecutor:
         self._wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
         # How every request reaches a Sprite's sandbox: the network, unless given.
         self._transport = transport
-        # One lock per owner, taken first, then their Sprite's: an owner is assigned once,
-        # whoever asks.
-        self._locks: dict[str, threading.Lock] = {}
-        self._locks_guard = threading.Lock()
-        # What this server keeps of each owner who has a client, and of each Sprite.
+        # Each owner's, taken first, then their Sprite's: an owner is assigned once, whoever
+        # asks.
+        self._locks: KeyedLocks[str, threading.Lock] = KeyedLocks(threading.Lock)
+        # What this server keeps of each owner who has a client, and of each Sprite, read and
+        # changed with the guard held for a moment.
+        self._guard = threading.Lock()
         self._owners: dict[str, _Owner] = {}
         self._sprites: dict[str, _Sprite] = {}
         self._idle_wait = idle_wait
@@ -473,7 +475,7 @@ class SpritesExecutor:
         they have none, and the Sprite set up if needed, anew when Sprites no longer has it,
         as after it was destroyed by hand or the token moved to another organization. It
         stays the same client, so the apps started with it follow."""
-        with self._lock_for(owner):
+        with self._locks[owner]:
             held = self._held(owner) or self._set_up(owner)
         # Outside the locks: a probe waits for a waking Sprite, and every other caller of
         # this Sprite has nothing to wait for.
@@ -498,8 +500,8 @@ class SpritesExecutor:
 
         The assignment stays until the Sprite confirms the removal, or is destroyed: a
         Sprite that can't be reached raises `SandboxError`, and the next try finishes it."""
-        with self._lock_for(owned(owner)):
-            with self._locks_guard:
+        with self._locks[owned(owner)]:
+            with self._guard:
                 held = self._owners.pop(owner, None)
             if held is not None:
                 held.client.close()
@@ -517,7 +519,7 @@ class SpritesExecutor:
         if self._keeper is not None:
             # One it is setting up goes on in its thread: the server never waits for it.
             self._keeper.join(timeout=5)
-        with self._locks_guard:
+        with self._guard:
             clients = [held.client for held in self._owners.values()]
             self._owners.clear()
             connections = [sprite.connection for sprite in self._sprites.values()]
@@ -547,7 +549,7 @@ class SpritesExecutor:
                 # not make goes at its first owner's turn, with everyone assigned to it.
                 wanted = self._wanted(shard)
                 for login in shard.logins[self._shared_by :] if wanted else shard.logins[:1]:
-                    with self._lock_for(login):
+                    with self._locks[login]:
                         found = self._database.shard(login)
                         if found is not None and found.id == shard.id:
                             self._in_line(found, login)
@@ -907,7 +909,7 @@ class SpritesExecutor:
             lost=lambda: self._check_soon(owner),
         )
         held = _Owner(client, shard.name)
-        with self._locks_guard:
+        with self._guard:
             self._owners[owner] = held
         return held
 
@@ -949,7 +951,7 @@ class SpritesExecutor:
         Sprite none of this server's clients speaks to, such as one whose owners' accounts
         were deleted."""
         with self._sprite_lock(name) as sprite:
-            with self._locks_guard:
+            with self._guard:
                 spoken = any(held.sprite == name for held in self._owners.values())
             home = sprite.shard if spoken else None
             shard = None if home is None else self._database.shard_at(home.id)
@@ -988,7 +990,7 @@ class SpritesExecutor:
     def _forget(self, name: str) -> None:
         """Forget a Sprite that was destroyed, with the clients that speak to it: their owners
         are assigned again at their next call. Expects the Sprite's lock."""
-        with self._locks_guard:
+        with self._guard:
             sprite = self._sprites.pop(name, None)
             gone = [login for login, held in self._owners.items() if held.sprite == name]
             clients = [self._owners.pop(login).client for login in gone]
@@ -1069,20 +1071,16 @@ class SpritesExecutor:
 
     def _held(self, owner: str) -> _Owner | None:
         """The owner's client and Sprite, or None when they have no client."""
-        with self._locks_guard:
+        with self._guard:
             return self._owners.get(owner)
 
     def _sprite(self, name: str) -> _Sprite:
         """What this server keeps of the Sprite, kept from now on if it was not."""
-        with self._locks_guard:
+        with self._guard:
             return self._sprites.setdefault(name, _Sprite())
 
     def _traffic_in(self, name: str) -> Traffic:
         return self._sprite(name).traffic
-
-    def _lock_for(self, owner: str) -> threading.Lock:
-        with self._locks_guard:
-            return self._locks.setdefault(owner, threading.Lock())
 
     @contextlib.contextmanager
     def _sprite_lock(self, name: str) -> Generator[_Sprite]:
@@ -1091,7 +1089,7 @@ class SpritesExecutor:
         while True:
             sprite = self._sprite(name)
             sprite.lock.acquire()
-            with self._locks_guard:
+            with self._guard:
                 if self._sprites.get(name) is sprite:
                     break
             sprite.lock.release()

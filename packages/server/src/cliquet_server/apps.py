@@ -38,6 +38,7 @@ from cliquet_server.repos import AppRepo, CantRestore, changed
 from cliquet_server.sandbox_time import OverBudget, SandboxTime
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import Notices
+from cliquet_server.threads import KeyedLocks
 
 _log = logging.getLogger(__name__)
 
@@ -148,8 +149,8 @@ class Apps:
         # What every surface tells a person once, as they come next, such as a sign-in's news.
         self.notices = Notices()
         self._cache: dict[tuple[str, str], Live] = {}
-        self._locks: dict[tuple[str, str], threading.Lock] = {}
-        self._locks_guard = threading.Lock()
+        # Each app's, held while it starts, is replaced or is deleted.
+        self._locks: KeyedLocks[tuple[str, str], threading.Lock] = KeyedLocks(threading.Lock)
         # How long `started` and the builder wait, and a failed start is kept, by default.
         self.start_wait = START_WAIT
         self.page_wait = PAGE_WAIT
@@ -574,7 +575,7 @@ class Apps:
         a forget or a close dropped that since: a version that went live meanwhile never gets
         the error of one that failed, and a start begun before a close keeps nothing."""
         key = (login, name)
-        with self._app_lock(key):
+        with self._locks[key]:
             with self._starts_guard:
                 current = self._starts.get(key) is start
             if current:
@@ -650,10 +651,10 @@ class Apps:
             # minute, and a forget or a delete of the app doesn't wait for it.
             self._owner_sandbox(login, closes)
         except BaseException:
-            with self._app_lock(key):
+            with self._locks[key]:
                 self._keep_failure(start, login, name)
             raise
-        with self._app_lock(key):
+        with self._locks[key]:
             try:
                 if self._closes != closes:
                     raise SandboxError(f"the server stopped before it started: {_RETRY}")
@@ -751,7 +752,7 @@ class Apps:
 
     def forget(self, login: str, name: str) -> None:
         """Stop serving the app, close its runtime, and forget a start that failed."""
-        with self._app_lock((login, name)):
+        with self._locks[login, name]:
             live = self._cache.pop((login, name), None)
             if live is not None:
                 live.runtime.close()
@@ -760,7 +761,7 @@ class Apps:
     def _replace(self, login: str, name: str, *, new_version: bool) -> Live:
         """Serve the version just published instead of the one before. For a `new_version`,
         every transaction open in the app ends, before anyone can begin one with it."""
-        with self._app_lock((login, name)):
+        with self._locks[login, name]:
             self._drop_failure(login, name)
             old = self._cache.pop((login, name), None)
             if old is not None:
@@ -939,7 +940,7 @@ class Apps:
         if in_sandbox:
             with contextlib.suppress(SandboxError), self.sandbox(login) as found:
                 client = found
-        with self._app_lock((login, name)):
+        with self._locks[login, name]:
             live = self._cache.pop((login, name), None)
             if live is not None:
                 live.runtime.close()
@@ -1003,10 +1004,6 @@ class Apps:
         cached, self._cache = self._cache, {}
         for live in cached.values():
             live.runtime.close()
-
-    def _app_lock(self, key: tuple[str, str]) -> threading.Lock:
-        with self._locks_guard:
-            return self._locks.setdefault(key, threading.Lock())
 
 
 # What a start that failed on the server's side tells the caller to do.
