@@ -42,6 +42,8 @@ CACHE_LIMIT = 2 << 30
 RETRY_DELAYS = (1.0, 4.0)
 """How long to wait before each new try of a download that failed on the way, in seconds: a
 connection the index's servers dropped, say, or an answer they couldn't give just then."""
+UV_SECONDS = 300
+"""How long one run of uv may take: one that hangs would hold what waits for it for good."""
 TEST_TOOLS = ("pytest",)
 """Installed with every app, for `cliquet test`."""
 _WHEEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+!-]*-[A-Za-z0-9_.+!-]+\.whl$")
@@ -320,9 +322,14 @@ def _uv(folder: Path, what: str, *arguments: str) -> None:
     # Neither the server's uv configuration nor another index: PyPI only, whatever is set.
     env = {k: v for k, v in uv_environment().items() if not k.startswith(_INDEX_VARIABLES)}
     env |= {"UV_DEFAULT_INDEX": INDEX}
-    done = subprocess.run(
-        ["uv", *arguments, "--quiet"], cwd=folder, capture_output=True, text=True, env=env
-    )
+    command = ["uv", *arguments, "--quiet"]
+    try:
+        done = subprocess.run(
+            command, cwd=folder, capture_output=True, text=True, env=env, timeout=UV_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        problem = f"uv can't {what}: it took more than {UV_SECONDS} seconds"
+        raise WheelError(problem) from None
     if done.returncode != 0:
         raise WheelError(f"uv can't {what}: {done.stderr.strip()[-2000:]}")
 

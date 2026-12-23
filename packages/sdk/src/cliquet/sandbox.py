@@ -79,7 +79,13 @@ from cliquet.scaffold import ScaffoldError, set_sdk_source
 from cliquet.screenshot import THEMES, find_browser, no_sandbox_asked
 from cliquet.store import StoreError, write_atomically
 from cliquet.tools import CLIQUET, TRANSACTION_CALLS
-from cliquet.wheels import MAX_WHEEL, sandbox_platform, sha256_problem, wheel_name_problem
+from cliquet.wheels import (
+    MAX_WHEEL,
+    UV_SECONDS,
+    sandbox_platform,
+    sha256_problem,
+    wheel_name_problem,
+)
 
 _log = logging.getLogger(__name__)
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -1755,21 +1761,18 @@ def _environment(
     Returns its Python, or why it can't be made. Nothing here reaches a package index.
     """
     shutil.rmtree(env, ignore_errors=True)
-    made = subprocess.run(
-        ["uv", "venv", "--quiet", "--offline", "--python", sys.executable, str(env)],
-        capture_output=True,
-        text=True,
-    )
-    if made.returncode != 0:
-        return None, f"uv can't make the app's environment: {made.stderr.strip()}"
+    command = ["uv", "venv", "--quiet", "--offline", "--python", sys.executable, str(env)]
+    problem = _uv_problem(command, "make the app's environment")
+    if problem is not None:
+        return None, problem
     python = env / "bin" / "python"
     command = ["uv", "pip", "install", "--quiet", "--offline", "--no-index", "--no-deps"]
     command += ["--find-links", str(wheels), "--python", str(python)]
     command += [str(wheels / name) for name in names]
     command += ["--editable", str(sdk)]
-    installed = subprocess.run(command, capture_output=True, text=True)
-    if installed.returncode != 0:
-        return None, f"uv can't install the app's libraries: {installed.stderr.strip()}"
+    problem = _uv_problem(command, "install the app's libraries")
+    if problem is not None:
+        return None, problem
     if compiled:
         # Not with uv's --compile-bytecode, which runs this Python with its site, and so the
         # `.pth` files of the libraries, as the sandbox's user.
@@ -1781,6 +1784,15 @@ def _environment(
             if mode & 0o022 and not stat.S_ISLNK(mode):
                 path.chmod(stat.S_IMODE(mode) & ~0o022)
     return str(python), None
+
+
+def _uv_problem(command: list[str], what: str) -> str | None:
+    """Run uv to do `what`, and say why it couldn't, or None."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=UV_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"uv can't {what}: it took more than {UV_SECONDS} seconds"
+    return None if done.returncode == 0 else f"uv can't {what}: {done.stderr.strip()}"
 
 
 def _sdk_id(sdk: Path | None) -> str:
