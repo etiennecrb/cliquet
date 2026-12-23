@@ -23,8 +23,8 @@ from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import why_not_started
 from cliquet_server.executor import SandboxError
+from cliquet_server.roles import roles_by_app
 from cliquet_server.sign_in import verify_first
-from cliquet_server.web.common import roles_by_app
 
 
 @dataclass(frozen=True)

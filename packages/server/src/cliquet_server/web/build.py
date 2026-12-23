@@ -21,9 +21,9 @@ from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.files import TOO_BIG
 from cliquet_server.builder.previews import PreviewEnded, PreviewSession
 from cliquet_server.db import AppInfo, PersonInfo
-from cliquet_server.endpoints import role_of
 from cliquet_server.manifest import accent
 from cliquet_server.pages import problem, render
+from cliquet_server.roles import role_of
 
 from .common import (
     Site,

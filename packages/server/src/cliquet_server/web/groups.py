@@ -12,8 +12,8 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.db import Database, PersonGroup, PersonInfo, Right, may
-from cliquet_server.endpoints import role_label
 from cliquet_server.pages import problem
+from cliquet_server.roles import role_label
 
 from .common import Site, form_value, to_login
 

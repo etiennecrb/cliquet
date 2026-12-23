@@ -6,7 +6,7 @@ import contextlib
 import hashlib
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -29,7 +29,6 @@ from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
 from cliquet.execution import DENIED, Answer, Call, Ended, Interpreter, Program, Raised
 from cliquet.mcp_server import Admit, AppServer, KeepError
-from cliquet.tools import app_role
 from cliquet_server import tokens
 from cliquet_server.app_auth import (
     AppAuth,
@@ -44,15 +43,17 @@ from cliquet_server.app_auth import (
     token_giver,
     tokens_link,
 )
+from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.app_errors import keeper, where_kept
 from cliquet_server.app_icon import app_icons
 from cliquet_server.apps import SETTING_UP_TOLD, Apps, Live, SandboxStarting, UnknownApp
 from cliquet_server.callers import bearer, challenge
-from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenExpired
+from cliquet_server.db import AppInfo, PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.programs import CallerSandbox
+from cliquet_server.roles import caller_role, role_of
 from cliquet_server.sandbox_time import (
     GRACE_TOLD,
     HANDLER_HELD,
@@ -66,33 +67,6 @@ from cliquet_server.settings import Settings
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
 # token an agent connected with.
 _CONNECT = "(connect)"
-
-
-def role_of(role: str) -> str | None:
-    """The role an address names: `-` is an app without roles."""
-    return None if role == "-" else role
-
-
-def role_label(role: str) -> str:
-    """A role as a person reads it: `-`, the one role of an app without roles, is member."""
-    return "member" if role == "-" else role
-
-
-def held_roles(roles: Iterable[HeldRole]) -> dict[tuple[str, str], list[str]]:
-    """The roles a person holds in each app, by its owner and name, from `Database.roles`:
-    read from the database, so it wakes no owner's sandbox. An app without roles has none to
-    name, for a member as for its owner."""
-    held: dict[tuple[str, str], list[str]] = {}
-    for one in roles:
-        named = held.setdefault((one.app.login, one.app.name), [])
-        if one.role != "-":
-            named.append(one.role)
-    return held
-
-
-def caller_role(manifest: dict[str, Any], role: str) -> str | None:
-    """The role a caller gets from the role in an address. Raises `NoSuchRole`."""
-    return app_role(manifest, role_of(role))
 
 
 class Unopened(Exception):
@@ -504,9 +478,6 @@ class Registry:
         the token's one role, so it offers no other, and not as the `owner` for a token
         limited to a group. Read in a worker thread: the person's right to build, which
         Manage needs, as it is now."""
-        # Imported here: the bar's module reads this one's roles.
-        from cliquet_server.app_bar import BAR, app_bar
-
         person = self._apps.database.person_by_login(who)
         if person is None:
             return {}

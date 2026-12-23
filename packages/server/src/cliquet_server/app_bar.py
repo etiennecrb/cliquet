@@ -13,8 +13,8 @@ from cliquet import tools
 from cliquet.icons import drawings
 from cliquet.mcp_server import AppServer
 from cliquet_server.db import AppInfo, PersonInfo, Right, may
-from cliquet_server.endpoints import role_of
 from cliquet_server.manifest import accent, icon, label, letter, title, view_label
+from cliquet_server.roles import role_of
 
 # The key of a tool result's `_meta` that holds the bar.
 BAR = "cliquet/bar"

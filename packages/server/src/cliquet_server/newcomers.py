@@ -26,8 +26,8 @@ from cliquet_server.app_auth import CHOOSE_LOGIN
 from cliquet_server.apps import Apps
 from cliquet_server.callers import caller, token_newcomer
 from cliquet_server.db import Database, EmailTaken, PendingShare, PersonInfo
-from cliquet_server.endpoints import role_label
 from cliquet_server.identity import MAX_LOGIN, MIN_LOGIN
+from cliquet_server.roles import role_label
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import EMAIL_ELSEWHERE, free_login
 from cliquet_server.tooling import WRITES, answer, idempotent

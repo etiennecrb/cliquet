@@ -17,7 +17,7 @@ import anyio
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import chosen_role
 from cliquet_server.db import AppInfo, Database, HeldRole, Shared
-from cliquet_server.endpoints import role_label
+from cliquet_server.roles import role_label
 from cliquet_server.sign_in import verify_first
 
 # What a share waits for, whether or not its email has an account, a share already waits for

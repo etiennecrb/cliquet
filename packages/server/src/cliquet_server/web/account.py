@@ -10,8 +10,8 @@ from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.accounts import Accounts
 from cliquet_server.db import Database, PersonInfo
-from cliquet_server.endpoints import role_label
 from cliquet_server.pages import no_page, problem, render
+from cliquet_server.roles import role_label, roles_by_app
 from cliquet_server.sandbox_time import next_month, reset_words
 from cliquet_server.web_sign_in import safe_next
 
@@ -20,7 +20,6 @@ from .common import (
     app_identity,
     day,
     form_value,
-    roles_by_app,
     to_login,
 )
 
