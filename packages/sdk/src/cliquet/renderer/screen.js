@@ -86,7 +86,7 @@
     // once it is drawn: {view, args, options, refusals}.
     next: null,
     calls: null, // settles once every action called so far has answered
-    charts: [], // {canvas, spec, chart} for each chart on the screen
+    charts: [], // {canvas, spec, axes, labels, chart} for each chart on the screen
     grids: [], // each grid on the screen, with its sort, search, filters and page
     tablists: [], // each tablist on the screen, of buttons or of links
     problem: null, // the alert at the top of the screen
@@ -1521,7 +1521,8 @@
     } else field.value = value;
   }
 
-  // What the person changed on the screen: fields, open details, and the field with the focus.
+  // What the person changed on the screen: its fields, the details they opened or closed, the
+  // tabs they chose, and the field with the focus.
   function captureState() {
     const entries = fieldEntries();
     const focused = [...entries, ...gridFieldEntries()]
