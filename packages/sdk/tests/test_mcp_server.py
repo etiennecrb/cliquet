@@ -38,7 +38,8 @@ from cliquet.errors import AppFailed
 from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.mcp_server import AppServer, _outcome, from_the_author, read_instructions
+from cliquet.mcp_server import AppServer, from_the_author, read_instructions
+from cliquet.results import outcome
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app
 from cliquet.tools import BUILT_IN, SCREEN_CALL, listed, view_problems
@@ -914,7 +915,7 @@ def test_an_action_answers_its_result(tmp_path: Path) -> None:
 
 
 def test_a_revert_never_shows_a_result() -> None:
-    shown = _outcome(Committed("abc1234def567890", ["a.csv"], {"x": 1}), has_result=False)
+    shown = outcome(Committed("abc1234def567890", ["a.csv"], {"x": 1}), has_result=False)
     assert text(shown) == "Done. Committed abc1234def56, changing a.csv."
     assert shown.structured_content == {
         "commit": "abc1234def567890",

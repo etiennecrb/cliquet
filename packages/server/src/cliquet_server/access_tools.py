@@ -27,7 +27,7 @@ from mcp_types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field
 
 from cliquet import views
-from cliquet.mcp_server import compact
+from cliquet.results import compact
 from cliquet.tools import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens

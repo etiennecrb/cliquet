@@ -12,7 +12,6 @@ remote executor behind the same methods.
 """
 
 import copy
-import json
 import logging
 import re
 import secrets
@@ -29,10 +28,9 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
-from cliquet import __version__, json_schema, programs, tools, views
+from cliquet import __version__, json_schema, programs, results, tools, views
 from cliquet import effects as fx
 from cliquet import transactions as tx
-from cliquet.claims import Record as ClaimRecord
 from cliquet.context import Caller
 from cliquet.errors import (
     AppError,
@@ -57,15 +55,12 @@ from cliquet.runtime import (
     Handling,
     InvalidArguments,
     OldData,
-    Outcome,
     Refusal,
     Runtime,
     TooLarge,
     claim_answer,
-    history_entry,
 )
-from cliquet.screens import FORMAT
-from cliquet.store import Entry, GitFailed, StoreError
+from cliquet.store import GitFailed, StoreError
 from cliquet.tools import (
     CHANGES_SINCE,
     CLAIM_ID,
@@ -173,9 +168,9 @@ class AppServer:
         # The caller's actions that take a file, each with its file argument.
         self._file_arguments = tools.file_actions(self._access)
         # The queries whose answer is wrapped as {"result": ...}, by their output schema alone,
-        # so each answers in one shape (`_wraps`).
+        # so each answers in one shape (`results.wraps`).
         self._wrapped = {
-            name: _wraps(spec["output_schema"]) for name, spec in self._queries.items()
+            name: results.wraps(spec["output_schema"]) for name, spec in self._queries.items()
         }
         # A role that may call an action may check its changes in a transaction.
         self._transactions = self._access.writes
@@ -370,7 +365,7 @@ class AppServer:
             return unlisted
         async with self._admit(params.name) as refused:
             if refused is not None:
-                return _error(refused)
+                return results.error(refused)
             call = partial(self._client_call, params.name, arguments, draws)
             return await anyio.to_thread.run_sync(call, limiter=self.limiter)
 
@@ -381,19 +376,19 @@ class AppServer:
         `screen_meta` in its `_meta`. Without upload pages, `ask_for_file` is refused."""
         if name == tools.ASK_FOR_FILE and not self._upload_pages:
             # A reference made here could never get its file: no page takes it.
-            return _error(f"Refused: {NO_UPLOAD_PAGE}")
+            return results.error(f"Refused: {NO_UPLOAD_PAGE}")
         shows = name in self._views or (name == SCREEN_CALL and arguments.get("kind") == "view")
         result = self.call(name, arguments, draws_screens)
-        if self._screen_meta is None or not shows or _screen_of(result) is None:
+        if self._screen_meta is None or not shows or results.screen_of(result) is None:
             return result
-        return _with_meta(result, self._screen_meta(self))
+        return results.with_meta(result, self._screen_meta(self))
 
     def unlisted(self, name: str) -> types.CallToolResult | None:
         """The answer to a client's call of a tool this caller isn't listed, such as one of the
         app's functions, which a program calls: None for a tool that is listed."""
         if name in self._listed:
             return None
-        return _error(self._no_tool(name))
+        return results.error(self._no_tool(name))
 
     def _no_tool(self, name: str) -> str:
         """What a call of a tool that isn't this caller's answers."""
@@ -451,7 +446,7 @@ class AppServer:
         try:
             tool = self._built_ins.get(name)
             if tool is None:
-                return _error(self._no_tool(name))
+                return results.error(self._no_tool(name))
             arguments = dict(arguments)
             transaction = self._transaction(arguments) if tool.in_transaction else None
             if isinstance(transaction, types.CallToolResult):
@@ -483,7 +478,7 @@ class AppServer:
                 capped=False,
                 handling=self._handling(None),
             )
-            return _data(added, added)
+            return results.as_json(added, added)
 
         try:
             answer = self._answered(INBOX_ADD, add, None, kind="built_in")
@@ -514,16 +509,16 @@ class AppServer:
             said = f"Not done: {_sentence(str(error))} Nothing was changed."
             if error.passes:
                 said += " Try again in a minute."
-            return _error(self.shown(name, error, said, said))
+            return results.error(self.shown(name, error, said, said))
         kind, detail = described(error)
         text = f"The app failed: {detail}. Nothing was changed."
         if isinstance(error, AppFailed):
             told = self._app_failed(name, error, kind, text, "The app", ". Nothing was changed.")
-            return _error(told)
+            return results.error(told)
         app = self.runtime.manifest["name"]
         error_id = report_unexpected(error, f"{app} failed on {name}: {detail}")
         stand_in = f"The app failed with {with_article(type(error).__name__)}. Nothing was changed."
-        return _error(self.shown(name, error, text, stand_in, error_id=error_id))
+        return results.error(self.shown(name, error, text, stand_in, error_id=error_id))
 
     def _app_failed(
         self, name: str, error: Exception, kind: str | None, text: str, lead: str, tail: str
@@ -567,7 +562,7 @@ class AppServer:
         if name == SCREEN_CALL:
             called = self._screen_called(arguments)
             if isinstance(called, str):
-                return _error(called)
+                return results.error(called)
             kind, name, arguments, added = called
         else:
             kind = self._kind(name)
@@ -595,12 +590,12 @@ class AppServer:
         refuses it."""
         transaction = arguments.pop(TRANSACTION, None)
         if transaction is not None and not self._transactions:
-            return _error(
+            return results.error(
                 "Your role only reads, so it has no transactions, and the call wasn't made. "
                 f"Call it again without `{TRANSACTION}`."
             )
         if transaction is not None and not isinstance(transaction, str):
-            return _error(_TRANSACTION_ID)
+            return results.error(_TRANSACTION_ID)
         return transaction
 
     def _screen_called(
@@ -657,30 +652,34 @@ class AppServer:
                 result = run()
         except (NoSuchTransaction, TransactionEnded) as e:
             # About the transaction itself, which the answer already names.
-            return _error(str(e))
+            return results.error(str(e))
         except Refused as e:
-            result = _error(f"Refused: {e.message}")
+            result = results.error(f"Refused: {e.message}")
         except Denied as e:
-            result = _error(f"Denied: {e}")
+            result = results.error(f"Denied: {e}")
         except WrongArguments as e:
             # A built-in says what it takes itself: an app's function of its name is another.
             text = str(e) if kind == "built_in" else self._with_added(name, str(e))
-            result = _error(text if advice is None else f"{_sentence(text)} {advice(name, text)}")
+            result = results.error(
+                text if advice is None else f"{_sentence(text)} {advice(name, text)}"
+            )
         except InvalidArguments as e:
-            result = _error(str(e))
+            result = results.error(str(e))
         except GitFailed as e:
             # Git's own failure, never the app's code: the log has it as unexpected.
             stand_in = "Not done: the app's history couldn't be read or written."
             app = self.runtime.manifest["name"]
             error_id = report_unexpected(e, f"{app} failed on {name}: {described(e)[1]}")
-            result = _error(self.shown(name, e, f"Not done: {e}", stand_in, error_id=error_id))
+            result = results.error(
+                self.shown(name, e, f"Not done: {e}", stand_in, error_id=error_id)
+            )
         except StoreError as e:
-            result = _error(f"Not done: {e}")
+            result = results.error(f"Not done: {e}")
         except OldData as e:
-            result = _error(self._old_data(name, e))
+            result = results.error(self._old_data(name, e))
         except TooLarge as e:
             # The owner can narrow the query: the size is kept for them, as an error is.
-            result = _error(self.shown(name, e, e.owner_text(), e.caller_text()))
+            result = results.error(self.shown(name, e, e.owner_text(), e.caller_text()))
         except AppFailed as e:
             result = self._crashed(name, e)
         except AppError as e:
@@ -688,12 +687,12 @@ class AppServer:
             failed = self._failed(name)
             problems = "\n".join(f"- {p.message}" for p in e.problems)
             text = f"{failed}:\n{problems}"
-            result = _error(self.shown(name, e, text, f"{failed}."))
+            result = results.error(self.shown(name, e, text, f"{failed}."))
         if result is None:
-            result = _error(self._no_tool(name))
+            result = results.error(self._no_tool(name))
         if transaction is None:
             return result
-        return _inside(result, transaction)
+        return results.inside(result, transaction)
 
     def _with_added(self, name: str, text: str) -> str:
         """The answer to arguments that don't fit the app's tool `name`, with what it takes
@@ -740,19 +739,21 @@ class AppServer:
                 agent=self.agent,
                 inputs=self._uploads(name, arguments),
             )
-            return _outcome(outcome, self._actions[name]["output_schema"] is not None)
+            return results.outcome(outcome, self._actions[name]["output_schema"] is not None)
         if kind == "query":
             data, version = self.runtime.query_version(self.caller, name, arguments, transaction)
             structured = {"result": data} if self._wrapped[name] else data
-            return _answer(data, structured, version)
+            return results.query_answer(data, structured, version)
         if kind == "view":
             view = self._views[name]
             if not draws_screens:
                 if transaction is not None:
                     # One that ended answers how, as for any other call.
                     self.runtime.check_transaction(self.caller, transaction)
-                return _no_screen(view)
-            return _screen(view, self.runtime.view(self.caller, name, arguments, transaction))
+                return results.no_screen(view)
+            return results.screen(
+                view, self.runtime.view(self.caller, name, arguments, transaction)
+            )
         return None
 
     def _built_in(
@@ -808,12 +809,12 @@ class AppServer:
                 handling=self._handling(self.person),
             )
         except Lost:
-            return _error(
+            return results.error(
                 "Not done: the sandbox lost the program each time it ran, so nothing was kept. "
                 "Send it again in a minute."
             )
         if isinstance(outcome, Refusal):
-            return _outcome(outcome, has_result=False)
+            return results.outcome(outcome, has_result=False)
         claims = effects = None
         if isinstance(outcome, Committed) and isinstance(request_id, str) and self._access.claims:
             # A replayed program gives back the claims it took, live or ended.
@@ -829,7 +830,8 @@ class AppServer:
         if said.data is None:
             return types.CallToolResult(content=texts, is_error=True)
         return types.CallToolResult(
-            content=_text(compact(said.data)) + texts, structured_content=said.data
+            content=results.content(results.compact(said.data)) + texts,
+            structured_content=said.data,
         )
 
     def _execute_schema(self) -> dict[str, Any]:
@@ -879,7 +881,7 @@ class AppServer:
     def _history(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         limit = arguments.get("limit", tools.HISTORY_LIMIT)
         since = arguments.get("since")
-        return _changes(self.runtime.history(self.caller, limit, since, transaction))
+        return results.changes(self.runtime.history(self.caller, limit, since, transaction))
 
     def _changes_since(
         self, arguments: dict[str, Any], transaction: str | None
@@ -887,14 +889,14 @@ class AppServer:
         query, since = arguments["query"], arguments["since"]
         given = arguments.get("arguments", {})
         changes = self.runtime.changes_since(self.caller, query, given, since, transaction)
-        return _data(changes, changes)
+        return results.as_json(changes, changes)
 
     def _revert(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         request_id, remark = arguments.get(REQUEST_ID), arguments.get(REMARK)
         outcome = self.runtime.revert(
             self.caller, arguments["commit"], request_id, transaction, remark, self.agent
         )
-        return _outcome(outcome, has_result=False)
+        return results.outcome(outcome, has_result=False)
 
     def _ask_for_file(
         self, arguments: dict[str, Any], transaction: str | None
@@ -929,7 +931,7 @@ class AppServer:
             "limit": MAX_FILE_ARGUMENT,
             "expires": asked.expires.isoformat(),
         }
-        return types.CallToolResult(content=_text(text), structured_content=structured)
+        return types.CallToolResult(content=results.content(text), structured_content=structured)
 
     def _begin(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         record = self.runtime.begin_record(self.caller)
@@ -944,19 +946,19 @@ class AppServer:
                 f"with `since` {base}."
             )
         structured = {"transaction": t, DATA_VERSION: base}
-        return types.CallToolResult(content=_text(text), structured_content=structured)
+        return types.CallToolResult(content=results.content(text), structured_content=structured)
 
     def _transaction_calls(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
         listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION])
-        return _data(listed, listed)
+        return results.as_json(listed, listed)
 
     def _commit(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         t = arguments[TRANSACTION]
         outcome = self.runtime.commit_transaction(self.caller, t, self.agent)
         if not isinstance(outcome, Committed):
-            return _outcome(outcome, has_result=False)
+            return results.outcome(outcome, has_result=False)
         # The same answer the first time and again: every commit it kept, so each can be undone,
         # and the version of the data it left, which is the commit that kept them.
         text = tx.committed_text(t, outcome.commits, outcome.files, outcome.commit)
@@ -966,13 +968,13 @@ class AppServer:
         if outcome.effects is not None:
             structured["effects"] = outcome.effects
             text += programs.effects_text(outcome.effects)
-        return types.CallToolResult(content=_text(text), structured_content=structured)
+        return types.CallToolResult(content=results.content(text), structured_content=structured)
 
     def _rollback(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         t = arguments[TRANSACTION]
         self.runtime.rollback(self.caller, t)
         return types.CallToolResult(
-            content=_text(f"Rolled back transaction {t}. Nothing it did was kept.")
+            content=results.content(f"Rolled back transaction {t}. Nothing it did was kept.")
         )
 
     def _take_claim(
@@ -985,7 +987,7 @@ class AppServer:
             token_name=self.agent,
             transaction=transaction,
         )
-        return _claimed(record)
+        return results.claimed(record)
 
     def _renew_claim(
         self, arguments: dict[str, Any], transaction: str | None
@@ -993,25 +995,27 @@ class AppServer:
         record = self.runtime.renew_claim(
             self.caller, arguments[CLAIM_ID], arguments.get("minutes")
         )
-        return _claimed(record)
+        return results.claimed(record)
 
     def _release_claim(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        return _claimed(self.runtime.release(self.caller, arguments[CLAIM_ID]))
+        return results.claimed(self.runtime.release(self.caller, arguments[CLAIM_ID]))
 
     def _needs_you(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
         limit = arguments.get("limit", tools.NEEDS_YOU_LIMIT)
         listed = self.runtime.needs_you(self.caller, limit=limit)
-        return _data(listed, listed)
+        return results.as_json(listed, listed)
 
     def _dismiss(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         key = arguments["key"]
         found = self.runtime.dismiss(self.caller, key)
         text = f"Dismissed {key}." if found else f"Nothing needs you on {key}: nothing changed."
-        return types.CallToolResult(content=_text(text), structured_content={"dismissed": found})
+        return types.CallToolResult(
+            content=results.content(text), structured_content={"dismissed": found}
+        )
 
     def _effect_done(
         self, arguments: dict[str, Any], transaction: str | None
@@ -1038,12 +1042,12 @@ class AppServer:
                 f"{effect['key']} is {effect['status']}: another change completed it while you "
                 "held its claim, so it stays done. Your claim ended."
             )
-        return types.CallToolResult(content=_text(text), structured_content=effect)
+        return types.CallToolResult(content=results.content(text), structured_content=effect)
 
     def _effects(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         limit = arguments.get("limit", tools.EFFECTS_LIMIT)
         listed = self.runtime.effects(self.caller, arguments.get("status"), limit)
-        return _data(listed, {"effects": listed})
+        return results.as_json(listed, {"effects": listed})
 
     def _inbox_add(
         self, arguments: dict[str, Any], transaction: str | None
@@ -1051,7 +1055,7 @@ class AppServer:
         added = self.runtime.inbox_add_tool(
             self.caller, arguments, self.agent, self._handling(None)
         )
-        return _data(added, added)
+        return results.as_json(added, added)
 
     def _inbox(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         listed = self.runtime.inbox_list(
@@ -1061,13 +1065,13 @@ class AppServer:
             arguments.get("subject"),
             arguments.get("limit", tools.INBOX_LIMIT),
         )
-        return _data(listed, {"items": listed})
+        return results.as_json(listed, {"items": listed})
 
     def _inbox_item(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
         item = self.runtime.inbox_item(self.caller, arguments["key"])
-        return _data(item, item)
+        return results.as_json(item, item)
 
 
 # What `screen_call` takes: the kind of call, the name of the app's action, query or view, its
@@ -1112,132 +1116,10 @@ async def _admit_all(name: str) -> AsyncGenerator[str | None]:
     yield None
 
 
-def _inside(result: types.CallToolResult, transaction: str) -> types.CallToolResult:
-    """An answer inside a transaction: its text starts with the transaction's id."""
-    (content, *rest) = result.content
-    if not isinstance(content, types.TextContent):
-        return result
-    text = f"In transaction {transaction}: {content.text}"
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=text), *rest],
-        structured_content=result.structured_content,
-        is_error=result.is_error,
-    )
-
-
 def _sentence(text: str) -> str:
     """A message as a sentence of its own, ending with a full stop."""
     text = text.rstrip()
     return text if text.endswith((".", "!", "?", ":")) else f"{text}."
-
-
-def _text(text: str) -> list[types.TextContent]:
-    return [types.TextContent(type="text", text=text)]
-
-
-def _error(text: str) -> types.CallToolResult:
-    return types.CallToolResult(content=_text(text), is_error=True)
-
-
-def _data(data: Any, structured: Any) -> types.CallToolResult:
-    # Compact, as the size caps measure it: a person never reads it, and an agent that
-    # wants it laid out can do it.
-    return types.CallToolResult(content=_text(compact(data)), structured_content=structured)
-
-
-def _answer(data: Any, structured: dict[str, Any], version: str) -> types.CallToolResult:
-    """A query's answer: the app's result, then Cliquet's own words, apart from it, with the
-    version of the data it read. The structured content holds the version beside the result.
-    """
-    told = (
-        f"{DATA_VERSION}: {version}. For a change that depends on this answer, pass it as "
-        f"`{UNCHANGED}`: the change is refused if the data changed meanwhile."
-    )
-    answer = _data(data, {**structured, DATA_VERSION: version})
-    answer.content.extend(_text(told))
-    return answer
-
-
-def _screen(view: dict[str, Any], screen: dict[str, Any]) -> types.CallToolResult:
-    """A view's result: the screen for the client to draw, and a line for the agent."""
-    given = screen.get("arguments") or {}
-    laid_out = f", laid out with {compact(given)}" if given else ""
-    text = (
-        f"The person now sees the screen {view['name']!r}{laid_out}: {view['description']}\n\n"
-        "Don't repeat what it shows. To answer a question about the data, call the app's queries "
-        "in a program."
-    )
-    return types.CallToolResult(content=_text(text), structured_content=screen)
-
-
-def _wraps(output_schema: Any) -> bool:
-    """Whether a query's answer is `{"result": ...}`, beside the `data_version` Cliquet adds:
-    when it isn't an object, or is one whose fields may hold a `data_version` of its own, as
-    one that declares it, or a dict of any keys, may. Else the version goes beside its fields."""
-    if json_schema.result_is_wrapped(output_schema):
-        return True
-    if not isinstance(output_schema, dict):
-        return False
-    properties = output_schema.get("properties")
-    if not isinstance(properties, dict) or DATA_VERSION in properties:
-        return True
-    return output_schema.get("additionalProperties", False) is not False
-
-
-def _no_screen(view: dict[str, Any]) -> types.CallToolResult:
-    """A view's result for a client that didn't say it draws MCP Apps: no screen to send."""
-    text = (
-        f"The screen {view['name']!r} can't be shown here: this client doesn't draw MCP Apps. "
-        f"It shows: {view['description']}\n\n"
-        "Answer from the app's queries instead, in a program. To see the screen, the person can "
-        "open the "
-        "app in a client that draws MCP Apps, such as Claude Desktop."
-    )
-    return types.CallToolResult(content=_text(text))
-
-
-def _outcome(outcome: Outcome, has_result: bool) -> types.CallToolResult:
-    """A write's answer. `has_result` says the action declares a result (`-> None` doesn't)."""
-    if isinstance(outcome, Refusal):
-        # Only the reasons: a person may read this under a button. The server's instructions
-        # already tell agents that a refused call changes nothing, and to fix the cause.
-        return _error(f"Refused: {outcome.message}" if outcome.message else str(outcome))
-    assert isinstance(outcome, Committed)
-    files = ", ".join(outcome.files) or "nothing"
-    if outcome.replayed:
-        text = f"This {REQUEST_ID} was already committed as {(outcome.commit or '')[:12]}, "
-        text += f"changing {files}."
-        if has_result:
-            text += " Its result was given the first time only."
-    elif outcome.commit is None and outcome.answered:
-        # An effect asked for already: its body didn't run.
-        text = "Nothing was changed."
-    elif outcome.commit is None:
-        text = "Done. Nothing needed to change."
-    else:
-        text = f"Done. Committed {outcome.commit[:12]}, changing {files}."
-    if outcome.effects:
-        text += programs.effects_text(outcome.effects, outcome.answered)
-    result = outcome.result if has_result else None
-    if result is not None:
-        text += f" The action answered: {json.dumps(result, ensure_ascii=False)}"
-    # Always the same shape, its commit, files and result, so a screen's result after an action
-    # is always this object.
-    structured = {"commit": outcome.commit, "files": outcome.files, "result": result}
-    return types.CallToolResult(content=_text(text), structured_content=structured)
-
-
-def _claimed(record: ClaimRecord | Refusal) -> types.CallToolResult:
-    """A claim's answer: its id, its keys and until when, or the refusal."""
-    if isinstance(record, Refusal):
-        return _outcome(record, has_result=False)
-    answer = claim_answer(record)
-    return _data(answer, answer)
-
-
-def _changes(entries: list[Entry]) -> types.CallToolResult:
-    data = [history_entry(entry) for entry in entries]
-    return _data(data, {"changes": data})
 
 
 def _summary(manifest: dict[str, Any]) -> str:
@@ -1343,44 +1225,3 @@ def serve_http(app: AppServer, host: str, port: int) -> None:
 
     starlette = app.server.streamable_http_app(host=host)
     uvicorn.run(starlette, host=host, port=port, log_level="warning")
-
-
-def compact(data: Any) -> str:
-    """JSON on one line, as a model reads it best."""
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-
-
-def relayed(
-    result: types.CallToolResult,
-    routes: dict[str, tuple[str, str]],
-    fixed: dict[str, Any],
-    meta: dict[str, Any] | None = None,
-) -> types.CallToolResult:
-    """A view's result, with its screen relayed: the screen's calls go through another
-    server's tools, by `views.relay_calls`, and `meta` added to its `_meta`, which the model
-    never reads. An error, or a client's line of text without a screen, is returned as it is.
-    Call it on a view's result only: an action's or a query's is the app's own data, whatever
-    its shape."""
-    screen = _screen_of(result)
-    if screen is None:
-        return result
-    routed = result.model_copy(
-        update={"structured_content": views.relay_calls(screen, routes, fixed)}
-    )
-    return _with_meta(routed, meta or {})
-
-
-def _with_meta(result: types.CallToolResult, meta: dict[str, Any]) -> types.CallToolResult:
-    """A view's result that carries a screen, with `meta` added to its `_meta`, which the
-    model never reads."""
-    if not meta:
-        return result
-    return result.model_copy(update={"meta": {**(result.meta or {}), **meta}})
-
-
-def _screen_of(result: types.CallToolResult) -> dict[str, Any] | None:
-    """The screen a view's result carries, or None for an error or a line of text."""
-    screen = result.structured_content
-    if result.is_error or not isinstance(screen, dict) or screen.get("screen") != FORMAT:
-        return None
-    return screen

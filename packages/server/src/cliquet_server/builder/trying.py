@@ -11,7 +11,7 @@ from mcp_types import TextContent
 
 from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised, named_call, signatures
 from cliquet.functions import app_functions
-from cliquet.mcp_server import relayed
+from cliquet.results import relayed
 from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme

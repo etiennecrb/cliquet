@@ -11,7 +11,7 @@ from starlette.applications import Starlette
 
 from cliquet.claims import Record
 from cliquet.context import Caller
-from cliquet.mcp_server import compact
+from cliquet.results import compact
 from cliquet.runtime import Committed
 from cliquet.scaffold import write_template
 from cliquet.screens import text as shown_text
