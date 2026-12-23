@@ -16,8 +16,11 @@ Cliquet gives people and their agents an app: a tracker, a dashboard or a whole 
 | `packages/server/` | The Cliquet server: package `cliquet-server`, with its tests in `packages/server/tests/` |
 | `packages/sdk/src/cliquet/runtime/` | The write path: how a call, a program, a transaction, a claim, an effect or an inbox item becomes a commit or a refusal, and the history |
 | `packages/sdk/src/cliquet/manifest/` | Loads an app's module, checks its definition and builds its manifest |
+| `packages/sdk/src/cliquet/worker/` | The engine that runs an app's code on the files it is given, and the process that puts it behind a pipe |
+| `packages/sdk/src/cliquet/interpreter/` | Runs an agent's program with Monty, and carries the program, its calls and their answers as JSON |
 | `packages/sdk/src/cliquet/screens/` | What a view returns, how it is laid out, and how it is checked. `renderer/`, beside it, is what draws it in the browser |
 | `packages/sdk/src/cliquet/sandbox/` | The service that keeps versions of apps, and runs their code for the server |
+| `packages/sdk/src/cliquet/cli/` | The `cliquet` command, a module for each of its subjects: an app's environment, its checks and tests, serving it, its preview, and the sandbox's service |
 | `packages/server/src/cliquet_server/me/` | The person's endpoint: its server, and what answers the tools that list and use apps and accept shares |
 | `packages/server/src/cliquet_server/builder/` | The builder: drafts, previews, checks and publishes, and its tools on the person's endpoint |
 | `packages/server/src/cliquet_server/web/` | The console, and each app's own pages |
