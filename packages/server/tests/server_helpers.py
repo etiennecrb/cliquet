@@ -1538,11 +1538,11 @@ class FakeSandboxes:
 def fake_sandboxes(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxes:
     """Fake every Sprite's sandbox: its `/health`, its removals, and the wait for it to
     start."""
-    import cliquet_server.sprites as sprites
+    import cliquet_server.sprite_setup as sprite_setup
 
     fake = FakeSandboxes()
     real_health, real_removal = SandboxClient.health, SandboxClient.remove_owner
-    real_wait = sprites.wait_until_healthy
+    real_wait = sprite_setup.wait_until_healthy
 
     def health(client: SandboxClient, *args: Any, **kwargs: Any) -> dict[str, Any]:
         if fake.real:
@@ -1561,7 +1561,7 @@ def fake_sandboxes(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxes:
 
     monkeypatch.setattr(SandboxClient, "health", health)
     monkeypatch.setattr(SandboxClient, "remove_owner", remove_owner)
-    monkeypatch.setattr(sprites, "wait_until_healthy", wait)
+    monkeypatch.setattr(sprite_setup, "wait_until_healthy", wait)
     return fake
 
 
