@@ -12,8 +12,8 @@ from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.builder import Builder
 from cliquet_server.builder.errors import not_shared_yet
 from cliquet_server.db import AppInfo, Database, PersonInfo
-from cliquet_server.endpoints import why_not_started
 from cliquet_server.executor import SandboxError
+from cliquet_server.opened import why_not_started
 from cliquet_server.roles import groups_through, held_roles
 from cliquet_server.settings import has_web_sign_in
 from cliquet_server.tokens import ApiToken

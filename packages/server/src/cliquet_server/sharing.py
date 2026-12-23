@@ -17,8 +17,8 @@ import anyio
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import Refusal, chosen_role
 from cliquet_server.db import AppInfo, Database, HeldRole, Shared
-from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
+from cliquet_server.opened import cant_start
 from cliquet_server.roles import role_label, roles_called
 from cliquet_server.sign_in import verify_first
 

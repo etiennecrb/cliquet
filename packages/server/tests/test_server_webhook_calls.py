@@ -23,8 +23,8 @@ from cliquet_server.app import create_app
 from cliquet_server.app_errors import WEBHOOK_TOOL
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, WebhookInfo
-from cliquet_server.endpoints import Registry
 from cliquet_server.executor import LocalExecutor
+from cliquet_server.registry import Registry
 from cliquet_server.settings import Settings
 from cliquet_server.webhook_calls import WebhookCalls, call_body
 from cliquet_server.webhooks import webhook_secret

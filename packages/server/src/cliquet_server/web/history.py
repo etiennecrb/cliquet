@@ -14,9 +14,9 @@ from cliquet_server.apps import Apps, AppStarting, Live, UnknownApp
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.db import PersonInfo
 from cliquet_server.diffs import change_entry
-from cliquet_server.endpoints import Registry
 from cliquet_server.executor import SandboxError
 from cliquet_server.pages import problem
+from cliquet_server.registry import Registry
 from cliquet_server.repos import is_publish
 from cliquet_server.roles import NO_ROLE
 

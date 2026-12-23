@@ -22,18 +22,11 @@ from cliquet_server.apps import Apps, AppStarting
 from cliquet_server.arguments import Refusal, name_your_role, no_app, no_roles, not_held, pick_app
 from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD
 from cliquet_server.db import PersonInfo
-from cliquet_server.endpoints import (
-    NoRole,
-    NotStarted,
-    NotYours,
-    Opened,
-    Registry,
-    UnknownRole,
-    as_owner,
-)
 from cliquet_server.inputs import Pending
 from cliquet_server.limiter import counted, why
+from cliquet_server.opened import NoRole, NotStarted, NotYours, Opened, UnknownRole
 from cliquet_server.parts import PartRefused
+from cliquet_server.registry import Registry, as_owner
 from cliquet_server.sandbox_time import runs_app_code
 from cliquet_server.settings import has_web_sign_in
 from cliquet_server.tokens import ApiToken

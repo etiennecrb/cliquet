@@ -28,10 +28,10 @@ from cliquet.limits import MB
 from cliquet.programs import LIMITS
 from cliquet.sandbox import MEMORY_LIMIT
 from cliquet.tools import EXECUTE, EXECUTE_ACTION
+from cliquet_server.admission import OwnerBudget
 from cliquet_server.app import create_app
 from cliquet_server.apps import SETTING_UP, Apps
 from cliquet_server.db import PersonInfo
-from cliquet_server.endpoints import OwnerBudget
 from cliquet_server.executor import LocalExecutor, SandboxClient
 from cliquet_server.me import DESCRIBE, RUN, SHOW
 from cliquet_server.programs import CallerSandbox
