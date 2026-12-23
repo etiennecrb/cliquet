@@ -246,7 +246,7 @@ def _copy_app(source: Path, target: Path) -> None:
 
 def write_template(target: Path, name: str) -> None:
     """Write the small app `cliquet new` makes into `target`."""
-    if not re.match(r"^[a-z][a-z0-9_-]*$", name) or len(name) > MAX_APP_NAME:
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", name) or len(name) > MAX_APP_NAME:
         raise ScaffoldError(
             f"{name!r} can't be an app name: use at most {MAX_APP_NAME} lower case letters and "
             "digits, starting with a letter"
