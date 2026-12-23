@@ -16,7 +16,8 @@ from cliquet.sandbox import version_id
 from cliquet.store import GitStore, Moved
 from cliquet.worker import Committed
 from cliquet_server import apps as apps_module
-from cliquet_server.apps import Apps, PublishRefused, UnknownApp
+from cliquet_server.apps import Apps, UnknownApp
+from cliquet_server.candidate import PublishRefused
 from cliquet_server.db import AppExists, Right, may
 from cliquet_server.executor import BuildProblems, UnknownVersion
 from cliquet_server.repos import AppRepo

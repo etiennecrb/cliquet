@@ -11,10 +11,10 @@ from cliquet.context import Caller
 from cliquet.runtime import Committed, InvalidArguments
 from cliquet.screenshot import NO_BROWSER
 from cliquet_server import executor as executor_module
-from cliquet_server.apps import left_behind
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.version_changes import NO_CHANGE, manifest_changes
+from cliquet_server.candidate import left_behind
 from cliquet_server.executor import SandboxError
 from cliquet_server.tooling import OPEN_PAGE
 
