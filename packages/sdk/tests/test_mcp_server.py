@@ -34,6 +34,7 @@ from test_runtime import (
 )
 
 from cliquet import Caller
+from cliquet.built_ins import BuiltIns
 from cliquet.errors import AppFailed
 from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
@@ -990,7 +991,7 @@ def test_an_open_transaction_lists_its_calls(tmp_path: Path) -> None:
 
 def test_every_built_in_tool_is_answered() -> None:
     # The table is in cliquet.tools, which the worker reads without MCP; the answers are here.
-    assert all(callable(getattr(AppServer, tool.handler, None)) for tool in BUILT_IN.values())
+    assert all(callable(getattr(BuiltIns, tool.handler, None)) for tool in BUILT_IN.values())
 
 
 def test_answers_say_they_are_in_a_transaction(tmp_path: Path) -> None:
