@@ -21,6 +21,7 @@ from cliquet.host import answer_rpc, host_page
 from cliquet.limits import MAX_BODY, read_body
 from cliquet.mcp_server import AppServer
 from cliquet.screenshot import Theme
+from cliquet.store import StoreError
 
 
 def running_from(
@@ -60,27 +61,29 @@ def preview_server(
 ) -> Generator[str]:
     """Serve the preview on a free local port, and give its address.
 
-    With `driver`, the page lets `cliquet preview --script` read the screen's document.
+    With `driver`, the page lets `cliquet preview --script` read the screen's document. Raises
+    `StoreError` when the server doesn't start.
     """
     import uvicorn
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    config = uvicorn.Config(
-        preview_app(server, views, driver=driver), host="127.0.0.1", port=port, log_level="warning"
-    )
+    config = uvicorn.Config(preview_app(server, views, driver=driver), log_level="warning")
     web = uvicorn.Server(config)
-    thread = threading.Thread(target=web.run, daemon=True)
-    thread.start()
-    try:
-        deadline = time.monotonic() + 15
-        while not web.started and time.monotonic() < deadline:
-            time.sleep(0.05)
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        web.should_exit = True
-        thread.join(timeout=5)
+    # Held from the choice of the port to the end, so that no other program takes the port.
+    with socket.socket() as listening:
+        listening.bind(("127.0.0.1", 0))
+        port = listening.getsockname()[1]
+        thread = threading.Thread(target=web.run, kwargs={"sockets": [listening]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 15
+            while thread.is_alive() and not web.started and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not web.started:
+                raise StoreError("the preview's server didn't start")
+            yield f"http://127.0.0.1:{port}"
+        finally:
+            web.should_exit = True
+            thread.join(timeout=5)
 
 
 def screenshot_preview(
