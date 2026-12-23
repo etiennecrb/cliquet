@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from starlette.applications import Starlette
 
     from cliquet.execution import Interpreter
-    from cliquet.worker import Refusal
+    from cliquet.outcomes import Refusal
 
 # Set when the command runs again inside the app's own environment.
 _IN_APP_ENV = "CLIQUET_IN_APP_ENV"
