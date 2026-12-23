@@ -28,7 +28,7 @@ from cliquet import tools
 from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
 from cliquet.execution import DENIED, Answer, Call, Ended, Interpreter, Program, Raised
-from cliquet.mcp_server import Admit, AppServer, KeepError
+from cliquet.mcp_server import AppServer, KeepError
 from cliquet_server import tokens
 from cliquet_server.app_auth import (
     AppAuth,
@@ -460,18 +460,16 @@ class Registry:
             caller = live.runtime.caller(who, role_used, token_id, limited=limited)
             # The errors of the app's code are kept for its owner, whoever the caller is.
             keep = keeper(self._apps, login, name)
-            admit = _admit(self._apps, self.limits, login, name, caller, agent, keep)
-            calling, counted = _who(caller, agent), app_key(login, name)
-            told = partial(tell_over, self.limits, keep, caller, tools.EXECUTE, calling, counted)
-            told_held = partial(tell_held, self.limits, keep, caller, calling, counted)
-            programs = OwnerBudget(self._programs, self._apps, login, told, told_held)
+            admission = Admission(self._apps, self.limits, live.info, caller, agent, keep)
+            told = partial(admission.tell_over, tools.EXECUTE)
+            programs = OwnerBudget(self._programs, self._apps, login, told, admission.tell_held)
             server = NudgingServer(
                 live.runtime,
                 caller,
                 live.instructions,
                 keep_error=keep,
                 agent=None if agent is None else agent.name,
-                admit=admit,
+                admit=admission.admit,
                 limiter=self._apps.calls,
                 icons=app_icons(live.info, self._base_url),
                 website_url=self._website_url,
@@ -662,11 +660,6 @@ def app_key(login: str, name: str) -> str:
     return f"app {login}/{name}"
 
 
-def _who(caller: Caller, agent: tokens.ApiToken | None) -> str:
-    """Who calls, as an app's owner reads it among its errors."""
-    return caller.id if agent is None else f"{caller.id} with the token {agent.name!r}"
-
-
 async def own_sandbox_refusal(apps: Apps, login: str) -> str | None:
     """Why the person can't run a program now, or None once their own sandbox is ready for it:
     it runs there, on their own month's time, and a little past it (`PROGRAM_GRACE`), to end a
@@ -682,85 +675,77 @@ async def own_sandbox_refusal(apps: Apps, login: str) -> str | None:
     return None
 
 
-def _admit(
-    apps: Apps,
-    limits: Limits | None,
-    login: str,
-    name: str,
-    caller: Caller,
-    agent: tokens.ApiToken | None,
-    keep: KeepError,
-) -> Admit:
-    """What lets the calls of an app's MCP clients through, counted for the app whichever
-    token calls, or refuses one: logged once a minute, and kept once an hour as an error of
-    the app, so its owner sees that an agent of theirs, or a share's, is stuck in a loop.
+class Admission:
+    """Lets the calls one caller makes at an app's own address through, or refuses one, and
+    tells the app's owner of it with `keep`, which keeps an error of the app: each kind once
+    an hour, and none without the server's `limits`."""
 
-    A call that runs in the owner's sandbox is refused first once the month's sandbox time
-    that holds it is used, and the owner's is kept once an hour as an error of the app, so
-    its owner sees why their agents stopped."""
-    key = app_key(login, name)
-    who = _who(caller, agent)
+    def __init__(
+        self,
+        apps: Apps,
+        limits: Limits | None,
+        info: AppInfo,
+        caller: Caller,
+        agent: tokens.ApiToken | None,
+        keep: KeepError,
+    ) -> None:
+        self.apps, self.limits, self.caller, self.keep = apps, limits, caller, keep
+        self.login, self.name = info.login, info.name
+        self.key = app_key(info.login, info.name)
+        # Who calls, as the app's owner reads it among its errors.
+        self.who = caller.id if agent is None else f"{caller.id} with the token {agent.name!r}"
 
     @contextlib.asynccontextmanager
-    async def admit(tool: str) -> AsyncGenerator[str | None]:
-        over = apps.over_budget(login) if runs_app_code(tool) else None
+    async def admit(self, tool: str) -> AsyncGenerator[str | None]:
+        """Run the block as one call of `tool`, counted for the app whichever token calls,
+        yielding None, or yield why it is refused: logged once a minute, and kept once an hour
+        as an error of the app, so its owner sees that an agent of theirs, or a share's, is
+        stuck in a loop.
+
+        A call that runs in the owner's sandbox is refused first once the month's sandbox time
+        that holds it is used (`tell_over`)."""
+        over = self.apps.over_budget(self.login) if runs_app_code(tool) else None
         if over is not None:
-            told = (limits, keep, caller, tool, who, key, over)
-            await anyio.to_thread.run_sync(tell_over, *told)
-            yield over.told(caller.id == login)
+            await anyio.to_thread.run_sync(self.tell_over, tool, over)
+            yield over.told(self.caller.id == self.login)
             return
         if tool == tools.EXECUTE:
             # Past the caller's own time, `OwnerBudget` refuses the program's other calls.
-            unready = await own_sandbox_refusal(apps, caller.id)
+            unready = await own_sandbox_refusal(self.apps, self.caller.id)
             if unready is not None:
                 yield unready
                 return
-        with counted(limits, key, who) as refusal:
+        with counted(self.limits, self.key, self.who) as refusal:
             if refusal is None:
                 yield None
                 return
-        refused = why(refusal, f"{login}/{name}")
-        if limits is not None and limits.told.first(key):
+        refused = why(refusal, f"{self.login}/{self.name}")
+        if self._first_in_an_hour(self.key):
             told = (
-                f"{who} hit a limit at the app's address, and calls over it are refused: "
+                f"{self.who} hit a limit at the app's address, and calls over it are refused: "
                 f"{refused} If an agent is stuck in a loop, stop it, or revoke its token."
             )
-            await anyio.to_thread.run_sync(keep, caller, tool, new_error_id(), told)
+            await anyio.to_thread.run_sync(self.keep, self.caller, tool, new_error_id(), told)
         yield refused
 
-    return admit
+    def tell_over(self, tool: str, over: OverBudget) -> None:
+        """Keep a refusal past the owner's sandbox time as an error of the app, once an hour, so
+        its owner sees why their agents stopped. The whole server's is no owner's to see."""
+        if not over.server and self._first_in_an_hour(f"budget {self.key}"):
+            said = f"{self.who} was refused at the app's address: {over}"
+            self.keep(self.caller, tool, new_error_id(), said)
 
+    def tell_held(self, item: str, over: OverBudget) -> None:
+        """Keep a handler held past the owner's sandbox time as an error of the app, once an
+        hour, so its owner sees why an item added, by a program or from the app's page, waits
+        for an agent: nothing was refused. The whole server's is no owner's to see."""
+        if not over.server and self._first_in_an_hour(f"held {self.key}"):
+            said = f"{self.who} added {item}, and its kind's handler was held: {over}"
+            self.keep(self.caller, tools.INBOX_ADD, new_error_id(), said)
 
-def tell_over(
-    limits: Limits | None,
-    keep: KeepError,
-    caller: Caller,
-    tool: str,
-    who: str,
-    key: str,
-    over: OverBudget,
-) -> None:
-    """Keep a refusal past the owner's sandbox time as an error of the app, once an hour, so
-    its owner sees why their agents stopped. The whole server's is no owner's to see."""
-    if not over.server and limits is not None and limits.told.first(f"budget {key}"):
-        keep(caller, tool, new_error_id(), f"{who} was refused at the app's address: {over}")
-
-
-def tell_held(
-    limits: Limits | None,
-    keep: KeepError,
-    caller: Caller,
-    who: str,
-    key: str,
-    item: str,
-    over: OverBudget,
-) -> None:
-    """Keep a handler held past the owner's sandbox time as an error of the app, once an hour,
-    so its owner sees why an item added, by a program or from the app's page, waits for an
-    agent: nothing was refused. The whole server's is no owner's to see."""
-    if not over.server and limits is not None and limits.told.first(f"held {key}"):
-        said = f"{who} added {item}, and its kind's handler was held: {over}"
-        keep(caller, tools.INBOX_ADD, new_error_id(), said)
+    def _first_in_an_hour(self, key: str) -> bool:
+        """Whether nothing was told under `key` in the last hour, now that this is."""
+        return self.limits is not None and self.limits.told.first(key)
 
 
 class OwnerBudget:
