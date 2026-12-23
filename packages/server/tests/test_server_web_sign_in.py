@@ -629,12 +629,17 @@ def test_a_sign_in_goes_on_to_one_of_the_server_s_own_pages(
     os.environ.get("CLIQUET_TEST_OIDC") != "1",
     reason="set CLIQUET_TEST_OIDC=1 and CLIQUET_OIDC_ISSUER to check the real provider",
 )
-def test_the_real_provider_signs_in_assistants(tmp_path: Path) -> None:
-    settings = oidc_settings(tmp_path, os.environ["CLIQUET_OIDC_ISSUER"])
-    found = anyio.run(Provider(settings).discovery)
+def test_the_real_provider_signs_in_assistants(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = Provider(oidc_settings(tmp_path, os.environ["CLIQUET_OIDC_ISSUER"]))
+    found = anyio.run(provider.discovery)
     assert found.end_session_endpoint is not None
     assert found.userinfo_endpoint is not None
-    assert found.registers_clients
+    # The server's own check at start, which logs why assistants can't sign in. A provider may
+    # say only in its OAuth metadata that it registers their clients.
+    anyio.run(provider.check)
+    assert caplog.messages == []
 
 
 def test_a_deleted_development_login_is_refused_with_what_to_do(server) -> None:
