@@ -47,6 +47,9 @@ script_location = "%(here)s/packages/server/src/cliquet_server/migrations"
 [tool.pytest.ini_options]
 testpaths = ["packages/sdk/tests", "packages/server/tests"]
 addopts = "-n auto"
+# Only a failed test's folder is worth keeping: a full run writes over 6 GB, and pytest would
+# keep the last three runs' of it.
+tmp_path_retention_policy = "failed"
 # A test still running after five minutes has hung: its stack is printed, to name it.
 faulthandler_timeout = 300
 markers = [
