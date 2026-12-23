@@ -1,7 +1,7 @@
 """The Docker executor: one sandbox container per owner, on this machine's Docker."""
 
 import contextlib
-import json as json_module
+import json
 import logging
 import os
 import secrets
@@ -29,6 +29,7 @@ from cliquet_server.executor import (
     SandboxFault,
     SdkArchive,
     Traffic,
+    call_of,
     new_sandbox_token,
     owned,
     save_or_destroy,
@@ -131,11 +132,8 @@ class DockerApi:
 
     def inspect(self, name: str) -> dict[str, Any] | None:
         """The container, or None when it doesn't exist."""
-        path = f"/containers/{name}/json"
-        response = self._request("GET", path)
-        if response.status_code == 404:
-            return None
-        return self._json(response, "GET", path)
+        response = self._request("GET", f"/containers/{name}/json")
+        return None if response.status_code == 404 else self._json(response)
 
     def create(
         self,
@@ -163,19 +161,18 @@ class DockerApi:
                 "keeping the sockets in a volume needs Docker Engine 26 or later, and this "
                 f"daemon is older: upgrade Docker. It said: {_said(response)}"
             )
-        return str(self._json(response, "POST", path)["Id"])
+        return str(self._json(response)["Id"])
 
     def create_volume(self, name: str, *, labels: Mapping[str, str]) -> None:
         """Make the volume with these labels, or find it there, as it is."""
         body = {"Name": name, "Labels": dict(labels)}
-        self._answer(self._request("POST", "/volumes/create", json=body), "POST", "/volumes/create")
+        self._check(self._request("POST", "/volumes/create", json=body))
 
     def start(self, container: str) -> None:
         """Start the container, or find it already running."""
-        path = f"/containers/{container}/start"
-        response = self._request("POST", path)
+        response = self._request("POST", f"/containers/{container}/start")
         if response.status_code != 304:
-            self._answer(response, "POST", path)
+            self._check(response)
 
     def stop(self, container: str) -> None:
         """Stop the container, or find it already stopped."""
@@ -183,55 +180,40 @@ class DockerApi:
         params = {"t": str(STOP_WAIT)}
         response = self._request("POST", path, params=params, timeout=STOP_WAIT + 30)
         if response.status_code != 304:
-            self._answer(response, "POST", path)
+            self._check(response)
 
     def remove(self, container: str) -> None:
         """Remove the container, running or not. A missing one is fine, and its volumes are
         never removed."""
-        path = f"/containers/{container}"
-        response = self._request("DELETE", path, params={"force": "1", "v": "0"})
+        params = {"force": "1", "v": "0"}
+        response = self._request("DELETE", f"/containers/{container}", params=params)
         if response.status_code != 404:
-            self._answer(response, "DELETE", path)
+            self._check(response)
 
     def remove_volume(self, name: str) -> None:
         """Remove the volume. A missing one is fine."""
-        path = f"/volumes/{name}"
-        response = self._request("DELETE", path)
+        response = self._request("DELETE", f"/volumes/{name}")
         if response.status_code != 404:
-            self._answer(response, "DELETE", path)
+            self._check(response)
 
     def containers(self, *, label: str) -> list[str]:
         """The names of the containers with this label, running or not."""
-        filters = json_module.dumps({"label": [label]})
-        answer = self._json(
-            self._request("GET", "/containers/json", params={"all": "1", "filters": filters}),
-            "GET",
-            "/containers/json",
-        )
-        return [one["Names"][0].lstrip("/") for one in answer if one.get("Names")]
+        filters = json.dumps({"label": [label]})
+        params = {"all": "1", "filters": filters}
+        found = self._json(self._request("GET", "/containers/json", params=params))
+        return [one["Names"][0].lstrip("/") for one in found if one.get("Names")]
 
     def exec(
         self, container: str, command: list[str], *, timeout: float = SETUP_TIMEOUT
     ) -> ExecResult:
         """Run a command in the container, and return what it printed and its exit code."""
-        made = self._json(
-            self._request(
-                "POST",
-                f"/containers/{container}/exec",
-                json={"Cmd": command, "AttachStdout": True, "AttachStderr": True},
-            ),
-            "POST",
-            f"/containers/{container}/exec",
-        )
-        one = str(made["Id"])
-        path = f"/exec/{one}/start"
-        response = self._request(
-            "POST", path, json={"Detach": False, "Tty": False}, timeout=timeout
-        )
-        self._answer(response, "POST", path)
-        stdout, stderr = parse_stdcopy(response.content)
-        answer = self._json(self._request("GET", f"/exec/{one}/json"), "GET", f"/exec/{one}/json")
-        code = answer.get("ExitCode")
+        body = {"Cmd": command, "AttachStdout": True, "AttachStderr": True}
+        made = self._json(self._request("POST", f"/containers/{container}/exec", json=body))
+        run = f"/exec/{made['Id']}"
+        body = {"Detach": False, "Tty": False}
+        response = self._request("POST", f"{run}/start", json=body, timeout=timeout)
+        stdout, stderr = parse_stdcopy(self._check(response).content)
+        code = self._json(self._request("GET", f"{run}/json")).get("ExitCode")
         return ExecResult(
             code if isinstance(code, int) else -1,
             stdout.decode(errors="replace"),
@@ -240,11 +222,9 @@ class DockerApi:
 
     def logs(self, container: str, tail: int = 20) -> str:
         """The last lines the container printed."""
-        path = f"/containers/{container}/logs"
         params = {"stdout": "1", "stderr": "1", "tail": str(tail)}
-        response = self._request("GET", path, params=params)
-        self._answer(response, "GET", path)
-        return stdcopy_text(response.content)
+        response = self._request("GET", f"/containers/{container}/logs", params=params)
+        return stdcopy_text(self._check(response).content)
 
     def close(self) -> None:
         """Close the HTTP connection."""
@@ -269,18 +249,21 @@ class DockerApi:
                 f"can't reach Docker's daemon. Error {error_id} has the details."
             ) from error
 
-    def _answer(self, response: httpx.Response, method: str, path: str) -> None:
-        if 200 <= response.status_code < 300:
-            return
-        said = _said(response)
-        raise SandboxError(f"Docker answered {response.status_code} to {method} {path}: {said}")
+    def _check(self, response: httpx.Response) -> httpx.Response:
+        """The same response, when Docker did what was asked of it."""
+        if response.is_success:
+            return response
+        raise SandboxError(
+            f"Docker answered {response.status_code} to {call_of(response)}: {_said(response)}"
+        )
 
-    def _json(self, response: httpx.Response, method: str, path: str) -> Any:
-        self._answer(response, method, path)
+    def _json(self, response: httpx.Response) -> Any:
         try:
-            return response.json()
+            return self._check(response).json()
         except ValueError as error:
-            raise SandboxError(f"Docker answered {method} {path} with no JSON: {error}") from error
+            raise SandboxError(
+                f"Docker answered {call_of(response)} with no JSON: {error}"
+            ) from error
 
 
 def _denied(error: BaseException) -> bool:
