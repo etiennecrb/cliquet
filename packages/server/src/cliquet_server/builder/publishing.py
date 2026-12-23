@@ -9,15 +9,8 @@ from typing import Any
 from cliquet.errors import report_unexpected
 from cliquet.files import declares
 from cliquet.store import Moved
-from cliquet_server.apps import (
-    AppStarting,
-    Live,
-    Migrated,
-    PublishRefused,
-    UnknownApp,
-    left_behind,
-    start_fault,
-)
+from cliquet_server.apps import AppStarting, Live, UnknownApp, start_fault
+from cliquet_server.candidate import Migrated, PublishRefused, left_behind
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import AppFailed
 from cliquet_server.executor import BuildProblems, SandboxError, no_screenshots

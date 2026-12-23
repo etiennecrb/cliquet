@@ -3,8 +3,8 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet.context import Caller
-from cliquet_server.apps import PublishRefused
 from cliquet_server.builder import Builder, BuilderError
+from cliquet_server.candidate import PublishRefused
 
 from .server_helpers import (
     MIGRATION,

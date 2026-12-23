@@ -29,7 +29,8 @@ from cliquet.tools import (
     listed,
     reserved,
 )
-from cliquet_server.apps import PublishRefused, SandboxStarting
+from cliquet_server.apps import SandboxStarting
+from cliquet_server.candidate import PublishRefused
 from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
 

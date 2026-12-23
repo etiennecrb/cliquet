@@ -35,10 +35,11 @@ from cliquet_server.app_auth import (
     local_agents,
     me_address,
 )
-from cliquet_server.apps import Apps, PublishRefused
+from cliquet_server.apps import Apps
 from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
+from cliquet_server.candidate import PublishRefused
 from cliquet_server.clock import utc_now
 from cliquet_server.db import AppExists, Database, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor

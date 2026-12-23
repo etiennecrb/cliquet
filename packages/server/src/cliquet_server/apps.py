@@ -28,11 +28,6 @@ from cliquet.scaffold import set_sdk_source
 from cliquet.store import Moved
 from cliquet.tools import MAX_APP_NAME, view_problems
 from cliquet_server.candidate import Candidate, Migrated, PublishRefused
-
-# The builder takes these three from here.
-from cliquet_server.candidate import left_behind as left_behind
-from cliquet_server.candidate import migrate as migrate
-from cliquet_server.candidate import restore as restore
 from cliquet_server.clock import utc_now
 from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo, Right
 from cliquet_server.engine import SandboxEngine
@@ -848,7 +843,7 @@ class Apps:
         """Commit the version, with what it makes of the data, on top of the live history:
         False when the code and the data were already these. When the data changes while it is
         checked, it begins again on the newest, three times at most."""
-        repo, login = candidate.repo, candidate.login
+        repo = candidate.repo
         tries = 0
         while True:
             tries += 1
@@ -862,7 +857,7 @@ class Apps:
                     changes,
                     version=candidate.version,
                     note=note,
-                    login=login,
+                    login=candidate.login,
                     when=now,
                     restores=candidate.restores,
                 )

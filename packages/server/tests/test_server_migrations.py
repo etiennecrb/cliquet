@@ -9,9 +9,10 @@ from cliquet.context import Caller
 from cliquet.sandbox import version_id
 from cliquet.transactions import TransactionEnded
 from cliquet.worker import Committed
-from cliquet_server.apps import Apps, PublishRefused
+from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.publishing import Publishing
+from cliquet_server.candidate import PublishRefused
 from cliquet_server.executor import SandboxAway, SandboxClient
 
 from .server_helpers import MIGRATION, draft_files, fail_first_end, names, published
