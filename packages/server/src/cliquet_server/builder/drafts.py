@@ -13,6 +13,7 @@ from cliquet.files import LOCK, MIGRATION, Kind, kind_of, path_problem
 from cliquet.limits import MAX_DATA_FILE, MAX_DRAFT
 from cliquet.store import write_files
 from cliquet_server.settings import Settings
+from cliquet_server.threads import KeyedLocks
 
 from .errors import BuilderError
 
@@ -54,8 +55,7 @@ class Drafts:
         # it. Previews end when the server stops, so these need to last no longer.
         self._data_writes: dict[tuple[str, str], int] = {}
         self._code_writes: dict[tuple[str, str], int] = {}
-        self._locks: dict[tuple[str, str], threading.RLock] = {}
-        self._locks_lock = threading.Lock()
+        self._locks: KeyedLocks[tuple[str, str], threading.RLock] = KeyedLocks(threading.RLock)
 
     @classmethod
     def of(cls, settings: Settings) -> Drafts:
@@ -282,9 +282,7 @@ class Drafts:
         }
 
     def _lock(self, login: str, app: str) -> threading.RLock:
-        # Kept for the server's life, even after `remove`: a thread may still wait on it.
-        with self._locks_lock:
-            return self._locks.setdefault((login, app), threading.RLock())
+        return self._locks[login, app]
 
     def _paths(self, login: str, app: str) -> Iterator[tuple[str, Path]]:
         """The draft's files, by path, leaving out Python's caches."""
