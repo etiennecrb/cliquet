@@ -48,8 +48,9 @@ from cliquet_server.sandbox_time import OverBudget
 from .core import Builder
 from .edits import Edit
 from .errors import BuilderError, no_such_app
+from .pictures import cut_note, in_theme, picture_name
 from .steps import STEPS, WrongArguments, admit, admit_try
-from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
+from .trying import ViewTried, is_screen
 
 NAME: Final = "builder"
 """The name a program reaches the builder's steps by."""
