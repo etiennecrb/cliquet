@@ -246,15 +246,9 @@ STATE_TIMEOUT = 1.0
 class SpritesApi:
     """The few calls of the Sprites API that the server needs."""
 
-    def __init__(
-        self,
-        token: str,
-        *,
-        base_url: str = "https://api.sprites.dev",
-        transport: httpx.BaseTransport | None = None,
-    ) -> None:
+    def __init__(self, token: str, *, transport: httpx.BaseTransport | None = None) -> None:
         self._client = httpx.Client(
-            base_url=base_url,
+            base_url="https://api.sprites.dev",
             headers={"Authorization": f"Bearer {token}"},
             transport=transport,
             timeout=API_TIMEOUT,
@@ -352,6 +346,8 @@ def _wake_told(health: dict[str, Any], failure: SandboxError | None, awake: floa
 
 # How many Sprites are set up at once.
 SETUPS_AT_ONCE = 4
+# How long a Sprite may take to run a command again once its policies are set.
+EXEC_WAIT = 60.0
 # What a shared Sprite's name starts with, after the prefix. The rest is random, so that two
 # databases never pick the same name, and makes the whole one character longer than a login
 # may be: no owner's own Sprite, named for their login, can have that name.
@@ -1049,9 +1045,9 @@ class SpritesExecutor:
                     "not as it was set. The sandbox was not set up: try again later."
                 )
 
-    def _wait_for_exec(self, name: str, seconds: float = 60) -> None:
+    def _wait_for_exec(self, name: str) -> None:
         """Wait until the Sprite runs a command: a new policy may restart its container."""
-        deadline = time.monotonic() + seconds
+        deadline = time.monotonic() + EXEC_WAIT
         last = "it didn't answer"
         while time.monotonic() < deadline:
             try:
