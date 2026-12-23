@@ -421,20 +421,20 @@ class DockerExecutor:
         container: str | None = None
         try:
             found = self._api.inspect(name)
-            if self._ready(info, found, wanted, name, owner):
-                assert info is not None
-                client = self._clients.get(owner) or self._client(socket, info.token, owner)
-                self._clients[owner] = client
-                self._note_used(owner)
-                return client
-            if self._stopped(info, found, wanted, name, owner):
-                assert info is not None
-                try:
-                    return self._wake(owner, info, socket)
-                except OwnerGone:
-                    raise
-                except SandboxError:
-                    pass  # the container can't come back: it is made anew below
+            if info is not None and found is not None and self._as_made(info, found, wanted):
+                state = found.get("State") or {}
+                if state.get("Running") is True:
+                    client = self._clients.get(owner) or self._client(socket, info.token, owner)
+                    self._clients[owner] = client
+                    self._note_used(owner)
+                    return client
+                if state.get("Status") == "exited" and info.token:
+                    try:
+                        return self._wake(owner, info, socket)
+                    except OwnerGone:
+                        raise
+                    except SandboxError:
+                        pass  # the container can't come back: it is made anew below
             token = info.token if info is not None and info.token else new_sandbox_token()
             # This setup's marker: a container made again must wait for its own setup.
             setup = secrets.token_hex(8)
@@ -478,12 +478,7 @@ class DockerExecutor:
                         f"setting up the sandbox failed: {(made.stdout + made.stderr)[-2000:]}"
                     )
                 wait_for_socket(socket)
-                # A probe with no wake: this thread holds the owner's lock, and a wake takes it.
-                probe = self._client(socket, token, owner, wake=False)
-                try:
-                    wait_until_healthy(probe)
-                finally:
-                    probe.close()
+                self._wait_until_it_answers(socket, token, owner)
                 client = self._client(socket, token, owner)
         except OwnerGone:
             raise
@@ -504,12 +499,7 @@ class DockerExecutor:
         """Start a container that was set up and stopped, and wait for its service."""
         started = time.monotonic()
         self._api.start(info.name)
-        # As in `_set_up`: the probe must not wake while this thread holds the owner's lock.
-        probe = self._client(socket, info.token, owner, wake=False)
-        try:
-            wait_until_healthy(probe)
-        finally:
-            probe.close()
+        self._wait_until_it_answers(socket, info.token, owner)
         client = self._clients.get(owner) or self._client(socket, info.token, owner)
         woken = SandboxInfo(owner, info.name, str(socket), info.token, info.sdk, self._clock())
         self._save(woken, client)
@@ -517,6 +507,15 @@ class DockerExecutor:
         self._note_used(owner)
         _log.info("sandbox %s: awake in %.1f s", info.name, time.monotonic() - started)
         return client
+
+    def _wait_until_it_answers(self, socket: Path, token: str, owner: str) -> None:
+        """Wait for the service in the owner's container, just started. The probe never wakes
+        it: this thread holds the owner's lock, which a wake takes."""
+        probe = self._client(socket, token, owner, wake=False)
+        try:
+            wait_until_healthy(probe)
+        finally:
+            probe.close()
 
     def _save(self, info: SandboxInfo, client: SandboxClient) -> None:
         """Keep the record of the owner's container just set up or woken, or, when their
@@ -572,50 +571,17 @@ class DockerExecutor:
         with self._guard:
             return self._traffic.setdefault(owner, Traffic())
 
-    def _ready(
-        self,
-        info: SandboxInfo | None,
-        found: dict[str, Any] | None,
-        wanted: str,
-        name: str,
-        owner: str,
-    ) -> bool:
-        """Whether the container that is there serves this SDK, so that it is used as it is."""
-        if info is None or info.ready_at is None or info.sdk != wanted or info.name != name:
-            return False
-        if found is None or (found.get("State") or {}).get("Running") is not True:
-            return False
-        if not self._created_before(found, info.ready_at):
-            return False
+    def _as_made(self, info: SandboxInfo, found: dict[str, Any], wanted: str) -> bool:
+        """Whether the container that is there is the one the owner's row describes, set up for
+        this SDK as this server would, so that it is used as it is, running or stopped."""
         labels = (found.get("Config") or {}).get("Labels")
         return (
-            isinstance(labels, dict)
-            and labels.get("cliquet.sdk") == wanted
-            and self._configured(found, owner)
-        )
-
-    def _stopped(
-        self,
-        info: SandboxInfo | None,
-        found: dict[str, Any] | None,
-        wanted: str,
-        name: str,
-        owner: str,
-    ) -> bool:
-        """Whether the container that is there was set up for this SDK and is stopped."""
-        if info is None or info.sdk != wanted or info.name != name or not info.token:
-            return False
-        if found is None:
-            return False
-        state = found.get("State") or {}
-        if not self._created_before(found, info.ready_at):
-            return False
-        labels = (found.get("Config") or {}).get("Labels")
-        return (
-            state.get("Status") == "exited"
+            info.sdk == wanted
+            and info.name == self._name(info.login)
+            and self._created_before(found, info.ready_at)
             and isinstance(labels, dict)
             and labels.get("cliquet.sdk") == wanted
-            and self._configured(found, owner)
+            and self._configured(found, info.login)
         )
 
     def _created_before(self, found: dict[str, Any], ready_at: datetime | None) -> bool:
