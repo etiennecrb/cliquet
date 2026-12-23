@@ -335,36 +335,36 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None]:
-        try:
-            async with contextlib.AsyncExitStack() as stack:
-                await stack.enter_async_context(registry.running())
-                if meter is not None:
-                    meter.start()
-                await stack.enter_async_context(me_app.lifespan(me_app))
-                # Stopped before the database closes, its calls in flight with it.
-                await stack.enter_async_context(webhook_calls.running())
-                if provider is not None:
-                    # Never in the way of the start: the provider may be slow or down.
-                    group = await stack.enter_async_context(anyio.create_task_group())
-                    stack.callback(group.cancel_scope.cancel)
-                    group.start_soon(provider.check)
-                # In the background: the server answers meanwhile, and says what is starting.
-                await anyio.to_thread.run_sync(apps.warm_up)
-                # Deletions a stop cut off are finished meanwhile too, in a thread of their own.
-                threading.Thread(
-                    target=_finish_deletions, args=(accounts,), name="deletions", daemon=True
-                ).start()
-                yield
-        finally:
-            if builder is not None:
-                builder.previews.close()
-            apps.close()
+        async with contextlib.AsyncExitStack() as stack:
+            # Each is closed whatever the others raise, the last one here first, once all that
+            # is started below has stopped.
+            if made_executor:
+                stack.callback(used.close)
+            stack.callback(database.close)
             if meter is not None:
                 # What the last minute counted, before the database closes.
-                meter.close()
-            database.close()
-            if made_executor:
-                used.close()
+                stack.callback(meter.close)
+            stack.callback(apps.close)
+            if builder is not None:
+                stack.callback(builder.previews.close)
+            await stack.enter_async_context(registry.running())
+            if meter is not None:
+                meter.start()
+            await stack.enter_async_context(me_app.lifespan(me_app))
+            # Stopped before the database closes, its calls in flight with it.
+            await stack.enter_async_context(webhook_calls.running())
+            if provider is not None:
+                # Never in the way of the start: the provider may be slow or down.
+                group = await stack.enter_async_context(anyio.create_task_group())
+                stack.callback(group.cancel_scope.cancel)
+                group.start_soon(provider.check)
+            # In the background: the server answers meanwhile, and says what is starting.
+            await anyio.to_thread.run_sync(apps.warm_up)
+            # Deletions a stop cut off are finished meanwhile too, in a thread of their own.
+            threading.Thread(
+                target=_finish_deletions, args=(accounts,), name="deletions", daemon=True
+            ).start()
+            yield
 
     routes: list[BaseRoute] = [
         Route("/healthz", _healthz),
