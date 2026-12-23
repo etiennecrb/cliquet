@@ -58,7 +58,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import cliquet
 from cliquet import limited, scaffold
-from cliquet.cli import app_python
 from cliquet.files import LOCK, MIGRATION, VERSION_KINDS, data_name_problem, kind_of, versioned
 from cliquet.interpreter import answer_of, program_of
 from cliquet.launcher import APP_LANG, APP_PATH, ROOT_PATH, owner_id_problem
@@ -189,10 +188,11 @@ class WorkerPool:
         self,
         folder: Path,
         payload: dict[str, Any],
-        python: str | None = None,
+        python: str,
         starter: Starter | None = None,
     ) -> dict[str, Any]:
-        """Ask the worker of `folder` one request, starting it with `starter` if needed."""
+        """Ask the worker of `folder` one request, starting it if needed, in the environment of
+        `python` and with `starter`."""
         folder = Path(folder).resolve()
         self._expire()
         warm = self._worker(folder, python, starter or DIRECT)
@@ -329,13 +329,12 @@ class WorkerPool:
 
     # The warm workers
 
-    def _worker(self, folder: Path, python: str | None, starter: Starter) -> _Warm:
+    def _worker(self, folder: Path, python: str, starter: Starter) -> _Warm:
         while True:
             retired = None
             with self._lock:
                 warm = self._workers.get(folder)
-                rebuilt = warm is not None and python is not None and warm.python != python
-                if warm is not None and (rebuilt or not warm.started.alive()):
+                if warm is not None and (warm.python != python or not warm.started.alive()):
                     # The version was built again, and its calls go to the new environment now,
                     # or its worker died since its last call: stopped all the same, for what it
                     # started and its folder.
@@ -353,9 +352,7 @@ class WorkerPool:
                 with self._lock:
                     if folder in self._workers:
                         continue  # another call started it while this one waited
-                new = _start(
-                    folder, python or app_python(folder / "app.py"), starter, self.cpu_seconds
-                )
+                new = _start(folder, python, starter, self.cpu_seconds)
                 with self._lock:
                     # A worker a program calls starts even when only programs fill the place:
                     # each keeps room for one.
