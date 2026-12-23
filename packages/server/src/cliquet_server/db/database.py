@@ -2,8 +2,9 @@
 
 import threading
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 
 from cliquet_server.migrations import migrate
@@ -39,6 +40,8 @@ class Database(
         `migrations.DatabaseRefused` for one this server can't migrate."""
         migrate(url)
         self._engine = create_engine(url)
+        if self._engine.dialect.name == "sqlite":
+            event.listen(self._engine, "connect", _check_references)
         self._sessions = sessionmaker(self._engine, expire_on_commit=False)
         self._assigning = threading.Lock()
 
@@ -50,6 +53,13 @@ class Database(
     def close(self) -> None:
         """Close the engine."""
         self._engine.dispose()
+
+
+def _check_references(connection: Any, _record: object) -> None:
+    """Have SQLite refuse a row that names one that is gone, as PostgreSQL does by itself: each
+    connection asks for it. The migrations' own connection doesn't, as they make some tables
+    again, which drops them first."""
+    connection.execute("PRAGMA foreign_keys=ON")
 
 
 def open_database(data_dir: Path, url: str) -> Database:

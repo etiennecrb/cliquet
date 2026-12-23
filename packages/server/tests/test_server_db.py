@@ -4,12 +4,14 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Boolean, Column, Integer, String, Text, func, insert, select, text
+from sqlalchemy.exc import IntegrityError
 
 from cliquet_server.db import (
     AccountDeleted,
     AppExists,
     AppInfo,
+    Base,
     Database,
     LoginRefused,
     LoginTaken,
@@ -19,6 +21,7 @@ from cliquet_server.db import (
     TokenLimit,
     may,
 )
+from cliquet_server.db.tables import Membership, UtcDateTime
 from cliquet_server.settings import Settings
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
@@ -37,6 +40,17 @@ def test_a_name_is_unique_for_its_owner(database: Database) -> None:
     with pytest.raises(AppExists):
         database.create_app("etienne", "shop", NOW)
     database.create_app("sam", "shop", NOW)
+
+
+def test_a_row_never_names_one_that_is_gone(database: Database) -> None:
+    sam = make_person(database)
+    # As when an app is deleted while another request shares it.
+    gone = insert(Membership).values(person_id=sam.id, app_id=7, role="reader", created_at=NOW)
+    with (
+        pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"),
+        database._sessions.begin() as session,
+    ):
+        session.execute(gone)
 
 
 def test_names_are_checked(database: Database) -> None:
@@ -384,6 +398,64 @@ def test_deleting_an_app(database: Database) -> None:
     database.delete_app("sam", "shop")
     assert database.app("sam", "shop") is None
     database.create_app("sam", "shop", NOW)
+
+
+def row_naming(column: Column[Any], row_id: int, others: dict[str, int]) -> dict[str, Any]:
+    """A row of `column`'s table whose `column` names the row `row_id`, with a value for each
+    other column it needs: `others` gives the rows it may name, by their table."""
+    examples: dict[type, Any] = {
+        String: "x",
+        Text: "x",
+        Integer: 1,
+        Boolean: False,
+        UtcDateTime: NOW,
+    }
+    values: dict[str, Any] = {}
+    for one in column.table.columns:
+        if one.nullable or one.default is not None:
+            continue
+        if one.foreign_keys:
+            values[one.name] = others[next(iter(one.foreign_keys)).column.table.name]
+        elif not one.primary_key:
+            values[one.name] = examples[type(one.type)]
+    return {**values, column.name: row_id}
+
+
+@pytest.mark.parametrize("table", ["apps", "groups", "tokens"])
+def test_nothing_names_an_app_a_group_or_a_token_once_it_is_deleted(
+    database: Database, table: str
+) -> None:
+    ann = database.person_for("https://example.auth0.com", "ann", "ann@example.com", "ann", NOW)
+    database.create_app("ann", "notes", NOW)
+    database.make_group("family", NOW)
+    token, _ = database.create_token(ann.id, "laptop", NOW)
+    with database._sessions.begin() as session:
+        ids = {
+            name: session.scalars(text(f"select id from {name}")).one()
+            for name in ("people", "apps", "groups", "tokens")
+        }
+        # In every table that may name it, as the schema says: one added later too.
+        naming = [
+            key.parent
+            for one in Base.metadata.sorted_tables
+            for key in one.foreign_keys
+            if key.column.table.name == table
+        ]
+        for column in naming:
+            session.execute(insert(column.table).values(row_naming(column, ids[table], ids)))
+    assert naming
+
+    if table == "apps":
+        database.delete_app("ann", "notes")
+    elif table == "groups":
+        assert database.delete_group("family", by=None)
+    else:
+        assert database.revoke_token(ann.id, token.id)
+
+    with database._sessions.begin() as session:
+        for column in naming:
+            left = select(func.count()).select_from(column.table).where(column == ids[table])
+            assert session.scalar(left) == 0, column
 
 
 def test_an_app_s_manifest_and_its_roles_are_kept_until_it_is_deleted(
