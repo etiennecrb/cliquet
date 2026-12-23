@@ -311,7 +311,7 @@ def sdk_source_problem(source: str, sdk: Path | None) -> str | None:
             "app.py has no `# /// script` block, so uv can't find the SDK. Start the file with "
             f'one that depends on "{sdk_pin()}", with a local source for it.'
         )
-    names = {_requirement_name(dep) for dep in meta.get("dependencies", [])}
+    names = required_names(meta)
     # Named after the import, but on PyPI it is somebody else's package.
     if "cliquet" in names:
         return (
@@ -417,6 +417,11 @@ def without_uv_settings(source: str) -> bool:
 
 def _uv_settings(meta: dict[str, Any]) -> dict[str, Any]:
     return meta.get("tool", {}).get("uv", {})
+
+
+def required_names(meta: dict[str, Any]) -> set[str]:
+    """The packages a script block depends on, by their names as uv compares them."""
+    return {_requirement_name(one) for one in meta.get("dependencies", [])}
 
 
 def _requirement_name(requirement: str) -> str:
@@ -720,8 +725,7 @@ def _script(source: str, file: str, problems: list[Problem]) -> dict[str, Any] |
         )
         problems.append(Problem(file, message))
         return None
-    names = [_requirement_name(dep) for dep in meta.get("dependencies", [])]
-    if SDK_DISTRIBUTION not in names:
+    if SDK_DISTRIBUTION not in required_names(meta):
         message = f'add the SDK to the block\'s dependencies, such as "{sdk_pin()}"'
         problems.append(Problem(file, message))
     return meta
