@@ -13,10 +13,10 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from cliquet_server import db
 from cliquet_server.app import create_app
 from cliquet_server.app_auth import group_refuses
 from cliquet_server.arguments import no_app
+from cliquet_server.db import groups
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import DESCRIBE, LIST, RUN
 
@@ -180,12 +180,12 @@ def test_a_refused_member_list_changes_nothing(
     assert api.put("/embed/groups/team", json={"members": ["nobody"]}).status_code == 409
     assert api.get("/embed/groups/team").status_code == 404
 
-    monkeypatch.setattr(db, "MAX_GROUP_MEMBERS", 2)
+    monkeypatch.setattr(groups, "MAX_GROUP_MEMBERS", 2)
     full = family(api, "ada", "bob", "cleo")
     assert full.status_code == 409
     assert error(full).startswith("family has 2 members and invitations, the most")
     assert api.put("/embed/groups/team", json={"members": ["bob"]}).status_code == 201
-    monkeypatch.setattr(db, "MAX_GROUPS", 1)
+    monkeypatch.setattr(groups, "MAX_GROUPS", 1)
     busy = family(api, "ada", "bob")
     assert busy.status_code == 409
     assert error(busy).startswith("bob is in 1 groups, the most a person may be in")

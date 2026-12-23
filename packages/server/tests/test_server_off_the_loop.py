@@ -68,7 +68,7 @@ def on_the_loop(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
                 (
                     f"{f.filename.split('/src/')[-1]}:{f.lineno} {f.name}"
                     for f in reversed(frames)
-                    if "cliquet_server" in f.filename and not f.filename.endswith("db.py")
+                    if "cliquet_server/" in f.filename and "/db/" not in f.filename
                 ),
                 "?",
             )

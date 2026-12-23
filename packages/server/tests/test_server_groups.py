@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text as sql
 from starlette.applications import Starlette
 
-from cliquet_server import db, sharing, tokens
+from cliquet_server import sharing, tokens
 from cliquet_server.arguments import Refusal, no_app
 from cliquet_server.db import (
     AccountDeleted,
@@ -30,7 +30,9 @@ from cliquet_server.db import (
     Right,
     TokenLimit,
     WaitingMember,
+    groups,
 )
+from cliquet_server.db.tables import Group
 from cliquet_server.me import DESCRIBE, LIST
 from cliquet_server.sign_in import free_login
 
@@ -350,8 +352,8 @@ def test_an_invitation_never_tells_whether_the_email_has_an_account(database: Da
 def test_a_group_holds_at_most_so_many_people_and_a_person_so_many_groups(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(db, "MAX_GROUP_MEMBERS", 3)
-    monkeypatch.setattr(db, "MAX_GROUPS", 2)
+    monkeypatch.setattr(groups, "MAX_GROUP_MEMBERS", 3)
+    monkeypatch.setattr(groups, "MAX_GROUPS", 2)
     ann = person(database, "ann")
     database.grant("ann", Right.BUILD)
     database.make_group("family", NOW, by=ann.id)
@@ -392,7 +394,7 @@ def test_a_group_holds_at_most_so_many_people_and_a_person_so_many_groups(
 def test_a_full_group_refuses_every_email_alike(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(db, "MAX_GROUP_MEMBERS", 3)
+    monkeypatch.setattr(groups, "MAX_GROUP_MEMBERS", 3)
     ann = person(database, "ann")
     database.grant("ann", Right.BUILD)
     database.make_group("family", NOW, by=ann.id)
@@ -413,7 +415,7 @@ def test_a_full_group_refuses_every_email_alike(
 def test_an_invitation_makes_room_for_the_person_it_was_for(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(db, "MAX_GROUP_MEMBERS", 2)
+    monkeypatch.setattr(groups, "MAX_GROUP_MEMBERS", 2)
     ann = person(database, "ann")
     database.grant("ann", Right.BUILD)
     database.make_group("family", NOW, by=ann.id)
@@ -502,15 +504,15 @@ def test_a_group_s_invitation_withdrawn_while_a_sign_in_waits_gives_nothing(
     database.make_group("family", NOW, by=ann.id)
     database.invite_to_group("family", "kid@example.com", NOW, by=ann.id)
     kid = person(database, "kid")
-    real = db._hold
+    real = groups.hold
 
     def withdrawn_meanwhile(session: Any, table: Any, row_id: int) -> None:
-        if table is db._Group:
+        if table is Group:
             # Ann withdraws it after the sign-in read it, while it waits for the group.
             assert database.remove_from_group("family", "kid@example.com", by=ann.id)
         real(session, table, row_id)
 
-    monkeypatch.setattr(db, "_hold", withdrawn_meanwhile)
+    monkeypatch.setattr(groups, "hold", withdrawn_meanwhile)
     database.claim_invitations(kid, NOW)
     assert database.groups(kid.id) == []
     assert group(database, "family").waiting == ()

@@ -1,0 +1,208 @@
+"""The apps: whose each is, how it looks, and the manifest of its live version."""
+
+import json
+import re
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import InstrumentedAttribute
+
+from cliquet.manifest import title_problem
+from cliquet.tools import MAX_APP_NAME
+from cliquet_server.manifest import ACCENT
+
+from .access import drop_access
+from .infos import AppInfo
+from .people import LOGIN, person_for_login
+from .refusals import AppExists
+from .rows import Records, app_info, app_row, aware, checked_email, hold
+from .tables import App, AppError, AppLook, AppManifest, AppRoles, AppTitle, Group, Person
+
+# As long as the SDK lets an app be named: its tools' full names must fit an MCP client.
+APP_NAME = re.compile(rf"^[a-z][a-z0-9_-]{{0,{MAX_APP_NAME - 1}}}$")
+
+
+class AppRecords(Records):
+    """The apps, by their owner's login and their name."""
+
+    def create_app(
+        self,
+        login: str,
+        name: str,
+        now: datetime,
+        *,
+        email: str | None = None,
+        made_for_group: str | None = None,
+    ) -> AppInfo:
+        """Make an app for `login`, with no description and no publish yet.
+
+        With `email`, a new owner, or one who has not signed in yet, waits for that email.
+        With `made_for_group`, a token limited to that group started it, and may build it.
+        """
+        aware(now)
+        if not LOGIN.fullmatch(login):
+            raise ValueError(
+                f"a login is lower case letters, digits and hyphens: {login!r} is not one"
+            )
+        if not APP_NAME.fullmatch(name):
+            raise ValueError(
+                f"an app's name is at most {MAX_APP_NAME} lower case letters, digits, - or _, "
+                f"starting with a letter: {name!r} is not one"
+            )
+        wanted = checked_email(email) if email is not None else None
+        with self._sessions.begin() as session:
+            owner = person_for_login(session, login, now, wanted)
+            # So that two requests that make the same app see each other.
+            hold(session, Person, owner.id)
+            found = session.scalar(select(App).where(App.owner_id == owner.id, App.name == name))
+            if found is not None:
+                raise AppExists(f"{login} already has an app called {name}")
+            group = None
+            if made_for_group is not None:
+                group = session.scalar(select(Group.id).where(Group.name == made_for_group))
+            session.add(
+                App(
+                    owner_id=owner.id,
+                    name=name,
+                    description="",
+                    created_at=now,
+                    made_for_group_id=group,
+                )
+            )
+        return AppInfo(
+            login=login,
+            name=name,
+            description="",
+            created_at=now,
+            published_at=None,
+            accent=None,
+            icon=None,
+            title=None,
+        )
+
+    def app(self, login: str, name: str) -> AppInfo | None:
+        """The app, or None when this owner has no such app."""
+        with self._sessions.begin() as session:
+            row = app_row(session, login, name)
+            return None if row is None else app_info(row, login)
+
+    def apps(self, login: str | None = None, *, published: bool = False) -> list[AppInfo]:
+        """Every app, sorted by login then name; only one owner's, or only published ones."""
+        query = select(App, Person.login).join(Person).order_by(Person.login, App.name)
+        if login is not None:
+            query = query.where(Person.login == login)
+        if published:
+            query = query.where(App.published_at.is_not(None))
+        with self._sessions.begin() as session:
+            return [app_info(row, owner) for row, owner in session.execute(query)]
+
+    def keep_manifest(self, login: str, name: str, manifest: dict[str, Any]) -> None:
+        """Keep the manifest of the app's live version, if there is such an app."""
+        whole = json.dumps(manifest)
+        for attempt in range(2):
+            try:
+                with self._sessions.begin() as session:
+                    app = app_row(session, login, name)
+                    if app is None:
+                        return
+                    kept = session.get(AppManifest, app.id)
+                    if kept is None:
+                        session.add(AppManifest(app_id=app.id, manifest=whole))
+                    else:
+                        kept.manifest = whole
+                return
+            except IntegrityError:
+                # Another start or publish added the row meanwhile: replace it.
+                if attempt:
+                    raise
+
+    def kept_roles(self, login: str, name: str) -> list[str] | None:
+        """The roles of the app's kept manifest, else those kept before manifests were, or None
+        for one published before either was kept."""
+        manifest = self.kept_manifest(login, name)
+        if manifest is not None:
+            return list(manifest["roles"])
+        return self._kept(AppRoles.roles, login, name)
+
+    def kept_manifest(self, login: str, name: str) -> dict[str, Any] | None:
+        """The manifest kept for the app, or None for one published before it was kept."""
+        return self._kept(AppManifest.manifest, login, name)
+
+    def _kept(self, column: InstrumentedAttribute[str], login: str, name: str) -> Any:
+        """The JSON kept in `column` for the app, or None if there is none."""
+        with self._sessions.begin() as session:
+            app = app_row(session, login, name)
+            if app is None:
+                return None
+            kept = session.scalar(select(column).filter_by(app_id=app.id))
+            return json.loads(kept) if kept is not None else None
+
+    def mark_published(
+        self,
+        login: str,
+        name: str,
+        now: datetime,
+        description: str = "",
+        *,
+        accent: str | None = None,
+        icon: str | None = None,
+        title: str | None = None,
+    ) -> None:
+        """Keep the first publish time, this description, cut to 500 characters, and the
+        look: the accent, which must be `#rrggbb` or None, the icon's name or None, and the
+        app's name as people read it or None."""
+        aware(now)
+        with self._sessions.begin() as session:
+            row = app_row(session, login, name)
+            if row is None:
+                raise ValueError(f"{login} has no app called {name}")
+            if row.published_at is None:
+                row.published_at = now
+            row.description = description[:500]
+            _set_look(row, accent, icon, title)
+
+    def set_look(
+        self, login: str, name: str, accent: str | None, icon: str | None, title: str | None
+    ) -> None:
+        """Keep the app's accent, which must be `#rrggbb` or None, its icon's name, and its
+        name as people read it."""
+        with self._sessions.begin() as session:
+            row = app_row(session, login, name)
+            if row is None:
+                raise ValueError(f"{login} has no app called {name}")
+            _set_look(row, accent, icon, title)
+
+    def delete_app(self, login: str, name: str) -> None:
+        """Remove the app, if there is one."""
+        with self._sessions.begin() as session:
+            row = app_row(session, login, name)
+            if row is None:
+                return
+            # Before its shares and invitations, as a sign-in that claims one holds it, so that
+            # the two take turns.
+            hold(session, App, row.id)
+            drop_access(session, select(App.id).where(App.id == row.id))
+            for table in (AppError, AppRoles, AppManifest):
+                session.execute(delete(table).where(table.app_id == row.id))
+            session.delete(row)
+
+
+def _set_look(row: App, accent: str | None, icon: str | None, title: str | None) -> None:
+    """Keep how the app's tile looks and its title, as `Database.set_look` says."""
+    if accent is not None and not ACCENT.fullmatch(accent):
+        raise ValueError(f"an accent is written #rrggbb: {accent!r} is not one")
+    if title is not None and (problem := title_problem(title)) is not None:
+        raise ValueError(f"{title!r} can't be an app's title: {problem}")
+    if title is None:
+        row.titled = None
+    elif row.titled is None:
+        row.titled = AppTitle(app_id=row.id, title=title)
+    else:
+        row.titled.title = title
+    look = row.look
+    if look is None:
+        look = row.look = AppLook(app_id=row.id)
+    look.accent = accent
+    look.icon = icon
