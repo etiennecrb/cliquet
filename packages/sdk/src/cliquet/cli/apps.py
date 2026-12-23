@@ -9,9 +9,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from cliquet.pep723 import (
-    uv_environment,
-)
+from cliquet.pep723 import uv_environment
 from cliquet.scaffold import new_app
 
 from .environment import IN_APP_ENV, app_file, app_python, enter_app_env

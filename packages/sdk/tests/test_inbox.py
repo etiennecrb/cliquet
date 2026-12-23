@@ -8,16 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import unexpected
-from inbox_app import (
-    ACCOUNT_OWNER,
-    COLLECTOR,
-    DESK,
-    INTAKE,
-    OWNER,
-    READER,
-    Desk,
-    desk_at,
-)
+from inbox_app import ACCOUNT_OWNER, COLLECTOR, DESK, INTAKE, OWNER, READER, Desk, desk_at
 
 from cliquet.errors import Denied, Refused, SafeError
 from cliquet.limits import MAX_INBOX_ADD, MAX_INBOX_CONTENT

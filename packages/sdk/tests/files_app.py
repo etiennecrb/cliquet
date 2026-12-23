@@ -5,15 +5,7 @@
 
 from pathlib import Path
 
-from cliquet import (
-    ActionContext,
-    App,
-    BaseModel,
-    File,
-    InvariantContext,
-    QueryContext,
-    Refused,
-)
+from cliquet import ActionContext, App, BaseModel, File, InvariantContext, QueryContext, Refused
 
 rows = App("rows", files=["rows.csv"], roles=["owner"])
 

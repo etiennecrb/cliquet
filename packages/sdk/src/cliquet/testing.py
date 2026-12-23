@@ -71,14 +71,7 @@ from cliquet.files import declares
 from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
 from cliquet.roles import Access, access
-from cliquet.runtime import (
-    EVERYONE,
-    Committed,
-    InvalidArguments,
-    Refusal,
-    Runtime,
-    checked_limit,
-)
+from cliquet.runtime import EVERYONE, Committed, InvalidArguments, Refusal, Runtime, checked_limit
 from cliquet.store import scratch_repository
 from cliquet.tools import (
     EFFECTS_LIMIT,

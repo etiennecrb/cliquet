@@ -6,12 +6,7 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
-from cliquet.execution import (
-    ALIASES,
-    Failed,
-    Namespace,
-    Signature,
-)
+from cliquet.execution import ALIASES, Failed, Namespace, Signature
 
 if TYPE_CHECKING:
     import pydantic_monty

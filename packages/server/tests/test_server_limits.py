@@ -16,16 +16,7 @@ from cliquet_server.builder import Builder
 from cliquet_server.builder.errors import BuilderError
 from cliquet_server.db import TokenLimit
 from cliquet_server.executor import LocalExecutor
-from cliquet_server.limiter import (
-    Limit,
-    Limited,
-    Limiter,
-    Limits,
-    Once,
-    admitted,
-    why,
-    why_runs,
-)
+from cliquet_server.limiter import Limit, Limited, Limiter, Limits, Once, admitted, why, why_runs
 from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (

@@ -38,15 +38,7 @@ from cliquet.mcp_server import AppServer
 from cliquet.outcomes import WrongArguments
 from cliquet.preview import preview_app
 from cliquet.runtime import EVERYONE, Everyone, Runtime
-from cliquet.screens import (
-    MAX_DEPTH,
-    MAX_NODES,
-    check,
-    finish,
-    lay_out,
-    parse,
-    text,
-)
+from cliquet.screens import MAX_DEPTH, MAX_NODES, check, finish, lay_out, parse, text
 from cliquet.screens.formats import format_problem
 
 OWNER = Caller("sam", "owner")
