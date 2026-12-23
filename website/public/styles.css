@@ -54,18 +54,43 @@ body {
      tone with the ink, so it reads on the wash in either theme. */
   --ok-bg: color-mix(in oklab, var(--cq-success) 14%, var(--surface));
   --ok-ink: color-mix(in oklab, var(--cq-success) 55%, var(--cq-site-ink));
-  --wait-bg: color-mix(in oklab, var(--cq-warning) 20%, var(--surface));
-  --wait-ink: color-mix(in oklab, var(--cq-warning) 45%, var(--cq-site-ink));
   --bad-bg: color-mix(in oklab, var(--cq-error) 12%, var(--surface));
   --bad-ink: color-mix(in oklab, var(--cq-error) 60%, var(--cq-site-ink));
+  /* Who does what, in the same colour all along the page: you in the site's mint, your agents in
+     its orange, and Cliquet in its violet. The first two are lighter than the tokens', to carry
+     ink. */
+  --you: oklch(87% 0.115 175);
+  --agent: oklch(82% 0.13 66);
+  --on-who: oklch(20% 0.05 285);
+  --violet: oklch(50% 0.2 285);
+  --violet-deep: oklch(44% 0.193 285);
+  /* The grounds of the page's bands, each with the text on it. In the dark theme, yours and your
+     agents' are deep shades of the same colours. */
+  --night: oklch(19% 0.045 285);
+  --you-ground: var(--you);
+  --agent-ground: var(--agent);
+  --on-ground: var(--on-who);
+  /* Text a step below ink, for a second paragraph: darker than the grey of a caption. */
+  --soft: color-mix(in oklab, var(--color-base-content) 82%, var(--color-base-100));
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    --violet: oklch(43% 0.185 285);
+    --violet-deep: oklch(38% 0.17 285);
+    --night: oklch(14.5% 0.035 285);
+    --you-ground: oklch(39% 0.075 175);
+    --agent-ground: oklch(43.5% 0.122 48);
+    --on-ground: oklch(97% 0.01 90);
+  }
 }
 h1, h2, h3, p { margin: 0; }
-/* Headings take the display font; ink, never a gradient. */
-h1, h2 { font-family: var(--cq-site-font-display); font-weight: 500; }
+/* Headings take the display font, heavy, and never a gradient. */
+h1, h2 { font-family: var(--cq-site-font-display); font-weight: 700; }
 a:not(.btn) { color: inherit; }
-/* Violet is kept for the mark, a link under the pointer and the focus ring. */
-a:not(.btn):hover { color: var(--cq-accent); }
-:focus-visible { outline: 2px solid var(--cq-accent); outline-offset: 2px; }
+/* A link under the pointer and the focus ring are violet, but on a coloured band, which sets
+   --ring to a colour that shows there. */
+a:not(.btn):hover { color: var(--ring, var(--cq-accent)); }
+:focus-visible { outline: 2px solid var(--ring, var(--cq-accent)); outline-offset: 2px; }
 img, svg { display: block; }
 code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 .sprite { display: none; }
@@ -84,11 +109,10 @@ code { font-family: var(--cq-font-mono); font-size: 0.9em; }
 .skip:not(:focus) { opacity: 0; pointer-events: none; }
 #content:focus { outline: none; }
 
-/* Top bar */
+/* Top bar: opaque, as the coloured bands that pass under it would tint it */
 .topbar {
   position: sticky; top: 0; z-index: 10;
-  background: color-mix(in oklch, var(--color-base-100) 85%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--color-base-100);
   border-bottom: 1px solid var(--line);
 }
 .navbar { min-height: 3.75rem; gap: 1rem; padding-block: 0; }
@@ -140,205 +164,288 @@ a.brand:hover { color: inherit; }
   --btn-border: color-mix(in oklab, var(--color-base-content) 35%, var(--surface)); }
 
 /* Sections */
-.block { padding-block: 5rem; }
-.section-head { display: grid; gap: 0.75rem; max-width: 44rem; margin-bottom: 2.5rem; }
-h2 { font-size: clamp(1.75rem, 4.5vw, 2.75rem); line-height: 1.08; letter-spacing: -0.035em;
+.block { padding-block: 6rem; }
+.section-head { display: grid; gap: 1rem; max-width: 50rem; margin-bottom: 3rem; }
+h2 { font-size: clamp(2.1rem, 4.7vw, 3.4rem); line-height: 1.05; letter-spacing: -0.036em;
   text-wrap: balance; }
 /* A heading of two sentences: each on its own line */
 h2 span { display: block; }
-h3 { font-size: 1.05rem; font-weight: 600; }
-.sub { font-size: 1.1rem; color: var(--muted); }
-/* A section's last word, and the links in its text: ink, underlined */
-.after { margin-top: 2.5rem; max-width: 52rem; color: var(--muted); }
-.after a, .split-copy a, .faq-a a, .shot a, .host a:not(.btn) { color: var(--color-base-content);
-  text-decoration: underline; text-underline-offset: 0.2em;
-  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+h2 .punch { color: var(--cq-accent); }
+h3 { font-size: 1.08rem; font-weight: 600; }
+.sub { font-size: 1.2rem; line-height: 1.5; max-width: 44rem; text-wrap: pretty; }
+/* A section's last word, and the links in its text: underlined */
+.after { margin-top: 2.5rem; max-width: 52rem; }
+.after a, .split-copy a, .faq-a a, .shot a, .host a:not(.btn) { text-decoration: underline;
+  text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
+@media (max-width: 700px) { .block { padding-block: 4.5rem; } .section-head { margin-bottom: 2.25rem; } }
 
-.icon-md { width: 1.4rem; height: 1.4rem; flex: none; fill: none; stroke: var(--color-base-content);
+.icon-md { width: 1.4rem; height: 1.4rem; flex: none; fill: none; stroke: currentColor;
   stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.band { background: var(--color-base-200); border-block: 1px solid var(--line); }
+
+/* A band of colour across the page */
+.night, .you-band, .agents-band { background: var(--ground); }
+.night { --ground: var(--night); --ring: var(--agent); color: oklch(98% 0.005 285); }
+.you-band { --ground: var(--you-ground); --ring: var(--on-ground); color: var(--on-ground); }
+.agents-band { --ground: var(--agent-ground); --ring: var(--on-ground); color: var(--on-ground); }
+
+/* Who does it: a word, or an icon's chip, on the colour of the one it names */
+.you { --who: var(--you); }
+.agent { --who: var(--agent); }
+.cliquet { --who: var(--violet); --on-who: #fff; }
+.who, .chip { background: var(--who); color: var(--on-who); }
+.who { display: inline-block; white-space: nowrap; padding: 0 0.35em; border-radius: 0.3em; line-height: 1.5; }
 
 /* The top of the page: what Cliquet is, beside a real app's screen. It isn't called hero, nor the
    base below stack: daisyUI has components with those names. */
-.intro { padding-block: 4.5rem 4rem; }
-.intro-grid { display: grid; gap: 3rem; align-items: center; }
-@media (min-width: 960px) {
-  .intro-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 3.5rem; }
-}
-.intro h1 { font-size: clamp(2.6rem, 6.5vw, 4rem); line-height: 1.02; letter-spacing: -0.045em;
+.opening { --ring: #fff; position: relative; overflow: clip; background: var(--violet); color: #fff; }
+.intro { display: grid; gap: 1.75rem; padding-block: 2.75rem 3.25rem; }
+.intro h1, .intro-copy { position: relative; z-index: 1; }
+/* Sized to break in two: "Apps for you", then "and your agents." */
+.intro h1 { font-size: clamp(2.3rem, 12vw, 4rem); line-height: 1.14; letter-spacing: -0.04em;
   text-wrap: balance; }
-.lead { margin-top: 1.4rem; max-width: 34rem; font-size: 1.2rem; color: var(--muted); }
-.intro-ctas { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 2rem; }
-.intro-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 1.25rem;
-  font-size: 0.9rem; color: var(--muted); }
-.logos { display: inline-flex; align-items: center; gap: 0.55rem; }
-.logo { width: 1.05rem; height: 1.05rem; fill: currentColor; stroke: none; flex: none; }
-.shot { margin: 0; max-width: 44rem; }
-.shot img { width: 100%; height: auto; border: 1px solid var(--line);
+.intro .who { padding: 0 0.13em 0.16em; line-height: 0.9; border-radius: 0.13em; }
+.lead { max-width: 34rem; font-size: 1.25rem; line-height: 1.5; text-wrap: pretty; }
+.intro-ctas { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.9rem; }
+.intro-ctas .btn { --size: 3rem; padding-inline: 1.35rem; font-size: 1rem; }
+.intro-ctas .btn-primary { --btn-color: #fff; --btn-fg: oklch(20% 0.05 285); }
+.intro-ctas .btn-primary:hover { --btn-bg: oklch(93% 0.03 285); }
+.intro-ctas .btn-signin { --btn-bg: transparent; --btn-fg: #fff; --btn-border: oklch(82% 0.08 285); }
+.intro-ctas .btn-signin:hover { --btn-bg: var(--violet-deep); --btn-border: #fff; }
+.intro-note { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; margin-top: 1.4rem;
+  font-size: 0.95rem; }
+.logos { display: inline-flex; align-items: center; gap: 0.6rem; }
+.logo { width: 1.15rem; height: 1.15rem; fill: currentColor; stroke: none; flex: none; }
+.shot { position: relative; margin: 1rem 0 0; max-width: 44rem; }
+.shot picture, .shot figcaption { position: relative; display: block; }
+.shot img { width: 100%; height: auto; border-radius: var(--cq-site-radius-large);
+  box-shadow: 0 2.5rem 4.5rem -2rem oklch(15% 0.1 285 / 0.75); }
+.shot figcaption { margin-top: 0.9rem; font-size: 0.9rem; }
+.shot a { white-space: nowrap; }
+/* The ratchet behind the app. It clicks three times as the page opens, each time a little past the
+   catch and back onto it, and ends as it began: a turn of three teeth looks the same. */
+.wheel { position: absolute; left: 62%; top: 34%; width: 190%; aspect-ratio: 1; translate: -50% -50%;
+  fill: var(--violet-deep); stroke: var(--violet-deep); stroke-width: 1.4; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) {
+  .wheel { animation: ratchet 2.4s 0.5s both cubic-bezier(0.3, 0, 0.2, 1); }
+}
+@keyframes ratchet {
+  0%, 5% { rotate: 0deg; }
+  18% { rotate: -16.8deg; }
+  24%, 38% { rotate: -15deg; }
+  51% { rotate: -31.8deg; }
+  57%, 71% { rotate: -30deg; }
+  84% { rotate: -46.8deg; }
+  90%, 100% { rotate: -45deg; }
+}
+@media (min-width: 960px) {
+  .intro { grid-template: "title shot" auto "copy shot" 1fr / minmax(0, 1.16fr) minmax(0, 1fr);
+    gap: 1.75rem 3rem; padding-block: 4rem 4.5rem; }
+  .intro h1 { grid-area: title; margin-top: 2.5rem; font-size: clamp(3.3rem, 5.7vw, 4.6rem); }
+  .intro-copy { grid-area: copy; }
+  .shot { grid-area: shot; margin: 0; }
+  .wheel { left: 50%; top: 46%; width: 155%; }
+}
+
+/* Three short points under the opening, each with an icon: side by side when there is room */
+.points { list-style: none; margin: 0 auto; padding-block: 3rem 0; display: grid; gap: 1.5rem; }
+@media (min-width: 800px) { .points { grid-template-columns: repeat(3, 1fr); gap: 2.5rem; padding-top: 3.5rem; } }
+.points li { display: flex; gap: 1rem; align-items: flex-start; }
+.points li div { display: grid; gap: 0.15rem; }
+.points b { font-size: 1.08rem; font-weight: 600; }
+.points li div span { color: var(--soft); }
+.chip { flex: none; display: grid; place-items: center; width: 3rem; height: 3rem;
   border-radius: var(--cq-site-radius-large); }
-.shot figcaption { margin-top: 0.75rem; font-size: 0.85rem; color: var(--muted); }
-@media (max-width: 700px) { .intro { padding-block: 2.75rem 3rem; } }
+.chip .icon-md { width: 1.6rem; height: 1.6rem; }
 
-/* Three short points under the intro, each with an icon: side by side when there is room */
-.points { list-style: none; margin: 3.5rem 0 0; padding: 2rem 0 0; display: grid; gap: 1.4rem;
-  border-top: 1px solid var(--line); }
-@media (min-width: 800px) { .points { grid-template-columns: repeat(3, 1fr); gap: 2.5rem; } }
-.points li { display: flex; gap: 0.8rem; align-items: flex-start; }
-.points li div { display: grid; gap: 0.2rem; }
-.points b { font-weight: 600; }
-.points li span { color: var(--muted); font-size: 0.95rem; }
-
-/* What you get: your apps, standing on what Cliquet gives each of them */
-.base-apps { list-style: none; margin: 0; padding: 0 1.25rem; display: grid; gap: 0.75rem;
+/* What you get: your apps, slotted into what Cliquet gives each of them. It follows the three
+   points on the same paper: a link to it lands right under the bar, past their last line. */
+#what { scroll-margin-top: -0.7rem; }
+.base-apps { list-style: none; margin: 0; padding: 0 1.5rem; display: grid; gap: 1rem;
   grid-template-columns: repeat(4, 1fr); }
-.base-apps li { padding: 0.9rem 0.75rem; text-align: center; font-weight: 500; background: var(--surface);
-  border: 1px solid var(--line); border-bottom-width: 0;
+.base-apps li { display: grid; justify-items: center; gap: 0.7rem; padding: 1.4rem 0.75rem 2.6rem;
+  text-align: center; font-weight: 600; background: var(--surface);
+  border: 1px solid var(--line); border-bottom: 0;
   border-radius: var(--cq-site-radius-large) var(--cq-site-radius-large) 0 0; }
-.base-apps .next { background: none; color: var(--muted); border-style: dashed;
-  border-color: color-mix(in oklab, var(--color-base-content) 30%, var(--line)); }
-/* Dark in both themes, as the terminal and the footer are, and lighter in the dark theme, to stand
-   off the page. The mark's own violet is too dark for it: a <use> copy is out of the selectors'
-   reach, so the lighter one comes in through an inherited property. */
-.base { padding: 1.75rem; border-radius: var(--cq-site-radius-large);
-  background: oklch(21% 0.006 286); color: oklch(95% 0.005 90); }
-@media (prefers-color-scheme: dark) { .base { background: oklch(30% 0.012 286); } }
+.base-apps .next { background: none; border: 2px dashed; border-bottom: 0;
+  border-color: color-mix(in oklab, var(--color-base-content) 35%, var(--color-base-100)); }
+/* An app's own icon, in its own colour */
+.app { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 0.8rem;
+  font-size: 1.55rem; background: var(--app); color: #fff; }
+.app .icon { stroke-width: 2; }
+.app.ledger { --app: #1e3a8a; }
+.app.reading-app { --app: #b52b90; }
+.app.release { --app: #a14301; }
+.next .app { background: none; color: inherit; }
+/* The mark's own violet doesn't show on it: a <use> copy is out of the selectors' reach, so white
+   comes in through an inherited property. */
+.base { --ground: var(--violet); position: relative; padding: 2rem;
+  border-radius: 0 0 var(--cq-site-radius-large) var(--cq-site-radius-large);
+  background: var(--ground); color: #fff; }
+/* The ratchet's teeth, over the apps' lower edge. Each rises, then drops straight, as the logo's do. */
+.base::before { content: ""; position: absolute; inset: auto 0 calc(100% - 1px);
+  --tooth: 1.375rem; height: var(--tooth); background: var(--ground); pointer-events: none;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 22' preserveAspectRatio='none'%3E%3Cpath d='M0 22 44 0V22z'/%3E%3C/svg%3E") 0 0 / calc(2 * var(--tooth)) 100% round no-repeat; }
+@media (max-width: 700px) { .base::before { --tooth: 1rem; } }
 .base ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.5rem;
   grid-template-columns: repeat(5, 1fr); }
-.base li { display: grid; gap: 0.35rem; align-content: start; }
-.base .icon-md { stroke: currentColor; }
-.base li p, .base-title span { color: oklch(78% 0.008 90); font-size: 0.93rem; }
-.base-title { --mark-color: oklch(72% 0.15 285); display: flex; flex-wrap: wrap; align-items: center;
-  gap: 0.2rem 0.6rem; margin-bottom: 1.5rem; padding-bottom: 1.1rem;
-  border-bottom: 1px solid color-mix(in oklch, currentColor 18%, transparent); }
-.base-title b { font-size: 1.1rem; }
+.base li { display: grid; gap: 0.4rem; align-content: start; }
+.base .icon-md { width: 1.7rem; height: 1.7rem; margin-bottom: 0.2rem; }
+.base li p { font-size: 0.97rem; line-height: 1.5; }
+.base-title { --mark-color: #fff; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 0.2rem 0.7rem; margin-bottom: 1.75rem; padding-bottom: 1.4rem;
+  border-bottom: 1px solid color-mix(in oklch, currentColor 30%, transparent); }
+.base-title b { font-size: 1.35rem; letter-spacing: -0.02em; }
 @media (max-width: 959.98px) {
-  .base ul { grid-template-columns: 1fr; gap: 1.1rem; }
-  .base li { grid-template-columns: auto 1fr; column-gap: 0.8rem; }
+  .base ul { grid-template-columns: 1fr; gap: 1.2rem; }
+  .base li { grid-template-columns: auto 1fr; column-gap: 0.9rem; }
   .base li p { grid-column: 2; }
 }
 @media (max-width: 700px) {
-  .base-apps { grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0 0 0.5rem; }
-  .base-apps li { border-bottom-width: 1px; border-radius: var(--cq-site-radius-medium); font-size: 0.93rem; }
-  .base { padding: 1.25rem; }
+  .base-apps { gap: 0.4rem; padding: 0 0.5rem; }
+  .base-apps li { padding: 0.8rem 0.2rem 1.9rem; gap: 0.5rem; font-size: 0.78rem; line-height: 1.25;
+    letter-spacing: -0.015em; align-content: start; }
+  .app { width: 2.5rem; height: 2.5rem; border-radius: 0.65rem; font-size: 1.3rem; }
+  .base { padding: 1.5rem 1.25rem; }
 }
 
 /* Words beside an example */
-.split { display: grid; gap: 2.5rem; }
-.split-copy { display: grid; gap: 1.1rem; }
-.split-copy .aside { padding-top: 1.1rem; border-top: 1px solid var(--line); font-size: 0.95rem;
-  color: var(--muted); }
-.split-copy .aside b { color: var(--color-base-content); }
+.split { display: grid; gap: 2.75rem; }
+.split-copy { display: grid; gap: 1.2rem; }
+.split-copy .aside { margin-top: 0.4rem; padding-top: 1.3rem; border-top: 1px solid var(--line); font-size: 0.97rem; }
 @media (min-width: 960px) {
-  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; align-items: center; }
-  .split.flip { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 4rem; align-items: center; }
+  .split.flip { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
   .split.flip .split-copy { order: 1; }
 }
 
-/* An example: a sheet of paper with its app's name on top. It is all text, with nothing to click. */
-.example { margin: 0; background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--cq-site-radius-large); }
+/* An example: a sheet of paper with its app's name on top, on any band. It is all text, with
+   nothing to click. */
+.example { --ring: var(--cq-accent); margin: 0; background: var(--surface); color: var(--color-base-content);
+  border-radius: var(--cq-site-radius-large);
+  box-shadow: 0 0 0 1px var(--line), 0 1.75rem 3rem -1.75rem rgb(0 0 0 / 0.35); }
 .example figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem;
-  padding: 0.8rem 1.25rem; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
+  padding: 0.95rem 1.4rem; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
 .example figcaption b { font-weight: 600; }
-.example figcaption span { color: var(--muted); }
+.example figcaption span { color: var(--soft); }
 
 /* What an agent sent and what Cliquet answered, in order, along a line */
-.trace { list-style: none; margin: 0; padding: 1.25rem; }
-.trace > li { position: relative; display: grid; gap: 0.55rem; padding: 0 0 1.5rem 2.5rem; }
+.trace { list-style: none; margin: 0; padding: 1.5rem 1.4rem; }
+.trace > li { position: relative; display: grid; gap: 0.65rem; padding: 0 0 1.75rem 3rem; }
 .trace > li:last-child { padding-bottom: 0; }
-.trace > li:not(:last-child)::before { content: ""; position: absolute; left: 0.8rem; top: 1.6rem; bottom: 0;
-  width: 1px; background: var(--line); }
-.trace h3 { font-size: 1rem; line-height: 1.6rem; }
-.dot { position: absolute; left: 0; top: 0; width: 1.6rem; height: 1.6rem; border-radius: 999px; display: grid;
-  place-items: center; font-size: 0.8rem; background: var(--color-base-300); }
-.trace .bad h3 { color: var(--bad-ink); }
+.trace > li:not(:last-child)::before { content: ""; position: absolute; left: 0.94rem; top: 1rem;
+  bottom: -1rem; width: 2px; background: var(--color-base-300); }
+.trace h3 { font-size: 1.05rem; line-height: 1.9rem; }
+.dot { position: absolute; left: 0; top: 0; width: 1.95rem; height: 1.95rem; border-radius: 999px;
+  display: grid; place-items: center; font-size: 1rem; background: var(--agent); color: var(--on-who); }
 .trace .bad .dot { background: var(--color-error); color: var(--color-error-content); }
 .trace .ok h3 { color: var(--ok-ink); }
 .trace .ok .dot { background: var(--color-success); color: var(--color-success-content); }
-.answer { margin: 0; padding: 0.65rem 0.8rem; border-radius: var(--cq-site-radius-medium);
-  font: 0.8rem/1.55 var(--cq-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.bad .answer { background: var(--bad-bg); }
+.answer { margin: 0; padding: 0.75rem 0.9rem; border-radius: var(--cq-site-radius-medium);
+  font: 0.82rem/1.55 var(--cq-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bad .answer { background: var(--bad-bg); box-shadow: inset 0.25rem 0 var(--color-error); padding-left: 1.1rem; }
 .bad .answer b { color: var(--bad-ink); }
-.ok .answer { background: var(--ok-bg); }
-.gloss { font-size: 0.93rem; color: var(--muted); }
-.entry { width: 100%; border-collapse: collapse; font: 0.8rem/1.55 var(--cq-font-mono); }
+.ok .answer { background: var(--ok-bg); box-shadow: inset 0.25rem 0 var(--color-success); padding-left: 1.1rem; }
+.gloss { font-size: 0.97rem; color: var(--soft); }
+.entry { width: 100%; border-collapse: collapse; font: 0.85rem/1.65 var(--cq-font-mono); }
 .entry th { font-weight: 400; text-align: left; overflow-wrap: anywhere; }
 .entry td { text-align: right; white-space: nowrap; padding-left: 0.75rem; }
 .entry del { color: var(--muted); }
-.entry ins { text-decoration: none; font-weight: 600; }
+.entry ins { text-decoration: none; font-weight: 700; padding: 0.1rem 0.35rem; margin-right: -0.35rem;
+  border-radius: 0.3rem; background: var(--agent); color: var(--on-who); }
+@media (max-width: 420px) { .trace { padding-inline: 1rem; } .trace > li { padding-left: 2.6rem; } }
 
 /* Two agents on either side of the app they share. Each arrow points to it. */
-.together { display: grid; gap: 3.5rem; }
-.peer { position: relative; display: grid; gap: 0.4rem; justify-items: start; }
-.peer p { color: var(--muted); font-size: 0.97rem; }
-.arrow { position: absolute; left: calc(50% - 1.1rem); width: 2.2rem; height: 1.1rem; fill: none;
-  stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.peer:first-child .arrow { bottom: -2.3rem; transform: rotate(90deg); }
-.peer:last-child .arrow { top: -2.3rem; transform: rotate(-90deg); }
+.together { display: grid; gap: 4.25rem; }
+.peer { position: relative; display: grid; gap: 0.45rem; justify-items: start; }
+.peer h3 { font-size: 1.25rem; letter-spacing: -0.015em; }
+.disc { display: grid; place-items: center; width: 4rem; height: 4rem; margin-bottom: 0.5rem;
+  border-radius: 999px; background: var(--on-who); color: var(--agent); }
+.disc .icon-md { width: 2rem; height: 2rem; }
+.arrow { position: absolute; left: calc(50% - 1.5rem); width: 3rem; height: 1.5rem; fill: none;
+  stroke: currentColor; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+.peer:first-child .arrow { bottom: -2.9rem; transform: rotate(90deg); }
+.peer:last-child .arrow { top: -2.9rem; transform: rotate(-90deg); }
 @media (min-width: 960px) {
-  .together { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1fr); gap: 4.5rem;
+  .together { grid-template-columns: minmax(0, 1fr) minmax(0, 1.95fr) minmax(0, 1fr); gap: 5rem;
     align-items: center; }
-  .peer:first-child .arrow, .peer:last-child .arrow { top: calc(50% - 0.55rem); bottom: auto; }
-  .peer:first-child .arrow { left: auto; right: -3.35rem; transform: none; }
-  .peer:last-child .arrow { left: -3.35rem; transform: rotate(180deg); }
+  .peer:first-child .arrow, .peer:last-child .arrow { top: calc(50% - 0.75rem); bottom: auto; }
+  .peer:first-child .arrow { left: auto; right: -4rem; transform: none; }
+  .peer:last-child .arrow { left: -4rem; transform: rotate(180deg); }
 }
-.reading { list-style: none; margin: 0; padding: 0 1.25rem; }
-.reading li { display: grid; grid-template-columns: 1fr auto; gap: 0.2rem 1rem; padding: 0.9rem 0;
+.reading { list-style: none; margin: 0; padding: 0 1.4rem; }
+.reading li { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 1rem; padding: 1.1rem 0;
   border-bottom: 1px solid var(--line); }
-.reading p, .legend span { display: flex; gap: 0.55rem; }
-.reading .icon, .legend .icon { flex: none; margin-top: 0.3em; stroke-width: 2; color: var(--muted); }
+.reading p, .legend span { display: flex; gap: 0.6rem; }
+.reading .icon, .legend .icon { flex: none; margin-top: 0.2em; font-size: 1.1rem; stroke-width: 2; }
 .reading b { font-weight: 600; }
-.reading .summary { grid-column: 1 / -1; color: var(--muted); font-size: 0.93rem; }
-.reading .flag { grid-area: 1 / 2; align-self: start; gap: 0.35rem; padding: 0.1rem 0.5rem;
-  border-radius: var(--cq-site-radius-small); background: var(--wait-bg); color: var(--wait-ink);
-  font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
-.reading .flag .icon { color: inherit; }
+.reading .summary { grid-column: 1 / -1; color: var(--soft); font-size: 0.97rem; }
+.reading .flag { grid-area: 1 / 2; align-self: start; align-items: center; gap: 0.35rem;
+  padding: 0.1rem 0.6rem; border-radius: 0.3em; background: var(--agent); color: var(--on-who);
+  font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.reading .flag .icon { margin: 0; font-size: 0.9rem; }
 @media (max-width: 480px) { .reading .flag { grid-area: auto; justify-self: start; margin-top: 0.25rem; } }
-.legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1.5rem; padding: 0.75rem 1.25rem; font-size: 0.85rem;
-  color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.2rem 1.5rem; padding: 0.85rem 1.4rem; font-size: 0.9rem;
+  color: var(--soft); }
 
-/* The history: who, what and why, for each change */
-.log { list-style: none; margin: 0; padding: 0 1.25rem; }
-.log li { padding: 1.1rem 0 1.2rem; }
+/* The history: who, what and why, for each change. Its spine is a rack of the ratchet's teeth: it
+   only goes forward. */
+.log { position: relative; list-style: none; margin: 0; padding: 0 1.4rem 0 3rem; }
+.log::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 1.25rem; background: var(--violet);
+  border-end-start-radius: var(--cq-site-radius-large);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0H8L20 24H0z'/%3E%3C/svg%3E") 0 0 / 100% 1.5rem no-repeat round; }
+.log li { padding: 1.4rem 0 1.5rem; }
 .log li + li { border-top: 1px solid var(--line); }
-.log-head { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.85rem; color: var(--muted); }
-.log dl { display: grid; gap: 0.3rem; margin: 0.6rem 0 0; }
-.log dl div { display: grid; grid-template-columns: 3.25rem 1fr; }
+.log-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+  font-size: 0.9rem; color: var(--muted); }
+.log dl { display: grid; gap: 0.45rem; margin: 0.75rem 0 0; }
+.log dl div { display: grid; grid-template-columns: 3.5rem 1fr; }
 .log dt { color: var(--muted); }
 .log dd { margin: 0; }
 .log b { font-weight: 600; }
+.log .who { display: inline; white-space: normal; font-weight: 500; padding-block: 0.1em;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
 /* More apps: what you'd ask for, then what each of you does with it. Each card spans three rows of
    the list, so its parts line up with the other cards'. */
-.ideas { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
+.ideas { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; }
 @media (min-width: 900px) { .ideas { grid-template-columns: repeat(3, 1fr); } }
-.ideas li { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0.9rem; padding: 1.25rem;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--cq-site-radius-large); }
-.ideas h3 { display: flex; align-items: center; gap: 0.6rem; }
-.ask { line-height: 1.5; }
-.ask span { display: block; margin-bottom: 0.25rem; color: var(--muted); font-size: 0.85rem; }
-.ideas dl { display: grid; align-content: start; gap: 0.3rem; margin: 0; padding-top: 0.9rem;
-  border-top: 1px solid var(--line); font-size: 0.93rem; color: var(--muted); }
+.ideas li { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 1.1rem; padding: 1.6rem;
+  background: var(--surface); color: var(--color-base-content); border-radius: var(--cq-site-radius-large);
+  box-shadow: 0 1.75rem 3rem -1.75rem rgb(0 0 0 / 0.3); }
+.ideas h3 { display: grid; gap: 0.9rem; font-size: 1.4rem; letter-spacing: -0.02em; line-height: 1.2; }
+.ideas .app { width: 3.5rem; height: 3.5rem; border-radius: 0.95rem; }
+.ideas .app .icon-md { width: 2rem; height: 2rem; }
+.ideas li:nth-child(1) { --app: #711ec6; }
+.ideas li:nth-child(2) { --app: #067a80; }
+.ideas li:nth-child(3) { --app: #a14301; }
+.ask { font-size: 1.05rem; line-height: 1.5; }
+.ask span { display: block; margin-bottom: 0.25rem; color: var(--muted); font-size: 0.9rem; }
+.ideas dl { display: grid; align-content: start; gap: 0.55rem; margin: 0; padding-top: 1.1rem;
+  border-top: 1px solid var(--line); font-size: 0.97rem; line-height: 1.65; }
 .ideas dt, .ideas dd { display: inline; margin: 0; }
-.ideas dt { font-weight: 600; color: var(--color-base-content); }
+.ideas dt.who { font-weight: 600; }
 
-/* Hosted and self-hosted, side by side */
-.hosts { display: grid; gap: 1rem; }
+/* Hosted, on Cliquet's own violet, and self-hosted, on a terminal's dark */
+.hosts { display: grid; gap: 1.25rem; }
 @media (min-width: 900px) { .hosts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.host { display: flex; flex-direction: column; gap: 1rem; min-width: 0; padding: 1.5rem;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--cq-site-radius-large); }
-.host h3 { font-size: 1.25rem; }
-.facts { list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 0.97rem; }
-.facts li { padding: 0.75rem 0; border-top: 1px solid var(--line); }
-.facts b { color: var(--color-base-content); font-weight: 600; }
-.host-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.25rem; margin-top: auto; }
-@media (max-width: 560px) { .host { padding: 1.25rem; } }
+.host { --ring: #fff; display: flex; flex-direction: column; gap: 1.1rem; min-width: 0; padding: 2rem;
+  color: #fff; border-radius: var(--cq-site-radius-large); }
+.host.cloud { background: var(--violet); }
+.host.own { background: var(--night); }
+.host h3 { font: 700 1.9rem/1.1 var(--cq-site-font-display); letter-spacing: -0.03em; }
+.facts { list-style: none; margin: 0; padding: 0; }
+.facts li { padding: 0.85rem 0; border-top: 1px solid color-mix(in oklch, currentColor 28%, transparent); }
+.facts b { font-weight: 700; }
+.host-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem 1.4rem; margin-top: auto; }
+.host .btn-primary { --btn-color: #fff; --btn-fg: oklch(20% 0.05 285); }
+.host .btn-primary:hover { --btn-bg: oklch(93% 0.03 285); }
+@media (max-width: 560px) { .host { padding: 1.5rem 1.25rem; } }
 
 /* Footer */
 /* Ink in both themes, so it reads as the page's end; its links are underlined. The dark
    theme's page is near ink already, so a hairline sets the footer off. */
-.site-footer { --footer-ink: oklch(94.5% 0.005 90); padding-block: 2.25rem; font-size: 0.9rem;
-  background: oklch(17% 0.006 286); border-top: 1px solid var(--line);
+.site-footer { --footer-ink: oklch(94.5% 0.005 90); --ring: var(--footer-ink); --ground: oklch(17% 0.006 286);
+  padding-block: 2.25rem; font-size: 0.9rem; background: var(--ground); border-top: 1px solid var(--line);
   color: color-mix(in srgb, var(--footer-ink) 75%, transparent); }
 .footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
 .footer-inner .brand { color: var(--footer-ink); font-size: 1rem; }
@@ -371,21 +478,27 @@ body:has(> .page-small) { min-height: 100dvh; display: flex; flex-direction: col
 /* Questions */
 .faq { display: grid; gap: 1.5rem; }
 @media (min-width: 960px) { .faq { grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); gap: 4rem; } }
-.faq details { border-bottom: 1px solid var(--line); }
-.faq summary { cursor: pointer; list-style: none; padding: 1rem 0; font-weight: 600; display: flex;
-  justify-content: space-between; gap: 1rem; }
+#faq { padding-top: 1.5rem; }
+.faq details { border-bottom: 1px solid;
+  border-color: color-mix(in oklab, var(--color-base-content) 22%, var(--color-base-100)); }
+.faq summary { cursor: pointer; list-style: none; padding: 1.2rem 0; font-size: 1.15rem; font-weight: 600;
+  letter-spacing: -0.01em; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .faq summary::-webkit-details-marker { display: none; }
-.faq summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size: 1.2rem; line-height: 1; }
+.faq summary::after { content: "+"; flex: none; width: 1.75rem; height: 1.75rem; border-radius: 0.4rem;
+  display: grid; place-items: center; background: var(--violet); color: #fff;
+  font-weight: 500; font-size: 1.2rem; line-height: 1; }
 .faq details[open] summary::after { content: "−"; }
-.faq-a { max-width: 44rem; color: var(--muted); padding-bottom: 1.25rem; display: grid; gap: 0.75rem; }
+.faq-a { max-width: 44rem; color: var(--soft); padding-bottom: 1.5rem; display: grid; gap: 0.75rem; }
 .faq-a b { color: var(--color-base-content); }
 
 /* The page map: short lines on the right edge, opening into the list of sections */
 .pagemap { display: none; }
 @media (min-width: 1200px) {
-  .pagemap { display: block; position: fixed; right: 1.25rem; top: 25vh; z-index: 20; }
-  .pm-lines { display: grid; gap: 0.7rem; justify-items: end; padding: 0.5rem 0; }
-  .pm-lines span { display: block; width: 0.9rem; height: 2px; border-radius: 2px; background: var(--line); }
+  .pagemap { display: block; position: fixed; right: 0.75rem; top: 25vh; z-index: 20; }
+  .pm-lines { display: grid; gap: 0.7rem; justify-items: end; padding: 0.75rem 0.5rem; border-radius: 999px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+  .pm-lines span { display: block; width: 0.9rem; height: 2px; border-radius: 2px;
+    background: color-mix(in oklab, var(--color-base-content) 50%, var(--surface)); }
   .pm-lines span.on { width: 1.4rem; background: var(--color-base-content); }
   .pm-card { position: absolute; right: 0; top: -0.6rem; min-width: 14rem;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--cq-site-radius-large);
@@ -400,18 +513,19 @@ body:has(> .page-small) { min-height: 100dvh; display: flex; flex-direction: col
 
 /* The connector's address, with a copy button. A script shows the buttons: without it, they
    would do nothing. */
-.copy-box { display: flex; align-items: center; gap: 0.6rem; width: 100%; max-width: 100%; min-width: 0;
-  background: var(--color-base-200); border: 1px solid var(--line);
+.copy-box { --ring: var(--cq-accent); display: flex; align-items: center; gap: 0.6rem;
+  width: 100%; max-width: 100%; min-width: 0;
+  background: var(--surface); color: var(--color-base-content);
   border-radius: var(--cq-site-radius-medium); padding: 0.45rem 0.45rem 0.45rem 0.9rem; }
 .copy-box code { flex: 1; min-width: 0; padding-block: 0.25rem; font-size: clamp(0.8rem, 3.7vw, 0.95rem);
   overflow-wrap: anywhere; }
 .copy-btn { flex: none; }
 .copy-btn[hidden] { display: none; }
 
-/* A terminal: dark in both themes, outlined to stand off the dark theme's page */
+/* A terminal: near black in both themes, outlined to stand off its card */
 .cli { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.7rem 0.7rem 0.7rem 0.9rem;
-  border-radius: var(--cq-site-radius-medium); border: 1px solid var(--line);
-  background: oklch(21% 0.006 286); color: oklch(95% 0.005 90); }
+  border-radius: var(--cq-site-radius-medium); border: 1px solid oklch(42% 0.03 285);
+  background: oklch(12% 0.02 285); color: oklch(95% 0.005 90); }
 .cli code { flex: 1; min-width: 0; font-size: 0.8rem; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
   text-align: left; color: inherit; background: none; }
 .cli-ps { color: oklch(78% 0.13 150); }

@@ -36,6 +36,12 @@
     <symbol id="mark" viewBox="-1 -1 34 34">
       <path class="mark-wheel" fill-rule="evenodd" d="M25.0 16.0 L28.9 21.4 L24.3 19.5 L23.8 20.5 L24.5 27.1 L21.4 23.2 L20.5 23.8 L17.8 29.9 L17.1 24.9 L16.0 25.0 L10.6 28.9 L12.5 24.3 L11.5 23.8 L4.9 24.5 L8.8 21.4 L8.2 20.5 L2.1 17.8 L7.1 17.1 L7.0 16.0 L3.1 10.6 L7.7 12.5 L8.2 11.5 L7.5 4.9 L10.6 8.8 L11.5 8.2 L14.2 2.1 L14.9 7.1 L16.0 7.0 L21.4 3.1 L19.5 7.7 L20.5 8.2 L27.1 7.5 L23.2 10.6 L23.8 11.5 L29.9 14.2 L24.9 14.9 Z M21.60 18.42 L15.30 22.06 A2.8 2.8 0 0 1 11.10 19.64 L11.10 12.36 A2.8 2.8 0 0 1 15.30 9.94 L21.60 13.58 A2.8 2.8 0 0 1 21.60 18.42 Z"/>
     </symbol>
+    <!-- The logo's wheel, drawn large: more teeth, in the same proportions. Under a catch, it only
+         turns anticlockwise, as the logo's would. -->
+    <symbol id="wheel" viewBox="-101 -101 202 202"><path d="M87.00 0.00 L98.04 19.69 L85.24 17.40 L84.04 22.52 L89.61 44.39 L77.84 38.87 L75.34 43.50 L75.06 66.07 L65.12 57.69 L61.52 61.52 L55.40 83.25 L47.97 72.58 L43.50 75.34 L31.97 94.75 L27.56 82.52 L22.52 84.04 L6.36 99.80 L5.26 86.84 L0.00 87.00 L-19.69 98.04 L-17.40 85.24 L-22.52 84.04 L-44.39 89.61 L-38.87 77.84 L-43.50 75.34 L-66.07 75.06 L-57.69 65.12 L-61.52 61.52 L-83.25 55.40 L-72.58 47.97 L-75.34 43.50 L-94.75 31.97 L-82.52 27.56 L-84.04 22.52 L-99.80 6.36 L-86.84 5.26 L-87.00 0.00 L-98.04 -19.69 L-85.24 -17.40 L-84.04 -22.52 L-89.61 -44.39 L-77.84 -38.87 L-75.34 -43.50 L-75.06 -66.07 L-65.12 -57.69 L-61.52 -61.52 L-55.40 -83.25 L-47.97 -72.58 L-43.50 -75.34 L-31.97 -94.75 L-27.56 -82.52 L-22.52 -84.04 L-6.36 -99.80 L-5.26 -86.84 L-0.00 -87.00 L19.69 -98.04 L17.40 -85.24 L22.52 -84.04 L44.39 -89.61 L38.87 -77.84 L43.50 -75.34 L66.07 -75.06 L57.69 -65.12 L61.52 -61.52 L83.25 -55.40 L72.58 -47.97 L75.34 -43.50 L94.75 -31.97 L82.52 -27.56 L84.04 -22.52 L99.80 -6.36 L86.84 -5.26 Z"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7.5V17a3 3 0 0 0 3 3h11a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2H6.5a2.5 2.5 0 0 1 0-5H17"/><path d="M16 14h.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 4.7v13.6c3.5-.2 6.5.3 8.5 1.8 2-1.5 5-2 8.5-1.8V4.7C17 4.5 14 5 12 6.5zM12 6.5v13.6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13v1M15 13v1M9 17h6"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
@@ -115,10 +121,10 @@
   </nav>
 
   <main id="content" tabindex="-1">
-    <section class="intro shell" aria-labelledby="intro-title">
-      <div class="intro-grid">
-        <div>
-          <h1 id="intro-title">Apps for you and your agents.</h1>
+    <section class="opening" aria-labelledby="intro-title">
+      <div class="intro shell">
+        <h1 id="intro-title">Apps for <span class="who you">you</span> and <span class="who agent">your agents</span>.</h1>
+        <div class="intro-copy">
           <p class="lead">Describe a process, and your agent builds the app. Cliquet runs it, checks your rules on every change and keeps the history.</p>
           <div class="intro-ctas">
             <a class="btn btn-primary" href="https://app.cliquet.dev/signup">Get started free</a>
@@ -128,6 +134,7 @@
             <span class="logos" title="Claude, ChatGPT, Codex, Gemini, Hermes, opencode, pi and any MCP client"><span class="sr-only">It works with Claude, ChatGPT, Codex, Gemini, Hermes, opencode, pi and any MCP client.</span><svg class="logo" aria-hidden="true"><use href="#l-claude"/></svg><svg class="logo" aria-hidden="true"><use href="#l-openai"/></svg><svg class="logo" aria-hidden="true"><use href="#l-gemini"/></svg><svg class="logo" aria-hidden="true"><use href="#l-hermes"/></svg><svg class="logo" aria-hidden="true"><use href="#l-opencode"/></svg><svg class="logo" aria-hidden="true"><use href="#l-pi"/></svg></span></p>
         </div>
         <figure class="shot">
+          <svg class="wheel" aria-hidden="true"><use href="#wheel"/></svg>
           <picture>
             <source media="(max-width: 559.98px) and (prefers-color-scheme: dark)" srcset="/screens/ledger-phone-dark.webp" width="780" height="1208">
             <source media="(max-width: 559.98px)" srcset="/screens/ledger-phone-light.webp" width="780" height="1208">
@@ -138,25 +145,26 @@
           <figcaption>A real Cliquet app, with example data: a household ledger. <a href="https://github.com/etiennecrb/cliquet/tree/main/packages/server/src/cliquet_server/builder/examples/ledger">See its code</a></figcaption>
         </figure>
       </div>
-      <ul class="points">
-        <li><svg class="icon-md" aria-hidden="true"><use href="#i-phone"/></svg><div><b>You use the app's screens</b><span>On your phone, in a browser or inside your AI assistant.</span></div></li>
-        <li><svg class="icon-md" aria-hidden="true"><use href="#i-plug"/></svg><div><b>Your agents use it over MCP</b><span>MCP is the standard that lets an assistant use outside tools.</span></div></li>
-        <li><svg class="icon-md" aria-hidden="true"><use href="#i-bot"/></svg><div><b>You bring the AI</b><span>Cliquet runs no model. Keep the agents you already use.</span></div></li>
-      </ul>
     </section>
 
-    <section id="what" class="block band" aria-labelledby="what-title">
+    <ul class="points shell">
+      <li><span class="chip you"><svg class="icon-md" aria-hidden="true"><use href="#i-phone"/></svg></span><div><b>You use the app's screens</b><span>On your phone, in a browser or inside your AI assistant.</span></div></li>
+      <li><span class="chip agent"><svg class="icon-md" aria-hidden="true"><use href="#i-plug"/></svg></span><div><b>Your agents use it over MCP</b><span>MCP is the standard that lets an assistant use outside tools.</span></div></li>
+      <li><span class="chip cliquet"><svg class="icon-md" aria-hidden="true"><use href="#i-bot"/></svg></span><div><b>You bring the AI</b><span>Cliquet runs no model. Keep the agents you already use.</span></div></li>
+    </ul>
+
+    <section id="what" class="block" aria-labelledby="what-title">
       <div class="shell">
         <div class="section-head">
-          <h2 id="what-title"><span>AI makes software cheap to build.</span> <span>Cliquet makes it practical to run.</span></h2>
+          <h2 id="what-title"><span>AI makes software cheap to build.</span> <span class="punch">Cliquet makes it practical to run.</span></h2>
           <p class="sub">Every app needs the same things around it. Cliquet provides them once, so your agent only writes what is specific to your process.</p>
         </div>
         <div>
           <ul class="base-apps" aria-label="Your apps">
-            <li>Household ledger</li>
-            <li>Reading list</li>
-            <li>Release schedule</li>
-            <li class="next">Your next app</li>
+            <li><span class="app ledger"><svg class="icon" aria-hidden="true"><use href="#i-wallet"/></svg></span>Household ledger</li>
+            <li><span class="app reading-app"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg></span>Reading list</li>
+            <li><span class="app release"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg></span>Release schedule</li>
+            <li class="next"><span class="app"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></span>Your next app</li>
           </ul>
           <div class="base">
             <p class="base-title"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><b>Cliquet</b> <span>What you don't have to rebuild for each app</span></p>
@@ -172,55 +180,57 @@
       </div>
     </section>
 
-    <section id="rules" class="block shell split" aria-labelledby="rules-title">
-      <div class="split-copy">
-        <h2 id="rules-title">Your rules hold, even when your agent forgets.</h2>
-        <p class="sub">A rule in a prompt or a skill is advice. A rule in the app is checked on every change, whichever agent makes it.</p>
-        <p>When a change breaks a rule, Cliquet saves none of it and tells the agent why. The agent can then fix it and try again.</p>
-        <p>Agents still make mistakes. They can't break your rules, and when one gets something else wrong, you can <a href="#history">undo it</a>.</p>
-      </div>
-      <figure class="example">
-        <figcaption><b>Household ledger</b><span>The rule: every entry must balance</span></figcaption>
-        <ol class="trace">
-          <li>
-            <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-pen"/></svg></span>
-            <h3>An agent tries to save a shop receipt</h3>
-            <table class="entry">
-              <tbody>
-                <tr><th scope="row">Assets:<wbr>Bank:<wbr>Checking</th><td>-62.40 EUR</td></tr>
-                <tr><th scope="row">Expenses:<wbr>Living:<wbr>Essentials</th><td>50.00 EUR</td></tr>
-                <tr><th scope="row">Expenses:<wbr>Living:<wbr>Extras</th><td>10.40 EUR</td></tr>
-              </tbody>
-            </table>
-          </li>
-          <li class="bad">
-            <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-x"/></svg></span>
-            <h3>Cliquet refuses it, and says why</h3>
-            <pre class="answer">Refused by: The ledger passes Beancount's check, balance assertions included
+    <section id="rules" class="block night" aria-labelledby="rules-title">
+      <div class="shell split">
+        <div class="split-copy">
+          <h2 id="rules-title">Your rules hold, even when your agent forgets.</h2>
+          <p class="sub">A rule in a prompt or a skill is advice. A rule in the app is checked on every change, whichever agent makes it.</p>
+          <p>When a change breaks a rule, Cliquet saves none of it and tells the agent why. The agent can then fix it and try again.</p>
+          <p>Agents still make mistakes. They can't break your rules, and when one gets something else wrong, you can <a href="#history">undo it</a>.</p>
+        </div>
+        <figure class="example">
+          <figcaption><b>Household ledger</b><span>The rule: every entry must balance</span></figcaption>
+          <ol class="trace">
+            <li>
+              <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-pen"/></svg></span>
+              <h3><span class="who agent">An agent</span> tries to save a shop receipt</h3>
+              <table class="entry">
+                <tbody>
+                  <tr><th scope="row">Assets:<wbr>Bank:<wbr>Checking</th><td>-62.40 EUR</td></tr>
+                  <tr><th scope="row">Expenses:<wbr>Living:<wbr>Essentials</th><td>50.00 EUR</td></tr>
+                  <tr><th scope="row">Expenses:<wbr>Living:<wbr>Extras</th><td>10.40 EUR</td></tr>
+                </tbody>
+              </table>
+            </li>
+            <li class="bad">
+              <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-x"/></svg></span>
+              <h3><span class="who cliquet">Cliquet</span> refuses it, and says why</h3>
+              <pre class="answer">Refused by: The ledger passes Beancount's check, balance assertions included
   - ledger.beancount:2416: <b>Transaction does not balance: (-2.00 EUR)</b>
 …
 Nothing was kept: fix the program, then send it again.</pre>
-            <p class="gloss">€62.40 left the bank, but only €60.40 is accounted for.</p>
-          </li>
-          <li>
-            <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-pen"/></svg></span>
-            <h3>The agent fixes the entry</h3>
-            <table class="entry">
-              <tbody>
-                <tr><th scope="row">Expenses:<wbr>Living:<wbr>Extras</th><td><del><span class="sr-only">was </span>10.40</del> <ins><span class="sr-only">now </span>12.40 EUR</ins></td></tr>
-              </tbody>
-            </table>
-          </li>
-          <li class="ok">
-            <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
-            <h3>The change is saved</h3>
-            <pre class="answer">Kept as one change, commit 803c188…</pre>
-          </li>
-        </ol>
-      </figure>
+              <p class="gloss">€62.40 left the bank, but only €60.40 is accounted for.</p>
+            </li>
+            <li>
+              <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-pen"/></svg></span>
+              <h3><span class="who agent">The agent</span> fixes the entry</h3>
+              <table class="entry">
+                <tbody>
+                  <tr><th scope="row">Expenses:<wbr>Living:<wbr>Extras</th><td><del><span class="sr-only">was </span>10.40</del> <ins><span class="sr-only">now </span>12.40 EUR</ins></td></tr>
+                </tbody>
+              </table>
+            </li>
+            <li class="ok">
+              <span class="dot" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+              <h3>The change is saved</h3>
+              <pre class="answer">Kept as one change, commit 803c188…</pre>
+            </li>
+          </ol>
+        </figure>
+      </div>
     </section>
 
-    <section id="agents" class="block band" aria-labelledby="agents-title">
+    <section id="agents" class="block agents-band" aria-labelledby="agents-title">
       <div class="shell">
         <div class="section-head">
           <h2 id="agents-title">Give your agents a shared place to work.</h2>
@@ -228,7 +238,7 @@ Nothing was kept: fix the program, then send it again.</pre>
         </div>
         <div class="together">
           <div class="peer">
-            <svg class="icon-md" aria-hidden="true"><use href="#i-laptop"/></svg>
+            <span class="disc"><svg class="icon-md" aria-hidden="true"><use href="#i-laptop"/></svg></span>
             <h3>An agent on your laptop</h3>
             <p>You ask for articles on heat pumps. It searches the web and saves what it finds to the app.</p>
             <svg class="arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
@@ -254,7 +264,7 @@ Nothing was kept: fix the program, then send it again.</pre>
             <p class="legend"><span><svg class="icon" aria-hidden="true"><use href="#i-laptop"/></svg>saved from the laptop</span><span><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg>added from the phone</span></p>
           </figure>
           <div class="peer">
-            <svg class="icon-md" aria-hidden="true"><use href="#i-phone"/></svg>
+            <span class="disc"><svg class="icon-md" aria-hidden="true"><use href="#i-phone"/></svg></span>
             <h3>Claude on your phone</h3>
             <p>Later, you ask what's new. It opens the same app, summarises the articles and flags the interesting ones.</p>
             <svg class="arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
@@ -264,38 +274,40 @@ Nothing was kept: fix the program, then send it again.</pre>
       </div>
     </section>
 
-    <section id="history" class="block shell split flip" aria-labelledby="history-title">
-      <div class="split-copy">
-        <h2 id="history-title">See who changed what, and why. Undo what's wrong.</h2>
-        <p class="sub">Cliquet records each accepted change as a git commit. It says who made it and what changed, and agents add a short note on why.</p>
-        <p>To undo a change, ask your assistant, or open it in the app's history and click <b>Undo this change</b>. An undo is a new change, checked against the same rules. Nothing is erased.</p>
-        <p>You can undo your own changes, and an app's owner can undo anyone's. <a href="/docs/history/">More on history and undo</a></p>
-        <p class="aside"><b>For developers:</b> think of it as git and CI/CD for everything your agents do that isn't code. An app is one Python file. Publishing it runs its tests, then checks every rule against the live data. <a href="/docs/guides/architecture/">Read the architecture</a></p>
+    <section id="history" class="block" aria-labelledby="history-title">
+      <div class="shell split flip">
+        <div class="split-copy">
+          <h2 id="history-title">See who changed what, and why. Undo what's wrong.</h2>
+          <p class="sub">Cliquet records each accepted change as a git commit. It says who made it and what changed, and agents add a short note on why.</p>
+          <p>To undo a change, ask your assistant, or open it in the app's history and click <b>Undo this change</b>. An undo is a new change, checked against the same rules. Nothing is erased.</p>
+          <p>You can undo your own changes, and an app's owner can undo anyone's. <a href="/docs/history/">More on history and undo</a></p>
+          <p class="aside"><b>For developers:</b> think of it as git and CI/CD for everything your agents do that isn't code. An app is one Python file. Publishing it runs its tests, then checks every rule against the live data. <a href="/docs/guides/architecture/">Read the architecture</a></p>
+        </div>
+        <figure class="example">
+          <figcaption><b>Household ledger</b><span>History, latest first</span></figcaption>
+          <ol class="log">
+            <li>
+              <p class="log-head"><time datetime="2026-11-09T08:15Z">9 Nov 2026, 08:15</time><code>0c369b5</code></p>
+              <dl>
+                <div><dt>Who</dt><dd><span class="who you">sam</span></dd></div>
+                <div><dt>What</dt><dd><b>Undid <code>803c188</code></b>, the receipt below</dd></div>
+                <div><dt>Why</dt><dd>already in the bank statement</dd></div>
+              </dl>
+            </li>
+            <li>
+              <p class="log-head"><time datetime="2026-11-05T18:02Z">5 Nov 2026, 18:02</time><code>803c188</code></p>
+              <dl>
+                <div><dt>Who</dt><dd><span class="who agent">sam, with the token “laptop agent”</span></dd></div>
+                <div><dt>What</dt><dd><b>Added an entry</b>, corner shop, 62.40 EUR</dd></div>
+                <div><dt>Why</dt><dd>corner shop receipt of 4 November</dd></div>
+              </dl>
+            </li>
+          </ol>
+        </figure>
       </div>
-      <figure class="example">
-        <figcaption><b>Household ledger</b><span>History, latest first</span></figcaption>
-        <ol class="log">
-          <li>
-            <p class="log-head"><time datetime="2026-11-09T08:15Z">9 Nov 2026, 08:15</time><code>0c369b5</code></p>
-            <dl>
-              <div><dt>Who</dt><dd>sam</dd></div>
-              <div><dt>What</dt><dd><b>Undid <code>803c188</code></b>, the receipt below</dd></div>
-              <div><dt>Why</dt><dd>already in the bank statement</dd></div>
-            </dl>
-          </li>
-          <li>
-            <p class="log-head"><time datetime="2026-11-05T18:02Z">5 Nov 2026, 18:02</time><code>803c188</code></p>
-            <dl>
-              <div><dt>Who</dt><dd>sam, with the token “laptop agent”</dd></div>
-              <div><dt>What</dt><dd><b>Added an entry</b>, corner shop, 62.40 EUR</dd></div>
-              <div><dt>Why</dt><dd>corner shop receipt of 4 November</dd></div>
-            </dl>
-          </li>
-        </ol>
-      </figure>
     </section>
 
-    <section id="examples" class="block band" aria-labelledby="examples-title">
+    <section id="examples" class="block you-band" aria-labelledby="examples-title">
       <div class="shell">
         <div class="section-head">
           <h2 id="examples-title">Start with a list you already keep.</h2>
@@ -303,70 +315,72 @@ Nothing was kept: fix the program, then send it again.</pre>
         </div>
         <ul class="ideas">
           <li>
-            <h3><svg class="icon-md" aria-hidden="true"><use href="#i-film"/></svg>A watch list</h3>
+            <h3><span class="app"><svg class="icon-md" aria-hidden="true"><use href="#i-film"/></svg></span>A watch list</h3>
             <p class="ask"><span>You ask your assistant</span> <q>Make a watch list for films and series. Keep who suggested each one. No title twice.</q></p>
             <dl>
-              <div><dt>You</dt> <dd>tick off what you've seen.</dd></div>
-              <div><dt>Your agent</dt> <dd>adds what friends suggest, and picks one for tonight.</dd></div>
+              <div><dt class="who you">You</dt> <dd>tick off what you've seen.</dd></div>
+              <div><dt class="who agent">Your agent</dt> <dd>adds what friends suggest, and picks one for tonight.</dd></div>
             </dl>
           </li>
           <li>
-            <h3><svg class="icon-md" aria-hidden="true"><use href="#i-cart"/></svg>A shopping list</h3>
+            <h3><span class="app"><svg class="icon-md" aria-hidden="true"><use href="#i-cart"/></svg></span>A shopping list</h3>
             <p class="ask"><span>You ask your assistant</span> <q>Make a shopping list for the four of us. One line for each item. Anyone can tick it off.</q></p>
             <dl>
-              <div><dt>You</dt> <dd>tick things off in the shop, on your phone.</dd></div>
-              <div><dt>Your agent</dt> <dd>adds what a recipe needs.</dd></div>
+              <div><dt class="who you">You</dt> <dd>tick things off in the shop, on your phone.</dd></div>
+              <div><dt class="who agent">Your agent</dt> <dd>adds what a recipe needs.</dd></div>
             </dl>
           </li>
           <li>
-            <h3><svg class="icon-md" aria-hidden="true"><use href="#i-calendar"/></svg>A team's release schedule</h3>
+            <h3><span class="app"><svg class="icon-md" aria-hidden="true"><use href="#i-calendar"/></svg></span>A team's release schedule</h3>
             <p class="ask"><span>You ask your assistant</span> <q>Make a release schedule for our team. No release on a Friday. Only I can set a freeze.</q></p>
             <dl>
-              <div><dt>You</dt> <dd>see the week, and set the next freeze.</dd></div>
-              <div><dt>Your agent</dt> <dd>books a slot when a release is ready.</dd></div>
+              <div><dt class="who you">You</dt> <dd>see the week, and set the next freeze.</dd></div>
+              <div><dt class="who agent">Your agent</dt> <dd>books a slot when a release is ready.</dd></div>
             </dl>
           </li>
         </ul>
       </div>
     </section>
 
-    <section id="hosting" class="block shell" aria-labelledby="hosting-title">
-      <div class="section-head">
-        <h2 id="hosting-title">Use it hosted, or run it yourself.</h2>
-        <p class="sub">Both run the same open-source code.</p>
-      </div>
-      <div class="hosts">
-        <div class="host">
-          <h3>Hosted</h3>
-          <p>Create an account, then add this address to your AI assistant.</p>
-          <div class="copy-box">
-            <code id="address">https://<wbr>app.cliquet.dev<wbr>/me/mcp</code>
-            <button class="btn btn-sm btn-signin copy-btn" type="button" data-copy="https://app.cliquet.dev/me/mcp" aria-describedby="address" hidden>Copy</button>
+    <section id="hosting" class="block" aria-labelledby="hosting-title">
+      <div class="shell">
+        <div class="section-head">
+          <h2 id="hosting-title">Use it hosted, or run it yourself.</h2>
+          <p class="sub">Both run the same open-source code.</p>
+        </div>
+        <div class="hosts">
+          <div class="host cloud">
+            <h3>Hosted</h3>
+            <p>Create an account, then add this address to your AI assistant.</p>
+            <div class="copy-box">
+              <code id="address">https://<wbr>app.cliquet.dev<wbr>/me/mcp</code>
+              <button class="btn btn-sm btn-signin copy-btn" type="button" data-copy="https://app.cliquet.dev/me/mcp" aria-describedby="address" hidden>Copy</button>
+            </div>
+            <ul class="facts">
+              <li><b>Free, up to 60 minutes of sandbox time a month.</b> That is the time your apps' code and your agents' programs spend running. An app nobody is using takes none.</li>
+              <li>Nothing to install, and nothing to keep running.</li>
+              <li>You, your agents and the people you share with can reach your apps from any device.</li>
+              <li>You can download each app at any time, with its data and its history.</li>
+            </ul>
+            <p class="host-links"><a class="btn btn-primary" href="https://app.cliquet.dev/signup">Get started free</a> <a href="/docs/agents/">How to connect your assistant</a></p>
           </div>
-          <ul class="facts">
-            <li><b>Free, up to 60 minutes of sandbox time a month.</b> That is the time your apps' code and your agents' programs spend running. An app nobody is using takes none.</li>
-            <li>Nothing to install, and nothing to keep running.</li>
-            <li>You, your agents and the people you share with can reach your apps from any device.</li>
-            <li>You can download each app at any time, with its data and its history.</li>
-          </ul>
-          <p class="host-links"><a class="btn btn-primary" href="https://app.cliquet.dev/signup">Get started free</a> <a href="/docs/agents/">How to connect your assistant</a></p>
+          <div class="host own" id="self-host">
+            <h3>Self-hosted</h3>
+            <p>One command connects Claude Code and starts a server on your machine, with no account.</p>
+            <div class="cli"><code id="command"><span class="cli-ps" aria-hidden="true">$ </span>claude mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp</code><button class="btn btn-sm copy-btn" type="button" data-copy="claude mcp add cliquet -- uvx --refresh --from &quot;git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server&quot; cliquet-server mcp" aria-describedby="command" hidden>Copy</button></div>
+            <ul class="facts">
+              <li><b>No monthly limit, unless you set one.</b> You need macOS or Linux, uv, git, and Chrome or Chromium for screenshots.</li>
+              <li>This local server is a preview, to try Cliquet. It runs app code as you, with no sandbox, so only run apps you build yourself.</li>
+              <li>Only agents on your machine can reach it. For your phone or your team, run a server with <a href="/docs/guides/self-hosting/compose/">Docker Compose</a> or <a href="/docs/guides/self-hosting/fly/">on Fly</a>.</li>
+            </ul>
+            <p class="host-links"><a href="/docs/guides/self-hosting/start/">Commands for Codex, Gemini CLI and others</a> <a href="/docs/guides/self-hosting/">Self-hosting guides</a></p>
+          </div>
         </div>
-        <div class="host" id="self-host">
-          <h3>Self-hosted</h3>
-          <p>One command connects Claude Code and starts a server on your machine, with no account.</p>
-          <div class="cli"><code id="command"><span class="cli-ps" aria-hidden="true">$ </span>claude mcp add cliquet -- uvx --refresh --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server mcp</code><button class="btn btn-sm copy-btn" type="button" data-copy="claude mcp add cliquet -- uvx --refresh --from &quot;git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server&quot; cliquet-server mcp" aria-describedby="command" hidden>Copy</button></div>
-          <ul class="facts">
-            <li><b>No monthly limit, unless you set one.</b> You need macOS or Linux, uv, git, and Chrome or Chromium for screenshots.</li>
-            <li>This local server is a preview, to try Cliquet. It runs app code as you, with no sandbox, so only run apps you build yourself.</li>
-            <li>Only agents on your machine can reach it. For your phone or your team, run a server with <a href="/docs/guides/self-hosting/compose/">Docker Compose</a> or <a href="/docs/guides/self-hosting/fly/">on Fly</a>.</li>
-          </ul>
-          <p class="host-links"><a href="/docs/guides/self-hosting/start/">Commands for Codex, Gemini CLI and others</a> <a href="/docs/guides/self-hosting/">Self-hosting guides</a></p>
-        </div>
+        <p class="after">Licences: AGPL-3.0-only for the server, Apache-2.0 for everything your apps import. <a href="https://github.com/etiennecrb/cliquet#licences">See each part's licence</a></p>
       </div>
-      <p class="after">Licences: AGPL-3.0-only for the server, Apache-2.0 for everything your apps import. <a href="https://github.com/etiennecrb/cliquet#licences">See each part's licence</a></p>
     </section>
 
-    <section id="faq" class="block band" aria-labelledby="faq-title">
+    <section id="faq" class="block" aria-labelledby="faq-title">
       <div class="shell faq">
         <h2 id="faq-title">Questions</h2>
         <div>
