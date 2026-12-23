@@ -26,6 +26,7 @@ from cliquet_server.executor import (
     SandboxError,
     SandboxFault,
     SdkArchive,
+    Traffic,
     owned,
     save_or_destroy,
     wait_until_healthy,
@@ -63,6 +64,10 @@ SOCKET_WAIT = 60.0
 MAX_SOCKET_PATH = 100
 # How many owners' containers are set up at once: each is a create, an install and a wait.
 SETUPS_AT_ONCE = 4
+# How long a call waits for its container, idle and being stopped, before it is told to come
+# back: Docker kills one that takes 10 seconds to stop.
+HELD_FOR = 20.0
+STOPPING = "the sandbox was idle, and is being stopped: make the call again in a minute"
 # The API of Docker Engine 26, the first to mount one subfolder of a volume. An older daemon
 # ignores the subfolder and mounts the whole volume, with every owner's socket, so a container
 # that needs one is made through this version, which an older daemon refuses.
@@ -342,11 +347,12 @@ class DockerExecutor:
         self._memory = memory_mb * 2**20
         # A scratch folder for Chromium, the previews and uv's cache, which the root lacks.
         self._tmpfs = max(64, memory_mb // 4)
-        # When each owner's sandbox last took a call, to stop the ones left idle.
+        # The calls under way in each owner's sandbox, and when it last took one, to stop the
+        # ones left idle.
         self._idle = idle_seconds
         self._monotonic = monotonic or time.monotonic
+        self._traffic: dict[str, Traffic] = {}
         self._used: dict[str, float] = {}
-        self._calls: dict[str, int] = {}
         self._stopping = threading.Event()
         self._sweeper = self._start_sweeper()
 
@@ -375,17 +381,22 @@ class DockerExecutor:
         with self._locks_guard:
             owners = list(self._clients)
         for owner in owners:
-            last = self._used.get(owner)
-            if self._calls.get(owner, 0) or last is None or now - last < self._idle:
-                continue
-            name = self._name(owner)
-            try:
-                self._api.stop(name)
-            except SandboxError as error:
-                _log.warning("sandbox %s: not stopped after %s s idle: %s", name, self._idle, error)
-                continue
-            self._used.pop(owner, None)
-            _log.info("sandbox %s: stopped after %s s idle", name, self._idle)
+            # A call that comes while its container is being stopped waits, then wakes it.
+            with self._traffic_in(owner).hold(0) as idle:
+                last = self._used.get(owner)
+                if idle and last is not None and now - last >= self._idle:
+                    self._stop(owner)
+
+    def _stop(self, owner: str) -> None:
+        """Stop the owner's idle container. Expects its new calls to be held back."""
+        name = self._name(owner)
+        try:
+            self._api.stop(name)
+        except SandboxError as error:
+            _log.warning("sandbox %s: not stopped after %s s idle: %s", name, self._idle, error)
+            return
+        self._used.pop(owner, None)
+        _log.info("sandbox %s: stopped after %s s idle", name, self._idle)
 
     def sweep(self, owners: set[str]) -> None:
         """Remove the containers and volumes of owners the server no longer has."""
@@ -565,13 +576,16 @@ class DockerExecutor:
     def _call_in(self, owner: str) -> Generator[None]:
         """A call to the owner's container: it may not be stopped until the call ends, and may
         rest once it has been idle long enough after."""
-        self._calls[owner] = self._calls.get(owner, 0) + 1
-        self._note_used(owner)
-        try:
-            yield
-        finally:
-            self._calls[owner] = max(0, self._calls.get(owner, 0) - 1)
+        with self._traffic_in(owner).call(HELD_FOR, STOPPING):
             self._note_used(owner)
+            try:
+                yield
+            finally:
+                self._note_used(owner)
+
+    def _traffic_in(self, owner: str) -> Traffic:
+        with self._locks_guard:
+            return self._traffic.setdefault(owner, Traffic())
 
     def _ready(
         self,

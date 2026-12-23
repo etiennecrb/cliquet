@@ -38,6 +38,7 @@ from cliquet_server.executor import (
     SandboxError,
     SandboxFault,
     SdkArchive,
+    Traffic,
     owned,
     save_or_destroy,
     wait_until_healthy,
@@ -374,50 +375,6 @@ def shared_name(prefix: str) -> str:
     return f"{prefix}{SHARED}{secrets.token_hex(random // 2 + 1)[:random]}"
 
 
-class _Traffic:
-    """The calls under way in one Sprite, and the way to hold new ones back while it is set
-    up again."""
-
-    def __init__(self) -> None:
-        self._changed = threading.Condition()
-        self._calls = 0
-        self._held = False
-
-    @property
-    def held(self) -> bool:
-        """Whether new calls are held back now."""
-        return self._held
-
-    @contextlib.contextmanager
-    def call(self, patience: float) -> Generator[None]:
-        """A call, which begins once the Sprite takes calls: `SandboxAway` if it takes none
-        for `patience` seconds."""
-        with self._changed:
-            if not self._changed.wait_for(lambda: not self._held, patience):
-                raise SandboxAway(REBUILDING)
-            self._calls += 1
-        try:
-            yield
-        finally:
-            with self._changed:
-                self._calls -= 1
-                self._changed.notify_all()
-
-    @contextlib.contextmanager
-    def hold(self, patience: float) -> Generator[bool]:
-        """Hold new calls back for the block, which starts once the calls under way have
-        ended, or after `patience` seconds: it is told whether they all ended."""
-        with self._changed:
-            self._held = True
-            idle = self._changed.wait_for(lambda: not self._calls, patience)
-        try:
-            yield idle
-        finally:
-            with self._changed:
-                self._held = False
-                self._changed.notify_all()
-
-
 @dataclass(eq=False)
 class _Sprite:
     """What this server keeps of one Sprite, by its name, until it destroys it."""
@@ -425,7 +382,7 @@ class _Sprite:
     # Taken after an owner's lock: a Sprite is set up once, whoever asks.
     lock: threading.Lock = field(default_factory=threading.Lock)
     # The calls under way in it.
-    traffic: _Traffic = field(default_factory=_Traffic)
+    traffic: Traffic = field(default_factory=Traffic)
     # When its setup last failed, and why: the owners who waited for it are told, rather than
     # each try it again in turn.
     failure: tuple[float, SandboxError] | None = None
@@ -969,7 +926,7 @@ class SpritesExecutor:
         held = self._held(owner)
         if held is None:
             return contextlib.nullcontext()
-        return self._traffic_in(held.sprite).call(self._held_for)
+        return self._traffic_in(held.sprite).call(self._held_for, REBUILDING)
 
     def _set_up_if_needed(self, name: str) -> None:
         """Set the Sprite up again if it is not as the database says, as `_setup_needed`
@@ -1105,7 +1062,7 @@ class SpritesExecutor:
         with self._locks_guard:
             return self._sprites.setdefault(name, _Sprite())
 
-    def _traffic_in(self, name: str) -> _Traffic:
+    def _traffic_in(self, name: str) -> Traffic:
         return self._sprite(name).traffic
 
     def _lock_for(self, owner: str) -> threading.Lock:

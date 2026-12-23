@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,7 @@ import pytest
 from cliquet.execution import Answer, Call, Finished, Limits, Namespace, Program, Returned
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
+from cliquet_server import docker
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, SandboxInfo, Shard
 from cliquet_server.docker import (
@@ -876,6 +878,85 @@ def test_a_busy_container_is_not_stopped(
     now[0] = 122.0
     executor.stop_idle()
     assert ("stop", "cliquet-etienne") in engine.calls
+    executor.close()
+
+
+class SlowLogin(str):
+    """A login that gives the other threads a turn each time it is looked up: a count several of
+    them keep by login, without a lock, is then wrong."""
+
+    def __hash__(self) -> int:
+        os.sched_yield()
+        return super().__hash__()
+
+
+def test_a_container_isn_t_stopped_under_the_last_of_many_calls(
+    sockets: Path, database: Database, fake_waits: FakeWaits
+) -> None:
+    now = [0.0]
+    engine = FakeEngine()
+    executor = executor_with(engine, sockets, database, idle_seconds=60, monotonic=lambda: now[0])
+    client = executor.sandbox(SlowLogin("etienne"))
+    all_in, ends = threading.Barrier(9), [threading.Event() for _ in range(8)]
+
+    def call(end: threading.Event) -> None:
+        with client._calls():
+            all_in.wait(timeout=30)
+            end.wait(timeout=30)
+
+    callers = [threading.Thread(target=call, args=(end,)) for end in ends]
+    for caller in callers:
+        caller.start()
+    all_in.wait(timeout=30)
+    # All but one end, one at a time.
+    for caller, end in list(zip(callers, ends, strict=True))[:-1]:
+        end.set()
+        caller.join(timeout=30)
+    now[0] = 61.0
+    executor.stop_idle()
+    assert not any(call[0] == "stop" for call in engine.calls)
+    ends[-1].set()
+    callers[-1].join(timeout=30)
+    now[0] = 122.0
+    executor.stop_idle()
+    assert ("stop", "cliquet-etienne") in engine.calls
+    executor.close()
+
+
+def test_a_call_waits_for_an_idle_stop_to_end(
+    sockets: Path,
+    database: Database,
+    fake_waits: FakeWaits,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    engine = FakeEngine()
+    executor = executor_with(engine, sockets, database, idle_seconds=60, monotonic=lambda: now[0])
+    client = executor.sandbox("etienne")
+    entered = threading.Event()
+
+    def call() -> None:
+        with client._calls():
+            entered.set()
+
+    caller = threading.Thread(target=call)
+
+    def stop(container: str, *, wait: int = 10) -> None:
+        caller.start()
+        # Sent now, it would find a container that no longer answers and can't be woken yet.
+        assert not entered.wait(timeout=0.05)
+        with monkeypatch.context() as short:
+            short.setattr(docker, "HELD_FOR", 0.0)
+            with pytest.raises(SandboxAway, match="is being stopped") as held, client._calls():
+                pass
+        assert held.value.passes
+
+    engine.stop = stop  # type: ignore[method-assign]
+    now[0] = 61.0
+    executor.stop_idle()
+    # Now it goes through, and its retry wakes the container.
+    assert entered.wait(timeout=30)
+    caller.join(timeout=30)
     executor.close()
 
 
