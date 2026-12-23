@@ -613,6 +613,26 @@ def test_an_app_that_could_take_the_sdk_from_an_index_is_refused_before_uv_runs(
     assert not (tmp_path / "uv.log").exists()
 
 
+def test_a_command_without_uv_or_its_python_says_so(tmp_path: Path) -> None:
+    app_dir, _ = an_app_as_the_server_keeps_it(tmp_path)
+    env = with_a_fake_uv(tmp_path)
+    fake_uv = tmp_path / "bin" / "uv"
+    finds = f'echo "{sys.executable}" ;;'
+    assert finds in fake_uv.read_text()
+    fake_uv.write_text(fake_uv.read_text().replace(finds, 'echo "no Python here" >&2; exit 2 ;;'))
+    lost = run_cliquet(env, "check", str(app_dir))
+    assert (lost.returncode, lost.stderr) == (
+        1,
+        "cliquet: uv can't find the app's Python: no Python here\n",
+    )
+    fake_uv.unlink()
+    missing = run_cliquet({**env, "PATH": str(fake_uv.parent)}, "check", str(app_dir))
+    assert (missing.returncode, missing.stderr) == (
+        1,
+        "cliquet: cliquet needs uv on the PATH to build the app's environment\n",
+    )
+
+
 def test_uv_can_t_be_made_to_skip_the_sdk_s_folder(tmp_path: Path) -> None:
     app_dir, stored = an_app_as_the_server_keeps_it(tmp_path)
     app_py = app_dir / "app.py"
