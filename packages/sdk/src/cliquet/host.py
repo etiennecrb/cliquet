@@ -31,7 +31,7 @@ async def answer_rpc(
     nothing: only a fault in answering one is kept for the app's owner."""
     try:
         body = json.loads(sent)
-    except ValueError:
+    except ValueError, RecursionError:  # no JSON, or nested too deep to read
         body = None
     if not isinstance(body, dict):
         return _refused(_NOT_AN_OBJECT)
