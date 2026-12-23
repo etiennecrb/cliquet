@@ -52,7 +52,7 @@ from cliquet_server.web_sign_in import WebAuth
 from cliquet_server.webhook_calls import WebhookCalls
 from cliquet_server.webhooks import Resolver, system_resolve
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 # The routes whose body may pass `MAX_BODY`: the upload pages, a draft's and a reference's, and
 # a role's inbox page, whose files Starlette spools to disk.
@@ -70,7 +70,7 @@ def _finish_deletions(accounts: Accounts) -> None:
     try:
         accounts.finish()
     except Exception:
-        logger.exception("unexpected: the deletions cut off weren't finished at boot")
+        _log.exception("unexpected: the deletions cut off weren't finished at boot")
 
 
 def _finish_retired(accounts: Accounts, login: str) -> None:
@@ -79,7 +79,7 @@ def _finish_retired(accounts: Accounts, login: str) -> None:
     try:
         accounts.delete(login)
     except Exception:
-        logger.exception("unexpected: the closed account %s wasn't finished", login)
+        _log.exception("unexpected: the closed account %s wasn't finished", login)
 
 
 def create_app(
@@ -135,7 +135,7 @@ def create_app(
 
     remote = settings.allow_remote_dev_login and not is_local(settings.base_url)
     if builder is not None and remote:
-        logger.warning(
+        _log.warning(
             "the builder uses the development login %r on a public address: "
             "anyone can build as that login",
             settings.dev_login,
@@ -144,7 +144,7 @@ def create_app(
     # The local executor takes screenshots on this machine: say once when it can't.
     said = no_screenshots(used) if builder is not None else None
     if said is not None:
-        logger.warning("%s", said)
+        _log.warning("%s", said)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None]:

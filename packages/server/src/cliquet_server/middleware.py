@@ -18,7 +18,7 @@ from cliquet_server.settings import LOCAL_NAMES
 from cliquet_server.web import TOO_LARGE
 from cliquet_server.web.common import content_length
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 # Sent on every response that doesn't set its own: no sniffing, no framing by another site,
 # no address sent to another site, and no page in a search engine's results, since the
@@ -79,7 +79,7 @@ class LoggedPageCrashes:
         except ClientDisconnect:
             raise  # the person went away: not a failure of the server's
         except Exception:
-            logger.exception("unexpected: %s %s failed", scope["method"], scope["path"])
+            _log.exception("unexpected: %s %s failed", scope["method"], scope["path"])
             if started:
                 # Too late for a 500: the connection is cut, as before.
                 raise

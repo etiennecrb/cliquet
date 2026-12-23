@@ -12,7 +12,7 @@ import anyio
 
 from cliquet_server.db import Database
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 # How long the database may take to answer, and how long a result is reused, in seconds.
 DEADLINE = 2.0
@@ -49,7 +49,7 @@ class Health:
         failing = []
         for name, problem in (("database", await self._database()), ("disk", self._disk())):
             if problem is not None:
-                logger.warning("the health check fails on the %s: %s", name, problem)
+                _log.warning("the health check fails on the %s: %s", name, problem)
                 failing.append(name)
         self._last = (now, failing)
         return failing
