@@ -49,6 +49,13 @@ __all__ = [
 ]
 
 type _Endpoint = Callable[[Request], Awaitable[Response]]
+# What makes a page's route: `_page`, over the server's apps.
+type _PageRoute = Callable[..., Route]
+
+# Where an app's own pages are, where its owner manages it, and where they see its draft.
+_APP = "/apps/{login}/{app}"
+_MANAGE = "/manage/{login}/{app}"
+_DRAFT = "/build/{app}/preview"
 
 
 # A browser asks again, by its validator, before it uses a file it keeps: without this, Safari
@@ -107,6 +114,11 @@ def _page(apps: Apps, path: str, endpoint: _Endpoint, *, json: bool = False) -> 
     return Route(path, answer)
 
 
+def _form(path: str, endpoint: _Endpoint) -> Route:
+    """The route a page's form is sent to."""
+    return Route(path, endpoint, methods=["POST"])
+
+
 def web_routes(
     apps: Apps,
     registry: Registry,
@@ -128,116 +140,156 @@ def web_routes(
     previews = builder_core.previews if builder_core is not None else None
     page = partial(_page, apps)
     site = Site(apps, settings, auth, registry.limits, previews, first_try=first_try)
+    # The pages of more than one area below: each area makes the others it needs.
     console = Console(site, builder_core, registry)
     drafts = DraftPages(site, builder_core)
-    download = Download(site)
-    data_files = DataFiles(site)
     pages = AppPages(site, registry)
-    icon = AppIcon(apps)
-    account = AccountPage(site, accounts)
-    groups = GroupPages(site)
-    files = FileUploads(site, registry.inputs)
-    upload: list[Route] = []
-    if builder_core is not None:
-        uploads = Upload(site, builder_core)
-        upload = [
-            page(UPLOAD_PATH, uploads.show),
-            Route(UPLOAD_PATH, uploads.receive, methods=["POST"]),
-        ]
-    manage = "/manage/{login}/{app}"
-    draft_page = "/build/{app}/preview"
-    # What every server serves: the icons and static files, and what the screens' calls get,
-    # JSON. They come first, so that an app's icon is never taken for a role's page.
-    public: list[BaseRoute] = [
-        Route(f"/apps/{{login}}/{{app}}/{ICON}", icon.answer, methods=["GET"]),
+    # The pages and their forms, which a server has only with web sign-in.
+    shown = [
+        *_sign_in_routes(page, auth),
+        *_console_routes(page, console),
+        *_group_routes(page, site),
+        *_account_routes(page, site, accounts),
+        *_draft_routes(page, site, drafts, builder_core),
+        *_manage_routes(page, site, console),
+        *_app_routes(page, site, console, pages, registry),
+    ]
+    if not has_web_sign_in(settings):
+        shown = [_how_used(route, settings) for route in shown]
+    return [*_public_routes(page, AppIcon(apps), pages, drafts), *shown]
+
+
+def _public_routes(
+    page: _PageRoute, icon: AppIcon, pages: AppPages, drafts: DraftPages
+) -> list[BaseRoute]:
+    """What every server serves: the icons and static files, and what the screens' calls get,
+    JSON. They come first, so that an app's icon is never taken for a role's page."""
+    return [
+        Route(f"{_APP}/{ICON}", icon.answer, methods=["GET"]),
         *(
-            Route(f"/apps/{{login}}/{{app}}/{file}", icon.home(home), methods=["GET"])
+            Route(f"{_APP}/{file}", icon.home(home), methods=["GET"])
             for file, home in HOME_ICONS.items()
         ),
-        page(f"/apps/{{login}}/{{app}}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
-        Route("/apps/{login}/{app}/{role}/rpc", pages.rpc, methods=["POST"]),
-        Route(f"{draft_page}/{{role}}/rpc", drafts.draft_rpc, methods=["POST"]),
+        page(f"{_APP}/{{role}}/{WEB_MANIFEST}", pages.web_manifest, json=True),
+        Route(f"{_APP}/{{role}}/rpc", pages.rpc, methods=["POST"]),
+        Route(f"{_DRAFT}/{{role}}/rpc", drafts.draft_rpc, methods=["POST"]),
         *(_mark(file) for file in FILES),
         Route("/static/tokens.css", _tokens, methods=["GET"]),
         Mount("/static", _Static(directory=STATIC), name="static"),
     ]
-    # The pages and their forms, which a server has only with web sign-in.
-    shown: list[Route] = [
+
+
+def _sign_in_routes(page: _PageRoute, auth: WebAuth) -> list[Route]:
+    """Signing in and out, and choosing a login."""
+    return [
         page("/login", auth.login),
         page("/signup", auth.sign_up),
         page("/auth/callback", auth.callback),
         page(CHOOSE_LOGIN_PATH, auth.choose_login),
-        Route(CHOOSE_LOGIN_PATH, auth.take_login, methods=["POST"]),
-        Route("/logout", auth.logout, methods=["POST"]),
+        _form(CHOOSE_LOGIN_PATH, auth.take_login),
+        _form("/logout", auth.logout),
+    ]
+
+
+def _console_routes(page: _PageRoute, console: Console) -> list[Route]:
+    """The console's pages about a person's apps as a whole."""
+    return [
         page("/", console.home),
         page("/build", console.build),
         page("/assistants", console.assistants),
         page("/tokens", console.tokens),
-        Route("/tokens", console.make_token, methods=["POST"]),
-        Route("/tokens/{token_id:int}/revoke", console.revoke_token, methods=["POST"]),
+        _form("/tokens", console.make_token),
+        _form("/tokens/{token_id:int}/revoke", console.revoke_token),
+    ]
+
+
+def _group_routes(page: _PageRoute, site: Site) -> list[Route]:
+    """The groups page, the page of each group, and its forms."""
+    groups = GroupPages(site)
+    return [
         page("/groups", groups.page),
-        Route("/groups", groups.make, methods=["POST"]),
+        _form("/groups", groups.make),
         page("/groups/{name}", groups.show),
         *(
-            Route(f"/groups/{{name}}/{action}", getattr(groups, action), methods=["POST"])
+            _form(f"/groups/{{name}}/{action}", getattr(groups, action))
             for action in ("accept", "decline", "leave", "invite", "remove", "manager", "delete")
         ),
-        page("/account", account.show),
-        Route("/account/delete", account.delete, methods=["POST"]),
-        Route("/account/verification-email", account.send_email, methods=["POST"]),
-        page(draft_page, drafts.draft_preview),
-        page(f"{draft_page}/{{role}}", drafts.draft_role_page),
-        page(f"{draft_page}/{{role}}/screen", drafts.draft_screen),
-        *upload,
-        page(manage, console.overview),
-        page(f"{manage}/views", console.views_tab),
-        page(f"{manage}/preview", console.old_views_tab),
-        page(f"{manage}/sharing", console.sharing),
-        page(f"{manage}/webhooks", console.webhooks_tab),
-        Route(f"{manage}/webhooks", console.add_webhook, methods=["POST"]),
-        Route(f"{manage}/webhooks/{{webhook}}/delete", console.delete_webhook, methods=["POST"]),
-        page(f"{manage}/tools", console.tools),
-        page(f"{manage}/history", console.history),
-        page(f"{manage}/history/{{commit}}", console.change),
-        Route(f"{manage}/history/{{commit}}/undo", console.undo, methods=["POST"]),
-        Route(f"{manage}/versions/{{commit}}/restore", console.restore, methods=["POST"]),
-        page(f"{manage}/errors", console.errors),
-        page(f"{manage}/errors/{{error}}", console.error),
-        Route(f"{manage}/download", download.download),
-        page(f"{manage}/delete", console.delete_page),
-        Route(f"{manage}/delete", console.delete_app, methods=["POST"]),
-        page(f"{manage}/data/{{file:path}}", data_files.show),
-        Route(f"{manage}/share", console.share, methods=["POST"]),
-        Route(f"{manage}/share-group", console.share_with_group, methods=["POST"]),
-        Route(
-            f"{manage}/groups/{{group}}/{{role}}/remove",
-            console.remove_group_share,
-            methods=["POST"],
-        ),
-        Route(
-            f"{manage}/members/{{person_id:int}}/{{role}}/remove",
-            console.remove_member,
-            methods=["POST"],
-        ),
-        Route(
-            # An email may hold a slash, which the address carries decoded.
-            f"{manage}/shares/{{email:path}}/{{role}}/remove",
-            console.remove_share,
-            methods=["POST"],
-        ),
-        Route("/shares/{login}/{app}/accept", console.accept_share, methods=["POST"]),
-        Route("/shares/{login}/{app}/decline", console.decline_share, methods=["POST"]),
-        page(FILE_UPLOAD_PATH, files.show),
-        Route(FILE_UPLOAD_PATH, files.receive, methods=["POST"]),
-        page("/apps/{login}/{app}", pages.open_app),
-        page("/apps/{login}/{app}/{role}", pages.role_page),
-        page("/apps/{login}/{app}/{role}/screen", pages.screen),
-        page(INBOX_PATH, pages.inbox_page),
-        Route(INBOX_PATH, pages.inbox_add, methods=["POST"]),
     ]
-    if not has_web_sign_in(settings):
-        shown = [_how_used(route, settings) for route in shown]
-    return [*public, *shown]
+
+
+def _account_routes(page: _PageRoute, site: Site, accounts: Accounts) -> list[Route]:
+    """The account page and its forms."""
+    account = AccountPage(site, accounts)
+    return [
+        page("/account", account.show),
+        _form("/account/delete", account.delete),
+        _form("/account/verification-email", account.send_email),
+    ]
+
+
+def _draft_routes(
+    page: _PageRoute, site: Site, drafts: DraftPages, builder_core: Builder | None
+) -> list[Route]:
+    """A draft's preview, and with the builder, where its owner uploads a data file."""
+    preview = [
+        page(_DRAFT, drafts.draft_preview),
+        page(f"{_DRAFT}/{{role}}", drafts.draft_role_page),
+        page(f"{_DRAFT}/{{role}}/screen", drafts.draft_screen),
+    ]
+    if builder_core is None:
+        return preview
+    uploads = Upload(site, builder_core)
+    return [*preview, page(UPLOAD_PATH, uploads.show), _form(UPLOAD_PATH, uploads.receive)]
+
+
+def _manage_routes(page: _PageRoute, site: Site, console: Console) -> list[Route]:
+    """The pages where an app's owner manages it, and their forms."""
+    download, data_files = Download(site), DataFiles(site)
+    return [
+        page(_MANAGE, console.overview),
+        page(f"{_MANAGE}/views", console.views_tab),
+        page(f"{_MANAGE}/preview", console.old_views_tab),
+        page(f"{_MANAGE}/sharing", console.sharing),
+        page(f"{_MANAGE}/webhooks", console.webhooks_tab),
+        _form(f"{_MANAGE}/webhooks", console.add_webhook),
+        _form(f"{_MANAGE}/webhooks/{{webhook}}/delete", console.delete_webhook),
+        page(f"{_MANAGE}/tools", console.tools),
+        page(f"{_MANAGE}/history", console.history),
+        page(f"{_MANAGE}/history/{{commit}}", console.change),
+        _form(f"{_MANAGE}/history/{{commit}}/undo", console.undo),
+        _form(f"{_MANAGE}/versions/{{commit}}/restore", console.restore),
+        page(f"{_MANAGE}/errors", console.errors),
+        page(f"{_MANAGE}/errors/{{error}}", console.error),
+        Route(f"{_MANAGE}/download", download.download),
+        page(f"{_MANAGE}/delete", console.delete_page),
+        _form(f"{_MANAGE}/delete", console.delete_app),
+        page(f"{_MANAGE}/data/{{file:path}}", data_files.show),
+        _form(f"{_MANAGE}/share", console.share),
+        _form(f"{_MANAGE}/share-group", console.share_with_group),
+        _form(f"{_MANAGE}/groups/{{group}}/{{role}}/remove", console.remove_group_share),
+        _form(f"{_MANAGE}/members/{{person_id:int}}/{{role}}/remove", console.remove_member),
+        # An email may hold a slash, which the address carries decoded.
+        _form(f"{_MANAGE}/shares/{{email:path}}/{{role}}/remove", console.remove_share),
+    ]
+
+
+def _app_routes(
+    page: _PageRoute, site: Site, console: Console, pages: AppPages, registry: Registry
+) -> list[Route]:
+    """Each app's own pages, where people use it: after the forms that accept or decline a
+    share of one, and the page where they upload a file for one of its actions."""
+    files = FileUploads(site, registry.inputs)
+    return [
+        _form("/shares/{login}/{app}/accept", console.accept_share),
+        _form("/shares/{login}/{app}/decline", console.decline_share),
+        page(FILE_UPLOAD_PATH, files.show),
+        _form(FILE_UPLOAD_PATH, files.receive),
+        page(_APP, pages.open_app),
+        page(f"{_APP}/{{role}}", pages.role_page),
+        page(f"{_APP}/{{role}}/screen", pages.screen),
+        page(INBOX_PATH, pages.inbox_page),
+        _form(INBOX_PATH, pages.inbox_add),
+    ]
 
 
 def _how_used(route: Route, settings: Settings) -> Route:
