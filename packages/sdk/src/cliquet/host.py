@@ -18,6 +18,9 @@ from cliquet.errors import shortened
 from cliquet.mcp_server import AppServer
 from cliquet.tools import SCREEN_CALL
 
+# The key of a tool result's `_meta` that holds the app's bar, which the renderer draws.
+BAR_KEY = "cliquet/bar"
+
 # What a caller who isn't the app's owner reads of a call Cliquet couldn't answer.
 _FAILED = "Cliquet couldn't answer this call."
 _NOT_AN_OBJECT = "a screen's call is a JSON object: send its method and params as one"
@@ -91,7 +94,7 @@ def host_page(driver: bool = False, bar: dict[str, Any] | None = None) -> str:
     page tells the page around it what the bar opens, and each view drawn.
     """
     page = _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "")
-    page = page.replace("/*SCREEN_CALL*/", SCREEN_CALL)
+    page = page.replace("/*SCREEN_CALL*/", SCREEN_CALL).replace("/*BAR_KEY*/", BAR_KEY)
     if bar is None:
         return page
     # Last, so nothing the bar holds is taken for a placeholder, and as JSON with no `<` left,
@@ -390,7 +393,7 @@ window.addEventListener("message", async (event) => {
   if (message.method === "ui/notifications/initialized") {
     send({jsonrpc: "2.0", method: "ui/notifications/tool-input", params: {arguments: {}}});
     // The bar rides in the result's _meta, as in an assistant.
-    const params = bar ? {...toolResult, _meta: {...toolResult._meta, "cliquet/bar": bar}}
+    const params = bar ? {...toolResult, _meta: {...toolResult._meta, "/*BAR_KEY*/": bar}}
                        : toolResult;
     send({jsonrpc: "2.0", method: "ui/notifications/tool-result", params});
   } else if (message.method === "cliquet/notifications/working") {
