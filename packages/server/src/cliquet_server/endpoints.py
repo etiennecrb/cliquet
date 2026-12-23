@@ -656,6 +656,21 @@ def _who(caller: Caller, agent: tokens.ApiToken | None) -> str:
     return caller.id if agent is None else f"{caller.id} with the token {agent.name!r}"
 
 
+async def own_sandbox_refusal(apps: Apps, login: str) -> str | None:
+    """Why the person can't run a program now, or None once their own sandbox is ready for it:
+    it runs there, on their own month's time, and a little past it (`PROGRAM_GRACE`), to end a
+    transaction or a claim. The sandbox is waited for here, holding no thread: the program's
+    call then takes one only once it can run."""
+    over = apps.over_budget(login, PROGRAM_GRACE)
+    if over is not None:
+        return over.told(True)
+    try:
+        await apps.own_sandbox_ready(login)
+    except SandboxStarting:
+        return SETTING_UP_TOLD
+    return None
+
+
 def _admit(
     apps: Apps,
     limits: Limits | None,
@@ -684,19 +699,10 @@ def _admit(
             yield over.told(caller.id == login)
             return
         if tool == tools.EXECUTE:
-            # A program runs in its caller's own sandbox, on their own month's time, and a
-            # little past it, to end a transaction or a claim: `OwnerBudget` refuses its
-            # other calls.
-            own = apps.over_budget(caller.id, PROGRAM_GRACE)
-            if own is not None:
-                yield own.told(True)
-                return
-            # The caller's own sandbox is waited for here, holding no thread: the program's
-            # call then takes one only once it can run.
-            try:
-                await apps.own_sandbox_ready(caller.id)
-            except SandboxStarting:
-                yield SETTING_UP_TOLD
+            # Past the caller's own time, `OwnerBudget` refuses the program's other calls.
+            unready = await own_sandbox_refusal(apps, caller.id)
+            if unready is not None:
+                yield unready
                 return
         with counted(limits, key, who) as refusal:
             if refusal is None:
