@@ -1369,7 +1369,7 @@ class FakeSprites:
         self.get_fails = False
         # Whether Sprites has no such Sprite, as after it was destroyed by hand.
         self.missing = False
-        # A control plane that answers a page, which Sprites' JSON reader refuses.
+        # A control plane that answers a page, which isn't JSON.
         self.get_answers = True
         # Whether Sprites can't be reached to destroy a Sprite.
         self.destroy_fails = False
@@ -1379,7 +1379,7 @@ class FakeSprites:
         if self.get_fails:
             raise SandboxError(f"Sprites answered 500 to GET /v1/sprites/{name}")
         if not self.get_answers:
-            raise ValueError("Sprites answered a page that isn't JSON")
+            raise SandboxError(f"Sprites answered GET /v1/sprites/{name} with no JSON")
         if self.missing:
             return None
         sprite = {"name": name, "url": sprite_url(name)}
