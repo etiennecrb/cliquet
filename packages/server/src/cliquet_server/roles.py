@@ -9,15 +9,25 @@ from cliquet.tools import app_role
 if TYPE_CHECKING:
     from cliquet_server.db import HeldRole
 
+# The one role of an app without roles, as its addresses and the database write it. People read
+# and call it member.
+NO_ROLE = "-"
+
 
 def role_of(role: str) -> str | None:
     """The role an address names: `-` is an app without roles."""
-    return None if role == "-" else role
+    return None if role == NO_ROLE else role
 
 
 def role_label(role: str) -> str:
     """A role as a person reads it: `-`, the one role of an app without roles, is member."""
-    return "member" if role == "-" else role
+    return "member" if role == NO_ROLE else role
+
+
+def roles_called(role: str) -> set[str]:
+    """The roles kept that people call `role`: member is also `-`, as `role_label` says it."""
+    role = role.strip()
+    return {role, NO_ROLE} if role == "member" else {role}
 
 
 def caller_role(manifest: dict[str, Any], role: str) -> str | None:
@@ -32,7 +42,7 @@ def held_roles(roles: Iterable[HeldRole]) -> dict[tuple[str, str], list[str]]:
     held: dict[tuple[str, str], list[str]] = {}
     for one in roles:
         named = held.setdefault((one.app.login, one.app.name), [])
-        if one.role != "-":
+        if one.role != NO_ROLE:
             named.append(one.role)
     return held
 

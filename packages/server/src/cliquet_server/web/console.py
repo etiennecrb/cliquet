@@ -47,7 +47,7 @@ from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
 from cliquet_server.pages import problem, render
 from cliquet_server.repos import is_publish
-from cliquet_server.roles import held_roles, role_label, role_of, roles_by_app
+from cliquet_server.roles import NO_ROLE, held_roles, role_label, role_of, roles_by_app
 from cliquet_server.settings import is_local
 from cliquet_server.web_sign_in import WebAuth
 from cliquet_server.webhook_calls import (
@@ -387,7 +387,7 @@ class Console:
                 "rules": manifest["invariants"][:_SHOWN_RULES],
                 "rule_count": len(manifest["invariants"]),
                 **_files(self.apps, live),
-                "roles": [_role_summary(live, role, members) for role in roles or ["-"]],
+                "roles": [_role_summary(live, role, members) for role in roles or [NO_ROLE]],
             }
         )
         context.update(addresses(self.site, live))
@@ -610,7 +610,7 @@ class Console:
             return found
         person, live = found
         manifest = live.runtime.manifest
-        roles = list(manifest["roles"]) or ["-"]
+        roles = list(manifest["roles"]) or [NO_ROLE]
         role = request.query_params.get("role") or roles[0]
         try:
             app_role(manifest, role_of(role))
@@ -1079,7 +1079,7 @@ def _undoing_role(manifest: dict[str, Any], action: str) -> str:
         (role for role, actions in zip(roles, may, strict=True) if action in actions), None
     )
     found = found or next((role for role, actions in zip(roles, may, strict=True) if actions), None)
-    return found or (roles[0] if roles else "-")
+    return found or (roles[0] if roles else NO_ROLE)
 
 
 def _uses(live: Live, role: str) -> str:
@@ -1184,8 +1184,8 @@ def _kinds(tools: list[dict[str, Any]], roles: list[str], role: str | None) -> l
     for kind, title, sentence in _KINDS:
         rows = [tool for tool in tools if tool["kind"] == kind]
         for row in rows:
-            allowed = row["roles"] or roles or ["-"]
-            first = next((one for one in roles or ["-"] if one in allowed), None)
+            allowed = row["roles"] or roles or [NO_ROLE]
+            first = next((one for one in roles or [NO_ROLE] if one in allowed), None)
             row["preview_role"] = role or first
         kinds.append({"kind": kind, "title": title, "sentence": sentence, "tools": rows})
     return kinds
@@ -1201,7 +1201,7 @@ def _sharing_context(
 ) -> dict[str, Any]:
     """The Sharing tab's part: the forms that share the app with an email or with one of the
     owner's groups, and who holds it, each group once."""
-    roles = list(live.runtime.manifest["roles"]) or ["-"]
+    roles = list(live.runtime.manifest["roles"]) or [NO_ROLE]
     login, name = live.info.login, live.info.name
     base = f"/manage/{login}/{name}"
     # Only a member who accepted a group shares with it, so the owner's groups hold every share.
@@ -1304,7 +1304,7 @@ def _place_choices(place: person_tokens.Place, chosen: frozenset[str]) -> dict[s
     roles = [
         {
             "value": limit_value(limit),
-            "label": "Without a role" if limit.role == "-" else f"As {limit.role}",
+            "label": "Without a role" if limit.role == NO_ROLE else f"As {limit.role}",
             "selected": limit_value(limit) in chosen,
         }
         for limit in place.limits

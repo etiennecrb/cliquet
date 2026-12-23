@@ -47,7 +47,7 @@ from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import why_not_started
 from cliquet_server.executor import SandboxError
-from cliquet_server.roles import role_label
+from cliquet_server.roles import NO_ROLE, role_label
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
 from cliquet_server.webhook_calls import WebhookCalls, forget_webhook, how_to_give, make_webhook
 
@@ -594,7 +594,7 @@ def _iso(at: datetime | None) -> str | None:
 def _asked(limit: TokenLimit) -> dict[str, str]:
     """One app of a token the panel creates, as `create_token` and `issue_token` take it."""
     app = {"app": f"{limit.login}/{limit.name}"}
-    return app if limit.role == "-" else {**app, "role": limit.role}
+    return app if limit.role == NO_ROLE else {**app, "role": limit.role}
 
 
 def _made(info: TokenInfo, secret: str, where: dict[str, Any], base_url: str) -> CallToolResult:

@@ -19,6 +19,7 @@ from pydantic import Field
 from pydantic import ValidationError as PydanticValidationError
 
 from cliquet.tools import listed, wrong_arguments
+from cliquet_server.roles import NO_ROLE
 
 # The app a tool acts on, the same for the person's tools and the builder's.
 App = Annotated[str, Field(description="The app, as list_apps names it, such as sam/budget.")]
@@ -102,9 +103,9 @@ def chosen_role(app: str, role: str | None, held: list[str]) -> str:
     """The role a call names in `app`, among `held`, the person's roles there: the one they
     hold when it is left out, and `-` in an app without roles. Raises `Refusal`."""
     if not held:
-        if role not in (None, "", "-"):
+        if role not in (None, "", NO_ROLE):
             raise Refusal(no_roles(app))
-        return "-"
+        return NO_ROLE
     if not role:
         if len(held) > 1:
             raise Refusal(name_your_role(app, held))

@@ -53,7 +53,7 @@ from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.programs import CallerSandbox
-from cliquet_server.roles import caller_role, role_of
+from cliquet_server.roles import NO_ROLE, caller_role, role_of
 from cliquet_server.sandbox_time import (
     GRACE_TOLD,
     HANDLER_HELD,
@@ -140,7 +140,7 @@ def _refused(
     who: str,
     login: str,
     name: str,
-    address: str = "-",
+    address: str = NO_ROLE,
     held: list[str] | None = None,
 ) -> Generator[None]:
     """Turn a failed start or a missing app into why the person can't open it, and a role
@@ -596,7 +596,7 @@ class Registry:
         else:
             # A role named, or the one role of an app without roles, which the person must
             # still hold.
-            named, role = role is not None, role or "-"
+            named, role = role is not None, role or NO_ROLE
             may_use = await anyio.to_thread.run_sync(
                 partial(database.may_use, only_group=group), person.login, login, name, role
             )

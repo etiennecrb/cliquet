@@ -102,7 +102,7 @@ from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
-from cliquet_server.roles import groups_through, held_roles, role_label
+from cliquet_server.roles import NO_ROLE, groups_through, held_roles, role_label
 from cliquet_server.sandbox_time import PROGRAM_GRACE, runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
@@ -709,7 +709,7 @@ class Me:
             return self._with_page(result, opened, name)
         # A screen wears the app's bar, in `_meta`, which the model never reads.
         if how == SHOW or (how == SCREEN and given["kind"] == "view"):
-            address = opened.role or "-"
+            address = opened.role or NO_ROLE
             bar = app_bar(
                 "assistant",
                 self.base_url,
@@ -733,7 +733,7 @@ class Me:
         if not self.pages:
             return result
         info = opened.live.info
-        role = opened.role if opened.role is not None else "-"
+        role = opened.role or NO_ROLE
         page = f"{self.base_url}/apps/{info.login}/{info.name}/{role}?{urlencode({'view': view})}"
         said = f"The person uses it on its page, {page}. {OPEN_PAGE}"
         # One block, as every answer of Cliquet's: the view's words, then its page.

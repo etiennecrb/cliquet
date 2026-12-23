@@ -17,7 +17,7 @@ import anyio
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import chosen_role
 from cliquet_server.db import AppInfo, Database, HeldRole, Shared
-from cliquet_server.roles import role_label
+from cliquet_server.roles import role_label, roles_called
 from cliquet_server.sign_in import verify_first
 
 # What a share waits for, whether or not its email has an account, a share already waits for
@@ -131,7 +131,7 @@ def revoke(database: Database, info: AppInfo, who: str, role: str | None) -> lis
     login, name = info.login, info.name
     # Logins and emails are kept in lower case.
     given = who.strip().lower()
-    named = None if role is None else _named(role)
+    named = None if role is None else roles_called(role)
     gone = [
         one
         for one in people(database, login, name)
@@ -160,13 +160,6 @@ def through_groups(database: Database, info: AppInfo, who: str, role: str | None
     person = None if "@" in given else database.person_by_login(given)
     if person is None:
         return []
-    named = None if role is None else _named(role)
+    named = None if role is None else roles_called(role)
     held = database.roles(person.id, (info.login, info.name))
     return [one for one in held if one.groups and (named is None or one.role in named)]
-
-
-def _named(role: str) -> set[str]:
-    """The roles kept that people call `role`: member is also `-`, the one role of an app
-    without roles, as `Database.unshare_from_group` reads it."""
-    role = role.strip()
-    return {role, "-"} if role == "member" else {role}
