@@ -1,6 +1,6 @@
 # Cliquet
 
-Apps for you and your agents. Ask your agent for a tracker, a dashboard or a whole workflow. Cliquet lets it build the app and run it safely, so you and your agents can use it from anywhere. Under the hood, it's git and CI/CD for everything your agents do that isn't code.
+Apps for you and your agents. Ask your agent for an app for a process, such as a tracker or a dashboard. Cliquet lets it build the app and run it safely, so you and your agents can use it from anywhere. Under the hood, it's git and CI/CD for everything your agents do that isn't code.
 
 Agents can work on code alone because nothing ships until the tests pass, and git can take any change back. Their other work has none of that: a rule lives in one agent's prompt, a run that dies halfway leaves no trace, and a retry sends the same email twice. With Cliquet, your AI turns your process into a small app. Its rules are checked on every change, whichever agent or person makes it. Anything unfinished shows up, an email a retry asks for again isn't sent twice, and any change can be undone.
 
