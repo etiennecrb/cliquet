@@ -52,13 +52,13 @@ _NUMBER_FORMAT = re.compile(
 )
 _DIGITS = re.compile(r"(\+?)([1-9])\.([0-6])-([0-6])")
 # The number formats, as a refusal names them.
-_NUMBER_FORMATS = (
+NUMBER_FORMATS = (
     "number, integer, percent, duration (seconds, written as 1 h 35 min) or currency: and a "
     "currency's code, such as currency:EUR, each but integer and duration with optional digits, "
     "such as currency:EUR:1.0-0, or currency:EUR:+1.0-0 to sign gains"
 )
 # A number as a <data>'s value writes it: decimal, with an exponent if any, as Decimal's 1E+6.
-_DECIMAL = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
+DECIMAL = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 # A label's format: the kind of label a chart's x axis or a grid's column shows, and how much of
 # it, short unless it says long. A bare name is short, so month is month:short.
 _LABEL_FORMAT = re.compile(r"^(date|month|weekday)(?::(short|long))?$")
@@ -124,7 +124,7 @@ _TOTALS = {
     "count": ("number", "date", "text"),
 }
 # The fields a person fills, as the check counts them.
-_FIELDS = frozenset({"input", "select", "textarea"})
+FIELDS = frozenset({"input", "select", "textarea"})
 # The fields that send a data-view form without a submit button as they change: a select and a
 # date. The renderer's `pickerOf` takes the same.
 _PICKERS = frozenset({"select", "input:date"})
@@ -178,11 +178,11 @@ def lay_out(screen: object, view: str, arguments: type[BaseModel]) -> dict[str, 
     if not isinstance(screen.template, str):
         raise AppError([Problem(where, "Screen's template must be a string of HTML")])
     problems = list(template_problems(screen.template))
-    problems += _markup_problems(screen.values)
+    problems += markup_problems(screen.values)
     try:
         given = arguments.model_validate(screen.args)
     except ValidationError as error:
-        lines = "; ".join(_validation_lines(error))
+        lines = "; ".join(validation_lines(error))
         problems.append(
             f"Screen(args=...) doesn't fit the view's own arguments, so the screen couldn't be "
             f"laid out again: {lines}"
@@ -191,7 +191,7 @@ def lay_out(screen: object, view: str, arguments: type[BaseModel]) -> dict[str, 
     if problems:
         raise AppError([Problem(where, p) for p in problems])
     assert given is not None
-    html = _render(screen, where)
+    html = render(screen, where)
     body, parsed = parse(html)
     if parsed:
         raise AppError([Problem(where, p) for p in parsed])
@@ -277,7 +277,7 @@ def _compiled(template: str) -> Any:
     return _ENV.from_string(template)
 
 
-def _render(screen: Screen, where: str) -> str:
+def render(screen: Screen, where: str) -> str:
     """The HTML a screen's template writes. Raises `AppError` for a mistake in the template;
     anything else the app's code raised goes on, as the app's failure."""
     try:
@@ -432,7 +432,7 @@ class _TagScan:
             self.state, self.attribute = "tag", ""
 
 
-def _markup_problems(values: Mapping[str, Any]) -> list[str]:
+def markup_problems(values: Mapping[str, Any]) -> list[str]:
     """A value that would be written out as HTML, such as `Markup(...)`: refused, so data never
     becomes markup."""
     seen = 0
@@ -458,7 +458,8 @@ def _markup_problems(values: Mapping[str, Any]) -> list[str]:
     return []
 
 
-def _validation_lines(error: ValidationError) -> list[str]:
+def validation_lines(error: ValidationError) -> list[str]:
+    """What is wrong with the arguments a screen gives, one line for each."""
     return [
         f"{'.'.join(str(part) for part in one['loc']) or 'args'}: {one['msg']}"
         for one in error.errors()
@@ -621,7 +622,7 @@ def text(body: list[Any]) -> str:
     return re.sub(r"\s+", " ", " ".join(words)).strip()
 
 
-def _shape_problem(body: object) -> str | None:
+def shape_problem(body: object) -> str | None:
     """What makes a tree something other than a screen, or too big to walk: checked first,
     without recursion, on whatever a sandbox answered."""
     if not isinstance(body, list):
@@ -654,7 +655,7 @@ def _shape_problem(body: object) -> str | None:
     return None
 
 
-def _elements(body: list[Any]) -> Iterator[tuple[list[Any], list[list[Any]]]]:
+def elements(body: list[Any]) -> Iterator[tuple[list[Any], list[list[Any]]]]:
     """Each element of a tree, in document order, with the elements around it, outermost first."""
     stack: list[tuple[Any, list[list[Any]]]] = [(node, []) for node in reversed(body)]
     while stack:
@@ -665,7 +666,7 @@ def _elements(body: list[Any]) -> Iterator[tuple[list[Any], list[list[Any]]]]:
             stack += [(child, inside) for child in reversed(node[2:])]
 
 
-def _describe(node: list[Any]) -> str:
+def describe(node: list[Any]) -> str:
     """An element as the person reading a problem finds it in their template, a long value cut."""
     attributes = node[1]
     shown = [
@@ -681,7 +682,7 @@ def _not_json(constant: str) -> Any:
     raise ValueError(f"{constant} isn't JSON")
 
 
-def _unreadable(what: str) -> str:
+def unreadable(what: str) -> str:
     """What to say of the attribute `what`, whose text can't be read as JSON."""
     return (
         f"{what} isn't JSON. Write it with tojson, such as "
@@ -689,11 +690,12 @@ def _unreadable(what: str) -> str:
     )
 
 
-def _json_object(value: str, what: str) -> tuple[dict[str, Any] | None, str | None]:
+def json_object(value: str, what: str) -> tuple[dict[str, Any] | None, str | None]:
+    """The JSON object that the attribute `what` holds, or None and what is wrong with it."""
     try:
         found = json.loads(value, parse_constant=_not_json)
     except ValueError, RecursionError:
-        return None, _unreadable(what)
+        return None, unreadable(what)
     if not isinstance(found, dict):
         return None, f'{what} must be a JSON object, such as {{"lines": []}}.'
     return found, None
@@ -701,7 +703,7 @@ def _json_object(value: str, what: str) -> tuple[dict[str, Any] | None, str | No
 
 def chart_problem(value: str) -> str | None:
     """What is wrong with a chart's `data-chart`, by Cliquet's chart format, or None."""
-    chart, wrong = _json_object(value, "data-chart")
+    chart, wrong = json_object(value, "data-chart")
     if chart is None:
         return wrong
     unknown = sorted(set(chart) - _CHART_KEYS)
@@ -732,9 +734,9 @@ def chart_problem(value: str) -> str | None:
 def _top_format_problem(form: object, kind: str) -> str | None:
     """What is wrong with a format at the top of a chart, which only a donut takes, or None."""
     if kind == "donut":
-        return _format_problem(form, "the donut")
+        return format_problem(form, "the donut")
     shown = json.dumps(form)
-    if _label_kind(form):
+    if label_kind(form):
         # A label's format belongs to a chart's x axis, which holds its labels, and a scatter
         # has none.
         if kind == "scatter":
@@ -795,7 +797,7 @@ def _values_problem(series: dict[str, Any], count: int) -> str | None:
             f"the series {name!r} has {has} values for {count} labels: give one value per label, "
             "0 where there is none."
         )
-    if not all(value is None or _is_number(value) for value in values):
+    if not all(value is None or is_number(value) for value in values):
         return f"the series {name!r} has a value that isn't a finite number."
     return None
 
@@ -849,11 +851,11 @@ def _second_axis_problem(chart: dict[str, Any], series: list[dict[str, Any]]) ->
     return None
 
 
-def grid_problem(value: str, checking: _Checking) -> str | None:
+def grid_problem(value: str, checking: Checking) -> str | None:
     """What is wrong with a grid's `data-grid`, by Cliquet's grid format and for the role
     `checking` checks the screen for, or None. Each action of its rows and its cells that the
     role may call becomes one of the screen's tools."""
-    grid, wrong = _json_object(value, "data-grid")
+    grid, wrong = json_object(value, "data-grid")
     if grid is None:
         return wrong
     unknown = sorted(set(grid) - _GRID_KEYS)
@@ -905,7 +907,7 @@ def grid_problem(value: str, checking: _Checking) -> str | None:
     for number, row in enumerate(rows, 1):
         if wrong := _row_problem(row, number, kinds, side, known, group):
             return wrong
-    return _row_actions_problem(grid["actions"], rows, checking) or _row_edits_problem(
+    return row_actions_problem(grid["actions"], rows, checking) or row_edits_problem(
         columns, rows, checking
     )
 
@@ -1038,8 +1040,8 @@ class _Takes:
         self.upload: str | None = spec.get("file_argument")
 
 
-def _row_actions_problem(
-    actions: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
+def row_actions_problem(
+    actions: list[dict[str, Any]], rows: list[dict[str, Any]], checking: Checking
 ) -> str | None:
     """What is wrong with what a grid's actions call or open, and with the values each row
     gives them, or None. Each action the role may call, and each view it may open, becomes one
@@ -1077,7 +1079,7 @@ def _row_actions_problem(
     return None
 
 
-def _labels_problem(actions: list[dict[str, Any]], checking: _Checking) -> str | None:
+def _labels_problem(actions: list[dict[str, Any]], checking: Checking) -> str | None:
     """What is wrong with the labels of a grid's actions, or None: each row action's is its
     own among the rows', and each bulk action's among the bar's. A row's and a bulk action's
     may be the same, as they sit apart under other names: "Seen" on the bar, "Seen:
@@ -1169,7 +1171,7 @@ def _args_problem(takes: _Takes, given: set[str]) -> str | None:
     if unknown:
         return (
             f"args gives {tools.listed(unknown)}, which {name} doesn't take. It takes "
-            f"{_arguments_text(takes.arguments)}."
+            f"{arguments_text(takes.arguments)}."
         )
     missing = sorted(takes.required - given)
     if missing:
@@ -1180,8 +1182,8 @@ def _args_problem(takes: _Takes, given: set[str]) -> str | None:
     return None
 
 
-def _row_edits_problem(
-    columns: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
+def row_edits_problem(
+    columns: list[dict[str, Any]], rows: list[dict[str, Any]], checking: Checking
 ) -> str | None:
     """What is wrong with what a grid's columns' edits call, and with the values each row
     gives them, or None. Each edit's action the role may call becomes one of the screen's
@@ -1201,7 +1203,7 @@ def _row_edits_problem(
         if arg not in takes.arguments:
             return (
                 f"{where}: its edit's arg is {arg}, which {name} doesn't take. It takes "
-                f"{_arguments_text(takes.arguments)}: give the one that takes the cell's new "
+                f"{arguments_text(takes.arguments)}: give the one that takes the cell's new "
                 "value."
             )
         if wrong := _args_problem(takes, {*edit.get("args", {}), arg}):
@@ -1228,7 +1230,7 @@ def _row_edits_problem(
     return None
 
 
-def _no_action(name: str, checking: _Checking, edit: bool = False) -> str:
+def _no_action(name: str, checking: Checking, edit: bool = False) -> str:
     """Why a grid's action, or a column's `edit`, can't call `name`, which no role may call
     as an action."""
     if name in checking.views:
@@ -1249,7 +1251,7 @@ def _no_action(name: str, checking: _Checking, edit: bool = False) -> str:
     return f"the app has no action {name}. This role may call {choices}."
 
 
-def _no_view(name: str, checking: _Checking) -> str:
+def _no_view(name: str, checking: Checking) -> str:
     """Why a grid's action can't open `name`, which no role may open as a view."""
     if name in checking.actions:
         return f'{name} is an action: call it with "call": "{name}".'
@@ -1295,7 +1297,7 @@ def _unfit(
     )
 
 
-def _arguments_text(names: Iterable[str]) -> str:
+def arguments_text(names: Iterable[str]) -> str:
     """The arguments a function takes, as a refusal lists them."""
     return tools.listed(sorted(names)) or "no arguments"
 
@@ -1405,15 +1407,15 @@ def _column_kind(column: dict[str, Any], field: str) -> tuple[str | None, str | 
     if custom is not None:
         wrong = _custom_problem(column, field, custom)
         return (None, wrong) if wrong else ("text", None)
-    if _label_kind(form):
+    if label_kind(form):
         # A date column, however much of the date it shows: a month column reads its cells as
         # the dates they are, so it sorts and filters by them.
         return "date", None
-    if found := _number_format(form):
-        wrong = _digits_problem(found, f"the column {field!r}")
+    if found := number_format(form):
+        wrong = digits_problem(found, f"the column {field!r}")
         return (None, wrong) if wrong else ("number", None)
     return None, (
-        f"the column {field!r} has the format {form!r}: give text, {_NUMBER_FORMATS}, a label's "
+        f"the column {field!r} has the format {form!r}: give text, {NUMBER_FORMATS}, a label's "
         "format, such as date, month:short or weekday:long, or custom: and the field that holds "
         "the text to show, such as custom:priority."
     )
@@ -1578,14 +1580,14 @@ def _row_problem(
             continue
         kind = kinds[field]
         numeric = isinstance(cell, int | float) and not isinstance(cell, bool)
-        if numeric and not _is_number(cell):
+        if numeric and not is_number(cell):
             return f"the row {number} has {field} {cell!r}, which isn't a finite number."
         if kind == "number" and not numeric:
             return (
                 f"the column {field!r} holds numbers, and the row {number} has {cell!r}: give a "
                 "number, or null where there is none."
             )
-        if kind == "date" and not (isinstance(cell, str) and _iso_date(cell)):
+        if kind == "date" and not (isinstance(cell, str) and is_iso_date(cell)):
             return (
                 f"the column {field!r} holds dates, and the row {number} has {cell!r}: give it as "
                 "YYYY-MM-DD, as tojson writes a date, or null where there is none."
@@ -1622,7 +1624,7 @@ def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> 
                 f"the row {number} has {shown} in {field}, {_SIDE_HOLDS[key]}: give it as text, "
                 'such as "https://…", "mailto:…" or "tel:…", or null for none.'
             )
-        if key != "link" and not (isinstance(cell, str) or _is_number(cell)):
+        if key != "link" and not (isinstance(cell, str) or is_number(cell)):
             return (
                 f"the row {number} has {shown} in {field}, {_SIDE_HOLDS[key]}: give text or a "
                 "number, or null for none."
@@ -1648,7 +1650,7 @@ def _grouped_problem(row: dict[str, object], number: int, group: str) -> str | N
     return None
 
 
-def _iso_date(text: str) -> bool:
+def is_iso_date(text: str) -> bool:
     """Whether a text is a date written as YYYY-MM-DD."""
     if not _ISO_DATE.fullmatch(text):
         return False
@@ -1662,7 +1664,7 @@ def _iso_date(text: str) -> bool:
 def _chart_labels_problem(labels: list[str], axis: object) -> str | None:
     """What is wrong with a chart's labels in the format its x axis gives them, or None."""
     form = axis.get("format") if isinstance(axis, dict) else None
-    kind = _label_kind(form)
+    kind = label_kind(form)
     # No format is no rule, and another format is the axis's own problem.
     if kind is None or not isinstance(form, str):
         return None
@@ -1672,7 +1674,7 @@ def _chart_labels_problem(labels: list[str], axis: object) -> str | None:
     return None
 
 
-def _label_kind(form: object) -> str | None:
+def label_kind(form: object) -> str | None:
     """The kind of label a format names, such as date or month, or None for another format."""
     found = _LABEL_FORMAT.fullmatch(form) if isinstance(form, str) else None
     return found.group(1) if found else None
@@ -1691,7 +1693,7 @@ def _label_fits(label: str, kind: str) -> bool:
     """Whether a label is what its kind reads: a date, a month or a weekday."""
     _, bounds, _ = _LABEL_RULES[kind]
     if bounds is None:
-        return _iso_date(label)
+        return is_iso_date(label)
     low, high = bounds
     return bool(_LABEL_NUMBER.fullmatch(label)) and low <= int(label) <= high
 
@@ -1749,7 +1751,7 @@ def _scatter_problem(chart: dict[str, Any]) -> str | None:
             if (
                 not isinstance(point, dict)
                 or not {"x", "y"} <= set(point) <= {"x", "y", "label"}
-                or not (_is_number(point["x"]) and _is_number(point["y"]))
+                or not (is_number(point["x"]) and is_number(point["y"]))
                 or not isinstance(point.get("label", ""), str)
             ):
                 return (
@@ -1844,7 +1846,7 @@ def _axis_problem(axis: object, key: str, kind: str) -> str | None:
     if title is not None and (not isinstance(title, str) or not title):
         return f'the {key} axis\'s title is text, such as "Margin".'
     low, high = axis.get("min"), axis.get("max")
-    if not all(bound is None or _is_number(bound) for bound in (low, high)):
+    if not all(bound is None or is_number(bound) for bound in (low, high)):
         return f"the {key} axis's min and max are finite numbers."
     if low is not None and high is not None and low >= high:
         return f"the {key} axis has a min of {low} and a max of {high}: give a min below the max."
@@ -1857,13 +1859,13 @@ def _axis_problem(axis: object, key: str, kind: str) -> str | None:
     if "format" in axis:
         if labels:
             return _label_problem(axis["format"])
-        return _format_problem(axis["format"], f"the {key} axis")
+        return format_problem(axis["format"], f"the {key} axis")
     return None
 
 
 def _label_problem(form: object) -> str | None:
     """What is wrong with the format of a chart's labels, which its x axis gives them, or None."""
-    if _label_kind(form):
+    if label_kind(form):
         return None
     return (
         f"the x axis has the format {form!r}: give the format of its labels, date, month or "
@@ -1871,7 +1873,7 @@ def _label_problem(form: object) -> str | None:
     )
 
 
-def _is_number(value: object) -> bool:
+def is_number(value: object) -> bool:
     """Whether a value is a finite number in JSON, and not a boolean."""
     if not isinstance(value, int | float) or isinstance(value, bool):
         return False
@@ -1881,12 +1883,12 @@ def _is_number(value: object) -> bool:
         return False
 
 
-def _number_format(form: object) -> re.Match[str] | None:
+def number_format(form: object) -> re.Match[str] | None:
     """A number format, such as currency:EUR, read as its base and its digits, or None."""
     return _NUMBER_FORMAT.fullmatch(form) if isinstance(form, str) else None
 
 
-def _digits_problem(found: re.Match[str], what: str) -> str | None:
+def digits_problem(found: re.Match[str], what: str) -> str | None:
     """What is wrong with the digits a number format takes after its colon, or None."""
     form = found[0]
     base, digits = found.groups()
@@ -1915,15 +1917,15 @@ def _digits_problem(found: re.Match[str], what: str) -> str | None:
     return None
 
 
-def _format_problem(form: object, what: str) -> str | None:
+def format_problem(form: object, what: str) -> str | None:
     """What is wrong with an axis's or a donut's number format, or None."""
-    if found := _number_format(form):
-        return _digits_problem(found, what)
-    if _label_kind(form):
+    if found := number_format(form):
+        return digits_problem(found, what)
+    if label_kind(form):
         return (
-            f"{what} holds numbers, and {form!r} is the format of a label: give {_NUMBER_FORMATS}."
+            f"{what} holds numbers, and {form!r} is the format of a label: give {NUMBER_FORMATS}."
         )
-    return f"{what} has the format {form!r}: give {_NUMBER_FORMATS}."
+    return f"{what} has the format {form!r}: give {NUMBER_FORMATS}."
 
 
 # How many unknown classes of one screen get a "did you mean": the hint costs a search of every
@@ -1935,7 +1937,7 @@ _MOST_PROBLEMS = 200
 _MORE_PROBLEMS = f"the screen has more problems than these {_MOST_PROBLEMS}: fix these first."
 
 
-class _Checking:
+class Checking:
     """One check of one screen for one role: what it found, and the tools it calls."""
 
     def __init__(self, manifest: dict[str, Any], role: str | None, view: str) -> None:
@@ -2063,16 +2065,16 @@ def check(
     opens, the view itself included, each with its kind, its input schema and, for an action,
     what the renderer reads of its result.
     """
-    checking = _checked(body, arguments, manifest, role, view)
+    checking = checked(body, arguments, manifest, role, view)
     return list(checking.problems), checking.called
 
 
-def _checked(
+def checked(
     body: object, arguments: object, manifest: dict[str, Any], role: str | None, view: str
-) -> _Checking:
+) -> Checking:
     """The check of a screen for a caller with `role`: see `check`."""
-    checking = _Checking(manifest, role, view)
-    shape = _shape_problem(body)
+    checking = Checking(manifest, role, view)
+    shape = shape_problem(body)
     if shape is not None:
         checking.tell(shape)
         return checking
@@ -2082,7 +2084,7 @@ def _checked(
         return checking
     checking.open_view(view)
     found = _Found(body)
-    for node, around in _elements(body):
+    for node, around in elements(body):
         refused = vocabulary.element_problem(node[0])
         found.add(node, around, allowed=refused is None)
         if refused is not None:
@@ -2116,7 +2118,7 @@ class _Found:
         field, and its id names nothing."""
         tag, attributes = node[0], node[1]
         self._order[id(node)] = len(self._order)
-        role = _role(node)
+        role = role_of(node)
         if role == "tablist":
             parent = around[-1] if around else self._root
             self._tablists.append((self._order[id(parent)], node, parent))
@@ -2124,7 +2126,7 @@ class _Found:
             self.tab_parts.append(node)
         if "popover" in attributes or "popovertarget" in attributes:
             self.popovers.append(node)
-        if tag == "dl" and _has_class(node, "stats"):
+        if tag == "dl" and has_class(node, "stats"):
             self.stats.append(node)
         if not allowed:
             return
@@ -2132,7 +2134,7 @@ class _Found:
             self.ids[attributes["id"]] = self.ids.get(attributes["id"], 0) + 1
         if tag == "label" and "for" in attributes:
             self.labelled_for.add(attributes["for"])
-        if tag in _FIELDS:
+        if tag in FIELDS:
             self.fields.append((node, around))
 
     def tablists(self) -> list[tuple[list[Any], list[Any]]]:
@@ -2141,7 +2143,7 @@ class _Found:
         return [(node, parent) for _, node, parent in found]
 
 
-def _whole_screen_problems(found: _Found, checking: _Checking) -> None:
+def _whole_screen_problems(found: _Found, checking: Checking) -> None:
     """What is wrong between a screen's elements: its tabs, popovers, stats, ids and labels."""
     checking.tell(*_tab_problems(found.tablists(), found.tab_parts))
     checking.tell(*_popover_problems(found.popovers))
@@ -2154,14 +2156,14 @@ def _whole_screen_problems(found: _Found, checking: _Checking) -> None:
     for node, around in found.fields:
         if not _labelled(node, around, found.labelled_for):
             checking.tell(
-                f"{_describe(node)} has no label. Wrap it in a <label> with its words, or put a "
+                f"{describe(node)} has no label. Wrap it in a <label> with its words, or put a "
                 '<label for="…"> before it and give it that id, or give it aria-label. A '
                 "placeholder isn't a label: it goes away as soon as the person types, and a "
                 "<legend> names a group of choices, not one field."
             )
 
 
-def _vocabulary_problems(node: list[Any], checking: _Checking) -> None:
+def _vocabulary_problems(node: list[Any], checking: Checking) -> None:
     """What of an element's attributes, classes and tone isn't in Cliquet's vocabulary."""
     tag, attributes = node[0], node[1]
     for name in attributes:
@@ -2176,51 +2178,51 @@ def _vocabulary_problems(node: list[Any], checking: _Checking) -> None:
     checking.tell(*_variant_problems(node))
 
 
-def _control_problems(node: list[Any], around: list[list[Any]], checking: _Checking) -> None:
+def _control_problems(node: list[Any], around: list[list[Any]], checking: Checking) -> None:
     """What is wrong with an element that a person uses, inside those `around` it: a field, a
     button, a form or a link."""
     tag, attributes = node[0], node[1]
     in_form = any(one[0] == "form" for one in around)
     if tag == "input" and attributes.get("type", "text") not in vocabulary.INPUT_TYPES:
         checking.tell(
-            f"{_describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
+            f"{describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
             f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
         )
     # A tab or a popover's button opens something in the screen: it needs no form.
-    if tag == "button" and not _opens(node):
+    if tag == "button" and not is_opener(node):
         kind = attributes.get("type", "submit")
         if kind not in vocabulary.BUTTON_TYPES:
             checking.tell(
-                f"{_describe(node)}: a button of type {kind!r} does nothing, since a screen "
+                f"{describe(node)}: a button of type {kind!r} does nothing, since a screen "
                 "runs no script of its own. Use a form with data-call or data-view, and a "
                 "submit button."
             )
         elif not in_form:
             checking.tell(
-                f"{_describe(node)} is outside any form, so it does nothing. Put it in a "
+                f"{describe(node)} is outside any form, so it does nothing. Put it in a "
                 "<form> with data-call or data-view."
             )
-    if tag in _FIELDS and not in_form:
+    if tag in FIELDS and not in_form:
         choice = tag == "input" and attributes.get("type") in ("radio", "checkbox")
         if not choice:
             checking.tell(
-                f"{_describe(node)} is outside any form, so what is typed in it goes "
+                f"{describe(node)} is outside any form, so what is typed in it goes "
                 "nowhere. Put it in a <form> with data-call or data-view."
             )
     if tag == "form":
         if in_form:
             checking.tell("a form is inside another form: close the first one before.")
-        _form_problems(node, around, checking)
+        form_problems(node, around, checking)
     if tag == "a":
-        _link_problems(node, checking)
-    if tag in ("button", "a") and not _named(node):
+        link_problems(node, checking)
+    if tag in ("button", "a") and not is_named(node):
         checking.tell(
-            f"{_describe(node)} shows only an icon, so a screen reader has no name to read. "
+            f"{describe(node)} shows only an icon, so a screen reader has no name to read. "
             'Give it aria-label, such as aria-label="Close", or words beside the icon.'
         )
 
 
-def _drawn_problems(node: list[Any], checking: _Checking) -> None:
+def _drawn_problems(node: list[Any], checking: Checking) -> None:
     """What is wrong with what the renderer draws in an element: an icon, a number, a chart or
     a grid."""
     tag, attributes = node[0], node[1]
@@ -2253,50 +2255,50 @@ def _drawn_problems(node: list[Any], checking: _Checking) -> None:
             )
 
 
-def _drawing_problem(name: str, value: str, checking: _Checking) -> str | None:
+def _drawing_problem(name: str, value: str, checking: Checking) -> str | None:
     """What is wrong with a `data-chart` or a `data-grid`, or None."""
     try:
         return chart_problem(value) if name == "data-chart" else grid_problem(value, checking)
     except RecursionError:
         # Python reads JSON nested a little deeper than it writes it, as a refusal quotes a value.
-        return _unreadable(name)
+        return unreadable(name)
 
 
 def _attribute_problem(node: list[Any], name: str) -> str:
     tag = node[0]
     if name.startswith("on"):
-        return f"{_describe(node)}: {name} isn't allowed: a screen runs no script of its own."
+        return f"{describe(node)}: {name} isn't allowed: a screen runs no script of its own."
     if name == "style":
         return (
-            f"{_describe(node)}: style isn't allowed: use Cliquet's classes, its layout- "
+            f"{describe(node)}: style isn't allowed: use Cliquet's classes, its layout- "
             "classes and data-variant."
         )
     if name in ("src", "srcset", "action", "formaction", "background", "poster"):
-        return f"{_describe(node)}: {name} isn't allowed: a screen loads nothing."
+        return f"{describe(node)}: {name} isn't allowed: a screen loads nothing."
     if name == "href":
-        return f"{_describe(node)}: href is only for <a>, to a web or mail address."
+        return f"{describe(node)}: href is only for <a>, to a web or mail address."
     if name.startswith("data-"):
         return (
-            f"{_describe(node)}: {name} isn't one of Cliquet's here. A screen understands "
+            f"{describe(node)}: {name} isn't one of Cliquet's here. A screen understands "
             "data-call, data-view, data-args, data-then and data-then-result on a form, "
             "data-view and data-args on a link, data-icon on a span, data-chart, data-grid on "
             "a div, data-format on a <data>, and data-variant, a tone, on any element."
         )
-    return f"{_describe(node)}: <{tag}> doesn't take {name} on a screen."
+    return f"{describe(node)}: <{tag}> doesn't take {name} on a screen."
 
 
-def _given(attributes: dict[str, str], checking: _Checking) -> dict[str, Any]:
+def _given(attributes: dict[str, str], checking: Checking) -> dict[str, Any]:
     """The fixed arguments an element's `data-args` gives, with a problem if it can't be read."""
     if "data-args" not in attributes:
         return {}
-    found, wrong = _json_object(attributes["data-args"], "data-args")
+    found, wrong = json_object(attributes["data-args"], "data-args")
     if wrong:
         checking.tell(wrong)
     return found or {}
 
 
 def _lay_out_problems(
-    target: str, given: dict[str, Any], names: set[str], checking: _Checking
+    target: str, given: dict[str, Any], names: set[str], checking: Checking
 ) -> None:
     """What is wrong with laying out the view `target` with these fixed arguments and fields:
     a form's or a link's `data-view`."""
@@ -2309,7 +2311,7 @@ def _lay_out_problems(
         )
 
 
-def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking) -> None:
+def form_problems(form: list[Any], around: list[list[Any]], checking: Checking) -> None:
     """What is wrong with one form, inside the elements `around` it: what it calls, its
     arguments and its buttons."""
     attributes = form[1]
@@ -2322,7 +2324,7 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
         return
     given = _given(attributes, checking)
     names, fields, buttons, filled = _form_parts(form, around)
-    where = _describe(form)
+    where = describe(form)
     # A data-view form whose every field is a named picker is sent as one changes, a typed date
     # once it is still. Not a text field: it changes when it loses focus, too late or too soon.
     # Not month or week: Firefox and Safari show them as plain text.
@@ -2361,28 +2363,28 @@ def _form_parts(
     fields: list[str] = []
     buttons: list[str] = []
     filled = 0
-    for node, inside in _elements(form[2:]):
+    for node, inside in elements(form[2:]):
         tag, name = node[0], node[1].get("name")
-        if tag == "button" and not _opens(node):
+        if tag == "button" and not is_opener(node):
             buttons.append(node[1].get("type", "submit"))
             filled += _filled(node, [*around, form, *inside])
-        if tag in _FIELDS:
+        if tag in FIELDS:
             kind = f"input:{node[1].get('type', 'text')}" if tag == "input" else tag
             fields.append(kind if name else "")
-        if name and tag in (*_FIELDS, "button"):
+        if name and tag in (*FIELDS, "button"):
             names.add(name)
     return names, fields, buttons, filled
 
 
 def _call_problems(
-    attributes: dict[str, str], given: dict[str, Any], names: set[str], checking: _Checking
+    attributes: dict[str, str], given: dict[str, Any], names: set[str], checking: Checking
 ) -> None:
     """What is wrong with the action a form's `data-call` calls, with these fixed arguments and
     fields, and with what the form sets on this view after the call."""
     tool = attributes["data-call"]
     entry = checking.action(tool)
     if "data-then" in attributes:
-        then, wrong = _json_object(attributes["data-then"], "data-then")
+        then, wrong = json_object(attributes["data-then"], "data-then")
         if wrong:
             checking.tell(wrong)
         # data-then changes this view's arguments, after the call.
@@ -2410,7 +2412,7 @@ def _call_problems(
 
 
 def _view_argument_problems(
-    where: str, sets: dict[str, Any], giving: str, checking: _Checking
+    where: str, sets: dict[str, Any], giving: str, checking: Checking
 ) -> None:
     """The arguments a form sets on this view after its call that the view doesn't take."""
     this = checking.called.get(checking.view)
@@ -2419,11 +2421,11 @@ def _view_argument_problems(
         checking.tell(*_argument_problems(where, checking.view, takes, set(), sets, set(), giving))
 
 
-def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
+def _then_result_problems(value: str, tool: str, checking: Checking) -> None:
     """What is wrong with a data-call form's data-then-result: the view's arguments it sets,
     each from a top-level field of the action's result."""
     where = f'data-call="{tool}"'
-    sets, wrong = _json_object(value, "data-then-result")
+    sets, wrong = json_object(value, "data-then-result")
     if sets is None:
         checking.tell(str(wrong))
         return
@@ -2473,7 +2475,7 @@ def _argument_problems(
     """Fields and fixed arguments a tool doesn't take, and arguments it needs that nothing
     gives. `giving` says where the fixed arguments come from."""
     problems: list[str] = []
-    takes_listed = _arguments_text(takes)
+    takes_listed = arguments_text(takes)
     wrong_fields = sorted(names - takes)
     if wrong_fields:
         problems.append(
@@ -2495,7 +2497,8 @@ def _argument_problems(
     return problems
 
 
-def _link_problems(link: list[Any], checking: _Checking) -> None:
+def link_problems(link: list[Any], checking: Checking) -> None:
+    """What is wrong with one link: the address it opens, or the view it lays out."""
     attributes = link[1]
     if "href" in attributes and "data-view" in attributes:
         checking.tell("a link has an href or a data-view, not both.")
@@ -2520,7 +2523,7 @@ def _wide_table_problem(table: list[Any], around: list[list[Any]]) -> str | None
     if columns <= PHONE_COLUMNS:
         return None
     missing = []
-    if not around or not _has_class(around[-1], "layout-scroll-x"):
+    if not around or not has_class(around[-1], "layout-scroll-x"):
         missing.append('put it in <div class="layout-scroll-x">')
     if not all([c[0] for c in _cells(row)][:1] == ["th"] for row in _body_rows(table)):
         missing.append("start each row with a <th> that names it")
@@ -2533,7 +2536,7 @@ def _wide_table_problem(table: list[Any], around: list[list[Any]]) -> str | None
     )
 
 
-def _role(node: object) -> str:
+def role_of(node: object) -> str:
     """An element's role, or "" for text or an element without one."""
     return node[1].get("role", "") if isinstance(node, list) else ""
 
@@ -2542,20 +2545,20 @@ def _filled(button: list[Any], around: list[list[Any]]) -> bool:
     """Whether the fork fills a button in its colour, inside the elements `around` it: any but
     an outline or a ghost one, or one a menu draws as a plain row, as cliquet.css does for
     `.menu > li > button` and `.menu > li > form > button`."""
-    if _has_class(button, "outline") or _has_class(button, "ghost"):
+    if has_class(button, "outline") or has_class(button, "ghost"):
         return False
     up = list(reversed(around))
     row = 1 if up and up[0][0] == "form" else 0
     if len(up) < row + 2 or up[row][0] != "li":
         return True
     menu = up[row + 1]
-    return menu[0] not in ("ul", "ol") or not _has_class(menu, "menu")
+    return menu[0] not in ("ul", "ol") or not has_class(menu, "menu")
 
 
-def _opens(node: list[Any]) -> bool:
+def is_opener(node: list[Any]) -> bool:
     """Whether a button opens something in the screen, a tab's panel or a popover, rather
     than send its form: the renderer gives it `type="button"`."""
-    return _role(node) == "tab" or "popovertarget" in node[1]
+    return role_of(node) == "tab" or "popovertarget" in node[1]
 
 
 def _tab_problems(tablists: list[tuple[list[Any], list[Any]]], parts: list[list[Any]]) -> list[str]:
@@ -2569,9 +2572,9 @@ def _tab_problems(tablists: list[tuple[list[Any], list[Any]]], parts: list[list[
     for tablist, parent in tablists:
         tabs = [one for one in tablist[2:] if isinstance(one, list)]
         in_lists.update(id(one) for one in tabs)
-        if not tabs or any(_role(one) != "tab" for one in tabs):
+        if not tabs or any(role_of(one) != "tab" for one in tabs):
             problems.append(
-                f'{_describe(tablist)} holds only its tabs, each with role="tab": put anything '
+                f'{describe(tablist)} holds only its tabs, each with role="tab": put anything '
                 f"else beside it. Write tabs as {vocabulary.TABS}, or link tabs as "
                 f"{vocabulary.LINK_TABS}."
             )
@@ -2583,31 +2586,31 @@ def _tab_problems(tablists: list[tuple[list[Any], list[Any]]], parts: list[list[
             problems += _link_tab_problems(tabs)
         elif {"button", "a"} <= kinds:
             problems.append(
-                f"the tabs of {_describe(tablist)} are buttons or links, not both: buttons "
+                f"the tabs of {describe(tablist)} are buttons or links, not both: buttons "
                 f"switch panels, {vocabulary.TABS}, and links lay the view out again, "
                 f"{vocabulary.LINK_TABS}."
             )
         selected = sum(one[1].get("aria-selected") == "true" for one in tabs)
         if selected > 1:
             problems.append(
-                f'{selected} tabs of {_describe(tablist)} have aria-selected="true": give it to '
+                f'{selected} tabs of {describe(tablist)} have aria-selected="true": give it to '
                 "one, the tab shown."
             )
     for node in parts:
-        role = _role(node)
+        role = role_of(node)
         if role == "tab" and id(node) not in in_lists:
             problems.append(
-                f"{_describe(node)} is a tab outside a tablist: put the tabs straight in an "
+                f"{describe(node)} is a tab outside a tablist: put the tabs straight in an "
                 f'element with role="tablist", as in {vocabulary.TABS}.'
             )
         elif role == "tab" and node[0] not in ("button", "a"):
             problems.append(
-                f"{_describe(node)}: a tab is a <button>, which shows its panel, or an <a> with "
+                f"{describe(node)}: a tab is a <button>, which shows its panel, or an <a> with "
                 "data-view, which lays the view out again."
             )
         elif role == "tabpanel" and id(node) not in paired:
             problems.append(
-                f"{_describe(node)} isn't one of the panels that follow straight a tablist of "
+                f"{describe(node)} isn't one of the panels that follow straight a tablist of "
                 f"buttons, so no tab shows it. Write {vocabulary.TABS}."
             )
     return problems
@@ -2621,12 +2624,12 @@ def _button_tab_problems(
     siblings = [child for child in parent[2:] if isinstance(child, list)]
     at = next(index for index, child in enumerate(siblings) if child is tablist)
     panels = siblings[at + 1 : at + 1 + len(tabs)]
-    shown = [one for one in panels if _role(one) == "tabpanel"]
+    shown = [one for one in panels if role_of(one) == "tabpanel"]
     paired.update(id(one) for one in shown)
     if len(shown) == len(tabs) and panels == shown:
         return []
     return [
-        f"{_describe(tablist)} has {len(tabs)} tabs, so it must be followed straight by "
+        f"{describe(tablist)} has {len(tabs)} tabs, so it must be followed straight by "
         f'{len(tabs)} elements with role="tabpanel", one for each tab in order: {len(shown)} '
         f"follow it. Write {vocabulary.TABS}."
     ]
@@ -2635,7 +2638,7 @@ def _button_tab_problems(
 def _link_tab_problems(tabs: list[list[Any]]) -> list[str]:
     """What breaks a tablist of links: each lays the view out again, so it has data-view."""
     return [
-        f"{_describe(one)} is a link tab without data-view: give it the view and the arguments "
+        f"{describe(one)} is a link tab without data-view: give it the view and the arguments "
         f"it lays out, as in {vocabulary.LINK_TABS}."
         for one in tabs
         if "data-view" not in one[1]
@@ -2649,7 +2652,7 @@ def _variant_problems(node: list[Any]) -> list[str]:
         return []
     instead = {"danger": " Write error.", "primary": " Leave it out: the accent is the default."}
     return [
-        f'{_describe(node)}: data-variant="{variant[:40]}" isn\'t a tone. It is one of '
+        f'{describe(node)}: data-variant="{variant[:40]}" isn\'t a tone. It is one of '
         f"{tools.listed(list(vocabulary.TONES))}.{instead.get(variant, '')}"
     ]
 
@@ -2665,14 +2668,14 @@ def _popover_problems(nodes: list[list[Any]]) -> list[str]:
         if "popover" in attributes:
             if attributes["popover"] not in ("", "auto"):
                 problems.append(
-                    f"{_describe(node)}: popover takes no value here: write popover alone, which "
+                    f"{describe(node)}: popover takes no value here: write popover alone, which "
                     "closes it on a click elsewhere or on Escape."
                 )
             if attributes.get("id"):
                 popovers[attributes["id"]] = node
             else:
                 problems.append(
-                    f'{_describe(node)} has popover but no id: give it one, such as id="more", '
+                    f'{describe(node)} has popover but no id: give it one, such as id="more", '
                     'and its button popovertarget="more".'
                 )
         if "popovertarget" in attributes:
@@ -2683,7 +2686,7 @@ def _popover_problems(nodes: list[list[Any]]) -> list[str]:
         for name in sorted(opened - set(popovers))
     ]
     problems += [
-        f'{_describe(node)} has popover, but no button opens it: give one popovertarget="{name}".'
+        f'{describe(node)} has popover, but no button opens it: give one popovertarget="{name}".'
         for name, node in popovers.items()
         if name not in opened
     ]
@@ -2701,7 +2704,7 @@ def _stats_problems(rows: list[list[Any]]) -> list[str]:
             inside = [one[0] for one in part[2:] if isinstance(one, list)]
             if part[0] != "div" or "dt" not in inside or "dd" not in inside:
                 problems.append(
-                    f"{_describe(part)} in a stats: each number is a <div> holding its <dt>, its "
+                    f"{describe(part)} in a stats: each number is a <div> holding its <dt>, its "
                     f"number in a <dd>, and maybe a second <dd>, as in {vocabulary.STATS}."
                 )
     return problems
@@ -2723,14 +2726,14 @@ def _cells(row: list[Any]) -> list[list[Any]]:
     return [c for c in row[2:] if isinstance(c, list) and c[0] in ("th", "td")]
 
 
-def _has_class(node: list[Any], name: str) -> bool:
+def has_class(node: list[Any], name: str) -> bool:
     """Whether an element has this class."""
     return name in node[1].get("class", "").split()
 
 
 def _columns(table: list[Any]) -> int:
     """How many columns a table's first row spans."""
-    for node, _ in _elements(table[2:]):
+    for node, _ in elements(table[2:]):
         if node[0] == "tr":
             total = 0
             for cell in _cells(node):
@@ -2745,14 +2748,14 @@ def _labelled(node: list[Any], around: list[list[Any]], labelled_for: set[str]) 
     attributes = node[1]
     if node[0] == "input" and attributes.get("type") == "hidden":
         return True
-    if _aria_named(attributes):
+    if is_aria_named(attributes):
         return True
     if attributes.get("id") in labelled_for:
         return True
     return any(one[0] == "label" for one in around)
 
 
-def _icon_problems(span: list[Any], checking: _Checking) -> list[str]:
+def _icon_problems(span: list[Any], checking: Checking) -> list[str]:
     """What is wrong with an icon: a name that isn't in Cliquet's set, or something inside it."""
     name = span[1]["data-icon"]
     problems = []
@@ -2778,15 +2781,15 @@ def _data_problems(data: list[Any]) -> list[str]:
             f"{shown} has no number: give value the number to write, and lay the <data> out "
             "only when there is one, with {% if %}."
         )
-    elif not _DECIMAL.fullmatch(value) or not math.isfinite(float(value)):
+    elif not DECIMAL.fullmatch(value) or not math.isfinite(float(value)):
         problems.append(
             f"{shown} isn't a number the renderer can write: give value a plain decimal "
             "number, such as 1295870 or -3.6, with no spaces or separators."
         )
     form = attributes.get("data-format")
     if form is None:
-        problems.append(f"{shown} needs data-format, the format to write it in: {_NUMBER_FORMATS}.")
-    elif wrong := _format_problem(form, shown):
+        problems.append(f"{shown} needs data-format, the format to write it in: {NUMBER_FORMATS}.")
+    elif wrong := format_problem(form, shown):
         problems.append(wrong)
     if len(data) > 2:
         problems.append(
@@ -2796,17 +2799,17 @@ def _data_problems(data: list[Any]) -> list[str]:
     return problems
 
 
-def _aria_named(attributes: dict[str, str]) -> bool:
+def is_aria_named(attributes: dict[str, str]) -> bool:
     """Whether an element names itself for screen readers, with aria-label or aria-labelledby."""
     return bool(attributes.get("aria-label", "").strip() or attributes.get("aria-labelledby"))
 
 
-def _named(node: list[Any]) -> bool:
+def is_named(node: list[Any]) -> bool:
     """Whether a button or a link has a name a screen reader reads: its words, its
     `aria-label`, or no icon in place of the words."""
-    if _aria_named(node[1]) or text(node[2:]):
+    if is_aria_named(node[1]) or text(node[2:]):
         return True
-    return not any("data-icon" in one[1] for one, _ in _elements(node[2:]))
+    return not any("data-icon" in one[1] for one, _ in elements(node[2:]))
 
 
 # The icons a data grid draws itself: its search's magnifier, its Filters button's funnel, and
@@ -2824,7 +2827,7 @@ def _drawings(body: list[Any], drawn: set[str]) -> dict[str, list[list[Any]]]:
     Cliquet's own copy: their tools' and `drawn`, their actions'."""
     drawings = icons.drawings()
     names = set(drawn)
-    for one, _ in _elements(body):
+    for one, _ in elements(body):
         if "data-icon" in one[1]:
             names.add(one[1]["data-icon"])
         if "data-grid" in one[1]:
@@ -2844,7 +2847,7 @@ def finish(raw: object, manifest: dict[str, Any], role: str | None, view: str) -
     if not isinstance(raw, dict):
         raise AppError([Problem(where, "the screen isn't a JSON object")])
     body, arguments = raw.get("body"), raw.get("arguments")
-    checking = _checked(body, arguments, manifest, role, view)
+    checking = checked(body, arguments, manifest, role, view)
     if checking.problems:
         raise AppError([Problem(where, p) for p in checking.problems])
     assert isinstance(body, list)
