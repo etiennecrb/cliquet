@@ -169,6 +169,29 @@ def test_a_client_says_when_an_answer_is_not_the_sandbox_s() -> None:
     assert lost == ["lost"]
 
 
+def test_a_200_that_can_t_be_the_sandbox_s_is_said_and_looked_for() -> None:
+    page = "<html>a proxy's page</html>"
+    not_gzip = httpx.ByteStream(b"not gzip")
+    answers = [
+        httpx.Response(200, text=page),
+        httpx.Response(200, json=["a list"]),
+        httpx.Response(200, headers={"content-encoding": "gzip"}, stream=not_gzip),
+        httpx.Response(200, json={}),
+    ]
+    lost: list[str] = []
+    client = client_for(lambda request: answers.pop(0), lost=lambda: lost.append("lost"))
+    with pytest.raises(SandboxError, match=f"the sandbox answered 200: {page}"):
+        client.put_version("ann", "shop", "v1", {})
+    with pytest.raises(SandboxError, match="the sandbox answered 200"):
+        client.run("ann", "shop", "v1", {"op": "query"})
+    with pytest.raises(SandboxError, match="the sandbox's answer can't be read"):
+        client.health()
+    assert lost == ["lost"] * 3
+    # What the sandbox answers when it has nothing to say.
+    client.delete_app("ann", "shop")
+    assert answers == [] and len(lost) == 3
+
+
 def test_a_client_says_when_the_sandbox_can_t_be_reached() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
