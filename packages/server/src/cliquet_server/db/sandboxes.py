@@ -3,12 +3,14 @@ was busy each month."""
 
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from cliquet_server.clock import utc_now
 
 from .infos import SandboxInfo, Shard
 from .people import person_for_login
@@ -234,7 +236,7 @@ def _assign(session: Session, login: str, name: str, token: str, shared_by: int)
     found = _assigned(session, login)
     if found is not None:
         return found
-    owner = person_for_login(session, login, datetime.now(UTC))
+    owner = person_for_login(session, login, utc_now())
     row, seat = _with_room(session, shared_by) if shared_by > 1 else (None, 0)
     if row is None:
         # One an earlier removal left with nobody, under the same name, is taken as it is:

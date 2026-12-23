@@ -9,7 +9,6 @@ guides itself, and hands the rest to one collaborator per job: the draft's files
 
 import tempfile
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -20,6 +19,7 @@ from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME
 from cliquet_server import app_errors
 from cliquet_server.apps import Apps
+from cliquet_server.clock import utc_now
 from cliquet_server.db import APP_NAME, ERRORS_KEPT, ERRORS_KEPT_FOR, AppExists, AppInfo
 from cliquet_server.executor import Picture
 from cliquet_server.settings import Settings
@@ -110,7 +110,7 @@ class Builder:
             )
         files = self._template_files(app)
         try:
-            self.apps.database.create_app(login, app, datetime.now(UTC), made_for_group=group)
+            self.apps.database.create_app(login, app, utc_now(), made_for_group=group)
         except AppExists:
             raise BuilderError(
                 f"You already have an app named {app}. Change its files with build_app, "

@@ -9,7 +9,7 @@ server with no web sign-in, it takes only Cliquet's tokens, and serves no metada
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
@@ -19,6 +19,7 @@ from pydantic import ConfigDict
 
 from cliquet.tools import listed
 from cliquet_server import tokens
+from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, EmailTaken, PersonInfo, TokenExpired, TokenLimit
 from cliquet_server.identity import is_email
 from cliquet_server.settings import Settings, is_local
@@ -116,7 +117,7 @@ class AppAuth:
     ) -> None:
         self.settings = settings
         self.database = database
-        self._clock = clock or (lambda: datetime.now(UTC))
+        self._clock = clock or utc_now
         self.provider = provider
         # What a sign-in tells its person once, such as that another account has their email.
         self.notices = notices or Notices()
