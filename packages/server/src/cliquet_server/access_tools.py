@@ -122,86 +122,80 @@ def _lifetime(days: int | None, not_for_good: str = NOT_FOR_GOOD) -> None:
         )
 
 
-def add_access_tools(
-    mcp: FastMCP, served: Apps, calls: WebhookCalls | None = None
-) -> frozenset[str]:
-    """Add the tools that hand out and take back access to `mcp`, and give their names, for
-    `BuildersOnly` to keep them to the people who may build. The shared checks' refusals, a
-    `ValueError`'s or a `Refusal`'s sentence, are answered as they are. `calls`, the server's
-    webhooks' calls, checks a webhook's address and is told of each one made or deleted."""
-    base_url = served.settings.base_url
-    not_everywhere, not_for_good = _not_made_here(token_giver(served.settings))
-    # What a host that draws no panel does instead: a server with no web sign-in has no page to
-    # link to, and every caller there holds a token, which makes the token itself.
-    no_panel = (
-        f"Give the person the link from {CREATE_TOKEN} instead."
-        if has_web_sign_in(served.settings)
-        else f"With a token, {CREATE_TOKEN} makes the token itself."
-    )
-    names: set[str] = set()
-    tool = partial(builder_tool, mcp, names, (ValueError, Refusal))
+class AccessTools:
+    """What each of these tools does for the person who calls it: `add_access_tools` publishes
+    them. The shared checks' refusals, a `ValueError`'s or a `Refusal`'s sentence, get out as
+    they are, for the tool to answer. `calls`, the server's webhooks' calls, checks a webhook's
+    address and is told of each one made or deleted."""
 
-    async def _owned(app: str) -> AppInfo:
+    def __init__(self, apps: Apps, calls: WebhookCalls | None = None) -> None:
+        self.apps, self.calls = apps, calls
+        self.base_url = apps.settings.base_url
+        self._not_everywhere, self._not_for_good = _not_made_here(token_giver(apps.settings))
+        # What a host that draws no panel does instead: a server with no web sign-in has no page
+        # to link to, and every caller there holds a token, which makes the token itself.
+        self._no_panel = (
+            f"Give the person the link from {CREATE_TOKEN} instead."
+            if has_web_sign_in(apps.settings)
+            else f"With a token, {CREATE_TOKEN} makes the token itself."
+        )
+
+    async def _owned(self, app: str) -> AppInfo:
         """The caller's own app, named alone or as their owner/name."""
-        login, name = await owned_app(served, app)
-        info = await anyio.to_thread.run_sync(served.database.app, login, name)
+        login, name = await owned_app(self.apps, app)
+        info = await anyio.to_thread.run_sync(self.apps.database.app, login, name)
         if info is None:
             raise ToolError(no_such_app(name))
         return info
 
-    @tool(
-        name=SHARE_APP,
-        title="Share an app",
-        annotations=idempotent(WRITES),
-        description="Share a published app as one of its roles: with an email, which waits until "
-        f"they sign in with it and accept it, or with one of the person's groups. {WHEN_ASKED}",
-    )
+    async def _limits(
+        self, person: PersonInfo, wanted: list[TokenApp] | None, group: str | None
+    ) -> tuple[list[TokenLimit] | None, str | None]:
+        """The limits `wanted` names, one at least, each a role the person holds, or instead
+        the group, in lower case, with None for limits."""
+        group = group_name(group)
+        if group is not None:
+            if wanted:
+                raise ToolError(
+                    "A token is limited to apps or to a group, never both: choose one of them."
+                )
+            return None, group
+        if not wanted:
+            raise ToolError(self._not_everywhere)
+        # Only the apps the token names: an owner's whose roles aren't kept yet starts.
+        found = await person_tokens.named_places(self.apps, person, [one.app for one in wanted])
+        limits = [
+            person_tokens.limit_for(place, one.role)
+            for place, one in zip(found, wanted, strict=True)
+        ]
+        return limits, None
+
     async def share_app(
-        app: App,
-        role: Annotated[
-            str | None,
-            Field(description="Leave it out when the app has one role or none."),
-        ] = None,
-        email: Annotated[str | None, Field(description="Such as ana@example.com.")] = None,
-        group: str | None = None,
+        self, app: str, *, role: str | None, email: str | None, group: str | None
     ) -> CallToolResult:
-        # Shared as the console's Sharing form does, and said in its words.
-        info = await _owned(app)
+        """Share the caller's app with an email or a group, as the console's Sharing form does,
+        and say so in its words."""
+        info = await self._owned(app)
         named = f"{info.login}/{info.name}"
         group = _audience("email", email, group, _not_a_member)
         if group is not None:
-            text = await sharing.share_with_group(served, info, group, role)
+            text = await sharing.share_with_group(self.apps, info, group, role)
             return answer(text, {"app": named, "group": group, "done": "shared"})
         assert email is not None
-        done, text = await sharing.share(served, info, email, role)
+        done, text = await sharing.share(self.apps, info, email, role)
         return answer(text, {"app": named, "email": email, "done": done})
 
-    @tool(
-        name=REVOKE_SHARE,
-        title="Revoke a share",
-        # It takes away access the person gave: destructive, in MCP's meaning.
-        annotations=idempotent(DESTROYS),
-        description="Take an app back from a member or a group, or cancel a share not yet "
-        f"accepted, as build_app's builder.overview() lists them. {WHEN_ASKED}",
-    )
     async def revoke_share(
-        app: App,
-        who: Annotated[
-            str | None,
-            Field(description="A member's login, or the email of a share not yet accepted."),
-        ] = None,
-        role: Annotated[
-            str | None, Field(description="Only this role. Leave it out for every role.")
-        ] = None,
-        group: str | None = None,
+        self, app: str, *, who: str | None, role: str | None, group: str | None
     ) -> CallToolResult:
-        # In words that never say whether an email has an account.
-        info = await _owned(app)
+        """Take the caller's app back from a member or a group, or cancel a share not yet accepted,
+        in words that never say whether an email has an account."""
+        info = await self._owned(app)
         named = f"{info.login}/{info.name}"
         held = f" as {role}" if role is not None else ""
         group = _audience("who", who, group, lambda one: _not_shared(named, one, held))
         if group is not None:
-            unshare = partial(served.database.unshare_from_group, info.login, info.name)
+            unshare = partial(self.apps.database.unshare_from_group, info.login, info.name)
             taken = await anyio.to_thread.run_sync(unshare, group, role)
             if not taken:
                 raise ToolError(_not_shared(named, group, held))
@@ -212,9 +206,9 @@ def add_access_tools(
             )
             return answer(text, {"app": named, "group": group, "roles": roles})
         assert who is not None
-        gone = await anyio.to_thread.run_sync(sharing.revoke, served.database, info, who, role)
+        gone = await anyio.to_thread.run_sync(sharing.revoke, self.apps.database, info, who, role)
         # A group may give them the app too: a share of their own taken back leaves that.
-        through = partial(sharing.through_groups, served.database, info, who, role)
+        through = partial(sharing.through_groups, self.apps.database, info, who, role)
         still = await anyio.to_thread.run_sync(through)
         given = who.strip()
         if not gone and still:
@@ -242,68 +236,27 @@ def add_access_tools(
                 )
         return answer(text, {"app": named, "who": given, "roles": roles})
 
-    @mcp.resource(
-        token_panel_uri(),
-        name="Cliquet token",
-        description="Where the person creates an API token, and sees its secret.",
-        mime_type=views.MIME_TYPE,
-    )
-    def token_panel() -> str:
-        return token_panel_html()
-
-    async def _wanted(
-        person: PersonInfo, wanted: list[TokenApp] | None, group: str | None
-    ) -> tuple[list[TokenLimit] | None, str | None]:
-        """The limits `wanted` names, one at least, each a role the person holds, or instead
-        the group, in lower case, with None for limits."""
-        group = group_name(group)
-        if group is not None:
-            if wanted:
-                raise ToolError(
-                    "A token is limited to apps or to a group, never both: choose one of them."
-                )
-            return None, group
-        if not wanted:
-            raise ToolError(not_everywhere)
-        # Only the apps the token names: an owner's whose roles aren't kept yet starts.
-        found = await person_tokens.named_places(served, person, [one.app for one in wanted])
-        limits = [
-            person_tokens.limit_for(place, one.role)
-            for place, one in zip(found, wanted, strict=True)
-        ]
-        return limits, None
-
-    @tool(
-        name=CREATE_TOKEN,
-        title="Create a token",
-        annotations=WRITES,
-        meta={"ui": {"resourceUri": token_panel_uri()}},
-        description="Create an API token for an agent that runs on its own, limited to apps, one "
-        f"role in each, or to one of the person's groups. {WHEN_ASKED}",
-    )
     async def create_token(
-        name: _NAME,
-        apps: list[TokenApp] | None = None,
-        days: _DAYS = None,
-        group: str | None = None,
+        self, name: str, *, apps: list[TokenApp] | None, days: int | None, group: str | None
     ) -> CallToolResult:
-        # Made when a token for everywhere asks; with a sign-in, the person makes it.
-        _lifetime(days, not_for_good)
-        person = caller(served)
-        limits, group = await _wanted(person, apps, group)
+        """Make a token when a token for everywhere asks. With a sign-in, the person makes it: say
+        where, in the panel or on the API tokens page."""
+        _lifetime(days, self._not_for_good)
+        person = caller(self.apps)
+        limits, group = await self._limits(person, apps, group)
         maker = api_token()
         if maker is not None:
             # Without days, it ends with its maker if that one ends sooner than the default.
             info, secret = await person_tokens.create_token(
-                served, person, name, limits, made_by=maker.id, days=days, group=group
+                self.apps, person, name, limits, made_by=maker.id, days=days, group=group
             )
-            where = person_tokens.where(base_url, info.limits, info.group)
-            return _made(info, secret, where, base_url)
+            where = person_tokens.where(self.base_url, info.limits, info.group)
+            return _made(info, secret, where, self.base_url)
         # A sign-in: the person makes it themselves, and the secret never reaches the model.
         days = days or api_tokens.DEFAULT_DAYS
-        name = await person_tokens.check_token(served, person, name, limits or (), group=group)
-        where = person_tokens.where(base_url, None if limits is None else tuple(limits), group)
-        link = f"{base_url}{filled_tokens_link(name, limits or (), days, group=group)}"
+        name = await person_tokens.check_token(self.apps, person, name, limits or (), group=group)
+        where = person_tokens.where(self.base_url, None if limits is None else tuple(limits), group)
+        link = f"{self.base_url}{filled_tokens_link(name, limits or (), days, group=group)}"
         works = f"{where['label']}, for {days} days"
         if draws_screens():
             text = (
@@ -325,23 +278,17 @@ def add_access_tools(
         )
         return answer(text, {"name": name, "days": days, "where": where, "link": link})
 
-    @tool(
-        name=ISSUE_TOKEN,
-        title="Create a token from the panel",
-        annotations=WRITES,
-        meta={"ui": {"visibility": ["app"]}},
-    )
     async def issue_token(
-        name: str,
-        apps: list[TokenApp] | None = None,
-        days: int = api_tokens.DEFAULT_DAYS,
-        group: str | None = None,
+        self, name: str, *, apps: list[TokenApp] | None, days: int, group: str | None
     ) -> CallToolResult:
-        """Used by the panel create_token shows. Don't call it yourself."""
+        """Make the token the person asked for in the panel `create_token` shows, for the panel
+        alone."""
         # The secret passes through the host to the panel, never through the model: a client
         # that draws no panel may still list the tool to its model.
         if not draws_screens():
-            raise ToolError(f"{ISSUE_TOKEN} is for the panel {CREATE_TOKEN} shows. {no_panel}")
+            raise ToolError(
+                f"{ISSUE_TOKEN} is for the panel {CREATE_TOKEN} shows. {self._no_panel}"
+            )
         if api_token() is not None:
             raise ToolError(
                 f"{ISSUE_TOKEN} is for a person who signed in: with a token, {CREATE_TOKEN} "
@@ -349,35 +296,28 @@ def add_access_tools(
             )
         # Checked again, as the person created it in the panel.
         _lifetime(days)
-        person = caller(served)
-        limits, group = await _wanted(person, apps, group)
+        person = caller(self.apps)
+        limits, group = await self._limits(person, apps, group)
         info, secret = await person_tokens.create_token(
-            served, person, name, limits, days=days, group=group
+            self.apps, person, name, limits, days=days, group=group
         )
         # The panel shows the secret from the data: the text, which a host may show its model,
         # holds none.
-        where = person_tokens.where(base_url, info.limits, info.group)
+        where = person_tokens.where(self.base_url, info.limits, info.group)
         text = f"Made the token {info.name}, {info.public_id}. The panel shows its secret, once."
         return answer(text, _made_data(info, secret, where))
 
-    @tool(
-        name=LIST_TOKENS,
-        title="List your tokens",
-        annotations=READS,
-        description="List the person's API tokens: where each works, when it was made, last "
-        "used and expires, and which token made it.",
-    )
-    async def list_tokens() -> CallToolResult:
-        # The one the call is made with is marked `current`.
-        person = caller(served)
-        tokens = await anyio.to_thread.run_sync(served.database.tokens, person.id)
+    async def list_tokens(self) -> CallToolResult:
+        """The caller's tokens, newest first, the one the call is made with marked `current`."""
+        person = caller(self.apps)
+        tokens = await anyio.to_thread.run_sync(self.apps.database.tokens, person.id)
         current = api_token()
-        now = served.now()
+        now = self.apps.now()
         rows = [
             {
                 "token_id": one.public_id,
                 "name": one.name,
-                "where": person_tokens.where(base_url, one.limits, one.group),
+                "where": person_tokens.where(self.base_url, one.limits, one.group),
                 "group": one.group,
                 "created_at": one.created_at.isoformat(),
                 "last_used_at": _iso(one.last_used_at),
@@ -400,18 +340,9 @@ def add_access_tools(
         )
         return answer(text, data)
 
-    @tool(
-        name=REVOKE_TOKEN,
-        title="Revoke a token",
-        # It takes away access the person gave: destructive, in MCP's meaning.
-        annotations=idempotent(DESTROYS),
-        description="Revoke one of the person's API tokens, and the tokens it made, at once. "
-        f"{WHEN_ASKED}",
-    )
-    async def revoke_token(
-        token_id: Annotated[str, Field(description=f"Its tok_ id, from {LIST_TOKENS}.")],
-    ) -> CallToolResult:
-        person = caller(served)
+    async def revoke_token(self, token_id: str) -> CallToolResult:
+        """Revoke one of the caller's tokens, by its id, and the tokens it made."""
+        person = caller(self.apps)
         given = token_id.strip()
         if api_tokens.is_token(given):
             # A secret, pasted by mistake: never repeated, not even in a refusal.
@@ -419,7 +350,7 @@ def add_access_tools(
                 f"That is a token's secret, not its id: pass its tok_ id, from {LIST_TOKENS}. "
                 "A secret pasted in a conversation is no longer secret: revoke that token."
             )
-        database = served.database
+        database = self.apps.database
         found = await anyio.to_thread.run_sync(database.find_token, person.id, given)
         went = None
         if found is not None:
@@ -438,24 +369,12 @@ def add_access_tools(
             text += " It is the token you call with: your next call with it is refused."
         return answer(text, {"token_id": given, "name": name, "went_with_it": went})
 
-    @tool(
-        name=CREATE_WEBHOOK,
-        title="Create a webhook",
-        annotations=WRITES,
-        description="Have an app call a runner's https:// address when a role has work. The "
-        f"answer shows the calls' secret once. {WHEN_ASKED}",
-    )
-    async def create_webhook(
-        app: App,
-        url: str,
-        role: Annotated[
-            str | None, Field(description="Leave it out when the app has one role or none.")
-        ] = None,
-    ) -> CallToolResult:
-        info = await _owned(app)
+    async def create_webhook(self, app: str, *, url: str, role: str | None) -> CallToolResult:
+        """Make a webhook of the caller's app, and give its secret, this once."""
+        info = await self._owned(app)
         maker = api_token()
         made = await make_webhook(
-            served, calls, info, role, url, made_by=None if maker is None else maker.name
+            self.apps, self.calls, info, role, url, made_by=None if maker is None else maker.name
         )
         hook, secret = made.webhook, made.secret
         named = f"{info.login}/{info.name}"
@@ -473,16 +392,11 @@ def add_access_tools(
         }
         return answer(text, data)
 
-    @tool(
-        name=LIST_WEBHOOKS,
-        title="List an app's webhooks",
-        annotations=READS,
-        description="List an app's webhooks, with how each one's last call went.",
-    )
-    async def list_webhooks(app: App) -> CallToolResult:
-        info = await _owned(app)
+    async def list_webhooks(self, app: str) -> CallToolResult:
+        """The webhooks of the caller's app, oldest first, with how each one's last call went."""
+        info = await self._owned(app)
         named = f"{info.login}/{info.name}"
-        found = await anyio.to_thread.run_sync(served.database.webhooks, info.login, info.name)
+        found = await anyio.to_thread.run_sync(self.apps.database.webhooks, info.login, info.name)
         rows = [
             {
                 "webhook_id": one.id,
@@ -507,6 +421,164 @@ def add_access_tools(
         )
         return answer(text, data)
 
+    async def delete_webhook(self, app: str, webhook_id: str) -> CallToolResult:
+        """Delete one of the webhooks of the caller's app, by its id."""
+        info = await self._owned(app)
+        named = f"{info.login}/{info.name}"
+        given = webhook_id.strip()
+        if given.startswith(webhooks.SECRET_PREFIX):
+            # A secret, pasted by mistake: never repeated, not even in a refusal.
+            raise ToolError(
+                f"That is a webhook's secret, not its id: pass its wh_ id, from {LIST_WEBHOOKS}."
+            )
+        gone = await forget_webhook(self.apps, self.calls, info.login, info.name, given)
+        if not gone:
+            raise ToolError(
+                f"{named} has no webhook with the id {given!r}: call {LIST_WEBHOOKS} for its "
+                "webhooks' ids."
+            )
+        text = f"Deleted the webhook {given}: its runner is called no more about {named}."
+        return answer(text, {"app": named, "webhook_id": given})
+
+
+def add_access_tools(
+    mcp: FastMCP, served: Apps, calls: WebhookCalls | None = None
+) -> frozenset[str]:
+    """Add the tools that hand out and take back access to `mcp`, and give their names, for
+    `BuildersOnly` to keep them to the people who may build. The shared checks' refusals, a
+    `ValueError`'s or a `Refusal`'s sentence, are answered as they are. `calls`, the server's
+    webhooks' calls, checks a webhook's address and is told of each one made or deleted."""
+    core = AccessTools(served, calls)
+    names: set[str] = set()
+    tool = partial(builder_tool, mcp, names, (ValueError, Refusal))
+
+    @tool(
+        name=SHARE_APP,
+        title="Share an app",
+        annotations=idempotent(WRITES),
+        description="Share a published app as one of its roles: with an email, which waits until "
+        f"they sign in with it and accept it, or with one of the person's groups. {WHEN_ASKED}",
+    )
+    async def share_app(
+        app: App,
+        role: Annotated[
+            str | None,
+            Field(description="Leave it out when the app has one role or none."),
+        ] = None,
+        email: Annotated[str | None, Field(description="Such as ana@example.com.")] = None,
+        group: str | None = None,
+    ) -> CallToolResult:
+        return await core.share_app(app, role=role, email=email, group=group)
+
+    @tool(
+        name=REVOKE_SHARE,
+        title="Revoke a share",
+        # It takes away access the person gave: destructive, in MCP's meaning.
+        annotations=idempotent(DESTROYS),
+        description="Take an app back from a member or a group, or cancel a share not yet "
+        f"accepted, as build_app's builder.overview() lists them. {WHEN_ASKED}",
+    )
+    async def revoke_share(
+        app: App,
+        who: Annotated[
+            str | None,
+            Field(description="A member's login, or the email of a share not yet accepted."),
+        ] = None,
+        role: Annotated[
+            str | None, Field(description="Only this role. Leave it out for every role.")
+        ] = None,
+        group: str | None = None,
+    ) -> CallToolResult:
+        return await core.revoke_share(app, who=who, role=role, group=group)
+
+    @mcp.resource(
+        token_panel_uri(),
+        name="Cliquet token",
+        description="Where the person creates an API token, and sees its secret.",
+        mime_type=views.MIME_TYPE,
+    )
+    def token_panel() -> str:
+        return token_panel_html()
+
+    @tool(
+        name=CREATE_TOKEN,
+        title="Create a token",
+        annotations=WRITES,
+        meta={"ui": {"resourceUri": token_panel_uri()}},
+        description="Create an API token for an agent that runs on its own, limited to apps, one "
+        f"role in each, or to one of the person's groups. {WHEN_ASKED}",
+    )
+    async def create_token(
+        name: _NAME,
+        apps: list[TokenApp] | None = None,
+        days: _DAYS = None,
+        group: str | None = None,
+    ) -> CallToolResult:
+        return await core.create_token(name, apps=apps, days=days, group=group)
+
+    @tool(
+        name=ISSUE_TOKEN,
+        title="Create a token from the panel",
+        annotations=WRITES,
+        meta={"ui": {"visibility": ["app"]}},
+    )
+    async def issue_token(
+        name: str,
+        apps: list[TokenApp] | None = None,
+        days: int = api_tokens.DEFAULT_DAYS,
+        group: str | None = None,
+    ) -> CallToolResult:
+        """Used by the panel create_token shows. Don't call it yourself."""
+        return await core.issue_token(name, apps=apps, days=days, group=group)
+
+    @tool(
+        name=LIST_TOKENS,
+        title="List your tokens",
+        annotations=READS,
+        description="List the person's API tokens: where each works, when it was made, last "
+        "used and expires, and which token made it.",
+    )
+    async def list_tokens() -> CallToolResult:
+        return await core.list_tokens()
+
+    @tool(
+        name=REVOKE_TOKEN,
+        title="Revoke a token",
+        # It takes away access the person gave: destructive, in MCP's meaning.
+        annotations=idempotent(DESTROYS),
+        description="Revoke one of the person's API tokens, and the tokens it made, at once. "
+        f"{WHEN_ASKED}",
+    )
+    async def revoke_token(
+        token_id: Annotated[str, Field(description=f"Its tok_ id, from {LIST_TOKENS}.")],
+    ) -> CallToolResult:
+        return await core.revoke_token(token_id)
+
+    @tool(
+        name=CREATE_WEBHOOK,
+        title="Create a webhook",
+        annotations=WRITES,
+        description="Have an app call a runner's https:// address when a role has work. The "
+        f"answer shows the calls' secret once. {WHEN_ASKED}",
+    )
+    async def create_webhook(
+        app: App,
+        url: str,
+        role: Annotated[
+            str | None, Field(description="Leave it out when the app has one role or none.")
+        ] = None,
+    ) -> CallToolResult:
+        return await core.create_webhook(app, url=url, role=role)
+
+    @tool(
+        name=LIST_WEBHOOKS,
+        title="List an app's webhooks",
+        annotations=READS,
+        description="List an app's webhooks, with how each one's last call went.",
+    )
+    async def list_webhooks(app: App) -> CallToolResult:
+        return await core.list_webhooks(app)
+
     @tool(
         name=DELETE_WEBHOOK,
         title="Delete a webhook",
@@ -517,22 +589,7 @@ def add_access_tools(
         app: App,
         webhook_id: Annotated[str, Field(description=f"Its wh_ id, from {LIST_WEBHOOKS}.")],
     ) -> CallToolResult:
-        info = await _owned(app)
-        named = f"{info.login}/{info.name}"
-        given = webhook_id.strip()
-        if given.startswith(webhooks.SECRET_PREFIX):
-            # A secret, pasted by mistake: never repeated, not even in a refusal.
-            raise ToolError(
-                f"That is a webhook's secret, not its id: pass its wh_ id, from {LIST_WEBHOOKS}."
-            )
-        gone = await forget_webhook(served, calls, info.login, info.name, given)
-        if not gone:
-            raise ToolError(
-                f"{named} has no webhook with the id {given!r}: call {LIST_WEBHOOKS} for its "
-                "webhooks' ids."
-            )
-        text = f"Deleted the webhook {given}: its runner is called no more about {named}."
-        return answer(text, {"app": named, "webhook_id": given})
+        return await core.delete_webhook(app, webhook_id)
 
     return frozenset(names)
 
