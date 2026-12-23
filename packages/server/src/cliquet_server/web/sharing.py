@@ -1,10 +1,12 @@
 """The Sharing tab: who an app is shared with, and the forms that share it with an email or a
 group and take it back. What a share does, and most of its words, are `cliquet_server.sharing`'s."""
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
 import anyio
+from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -20,7 +22,9 @@ from .common import Site, form_value, manage_context, role_uses
 
 # What a change to the app's sharing said: a notice code and the sentence htmx shows, or no
 # code and why it was refused.
-type Said = tuple[str | None, str]
+type _Said = tuple[str | None, str]
+# A change to the app's sharing: given the app and the form, it makes the change, or not.
+type _Change = Callable[[Live, FormData], Awaitable[_Said]]
 # What the Sharing tab says after a change made without htmx: a fixed sentence for each code.
 _SHARING_NOTICES = {
     # The same words whether or not the email has an account: see `sharing`.
@@ -58,7 +62,7 @@ class SharingPages:
     async def share(self, request: Request) -> Response:
         """Share the app with an email address, as one role."""
 
-        async def invite(live: Live, form: Any) -> Said:
+        async def invite(live: Live, form: FormData) -> _Said:
             role = form_value(form.get("role"))
             email = form_value(form.get("email")).strip()
             try:
@@ -71,7 +75,7 @@ class SharingPages:
     async def remove_member(self, request: Request) -> Response:
         """Take one role of the app back from a member: their row's, the others stay."""
 
-        async def remove(live: Live, form: Any) -> Said:
+        async def remove(live: Live, form: FormData) -> _Said:
             person_id, role = request.path_params["person_id"], request.path_params["role"]
             try:
                 await anyio.to_thread.run_sync(
@@ -91,7 +95,7 @@ class SharingPages:
         """Cancel a share not yet accepted, named by its email, as `sharing.waiting` lists it:
         whether it waits for a person or for the email's first sign-in."""
 
-        async def remove(live: Live, form: Any) -> Said:
+        async def remove(live: Live, form: FormData) -> _Said:
             email, role = request.path_params["email"], request.path_params["role"]
             try:
                 await anyio.to_thread.run_sync(
@@ -106,7 +110,7 @@ class SharingPages:
     async def share_with_group(self, request: Request) -> Response:
         """Share the app with a group the owner accepted, as one role."""
 
-        async def share(live: Live, form: Any) -> Said:
+        async def share(live: Live, form: FormData) -> _Said:
             role = form_value(form.get("role"))
             group = form_value(form.get("group"))
             try:
@@ -121,7 +125,7 @@ class SharingPages:
         """Take one role of the app back from a group: each member loses it, unless they hold
         it otherwise."""
 
-        async def remove(live: Live, form: Any) -> Said:
+        async def remove(live: Live, form: FormData) -> _Said:
             group, role = request.path_params["group"], request.path_params["role"]
             unshare = self.apps.database.unshare_from_group
             taken = await anyio.to_thread.run_sync(
@@ -134,7 +138,7 @@ class SharingPages:
 
         return await self._change_sharing(request, remove)
 
-    async def _change_sharing(self, request: Request, change: Any) -> Response:
+    async def _change_sharing(self, request: Request, change: _Change) -> Response:
         """Run one change to the app's members, then show the sharing part again.
 
         htmx gets the sharing part with what the change said. Without htmx, a change that was
@@ -221,6 +225,6 @@ def _person(held: sharing.Held, base: str) -> dict[str, Any]:
     }
 
 
-def _said(code: str) -> Said:
+def _said(code: str) -> _Said:
     """A change that was made: its notice code and fixed sentence."""
     return code, _SHARING_NOTICES[code]
