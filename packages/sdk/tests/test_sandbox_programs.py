@@ -22,6 +22,7 @@ from cliquet import sandbox
 from cliquet.execution import REFUSED, Call, Limits, Namespace, Program, Raised, Returned
 from cliquet.interpreter import answer_json, call_json, program_json
 from cliquet.sandbox import OWNER_ID_HEADER, Starter, WorkerPool, create_sandbox
+from cliquet.sandbox.processes import Refusal
 
 LIMITS = Limits(seconds=5, memory=64 << 20, calls=100)
 MOVES = """\
@@ -227,7 +228,7 @@ def test_a_program_of_many_calls_with_large_answers_is_never_short_of_cpu(
 
 
 def test_a_sandbox_without_monty_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sandbox, "monty_binary", lambda: None)
+    monkeypatch.setattr(sandbox.pool, "monty_binary", lambda: None)
     with TestClient(create_sandbox(tmp_path / "root")) as client:
         refused = client.post(STARTS, json={"program": program()})
     assert refused.status_code == 500
@@ -263,7 +264,7 @@ def pool_of_recorded(monkeypatch: pytest.MonkeyPatch, **limits: int) -> WorkerPo
 
     def warm(folder: Path, starter: Starter, program: bool) -> Any:
         unused: Any = None  # nothing reads a recorded process's pipes
-        return sandbox._Warm(
+        return sandbox.pool._Warm(
             folder,
             "python",
             starter.owner,
@@ -272,14 +273,14 @@ def pool_of_recorded(monkeypatch: pytest.MonkeyPatch, **limits: int) -> WorkerPo
             unused,
             threading.Lock(),
             next(clock),
-            program=sandbox._Running(5) if program else None,
+            program=sandbox.pool._Running(5) if program else None,
         )
 
     monkeypatch.setattr(
-        sandbox, "_start", lambda folder, python, starter, cpu: warm(folder, starter, False)
+        sandbox.pool, "_start", lambda folder, python, starter, cpu: warm(folder, starter, False)
     )
     monkeypatch.setattr(
-        sandbox, "_start_program", lambda key, starter, seconds: warm(key, starter, True)
+        sandbox.pool, "_start_program", lambda key, starter, seconds: warm(key, starter, True)
     )
     pool = WorkerPool(**limits)
     monkeypatch.setattr(pool, "_ask", lambda warm, payload: {"call": {}, "step": 1})
@@ -312,7 +313,7 @@ def test_a_person_s_programs_keep_room_for_the_workers_they_call_and_are_never_s
     for worker in (first, second):
         wait_until(lambda w=worker: not w.started.alive(), "a worker let go of still runs")
     # A third would leave no room for the workers they call: it is refused, and nothing stops.
-    with pytest.raises(sandbox.Refusal) as refused:
+    with pytest.raises(Refusal) as refused:
         pool.start_program(Path("/sam/.programs/3"), sam, {}, 5)
     assert refused.value.status == 429
     assert "runs as many programs at once as it may" in refused.value.error
@@ -332,14 +333,14 @@ def test_a_program_has_its_place_from_the_moment_its_process_starts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pool, sam = pool_of_recorded(monkeypatch, limit=6, total=40), Of("7")
-    start, begun, go_on = sandbox._start_program, [], threading.Event()
+    start, begun, go_on = sandbox.pool._start_program, [], threading.Event()
 
     def held_back(key: Path, starter: Starter, seconds: float) -> Any:
         begun.append(key)
         assert go_on.wait(30)
         return start(key, starter, seconds)
 
-    monkeypatch.setattr(sandbox, "_start_program", held_back)
+    monkeypatch.setattr(sandbox.pool, "_start_program", held_back)
     with ThreadPoolExecutor(3) as threads:
         starts = [
             threads.submit(pool.start_program, Path(f"/sam/.programs/{number}"), sam, {}, 5)
@@ -360,12 +361,12 @@ def test_a_program_has_its_place_from_the_moment_its_process_starts(
     assert processes(pool, "7") == 5 and "/sam/rooms" in held(pool)
 
 
-@pytest.mark.parametrize("failure", [None, sandbox.Refusal(500, "no more processes")])
+@pytest.mark.parametrize("failure", [None, Refusal(500, "no more processes")])
 def test_a_start_sent_again_waits_for_the_first_one(
     monkeypatch: pytest.MonkeyPatch, failure: Exception | None
 ) -> None:
     pool, sam = pool_of_recorded(monkeypatch, limit=3, total=40), Of("7")
-    start, expire = sandbox._start_program, pool._expire
+    start, expire = sandbox.pool._start_program, pool._expire
     begun, arrived, go_on = [], [], threading.Event()
 
     def held_back(key: Path, starter: Starter, seconds: float) -> Any:
@@ -375,7 +376,7 @@ def test_a_start_sent_again_waits_for_the_first_one(
             raise failure
         return start(key, starter, seconds)
 
-    monkeypatch.setattr(sandbox, "_start_program", held_back)
+    monkeypatch.setattr(sandbox.pool, "_start_program", held_back)
     monkeypatch.setattr(pool, "_expire", lambda: (arrived.append(1), expire()))
     with ThreadPoolExecutor(3) as threads:
         # One id, sent three times: it takes the place of one program, all that sam has.
@@ -398,16 +399,16 @@ def test_a_start_sent_again_waits_for_the_first_one(
 
 def test_a_program_that_can_t_start_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:
     pool, sam = pool_of_recorded(monkeypatch, limit=6, total=40), Of("7")
-    start = sandbox._start_program
+    start = sandbox.pool._start_program
 
     def fails(key: Path, starter: Starter, seconds: float) -> Any:
         raise OSError("no more processes")
 
-    monkeypatch.setattr(sandbox, "_start_program", fails)
+    monkeypatch.setattr(sandbox.pool, "_start_program", fails)
     for number in range(3):
         with pytest.raises(OSError):
             pool.start_program(Path(f"/sam/.programs/{number}"), sam, {}, 5)
-    monkeypatch.setattr(sandbox, "_start_program", start)
+    monkeypatch.setattr(sandbox.pool, "_start_program", start)
     pool.start_program(Path("/sam/.programs/3"), sam, {}, 5)
     pool.start_program(Path("/sam/.programs/4"), sam, {}, 5)
     assert held(pool) == ["/sam/.programs/3", "/sam/.programs/4"]
@@ -422,7 +423,7 @@ def test_the_sandbox_s_programs_count_among_all_its_processes(
     # The sandbox is full: the least recently used worker goes, whoever's it is.
     pool.start_program(Path("/ann/.programs/1"), Of("9"), {}, 5)
     assert held(pool) == ["/ann/.programs/1", "/sam/.programs/1"]
-    with pytest.raises(sandbox.Refusal):
+    with pytest.raises(Refusal):
         pool.start_program(Path("/ann/.programs/2"), Of("9"), {}, 5)
     for login in ("eve", "ann"):
         pool._worker(Path(f"/{login}/stock"), "python", Of("8" if login == "eve" else "9"))

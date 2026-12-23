@@ -240,7 +240,7 @@ def test_the_sandbox_reads_gzipped_json_and_gzips_its_answers(tmp_path: Path) ->
 def test_the_sandbox_refuses_a_body_over_its_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sandbox, "_MAX_REQUEST", 1000)
+    monkeypatch.setattr(sandbox.service, "_MAX_REQUEST", 1000)
     gzipped = {"content-type": "application/json", "content-encoding": "gzip"}
     path = f"/apps/sam/stock/versions/{'0' * 16}"
     with TestClient(create_sandbox(tmp_path / "root")) as client:
@@ -279,7 +279,7 @@ def no_uv(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
             raise AssertionError(f"uv was called: {args}")
         return real(args, *rest, **kwargs)
 
-    monkeypatch.setattr(sandbox.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     return calls
 
 
@@ -303,7 +303,7 @@ def test_a_sandbox_without_an_sdk_folder_builds_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CLIQUET_SDK_PATH", raising=False)
-    monkeypatch.setattr(sandbox.scaffold, "local_sdk", lambda: None)
+    monkeypatch.setattr(scaffold, "local_sdk", lambda: None)
     calls = no_uv(monkeypatch)
     files = stock_files()
     with TestClient(create_sandbox(tmp_path / "root")) as client:
@@ -571,7 +571,7 @@ def test_an_environment_that_takes_too_long_to_make_is_given_up(
         return subprocess.CompletedProcess(asked, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", hangs)
-    made = sandbox._environment(tmp_path / "env", tmp_path, tmp_path, [])
+    made = sandbox.versions._environment(tmp_path / "env", tmp_path, tmp_path, [])
     assert made == (None, f"uv can't {what}: it took more than 300 seconds")
 
 
@@ -752,7 +752,7 @@ def test_a_version_builds_without_uv_reaching_an_index(
                     raise AssertionError(f"uv may reach an index: {command}")
             return real(args, *rest, **kwargs)
 
-        monkeypatch.setattr(sandbox.subprocess, "run", offline_only)
+        monkeypatch.setattr(subprocess, "run", offline_only)
         answer = put(client, files)
         assert answer.status_code == 200, answer.text
         assert answer.json()["manifest"]["name"] == "shop"
@@ -815,13 +815,13 @@ def record_hash(content: bytes) -> str:
 def counted_builds(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     """The folders the sandbox makes an environment in, one per build."""
     builds: list[Path] = []
-    real = sandbox._environment
+    real = sandbox.versions._environment
 
     def counted(where: Path, *rest: Any) -> Any:
         builds.append(where)
         return real(where, *rest)
 
-    monkeypatch.setattr(sandbox, "_environment", counted)
+    monkeypatch.setattr(sandbox.versions, "_environment", counted)
     return builds
 
 
