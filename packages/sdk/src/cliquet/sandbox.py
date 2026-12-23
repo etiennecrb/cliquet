@@ -183,13 +183,14 @@ class WorkerPool:
         """Ask the worker of `folder` one request, starting it with `starter` if needed."""
         folder = Path(folder).resolve()
         self._expire()
-        for _ in range(2):
+        warm = self._worker(folder, python, starter or DIRECT)
+        answer = self._ask(warm, payload)
+        if answer is None:
+            # Such as one that died since its last call: another is asked, once.
+            self._stop(warm)
             warm = self._worker(folder, python, starter or DIRECT)
             answer = self._ask(warm, payload)
-            if answer is not None:
-                return answer
-            self._stop(warm)
-        return _failed("the worker stopped")
+        return self._stopped(warm) if answer is None else answer
 
     def start_program(
         self, key: Path, starter: Starter, program: dict[str, Any], seconds: float
@@ -371,7 +372,7 @@ class WorkerPool:
         return victims
 
     def _ask(self, warm: _Warm, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """One request to a warm worker; None means the worker stopped."""
+        """One request to a warm worker; None means that it stopped before it had read it all."""
         with warm.lock:
             warm.used = time.monotonic()
             if not warm.started.alive():
@@ -383,6 +384,11 @@ class WorkerPool:
             try:
                 sent = warm.started.send(line, deadline)
             except OSError:
+                # One that can't load its app says why, then ends without reading.
+                with suppress(queue.Empty, ValueError, RecursionError):
+                    said = json.loads(warm.lines.get(timeout=5) or b"null")
+                    if _is_load_error(said):
+                        return said
                 return None
             if not sent:
                 return self._out_of_time(warm, timeout)
@@ -416,14 +422,14 @@ class WorkerPool:
                 try:
                     answer = json.loads(answer_line)
                 except json.JSONDecodeError, UnicodeDecodeError:
-                    return None
+                    self._stop(warm)
+                    return _failed("the worker stopped")
                 if not isinstance(answer, dict):
                     continue
                 if answer.get("id") == request_id:
                     answer.pop("id", None)
                     return self._explained(warm, answer)
-                if answer.get("id") is None and "error" in answer:
-                    # A worker that can't load its app says so before reading requests.
+                if _is_load_error(answer):
                     return answer
 
     def _out_of_time(self, warm: _Warm, timeout: float) -> dict[str, Any]:
@@ -885,6 +891,11 @@ def _start_program(key: Path, starter: Starter, seconds: float) -> _Warm:
     # program's idle time bound the rest.
     started = starter.start(command, memory=MEMORY_LIMIT, cpu=None, stdin=subprocess.PIPE)
     return _held(key, sys.executable, starter, started, _Running(seconds + PROGRAM_GRACE))
+
+
+def _is_load_error(said: Any) -> bool:
+    """Whether this is what a worker that can't load its app says before it reads a request."""
+    return isinstance(said, dict) and said.get("id") is None and "error" in said
 
 
 def _retire(warm: _Warm) -> None:
