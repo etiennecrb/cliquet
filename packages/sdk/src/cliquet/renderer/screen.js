@@ -82,7 +82,9 @@
     screen: null, // the screen drawn now
     replayed: false, // whether the host's first tool-result came
     ticket: 0, // the latest layout asked for: an older answer is dropped
-    next: null, // that layout while it runs: {refusals}, each said again once it is drawn
+    // That layout while it runs, as `layOut` was asked for it, with the refusals to say again
+    // once it is drawn: {view, args, options, refusals}.
+    next: null,
     calls: null, // settles once every action called so far has answered
     charts: [], // {canvas, spec, chart} for each chart on the screen
     grids: [], // each grid on the screen, with its sort, search, filters and page
@@ -259,7 +261,7 @@
   async function layOut(view, args, options = {}) {
     const { before = null, quiet = false, scrolled = null, ...how } = options;
     const ticket = ++state.ticket;
-    const next = { refusals: [] };
+    const next = { view, args, options, refusals: [] };
     state.next = next;
     let result = null;
     let failure = null;
@@ -334,6 +336,7 @@
   // or a picker used meanwhile may have put another form in its place, or none: the answer goes
   // to the form there now, and without one a refusal shows at the top of the screen.
   async function submitCall(form, info, submitter) {
+    const { screen } = state;
     const args = { ...info.args, ...readFields(form, submitter, inputSchema(info.call)) };
     const key = formEntries().find(([, one]) => one === form)[0];
     const formNow = () => new Map(formEntries()).get(key);
@@ -345,25 +348,26 @@
           if (now) showFormProblem(now, text);
           else showScreenProblem(text);
         },
-        kept: (screen, result) => {
+        kept: () => {
           const now = formNow();
           if (now) {
             clearFormProblem(now);
             on(FORM.reset, now);
           }
-          return afterCall(screen, info, result);
         },
+        after: (viewArgs, result) => afterCall(screen, info, viewArgs, result),
       });
     } finally {
       done();
     }
   }
 
-  // Call one of the screen's actions, then lay the view out again, with the arguments `kept`
-  // makes of the screen and the call's result, or with the view's own; or hand the refusal's
-  // words to `refused`. A form calls so, and a grid, whose key `scrolled` is: it keeps its
-  // scroll. True once the view is laid out.
-  async function callThenLayOut(name, args, { refused, kept = null, scrolled = null }) {
+  // Call one of the screen's actions, then lay the view out again: `kept` runs first, and
+  // `after` makes the view's arguments of those it has and of the call's result. Or hand the
+  // refusal's words to `refused`. A form calls so, and a grid, whose key `scrolled` is: it
+  // keeps its scroll. True once the view is laid out.
+  async function callThenLayOut(name, args, { refused, kept, after, scrolled = null }) {
+    const from = state.screen;
     // A layout still running will draw its screen over the refusal: it is said again there.
     const refuse = (text) => {
       refused(text);
@@ -379,17 +383,25 @@
       return refuse(`The call couldn't be made: ${error.message}`);
     }
     if (!isObject(result) || result.isError) return refuse(problemText(result));
-    const screen = state.screen;
-    const after = kept ? kept(screen, result) : screen.arguments;
-    return layOut(screen.view, after, { scrolled });
+    if (kept) kept();
+    // A layout still running, such as that of a year picked meanwhile, is the one the person
+    // waits for: it is asked for again, to show what the call changed. `after` is for the view
+    // the call was made from, not for one a link opened since.
+    const { screen } = state;
+    const next = state.next ?? { view: screen.view, args: screen.arguments, options: {} };
+    const viewArgs = after && next.view === from.view ? after(next.args, result) : next.args;
+    const options = { ...next.options, quiet: false };
+    if (scrolled !== null) options.scrolled = scrolled;
+    return layOut(next.view, viewArgs, options);
   }
 
   // The view's arguments after a form's call: changed by `data-then`, then by the fields of
   // the result `data-then-result` names. A field that is null or missing clears its argument,
-  // so the view's default applies. What the result offers is the screen's, never guessed from
-  // the value: its fields, or the whole value as `result`. Values only become arguments.
-  function afterCall(screen, info, result) {
-    let args = { ...screen.arguments, ...info.then };
+  // so the view's default applies. What the result offers is said by the `screen` the form was
+  // on, never guessed from the value: its fields, or the whole value as `result`. Values only
+  // become arguments.
+  function afterCall(screen, info, viewArgs, result) {
+    let args = { ...viewArgs, ...info.then };
     const offers = toolOf(screen, info.call).result;
     const value = has(result.structuredContent, "result") ? result.structuredContent.result : null;
     for (const [name, field] of Object.entries(info.thenResult)) {
@@ -3736,10 +3748,9 @@
       drawn = await callThenLayOut(action.name, { [action.list]: values }, {
         scrolled: grid.key,
         refused: (text) => refuseGrid(grid, text),
-        kept: (screen) => {
+        kept: () => {
           kept = true;
           gridNow(grid)?.selected.clear();
-          return screen.arguments;
         },
       });
     } finally {
