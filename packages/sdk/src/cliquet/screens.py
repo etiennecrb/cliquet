@@ -345,79 +345,91 @@ _LITERAL_ONLY = frozenset({"data-call", "data-view"})
 def _tag_problems(template: str) -> list[str]:
     """`{{ }}` where a value would be read as markup: in a tag, outside a quoted attribute
     value, or as a tag's name; and a tool named by a value."""
-    problems: list[str] = []
-    state = "text"  # text, tag, quoted, comment
-    quote = ""
-    attribute = ""
-    raw = False
-    index = 0
+    scan = _TagScan(template)
+    scan.run()
+    return list(dict.fromkeys(scan.problems))
 
-    def at() -> str:
-        """Where the scan is, as the person reading the problem finds it."""
-        return f"line {template.count(chr(10), 0, index) + 1} of the template"
 
-    while index < len(template):
-        if raw:
-            # Literal text: the HTML is scanned, but nothing in it is a value.
-            end = _END_RAW.match(template, index)
-            if end is not None:
-                raw, index = False, end.end()
+class _TagScan:
+    """A walk through a template that follows its HTML, to know what is written where a piece of
+    Jinja sits."""
+
+    def __init__(self, template: str) -> None:
+        self.template = template
+        self.index = 0
+        self.state = "text"  # text, tag, quoted or comment
+        self.quote = ""  # what ends the quoted value
+        self.attribute = ""  # the last one met in the tag
+        self.problems: list[str] = []
+
+    def run(self) -> None:
+        """Walk to the end."""
+        raw = False
+        while self.index < len(self.template):
+            # In a raw block, the HTML is followed, but nothing in it is a value.
+            found = (_END_RAW if raw else _JINJA).match(self.template, self.index)
+            if found is None:
+                self._follow()
                 continue
-            found = None
-        else:
-            found = _JINJA.match(template, index)
-        if found is not None and _RAW.fullmatch(found.group(0)):
-            raw, index = True, found.end()
-            continue
-        if found is not None:
-            marker = found.group(0)
-            if marker.startswith("{{") and state == "tag":
-                problems.append(
-                    f"{at()}: {marker} sits inside a tag, outside quotes, "
-                    "where a value could add attributes. Put it inside a quoted attribute "
-                    'value, such as class="{{ ... }}".'
-                )
-            if not marker.startswith("{#") and state == "quoted" and attribute in _LITERAL_ONLY:
-                problems.append(
-                    f"{at()}: {attribute} must name the tool itself, such "
-                    f'as {attribute}="record_sale", not with {marker}. Lay out one form for '
-                    "each tool, with {% if %} around those a role may not use."
-                )
-            index = found.end()
-            continue
-        char = template[index]
-        if state == "text":
-            if template.startswith("<!--", index):
-                state, index = "comment", index + 4
-                continue
-            if char == "<" and index + 1 < len(template):
-                after = template[index + 1]
-                if after == "{":
-                    problems.append(
-                        f"{at()}: a tag's name must be written out, not "
-                        "made by Jinja: write <div>, <span> and so on."
-                    )
-                elif after.isalpha() or after == "/":
-                    state, attribute = "tag", ""
-        elif state == "comment":
-            if template.startswith("-->", index):
-                state, index = "text", index + 3
-                continue
-        elif state == "tag":
-            if char == ">":
-                state = "text"
-            elif char in "\"'":
-                state, quote = "quoted", char
-            elif char.isalpha() or char == "-":
-                name = _ATTRIBUTE.match(template, index)
-                if name is not None:
-                    attribute = name.group(0).lower()
-                    index = name.end()
-                    continue
-        elif state == "quoted" and char == quote:
-            state = "tag"
-        index += 1
-    return list(dict.fromkeys(problems))
+            if raw:
+                raw = False
+            elif _RAW.fullmatch(found[0]):
+                raw = True
+            else:
+                self._check(found[0])
+            self.index = found.end()
+
+    def _tell(self, problem: str) -> None:
+        line = self.template.count("\n", 0, self.index) + 1
+        self.problems.append(f"line {line} of the template: {problem}")
+
+    def _check(self, marker: str) -> None:
+        """What a piece of Jinja may not do where it sits."""
+        if self.state == "tag" and marker.startswith("{{"):
+            self._tell(
+                f"{marker} sits inside a tag, outside quotes, where a value could add attributes. "
+                'Put it inside a quoted attribute value, such as class="{{ ... }}".'
+            )
+        named = self.state == "quoted" and self.attribute in _LITERAL_ONLY
+        if named and not marker.startswith("{#"):
+            self._tell(
+                f"{self.attribute} must name the tool itself, such as "
+                f'{self.attribute}="record_sale", not with {marker}. Lay out one form for each '
+                "tool, with {% if %} around those a role may not use."
+            )
+
+    def _follow(self) -> None:
+        """Follow the HTML past the next character, or the next few that go together."""
+        char = self.template[self.index]
+        passed = 1
+        if self.state == "text":
+            if self.template.startswith("<!--", self.index):
+                self.state, passed = "comment", 4
+            elif char == "<":
+                self._open(self.template[self.index + 1 : self.index + 2])
+        elif self.state == "comment":
+            if self.template.startswith("-->", self.index):
+                self.state, passed = "text", 3
+        elif self.state == "quoted":
+            if char == self.quote:
+                self.state = "tag"
+        elif char == ">":
+            self.state = "text"
+        elif char in "\"'":
+            self.state, self.quote = "quoted", char
+        elif name := _ATTRIBUTE.match(self.template, self.index):
+            self.attribute, passed = name[0].lower(), len(name[0])
+        self.index += passed
+
+    def _open(self, after: str) -> None:
+        """What a `<` opens, by the character after it: a tag, or nothing."""
+        if after == "{":
+            self._tell(
+                "a tag's name must be written out, not made by Jinja: write <div>, <span> and so "
+                "on."
+            )
+        elif after.isalpha() or after == "/":
+            self.state, self.attribute = "tag", ""
 
 
 def _markup_problems(values: Mapping[str, Any]) -> list[str]:
