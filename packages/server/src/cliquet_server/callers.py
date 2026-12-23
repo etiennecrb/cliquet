@@ -47,7 +47,7 @@ from cliquet_server.app_auth import (
 )
 from cliquet_server.apps import Apps
 from cliquet_server.db import PersonInfo
-from cliquet_server.limiter import Limited, Limits, admitted, logged, why
+from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.sign_in import development_person
 
 # An address as it is written: an issuer is compared as a string, so a slash is never added.
@@ -304,11 +304,6 @@ class PersonLimits(Middleware):
         except ToolError:
             return None
 
-    def _refused(self, refusal: Limited, where: str) -> str:
-        """Why a call is refused, logged once a minute."""
-        logged(refusal, self.limits.logged)
-        return why(refusal, where)
-
     async def on_call_tool(
         self,
         context: MiddlewareContext[CallToolRequestParams],
@@ -319,10 +314,10 @@ class PersonLimits(Middleware):
         key = self._key(where)
         if key is None:
             return await call_next(context)
-        with admitted(self.limits.calls, key) as refusal:
+        with counted(self.limits, key) as refusal:
             if refusal is None:
                 return await call_next(context)
-        raise ToolError(self._refused(refusal, where))
+        raise ToolError(why(refusal, where))
 
     async def on_read_resource(
         self,
@@ -333,7 +328,7 @@ class PersonLimits(Middleware):
         key = self._key(self.where)
         if key is None:
             return await call_next(context)
-        with admitted(self.limits.calls, key) as refusal:
+        with counted(self.limits, key) as refusal:
             if refusal is None:
                 return await call_next(context)
-        raise ResourceError(self._refused(refusal, self.where))
+        raise ResourceError(why(refusal, self.where))

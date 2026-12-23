@@ -23,7 +23,7 @@ from cliquet_server.db import AppInfo, Database, HeldRole, PersonInfo, Right, ma
 from cliquet_server.endpoints import role_label
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
-from cliquet_server.limiter import Limits, admitted, logged, why
+from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.manifest import accent, icon, label, letter, title, view_label
 from cliquet_server.pages import problem, render
 from cliquet_server.settings import Settings
@@ -107,15 +107,10 @@ class Site:
         yielding None, or yield the 429 that refuses it when `what` got too many calls: the
         sandbox time isn't checked, as for the inbox page's add, whose kind's handler the
         app's server holds instead (`OwnerBudget.handlers_held`)."""
-        limits = self.limits
-        if limits is None:
-            yield None
-            return
-        with admitted(limits.calls, key) as refusal:
+        with counted(self.limits, key, who) as refusal:
             if refusal is None:
                 yield None
                 return
-        logged(refusal, limits.logged, who)
         headers = {"Retry-After": str(refusal.retry_after)}
         yield JSONResponse({"error": why(refusal, what)}, status_code=429, headers=headers)
 
