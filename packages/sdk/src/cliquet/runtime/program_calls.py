@@ -473,15 +473,15 @@ class ProgramCalls:
 
     def _commit(self, run: ProgramRun, name: str, arguments: dict[str, Any]) -> Any:
         """Commit the caller's open transaction."""
-        given = self._transaction_given(run, name, arguments)
-        # One refused because the data moved ends the transaction all the same.
-        run.act(name)
+        transaction = self._transaction_given(run, name, arguments)[TRANSACTION_ARGUMENT]
         with _wrong_for_the_store():
-            outcome = self.parts.transactions.commit(
-                run.caller, given[TRANSACTION_ARGUMENT], run.claims.agent
-            )
+            outcome = self.parts.transactions.commit(run.caller, transaction, run.claims.agent)
         if isinstance(outcome, Refusal):
+            # One refused because the data moved ends the transaction all the same.
+            if self.app.transactions.ended_at(transaction, self.app.now()) is not None:
+                run.act(name)
             raise _refused(outcome)
+        run.act(name)
         committed: dict[str, Any] = {"commits": outcome.commits, "files": outcome.files}
         if outcome.commit is not None:
             committed[DATA_VERSION] = outcome.commit

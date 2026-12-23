@@ -313,6 +313,18 @@ def test_a_program_that_commits_a_transaction_says_it_took_effect(rt: Runtime) -
     )
 
 
+def test_a_program_that_commits_no_transaction_says_nothing_was_kept(rt: Runtime) -> None:
+    transaction = rt.begin(OWNER)
+    rt.rollback(OWNER, transaction)
+
+    def commits(app: Any, cliquet: Any) -> Any:
+        return cliquet.commit_transaction(transaction=transaction)
+
+    answer = served(rt, commits).call(EXECUTE, {"code": "the function"})
+    assert answer.is_error and "was rolled back" in text(answer)
+    assert text(answer).endswith("Nothing was kept: fix the program, then send it again.")
+
+
 def test_a_program_passes_the_reference_app_ask_for_file_gave(tmp_path: Path) -> None:
     rows = make_app(tmp_path / "rows", FILES_APP.read_text(), {"rows.csv": "start,1\n"})
     store = Store()
