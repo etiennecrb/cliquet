@@ -8,15 +8,15 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Generator
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from cliquet.store import write_atomically
 from cliquet.wheels import Wheels, default_cache
 from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, SandboxInfo
 from cliquet_server.docker_api import DockerApi
+from cliquet_server.docker_container import ContainerSpec
 from cliquet_server.executor import (
     OwnerGone,
     SandboxAway,
@@ -111,12 +111,8 @@ class DockerExecutor:
         self._api = api
         self._database = database
         self._sockets = Path(sockets)
-        self._sockets_host = sockets_host
-        # The volume the server's container keeps the sockets in, mounted at `sockets` there:
-        # each sandbox mounts only its owner's subfolder of it.
-        self._sockets_volume = sockets_volume
+        self._spec = ContainerSpec(prefix, sockets_host, sockets_volume, memory_mb)
         self._image = image
-        self._prefix = prefix
         self._clock = clock or utc_now
         self._wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
         # Each owner's, held while their container is made, started or removed.
@@ -127,9 +123,6 @@ class DockerExecutor:
         self._sdk = SdkArchive(sdk_root)
         # How many owners' containers are set up at once, since each takes a while.
         self._setups = threading.Semaphore(SETUPS_AT_ONCE)
-        self._memory = memory_mb * 2**20
-        # A scratch folder for Chromium, the previews and uv's cache, which the root lacks.
-        self._tmpfs = max(64, memory_mb // 4)
         # The calls under way in each owner's sandbox, and when it last took one, to stop the
         # ones left idle.
         self._idle = idle_seconds
@@ -177,7 +170,7 @@ class DockerExecutor:
 
     def _stop(self, owner: str) -> None:
         """Stop the owner's idle container. Expects its new calls to be held back."""
-        name = self._name(owner)
+        name = self._spec.name(owner)
         try:
             self._api.stop(name)
         except SandboxError as error:
@@ -189,9 +182,9 @@ class DockerExecutor:
     def sweep(self, owners: set[str]) -> None:
         """Remove the containers and volumes of owners the server no longer has."""
         for name in self._api.containers(label="cliquet.sandbox=1"):
-            if not name.startswith(self._prefix):
+            if not name.startswith(self._spec.prefix):
                 continue  # another server's container
-            owner = name[len(self._prefix) :]
+            owner = name[len(self._spec.prefix) :]
             if not owner or owner in owners:
                 continue
             try:
@@ -204,7 +197,7 @@ class DockerExecutor:
         owner's lock, so that one container is made once."""
         wanted = self._sdk.hash()
         info = self._database.sandbox(owner)
-        name = self._name(owner)
+        name = self._spec.name(owner)
         socket = self._socket(owner)
         problem = socket_path_problem(socket)
         if problem is not None:
@@ -212,7 +205,7 @@ class DockerExecutor:
         container: str | None = None
         try:
             found = self._api.inspect(name)
-            if info is not None and found is not None and self._as_made(info, found, wanted):
+            if info is not None and found is not None and self._spec.as_made(info, found, wanted):
                 state = found.get("State") or {}
                 if state.get("Running") is True:
                     client = self._clients.get(owner) or self._client(socket, info.token, owner)
@@ -244,7 +237,7 @@ class DockerExecutor:
             with self._setups:
                 self._api.remove(name)
                 # Labelled, so an operator finds every volume the server made.
-                for volume in (self._volume(owner), self._venv(owner)):
+                for volume in (self._spec.volume(owner), self._spec.venv(owner)):
                     self._api.create_volume(
                         volume, labels={"cliquet.sandbox": "1", "cliquet.owner": owner}
                     )
@@ -252,15 +245,9 @@ class DockerExecutor:
                     name,
                     image=self._image,
                     env={"CLIQUET_SANDBOX_TOKEN": token, "CLIQUET_SANDBOX_SETUP": setup},
-                    labels={
-                        "cliquet.sandbox": "1",
-                        "cliquet.owner": owner,
-                        "cliquet.sdk": wanted,
-                        # The daemon may rewrite a bind path, so the folder is named here.
-                        "cliquet.sockets": self._sockets_label(owner),
-                    },
-                    host_config=self._host_config(owner),
-                    subpath=self._sockets_volume is not None,
+                    labels=self._spec.labels(owner, wanted),
+                    host_config=self._spec.host_config(owner),
+                    subpath=self._spec.sockets_volume is not None,
                 )
                 self._api.start(container)
                 made = self._api.exec(container, ["sh", "-c", SETUP])
@@ -333,16 +320,16 @@ class DockerExecutor:
             client.close()
         self._used.pop(owner, None)
         info = self._database.sandbox(owner)
-        if info is not None and info.name != self._name(owner):
+        if info is not None and info.name != self._spec.name(owner):
             self._api.remove(info.name)
         self._remove(owner)
         shutil.rmtree(self._socket(owner).parent, ignore_errors=True)
 
     def _remove(self, owner: str) -> None:
         """Remove the owner's container and both its volumes."""
-        self._api.remove(self._name(owner))
-        self._api.remove_volume(self._volume(owner))
-        self._api.remove_volume(self._venv(owner))
+        self._api.remove(self._spec.name(owner))
+        self._api.remove_volume(self._spec.volume(owner))
+        self._api.remove_volume(self._spec.venv(owner))
 
     def _note_used(self, owner: str) -> None:
         self._used[owner] = self._monotonic()
@@ -361,108 +348,6 @@ class DockerExecutor:
     def _traffic_in(self, owner: str) -> Traffic:
         with self._guard:
             return self._traffic.setdefault(owner, Traffic())
-
-    def _as_made(self, info: SandboxInfo, found: dict[str, Any], wanted: str) -> bool:
-        """Whether the container that is there is the one the owner's row describes, set up for
-        this SDK as this server would, so that it is used as it is, running or stopped."""
-        labels = (found.get("Config") or {}).get("Labels")
-        return (
-            info.sdk == wanted
-            and info.name == self._name(info.login)
-            and self._created_before(found, info.ready_at)
-            and isinstance(labels, dict)
-            and labels.get("cliquet.sdk") == wanted
-            and self._configured(found, info.login)
-        )
-
-    def _created_before(self, found: dict[str, Any], ready_at: datetime | None) -> bool:
-        """Whether the container was made before the row was written, so the row describes it."""
-        if ready_at is None:
-            return False
-        if ready_at.tzinfo is None:
-            ready_at = ready_at.replace(tzinfo=UTC)
-        created = found.get("Created")
-        if not isinstance(created, str):
-            return False
-        try:
-            made = datetime.fromisoformat(created.replace("Z", "+00:00"))
-        except ValueError:
-            return False
-        return made <= ready_at + timedelta(seconds=1)
-
-    def _configured(self, found: dict[str, Any], owner: str) -> bool:
-        """Whether the container has this version's limits, so an older one is made again."""
-        host = found.get("HostConfig") or {}
-        config = found.get("Config") or {}
-        labels = config.get("Labels") or {}
-        user = str(config.get("User") or "")
-        security = host.get("SecurityOpt") or []
-        wanted = self._host_config(owner)
-        # A bind's source may be rewritten by the daemon, as Docker Desktop does: the target and
-        # the two volumes' names are what can be compared, and the folder is in a label.
-        mounted: dict[str, str] = {}
-        for bind in host.get("Binds") or []:
-            source, _, target = str(bind).rpartition(":")
-            mounted[target] = source
-        return (
-            # An image that dropped its USER would run app code as root: refuse it.
-            user not in ("", "root", "0")
-            and not user.startswith("0:")
-            and labels.get("cliquet.sockets") == self._sockets_label(owner)
-            and mounted.get("/sandbox") == self._volume(owner)
-            and mounted.get("/app/.venv") == self._venv(owner)
-            and self._sockets_mounted(host, mounted, owner)
-            and host.get("NetworkMode") == wanted["NetworkMode"]
-            and host.get("ReadonlyRootfs") is True
-            and (host.get("Tmpfs") or {}).get("/tmp") == wanted["Tmpfs"]["/tmp"]
-            and set(host.get("CapDrop") or []) == set(wanted["CapDrop"])
-            and ("no-new-privileges" in security or "no-new-privileges:true" in security)
-            and host.get("Memory") == wanted["Memory"]
-        )
-
-    def _sockets_mounted(self, host: dict[str, Any], mounted: dict[str, str], owner: str) -> bool:
-        """Whether the container mounts its owner's sockets' folder as this server would."""
-        if self._sockets_volume is None:
-            return "/sock" in mounted
-        # Only the owner's subfolder: a container that mounts the whole volume is made again.
-        return "/sock" not in mounted and any(
-            one.get("Type") == "volume"
-            and one.get("Source") == self._sockets_volume
-            and one.get("Target") == "/sock"
-            and (one.get("VolumeOptions") or {}).get("Subpath") == owner
-            for one in host.get("Mounts") or []
-        )
-
-    def _host_config(self, owner: str) -> dict[str, Any]:
-        """How the container runs: no network, no way up, a read-only root, and its own folders."""
-        config: dict[str, Any] = {
-            "NetworkMode": "none",
-            "AutoRemove": False,
-            "ReadonlyRootfs": True,
-            "Tmpfs": {"/tmp": f"rw,size={self._tmpfs}m"},
-            "CapDrop": ["ALL"],
-            "SecurityOpt": ["no-new-privileges"],
-            "Memory": self._memory,
-            "Binds": [f"{self._volume(owner)}:/sandbox", f"{self._venv(owner)}:/app/.venv"],
-        }
-        if self._sockets_volume is None:
-            config["Binds"].append(f"{self._sockets_host / owner}:/sock")
-        else:
-            config["Mounts"] = [
-                {
-                    "Type": "volume",
-                    "Source": self._sockets_volume,
-                    "Target": "/sock",
-                    "VolumeOptions": {"Subpath": owner},
-                }
-            ]
-        return config
-
-    def _sockets_label(self, owner: str) -> str:
-        """Where this owner's sockets' folder is, as the daemon names it: a path or a volume's."""
-        if self._sockets_volume is None:
-            return str(self._sockets_host / owner)
-        return f"volume:{self._sockets_volume}/{owner}"
 
     def _failure(self, container: str | None, error: SandboxError) -> SandboxError:
         """Why a container wasn't set up, in Cliquet's words, with what it printed."""
@@ -500,18 +385,6 @@ class DockerExecutor:
     def _wake_client(self, owner: str) -> None:
         """Start the owner's container again if it was stopped, for a client's next retry."""
         self.sandbox(owner)
-
-    def _name(self, owner: str) -> str:
-        """The name of this owner's container."""
-        return f"{self._prefix}{owner}"
-
-    def _volume(self, owner: str) -> str:
-        """The name of the volume this owner's app versions are kept in."""
-        return f"{self._prefix}{owner}-root"
-
-    def _venv(self, owner: str) -> str:
-        """The name of the volume the sandbox's own Python environment is kept in."""
-        return f"{self._prefix}{owner}-venv"
 
     def _socket(self, owner: str) -> Path:
         """This owner's socket, which only its sandbox can be reached on."""
