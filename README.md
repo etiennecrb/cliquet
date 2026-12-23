@@ -28,6 +28,12 @@ Cliquet is open source. Run it on your own machine with one command and no accou
 A room booking app, cut down to one action, one rule and one query:
 
 ```python
+# /// script
+# requires-python = ">=3.14"
+# dependencies = ["cliquet-sdk>=0.0.1,<0.1"]
+# ///
+"""The bookings of a small office's rooms."""
+
 import json
 from datetime import date, time
 from pathlib import Path
