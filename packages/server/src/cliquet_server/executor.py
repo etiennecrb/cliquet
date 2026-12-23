@@ -335,7 +335,7 @@ class SandboxClient:
         self._wake = wake
         # Told when a call can't reach the sandbox, or gets an answer that isn't the sandbox's,
         # so that whoever made it can look for it: it may be gone. It must return at once.
-        self._lost = lost
+        self._lost = lost or (lambda: None)
 
     def health(self, timeout: float = _TIMEOUT) -> dict[str, Any]:
         """The sandbox's health answer, waiting `timeout` seconds for it."""
@@ -547,7 +547,9 @@ class SandboxClient:
         json: Any = None,
         params: Mapping[str, str] | None = None,
         content: bytes | None = None,
-    ) -> Any:
+    ) -> dict[str, Any]:
+        """Make one call to the sandbox, and return its answer, an object: a field it lacks is
+        left to who reads it. A call that can't reach the sandbox is made again, twice."""
         with self._calls():
             delay = 0.2
             for attempt in range(3):
@@ -555,14 +557,16 @@ class SandboxClient:
                     status, body = self._send(method, path, json, timeout, params, content)
                 except httpx.TimeoutException:
                     raise SandboxAway(f"the sandbox took more than {timeout:g} seconds") from None
+                except httpx.DecodingError as error:
+                    self._lost()
+                    raise SandboxError(f"the sandbox's answer can't be read: {error}") from error
                 except httpx.TransportError as error:
                     if attempt < 2 and self._wake is not None:
                         # The sandbox may have been stopped: the retry says whether it is back.
                         with contextlib.suppress(SandboxError):
                             self._wake()
                     if attempt == 2:
-                        if self._lost is not None:
-                            self._lost()
+                        self._lost()
                         # What httpx says is outside text: the log has it, under the id.
                         error_id = report(error, f"the sandbox can't be reached: {error}")
                         raise SandboxAway(
@@ -583,8 +587,7 @@ class SandboxClient:
                 ):
                     raise  # the sandbox's own answers: it is there
                 except SandboxError:
-                    if self._lost is not None:
-                        self._lost()
+                    self._lost()
                     raise
             raise AssertionError("unreachable")
 
@@ -902,12 +905,14 @@ def make_executor(settings: Settings, database: Database) -> Executor:
             )
 
 
-def _answer(status: int, content: bytes) -> Any:
+def _answer(status: int, content: bytes) -> dict[str, Any]:
+    """What the sandbox answered, or raise what its status says. Every answer of a sandbox is an
+    object: anything else comes from something else, such as a proxy's page."""
     try:
         body = json_module.loads(content)
     except ValueError:
         body = None
-    if status == 200:
+    if status == 200 and isinstance(body, dict):
         return body
     if status == 404 and isinstance(body, dict) and body.get("error") == "unknown version":
         raise UnknownVersion("unknown version")
