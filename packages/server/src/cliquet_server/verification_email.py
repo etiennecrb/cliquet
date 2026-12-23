@@ -26,7 +26,7 @@ from cliquet_server.db import PersonInfo
 from cliquet_server.oidc import Provider, ProviderError
 from cliquet_server.settings import SUBJECT, Settings
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 # How long a person waits between two emails.
 WAIT = timedelta(minutes=5)
@@ -115,14 +115,14 @@ class VerificationEmails:
             async with self.provider.client() as client:
                 response = await client.request(method, address, json=body, headers=headers)
         except httpx.HTTPError as error:
-            logger.warning("the verification email wasn't sent: %s %s: %s", method, address, error)
+            _log.warning("the verification email wasn't sent: %s %s: %s", method, address, error)
             raise
         if response.is_success:
             return
         if response.status_code == 401:
             # A token the provider no longer takes: the next ask gets another.
             self._token = None
-        logger.warning(
+        _log.warning(
             "the verification email wasn't sent: %s %s answered %s: %s",
             method,
             address,
@@ -141,7 +141,7 @@ class VerificationEmails:
                 self.settings.verification_email_audience
             )
         except ProviderError as error:
-            logger.warning("the verification email wasn't sent: %s", error.message)
+            _log.warning("the verification email wasn't sent: %s", error.message)
             raise
         self._token = (token, time.monotonic() + max(lasts - MARGIN, 0))
         return token

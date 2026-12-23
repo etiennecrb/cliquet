@@ -25,7 +25,7 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 from cliquet_server.addresses import me_address
 from cliquet_server.settings import Settings
 
-logger = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 DISCOVERY = "/.well-known/openid-configuration"
 # Where an OAuth authorization server publishes its metadata, before the issuer's own path.
@@ -131,7 +131,7 @@ class Provider:
         except ProviderError as error:
             if kept is None:
                 raise
-            logger.warning(
+            _log.warning(
                 "%s Cliquet goes by what it said last, and asks again in a minute.", error.message
             )
             self._read_again_at = time.monotonic() + DISCOVERY_RETRY
@@ -197,7 +197,7 @@ class Provider:
             found = await self.discovery()
         except ProviderError as error:
             # Once per token: check() and the web sign-in say it where it is seen.
-            logger.debug("%s", error.message)
+            _log.debug("%s", error.message)
             return None
         verifier = self._verifiers.get(algorithm)
         if verifier is None or verifier.jwks_uri != found.jwks_uri:
@@ -307,12 +307,12 @@ class Provider:
         try:
             found = await self.discovery()
         except ProviderError as error:
-            logger.warning("%s Cliquet reads it again when someone signs in.", error.message)
+            _log.warning("%s Cliquet reads it again when someone signs in.", error.message)
         except Exception:
-            logger.exception("unexpected: the sign-in provider's discovery document failed")
+            _log.exception("unexpected: the sign-in provider's discovery document failed")
         else:
             if not found.registers_clients and not await self._metadata_registers():
-                logger.warning(
+                _log.warning(
                     "The sign-in provider %s registers no MCP client: it offers neither "
                     "dynamic client registration nor client ID metadata documents. "
                     "Assistants can't sign in at %s; API tokens still work.",
