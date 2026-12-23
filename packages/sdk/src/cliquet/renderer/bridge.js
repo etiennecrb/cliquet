@@ -128,5 +128,5 @@ window.CliquetBridge = (() => {
     return capabilities;
   }
 
-  return Object.freeze({ request, notify, watchSize, start, isObject });
+  return Object.freeze({ request, notify, start, isObject });
 })();
