@@ -392,50 +392,12 @@ class Settings(BaseSettings):
                 return cls()
             except ValidationError as error:
                 raise SettingsError(_readable(error)) from error
-        values = {
-            "data_dir": env.get("CLIQUET_DATA_DIR") or "cliquet-data",
-            "base_url": env.get("CLIQUET_BASE_URL") or DEFAULT_BASE_URL,
-            "website_url": env.get("CLIQUET_WEBSITE_URL") or "",
-            "database_url": _optional(env, "CLIQUET_DATABASE_URL"),
-            "executor": env.get("CLIQUET_EXECUTOR") or "local",
-            "auth": _optional(env, "CLIQUET_AUTH"),
-            "dev_login": _optional(env, "CLIQUET_DEV_LOGIN"),
-            "allow_remote_dev_login": env.get("CLIQUET_ALLOW_REMOTE_DEV_LOGIN") or "",
-            "allow_remote_local_executor": env.get("CLIQUET_ALLOW_REMOTE_LOCAL_EXECUTOR") or "",
-            "grant_build_on_sign_up": env.get("CLIQUET_GRANT_BUILD_ON_SIGN_UP") or "",
-            "webhook_private": env.get("CLIQUET_WEBHOOK_PRIVATE") or "",
-            "secret_key": _optional(env, "CLIQUET_SECRET_KEY"),
-            "embed_token": _optional(env, "CLIQUET_EMBED_TOKEN"),
-            "sprites_token": _optional(env, "CLIQUET_SPRITES_TOKEN"),
-            "sprites_prefix": env.get("CLIQUET_SPRITES_PREFIX") or DEFAULT_PREFIX,
-            "sprites_owners_per_sprite": env.get("CLIQUET_SPRITES_OWNERS_PER_SPRITE")
-            or DEFAULT_OWNERS_PER_SPRITE,
-            "sandbox_image": env.get("CLIQUET_SANDBOX_IMAGE") or DEFAULT_SANDBOX_IMAGE,
-            "sandbox_prefix": env.get("CLIQUET_SANDBOX_PREFIX") or DEFAULT_PREFIX,
-            "sandbox_sockets": _optional(env, "CLIQUET_SANDBOX_SOCKETS"),
-            "sandbox_sockets_host": _optional(env, "CLIQUET_SANDBOX_SOCKETS_HOST"),
-            "sandbox_sockets_volume": _optional(env, "CLIQUET_SANDBOX_SOCKETS_VOLUME"),
-            "sandbox_idle_seconds": env.get("CLIQUET_SANDBOX_IDLE_SECONDS")
-            or DEFAULT_SANDBOX_IDLE_SECONDS,
-            "sandbox_memory_mb": env.get("CLIQUET_SANDBOX_MEMORY_MB") or DEFAULT_SANDBOX_MEMORY_MB,
-            "docker_socket": env.get("CLIQUET_DOCKER_SOCKET") or "/var/run/docker.sock",
-            "warm_days": env.get("CLIQUET_WARM_DAYS") or DEFAULT_WARM_DAYS,
-            "oidc_issuer": _optional(env, "CLIQUET_OIDC_ISSUER"),
-            "oidc_client_id": _optional(env, "CLIQUET_OIDC_CLIENT_ID"),
-            "oidc_client_secret": _optional(env, "CLIQUET_OIDC_CLIENT_SECRET"),
-            "oidc_audience": _optional(env, "CLIQUET_OIDC_AUDIENCE"),
-            "verify_email_days": env.get("CLIQUET_VERIFY_EMAIL_DAYS") or DEFAULT_VERIFY_EMAIL_DAYS,
-            "verification_email_url": _optional(env, "CLIQUET_VERIFICATION_EMAIL_URL"),
-            "verification_email_method": env.get("CLIQUET_VERIFICATION_EMAIL_METHOD") or "POST",
-            "verification_email_body": _optional(env, "CLIQUET_VERIFICATION_EMAIL_BODY"),
-            "verification_email_audience": _optional(env, "CLIQUET_VERIFICATION_EMAIL_AUDIENCE"),
-            "sign_up_params": _optional(env, "CLIQUET_SIGN_UP_PARAMS"),
-            "privacy_url": _optional(env, "CLIQUET_PRIVACY_URL"),
-        }
-        for name in _LIMITS:
-            value = _optional(env, f"CLIQUET_{name.upper()}")
-            if value is not None:
-                values[name] = value
+        # Each setting is given, set or not: `Settings` would look for one that is missing in the
+        # process's own environment. An empty variable is an unset one.
+        values: dict[str, Any] = {}
+        for name, field in cls.model_fields.items():
+            default = None if field.is_required() else field.get_default(call_default_factory=True)
+            values[name] = env.get(f"CLIQUET_{name.upper()}") or default
         try:
             return cls.model_validate(values)
         except ValidationError as error:
@@ -552,23 +514,6 @@ LOCAL_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 def is_local(base_url: str) -> bool:
     """True when the address can only be reached from this machine."""
     return urlparse(base_url).hostname in LOCAL_NAMES
-
-
-# The settings that limit what one caller can make the server do, each with its default.
-_LIMITS = (
-    "calls_at_once",
-    "calls_per_minute",
-    "sandbox_runs_per_hour",
-    "apps_per_owner",
-    "sandbox_minutes_per_owner_month",
-    "sandbox_minutes_per_plus_owner_month",
-    "sandbox_minutes_per_month",
-)
-
-
-def _optional(env: Mapping[str, str], name: str) -> str | None:
-    """The variable's value, or None when it is unset or empty."""
-    return env.get(name) or None
 
 
 def _readable(error: ValidationError) -> str:
