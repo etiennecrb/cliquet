@@ -87,21 +87,22 @@ class WheelStore:
         return None
 
 
-def _wanted(body: dict[str, Any]) -> tuple[list[tuple[str, str]] | None, str | None]:
-    """The wheels a version needs, as (name, sha256), or why the list is wrong."""
+def _wanted(body: dict[str, Any]) -> list[tuple[str, str]]:
+    """The wheels a version needs, as (name, sha256). Raises `Refusal` for a list that isn't
+    one."""
     listed = body.get("wheels")
     if not isinstance(listed, list):
-        return None, "there is no wheels list: the server sends the wheels a version needs"
+        raise Refusal(422, "there is no wheels list: the server sends the wheels a version needs")
     wanted = []
     for item in listed:
         if not isinstance(item, dict):
-            return None, 'each wheel is {"name": ..., "sha256": ...}'
+            raise Refusal(422, 'each wheel is {"name": ..., "sha256": ...}')
         name, digest = str(item.get("name", "")), str(item.get("sha256", ""))
         problem = wheel_name_problem(name) or sha256_problem(digest)
         if problem is not None:
-            return None, problem
+            raise Refusal(422, problem)
         wanted.append((name, digest))
-    return wanted, None
+    return wanted
 
 
 @dataclass(frozen=True)
@@ -123,22 +124,23 @@ def put_version(
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     """Build a version from its files and the wheels it needs, unless it was, and answer its
-    manifest and its lock."""
+    manifest and its lock, the wheels it lacks, or its problems. Raises `Refusal` when it can't
+    be built."""
     version = folder.name
     with lock_for(folder):
         files = body.get("files")
         if not isinstance(files, dict):
-            return {"error": "there is no files mapping"}, 422
+            raise Refusal(422, "there is no files mapping")
         bundle: dict[str, bytes] = {}
         for name, text in files.items():
             if not isinstance(name, str) or kind_of(name) not in VERSION_KINDS:
-                return {"error": f"not a file of a version: {name}"}, 422
+                raise Refusal(422, f"not a file of a version: {name}")
             bundle[name] = unbase64(name, text)
         if "app.py" not in bundle:
-            return {"error": "there is no app.py"}, 422
+            raise Refusal(422, "there is no app.py")
         found = version_id(bundle)
         if found != version:
-            return {"error": f"these files are version {found}, not {version}"}, 422
+            raise Refusal(422, f"these files are version {found}, not {version}")
         return _build(building, starter, folder, bundle, body)
 
 
@@ -157,6 +159,8 @@ def _build(
     bundle: dict[str, bytes],
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
+    """Make the version in `folder` from its `bundle` and the wheels `body` lists, unless it was
+    made from just these, and answer as `put_version` does."""
     sdk, wheels, pool = building.sdk, building.wheels, building.pool
     # An owner's own user reads the version, and can't write it: the sandbox writes all of it,
     # the bytecode a worker would otherwise leave beside the code included.
@@ -166,31 +170,27 @@ def _build(
     folder.mkdir(parents=True, exist_ok=True)
     # A worker reads migrate.py afresh for each migration, so it is no part of the build.
     _replace(folder / MIGRATION, bundle.get(MIGRATION), shared_under)
-    ready = folder / ".ready.json"
-    wanted, problem = _wanted(body)
-    built_from = None if wanted is None else _built_from(bundle, wanted)
     known = _ready(folder)
-    # Without a wheels list, a version already built answers from its build, as it can.
-    if known is not None and built_from in (None, known.get("built_from")):
-        return {"manifest": known["manifest"], "lock": _lock_text(folder)}, 200
-    if wanted is None or built_from is None:
-        return {"error": problem}, 422
+    try:
+        wanted = _wanted(body)
+    except Refusal:
+        if known is None:
+            raise
+        # Without a wheels list, a version already built answers from its build, as it can.
+        return _built(folder, known["manifest"])
+    built_from = _built_from(bundle, wanted)
+    if known is not None and known.get("built_from") == built_from:
+        return _built(folder, known["manifest"])
     # Built by an older sandbox, from another lock, or its Python is gone: build it again,
     # beside the build that serves meanwhile, which goes only once the new one works.
     if sdk is None:
         # Without a local SDK, uv would look for it on a package index.
-        return {
-            "error": "this sandbox has no SDK folder to install apps against: set CLIQUET_SDK_PATH"
-        }, 500
-    try:
-        source = set_sdk_source(bundle["app.py"].decode(), sdk)
-    except ScaffoldError as e:
-        return {"error": str(e)}, 422
-    problem = sdk_source_problem(source, sdk)
-    if problem is not None:
-        return {"error": problem}, 422
+        raise Refusal(
+            500, "this sandbox has no SDK folder to install apps against: set CLIQUET_SDK_PATH"
+        )
+    source = _installed_against(sdk, bundle["app.py"])
     # The same code as the build that serves, so these leave it as it was.
-    for name, content in {**bundle, "app.py": source.encode()}.items():
+    for name, content in {**bundle, "app.py": source}.items():
         if name not in (MIGRATION, LOCK):
             _replace(folder / name, content, shared_under)
     missing = [name for name, digest in wanted if not wheels.has(name, digest)]
@@ -201,29 +201,46 @@ def _build(
     for old in [*folder.glob(".venv-*"), folder / ".venv"]:
         if old not in (env, serving):
             shutil.rmtree(old, ignore_errors=True)
-    python, problem = _environment(env, sdk, wheels.folder, [name for name, _ in wanted], shared)
-    if python is None:
-        return {"error": problem}, 422
+    python = _environment(env, sdk, wheels.folder, [name for name, _ in wanted], shared)
     if shared:
         _compile(python, "-l", str(folder), str(folder / "tests"))
     answer = pool.request(folder, {"op": "manifest"}, python=python, starter=starter)
     if "error" in answer:
-        error = answer["error"]
         pool.stop(folder)
-        if error["kind"] == "app_error":
-            problems = [f"{p['where']}: {p['message']}" for p in error["problems"]]
-            return {"problems": problems}, 422
-        return {"error": error["message"]}, 422
-    built = {
-        "manifest": answer["result"],
+        error = answer["error"]
+        if error["kind"] != "app_error":
+            raise Refusal(422, error["message"])
+        problems = [f"{p['where']}: {p['message']}" for p in error["problems"]]
+        return {"problems": problems}, 422
+    manifest = answer["result"]
+    # A lock left from an earlier put must not be answered as this build's.
+    _replace(folder / LOCK, bundle.get(LOCK))
+    ready = {
+        "manifest": manifest,
         "python": python,
         "sdk": building.built_for,
         "built_from": built_from,
     }
-    # A lock left from an earlier put must not be answered as this build's.
-    _replace(folder / LOCK, bundle.get(LOCK))
-    write_atomically(ready, (json.dumps(built) + "\n").encode())
-    return {"manifest": answer["result"], "lock": _lock_text(folder)}, 200
+    write_atomically(folder / ".ready.json", (json.dumps(ready) + "\n").encode())
+    return _built(folder, manifest)
+
+
+def _built(folder: Path, manifest: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """The answer to a version that is built: its manifest and its lock."""
+    return {"manifest": manifest, "lock": _lock_text(folder)}, 200
+
+
+def _installed_against(sdk: Path, code: bytes) -> bytes:
+    """An app's code, with the SDK it installs set to the sandbox's own. Raises `Refusal` for
+    code that installs another."""
+    try:
+        source = set_sdk_source(code.decode(), sdk)
+    except ScaffoldError as error:
+        raise Refusal(422, str(error)) from None
+    problem = sdk_source_problem(source, sdk)
+    if problem is not None:
+        raise Refusal(422, problem)
+    return source.encode()
 
 
 def _built_from(bundle: dict[str, bytes], wanted: list[tuple[str, str]]) -> str:
@@ -273,25 +290,19 @@ def _compile(python: str, *where: str, seconds: int = 60) -> None:
 
 def _environment(
     env: Path, sdk: Path, wheels: Path, names: list[str], compiled: bool = False
-) -> tuple[str | None, str | None]:
+) -> str:
     """Make a version's environment in `env` from the wheels the server sent, offline, with its
-    libraries' bytecode when `compiled`.
-
-    Returns its Python, or why it can't be made. Nothing here reaches a package index.
-    """
+    libraries' bytecode when `compiled`, and return its Python. Raises `Refusal` when it can't
+    be made. Nothing here reaches a package index."""
     shutil.rmtree(env, ignore_errors=True)
     command = ["uv", "venv", "--quiet", "--offline", "--python", sys.executable, str(env)]
-    problem = _uv_problem(command, "make the app's environment")
-    if problem is not None:
-        return None, problem
+    _run_uv(command, "make the app's environment")
     python = env / "bin" / "python"
     command = ["uv", "pip", "install", "--quiet", "--offline", "--no-index", "--no-deps"]
     command += ["--find-links", str(wheels), "--python", str(python)]
     command += [str(wheels / name) for name in names]
     command += ["--editable", str(sdk)]
-    problem = _uv_problem(command, "install the app's libraries")
-    if problem is not None:
-        return None, problem
+    _run_uv(command, "install the app's libraries")
     if compiled:
         # Not with uv's --compile-bytecode, which runs this Python with its site, and so the
         # `.pth` files of the libraries, as the sandbox's user.
@@ -302,16 +313,17 @@ def _environment(
             mode = path.lstat().st_mode
             if mode & 0o022 and not stat.S_ISLNK(mode):
                 path.chmod(stat.S_IMODE(mode) & ~0o022)
-    return str(python), None
+    return str(python)
 
 
-def _uv_problem(command: list[str], what: str) -> str | None:
-    """Run uv to do `what`, and say why it couldn't, or None."""
+def _run_uv(command: list[str], what: str) -> None:
+    """Run uv to do `what`. Raises `Refusal`, which says why it couldn't."""
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=UV_SECONDS)
     except subprocess.TimeoutExpired:
-        return f"uv can't {what}: it took more than {UV_SECONDS} seconds"
-    return None if done.returncode == 0 else f"uv can't {what}: {done.stderr.strip()}"
+        raise Refusal(422, f"uv can't {what}: it took more than {UV_SECONDS} seconds") from None
+    if done.returncode != 0:
+        raise Refusal(422, f"uv can't {what}: {done.stderr.strip()}")
 
 
 def sdk_id(sdk: Path | None) -> str:

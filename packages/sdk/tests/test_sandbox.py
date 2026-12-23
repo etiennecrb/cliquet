@@ -571,8 +571,10 @@ def test_an_environment_that_takes_too_long_to_make_is_given_up(
         return subprocess.CompletedProcess(asked, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", hangs)
-    made = sandbox.versions._environment(tmp_path / "env", tmp_path, tmp_path, [])
-    assert made == (None, f"uv can't {what}: it took more than 300 seconds")
+    with pytest.raises(sandbox.versions.Refusal) as refused:
+        sandbox.versions._environment(tmp_path / "env", tmp_path, tmp_path, [])
+    said = f"uv can't {what}: it took more than 300 seconds"
+    assert (refused.value.status, refused.value.error) == (422, said)
 
 
 def test_a_missing_browser_in_the_sandbox_s_environment_is_reported(
