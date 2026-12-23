@@ -1011,7 +1011,8 @@ def _row_actions_problem(
                 continue
             return f"{where}: {_no_action(name, checking) if calls else _no_view(name, checking)}"
         schema = tool["input"]
-        takes, required = _schema(schema)
+        takes = set(json_schema.properties_of(schema))
+        required = json_schema.required_of(schema)
         args: dict[str, str] = entry.get("args", {})
         items = _bulk_items(args, schema)
         if items is not None:
@@ -1152,7 +1153,8 @@ def _row_edits_problem(
                 continue
             return f"{where}: {_no_action(name, checking, edit=True)}"
         schema = tool["input"]
-        takes, required = _schema(schema)
+        takes = set(json_schema.properties_of(schema))
+        required = json_schema.required_of(schema)
         if arg not in takes:
             return (
                 f"{where}: its edit's arg is {arg}, which {name} doesn't take. It takes "
@@ -1862,12 +1864,6 @@ def _format_problem(form: object, what: str) -> str | None:
     return f"{what} has the format {form!r}: give {_NUMBER_FORMATS}."
 
 
-def _schema(spec: dict[str, Any] | None) -> tuple[set[str], set[str]]:
-    """The arguments an input schema takes, and those it requires."""
-    schema = spec or {}
-    return set(schema.get("properties", {})), set(schema.get("required", []))
-
-
 # How many unknown classes of one screen get a "did you mean": the hint costs a search of every
 # class, and a screen a sandbox made up may hold thousands.
 _HINTS = 20
@@ -2204,7 +2200,7 @@ def _lay_out_problems(
     a form's or a link's `data-view`."""
     entry = checking.open_view(target or checking.view)
     if entry is not None:
-        takes, _ = _schema(entry["input"])
+        takes = set(json_schema.properties_of(entry["input"]))
         where = f'data-view="{target}"'
         checking.tell(
             *_argument_problems(where, target or checking.view, takes, set(), given, names)
@@ -2273,7 +2269,8 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
     if "data-then-result" in attributes:
         _then_result_problems(attributes["data-then-result"], tool, checking)
     if entry is not None:
-        takes, required = _schema(entry["input"])
+        takes = set(json_schema.properties_of(entry["input"]))
+        required = json_schema.required_of(entry["input"])
         upload = checking.usable.actions[tool].get("file_argument")
         if upload is not None and (upload in required or upload in names | set(given)):
             checking.tell(
@@ -2296,7 +2293,7 @@ def _view_argument_problems(
     """The arguments a form sets on this view after its call that the view doesn't take."""
     this = checking.called.get(checking.view)
     if this is not None:
-        takes, _ = _schema(this["input"])
+        takes = set(json_schema.properties_of(this["input"]))
         checking.tell(*_argument_problems(where, checking.view, takes, set(), sets, set(), giving))
 
 

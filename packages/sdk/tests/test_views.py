@@ -1946,6 +1946,21 @@ def test_a_value_that_doesn_t_fit_its_schema_is_refused() -> None:
     assert fits(1, {"type": "string", "format": "duration"})
 
 
+def test_a_schema_that_isn_t_one_names_no_argument() -> None:
+    # The server checks a screen by the manifest that a sandbox answered.
+    form = '<form data-call="mark"><button>Seen</button></form>'
+    grid = films_grid({"call": "mark", "label": "Seen"})
+    link = '<a data-view data-args=\'{"receipt": "1"}\'>Again</a>'
+    body, _ = parse(form + grid + link)
+    for schema in (3, [], {"properties": 3}, {"properties": ["title"], "required": 3}):
+        mark = {"name": "mark", "roles": None, "input_schema": schema, "output_schema": None}
+        till = {"name": "till", "roles": None, "input_schema": schema}
+        manifest = {**MANIFEST, "actions": [mark], "views": [till]}
+        problems, _ = check(body, {}, manifest, "staff", "till")
+        gives = "data-args gives receipt, which till doesn't take. It takes no arguments."
+        assert problems == [f'data-view="": {gives}'], schema
+
+
 def test_a_schema_that_refers_to_itself_is_read_once() -> None:
     # Each of the three branches leads back to all three: following them all takes minutes.
     again = {"$ref": "#/$defs/A"}
