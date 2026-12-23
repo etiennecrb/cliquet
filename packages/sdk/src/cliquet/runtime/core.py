@@ -40,6 +40,7 @@ class Runtime:
         clock: Callable[[], datetime] | None = None,
         engine: Engine | None = None,
         owner: str | Everyone | None = None,
+        code_at: str | None = None,
     ) -> None:
         """Serve the app in `app`, a folder holding `app.py` or the module file itself.
 
@@ -48,12 +49,16 @@ class Runtime:
         id of the app's owner, who sees every change and every error in full. With none,
         nobody is the owner. `EVERYONE` makes every caller the owner, as `cliquet serve`, a
         preview and the test harness ask for.
+
+        An app that may be published again while it is served, as a server's live app, gives
+        `code_at`, the commit whose `app.py` the engine runs: a change then builds only on a
+        commit that holds the same, and raises `Replaced` on any other.
         """
         path = Path(app).resolve()
         app_py = path / "app.py" if path.is_dir() else path
         store = GitStore(Path(data_dir) if data_dir is not None else app_py.parent / "data")
         engine = engine if engine is not None else Worker(app_py, module_name)
-        self.app = ServedApp(app_py, store, engine, clock=clock, owner=owner)
+        self.app = ServedApp(app_py, store, engine, clock=clock, owner=owner, code_at=code_at)
         self._parts = Parts(self.app)
         self._programs = Programs(self.app, self._parts)
         # A transaction begun with another version of app.py ends, as at a publish: so

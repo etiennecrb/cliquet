@@ -41,6 +41,7 @@ class CallerTransactions:
         the version of the data to ask `changes_since` what it changes since."""
         self.app.authorize(caller, self.app.writer_roles(), "transactions")
         with self.app.locked() as now:
+            self.app.check_base(self.app.store.head())
             return self.app.transactions.begin(caller.id, now)
 
     def commit(self, caller: Caller, transaction: str, agent: str | None = None) -> Outcome:

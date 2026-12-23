@@ -181,6 +181,8 @@ class Programs:
             )
             if answered is not None:
                 return answered
+            if not read_only:
+                self.app.check_base(base)
             with nullcontext() if read_only else self.branches.opened(base) as branch:
                 run = ProgramRun(
                     execution.caller,

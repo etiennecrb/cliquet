@@ -15,7 +15,7 @@ from cliquet import effects as fx
 from cliquet import inbox as ib
 from cliquet import transactions as tx
 from cliquet.context import Caller
-from cliquet.errors import Denied
+from cliquet.errors import Denied, SafeError
 from cliquet.store import GitStore
 from cliquet.tools import Access, access
 from cliquet.worker import Engine, Worker
@@ -34,6 +34,13 @@ class Everyone(Enum):
 EVERYONE = Everyone.EVERYONE
 
 
+class Replaced(SafeError):
+    """The app was published again since the version a runtime serves, whose code changes the
+    data no more: the new version may keep it in another form, or under other rules."""
+
+    passes = True
+
+
 class ServedApp:
     """The app one runtime serves.
 
@@ -50,20 +57,23 @@ class ServedApp:
         *,
         clock: Callable[[], datetime] | None = None,
         owner: str | Everyone | None = None,
+        code_at: str | None = None,
     ) -> None:
         self.file, self.store, self.owner = file, store, owner
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.write_lock = threading.Lock()
-        self.serve(engine)
+        self.serve(engine, code_at)
 
-    def serve(self, engine: Engine) -> None:
-        """Take the version of the app that `engine` runs: its manifest, and `app.py` as it
-        is now."""
+    def serve(self, engine: Engine, code_at: str | None = None) -> None:
+        """Take the version of the app that `engine` runs: its manifest, and `app.py` as it is
+        now, or at the commit `code_at`."""
         self.engine: Engine = engine
         self.manifest = engine.manifest
         self.declared = Declared.of(self.manifest)
         # The git blob id of app.py: which rules checked each commit.
-        self.code = _blob_id(self.file.read_bytes())
+        self.code = _blob_id(self.file.read_bytes()) if code_at is None else self._code_of(code_at)
+        # Whether it was read from a commit: only then does a change check that its own holds it.
+        self._committed = code_at is not None
         # The app's own zone, as a query's `ctx.now` is in.
         zone = self.manifest.get("timezone") or "UTC"
         self.zone: tzinfo = UTC if zone == "UTC" else ZoneInfo(zone)
@@ -73,6 +83,18 @@ class ServedApp:
         self.claims = cl.Claims(git_dir, self.transactions.ended_at, self.declared.drops)
         self.outbox = fx.Outbox(git_dir)
         self.inbox = ib.Inbox(git_dir)
+
+    def _code_of(self, commit: str | None) -> str:
+        """The git blob id of `app.py` at a commit, empty when it has none."""
+        path = self.file.relative_to(self.store.root.resolve()).as_posix()
+        return self.store.blob_at(commit, path) or ""
+
+    def check_base(self, head: str | None) -> None:
+        """Raise `Replaced` when `head`, the commit a change is about to build on, holds other
+        code than the version served: the app was published again. Only a runtime told which
+        commit its code is of can tell: any other may run code nobody committed."""
+        if self._committed and self._code_of(head) != self.code:
+            raise Replaced("the app was published again before this could be done")
 
     def is_owner(self, caller: Caller) -> bool:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""

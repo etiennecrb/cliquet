@@ -118,11 +118,15 @@ class Arrivals:
             if capped and size > MAX_INBOX_ADD:
                 raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
             assert isinstance(subject, str) and isinstance(text, str)
+            applied = spec.get("handler") in self.app.declared.handlers
+            if applied:
+                # Before the item is kept: sent again, it is the new version's to apply.
+                self.app.check_base(self.app.store.head())
             item, new = self.app.inbox.add(
                 spec["name"], source, id, subject, text, fields or {}, given, caller, now
             )
             handled = None
-            if new and spec.get("handler") in self.app.declared.handlers:
+            if new and applied:
                 asked = None if handling is None else handling.held
                 why = None if asked is None else asked(item.key)
                 if why is not None:
