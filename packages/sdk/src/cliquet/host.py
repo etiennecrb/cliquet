@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from cliquet.errors import shortened
 from cliquet.mcp_server import AppServer
 from cliquet.tools import SCREEN_CALL
+from cliquet.vocabulary import LINK_SCHEMES
 
 # The key of a tool result's `_meta` that holds the app's bar, which the renderer draws.
 BAR_KEY = "cliquet/bar"
@@ -95,6 +96,9 @@ def host_page(driver: bool = False, bar: dict[str, Any] | None = None) -> str:
     """
     page = _PAGE.replace("/*DRIVER*/", _DRIVER if driver else "")
     page = page.replace("/*SCREEN_CALL*/", SCREEN_CALL).replace("/*BAR_KEY*/", BAR_KEY)
+    # As the browser reads an address's scheme: `https:`, without the slashes.
+    protocols = [scheme.removesuffix("//") for scheme in LINK_SCHEMES]
+    page = page.replace("/*PROTOCOLS*/[]", json.dumps(protocols))
     if bar is None:
         return page
     # Last, so nothing the bar holds is taken for a placeholder, and as JSON with no `<` left,
@@ -264,7 +268,7 @@ function textOf(result) {
   return (result.content || []).map((c) => c.text || "").join("\\n");
 }
 // Only a web, mail or phone address opens. A `javascript:` one would run in this page.
-const OPENS = ["http:", "https:", "mailto:", "tel:"];
+const OPENS = /*PROTOCOLS*/[];
 // Open a link from the screen in a new tab, with no way back to this page.
 function openLink(url) {
   let address = null;
