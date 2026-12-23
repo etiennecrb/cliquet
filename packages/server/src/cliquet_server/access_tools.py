@@ -32,12 +32,7 @@ from cliquet.mcp_server import compact
 from cliquet.tools import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import (
-    filled_tokens_link,
-    has_web_sign_in,
-    me_address,
-    token_giver,
-)
+from cliquet_server.addresses import filled_tokens_link, me_address
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import App, Refusal, Role, either_group, group_name
 from cliquet_server.builder.errors import no_such_app
@@ -46,6 +41,8 @@ from cliquet_server.builder.server import builder_tool, owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.roles import NO_ROLE, role_label
+from cliquet_server.settings import has_web_sign_in
+from cliquet_server.token_words import token_giver
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
 from cliquet_server.webhook_calls import WebhookCalls, forget_webhook, how_to_give, make_webhook
 

@@ -16,7 +16,7 @@ from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from cliquet_server.app_auth import app_address, local_agents, me_address, tokens_link
+from cliquet_server.addresses import app_address, local_agents, me_address, tokens_link
 from cliquet_server.apps import Apps, Live, UnknownApp
 from cliquet_server.builder.previews import Previews
 from cliquet_server.db import AppInfo, Database, HeldRole, PersonInfo, Right, may

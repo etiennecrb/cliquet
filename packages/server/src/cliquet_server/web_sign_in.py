@@ -30,13 +30,13 @@ import anyio
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from cliquet_server.app_auth import AuthRefused, Newcomer, has_web_sign_in, person_from_claims
+from cliquet_server.app_auth import AuthRefused, Newcomer, person_from_claims
 from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, EmailTaken, LoginRefused, PersonInfo
 from cliquet_server.identity import MAX_LOGIN, login_problem
 from cliquet_server.oidc import Discovery, NobodyNamed, Provider, ProviderError
 from cliquet_server.pages import problem, render
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 from cliquet_server.sign_in import (
     EMAIL_ELSEWHERE,
     LockedOut,

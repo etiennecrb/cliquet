@@ -22,7 +22,7 @@ import httpx
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 
-from cliquet_server.app_auth import me_address
+from cliquet_server.addresses import me_address
 from cliquet_server.settings import Settings
 
 logger = logging.getLogger(__name__)

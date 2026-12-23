@@ -17,7 +17,7 @@ from typing import Any
 import anyio
 
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import app_address, limits_label, maker_expiring, token_giver
+from cliquet_server.addresses import app_address
 from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
@@ -25,6 +25,7 @@ from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
 from cliquet_server.roles import NO_ROLE, roles_by_app
 from cliquet_server.sign_in import verify_first
+from cliquet_server.token_words import limits_label, maker_expiring, token_giver
 
 
 @dataclass(frozen=True)

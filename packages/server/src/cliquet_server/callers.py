@@ -39,16 +39,13 @@ from cliquet_server.app_auth import (
     AuthRefused,
     Newcomer,
     PersonAccess,
-    group_refuses,
-    has_web_sign_in,
-    limited_elsewhere,
-    needs_token,
-    token_giver,
 )
 from cliquet_server.apps import Apps
 from cliquet_server.db import PersonInfo
 from cliquet_server.limiter import Limits, counted, why
+from cliquet_server.settings import has_web_sign_in
 from cliquet_server.sign_in import development_person
+from cliquet_server.token_words import group_refuses, limited_elsewhere, needs_token, token_giver
 
 # An address as it is written: an issuer is compared as a string, so a slash is never added.
 _EXACT_URL = TypeAdapter(AnyHttpUrl, config=ConfigDict(url_preserve_empty_path=True))

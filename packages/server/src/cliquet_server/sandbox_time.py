@@ -49,11 +49,10 @@ from cliquet.tools import (
     TAKE_CLAIM,
     TRANSACTION_CALLS,
 )
-from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.db import Database, Right
 from cliquet_server.executor import SandboxFault
 from cliquet_server.limiter import Once
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 from cliquet_server.threads import Repeated
 
 _log = logging.getLogger(__name__)

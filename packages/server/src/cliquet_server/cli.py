@@ -26,15 +26,8 @@ from starlette.types import ASGIApp
 from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
+from cliquet_server.addresses import LOCAL_PORT, app_address, local_agents, me_address
 from cliquet_server.app import create_app
-from cliquet_server.app_auth import (
-    LOCAL_PORT,
-    app_address,
-    has_web_sign_in,
-    how_used,
-    local_agents,
-    me_address,
-)
 from cliquet_server.apps import Apps
 from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
@@ -46,7 +39,7 @@ from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.identity import login_problem, name_login
 from cliquet_server.middleware import LocalHosts
 from cliquet_server.migrations import DatabaseRefused
-from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError
+from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError, has_web_sign_in, how_used
 
 # Named, not `__name__`: run as `python -m cliquet_server.cli`, as `mcp` starts `start`, the
 # module is `__main__`, outside the loggers `main` sets up.

@@ -6,7 +6,7 @@ from cliquet.context import Caller
 from cliquet.errors import shortened
 from cliquet.store import Entry
 from cliquet_server import app_errors, sharing
-from cliquet_server.app_auth import app_address, me_address, tokens_link
+from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.apps import AppStarting
 from cliquet_server.diffs import LONG_LINE, FileDiff, change_entry, read_diff
 from cliquet_server.executor import SandboxError

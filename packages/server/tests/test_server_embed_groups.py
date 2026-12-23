@@ -14,11 +14,11 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet_server.app import create_app
-from cliquet_server.app_auth import group_refuses
 from cliquet_server.arguments import no_app
 from cliquet_server.db import groups
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import DESCRIBE, LIST, RUN
+from cliquet_server.token_words import group_refuses
 
 from .server_helpers import APPS, NOW, app_client, running, text
 from .test_server_embed import (

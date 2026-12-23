@@ -13,7 +13,7 @@ import mcp_types as types
 import pytest
 from starlette.applications import Starlette
 
-from cliquet_server.app_auth import PersonAccess, group_elsewhere, group_refuses
+from cliquet_server.app_auth import PersonAccess
 from cliquet_server.app_bar import BAR
 from cliquet_server.arguments import no_app
 from cliquet_server.builder.errors import made_elsewhere, not_shared_yet
@@ -22,6 +22,7 @@ from cliquet_server.callers import EndpointAuth
 from cliquet_server.db import PersonInfo, Right
 from cliquet_server.executor import SandboxError
 from cliquet_server.me import DESCRIBE, GROUP_TOOLS, LIST, RUN, Me
+from cliquet_server.token_words import group_elsewhere, group_refuses
 from cliquet_server.tokens import ApiToken
 
 from .server_helpers import APPS, NOW, app_client, member, rpc_refusal, text, texts
