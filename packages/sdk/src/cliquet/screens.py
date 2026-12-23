@@ -13,7 +13,7 @@ import dataclasses
 import json
 import math
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import lru_cache
@@ -1026,6 +1026,18 @@ def _actions_problem(actions: object) -> str | None:
     return None
 
 
+class _Takes:
+    """What the action or the view that a grid's row calls or opens takes, by its spec."""
+
+    def __init__(self, spec: dict[str, Any]) -> None:
+        self.name: str = spec["name"]
+        self.schema: dict[str, Any] = spec["input_schema"]
+        self.arguments = json_schema.properties_of(self.schema)
+        self.required = json_schema.required_of(self.schema)
+        # The argument that takes a file the person uploads, if any.
+        self.upload: str | None = spec.get("file_argument")
+
+
 def _row_actions_problem(
     actions: list[dict[str, Any]], rows: list[dict[str, Any]], checking: _Checking
 ) -> str | None:
@@ -1047,23 +1059,16 @@ def _row_actions_problem(
             if name in (checking.actions if calls else checking.views):
                 continue
             return f"{where}: {_no_action(name, checking) if calls else _no_view(name, checking)}"
-        schema = tool["input"]
-        takes = set(json_schema.properties_of(schema))
-        required = json_schema.required_of(schema)
-        args: dict[str, str] = entry.get("args", {})
-        items = _bulk_items(args, schema)
-        if items is not None:
-            if wrong := _bulk_problem(entry, name, calls, items, rows, schema, required):
-                return f"{where}: {wrong}"
-            bulk += 1
-        else:
-            upload = checking.usable.actions[name].get("file_argument") if calls else None
-            if wrong := _args_problem(name, set(args), takes, required, upload):
-                return f"{where}: {wrong}"
-            for number, row in enumerate(rows, 1):
-                if wrong := _row_arguments_problem(entry, name, row, number, schema, required):
-                    return f"{where}: {wrong}"
+        takes = _Takes((checking.usable.actions if calls else checking.usable.views)[name])
+        items = _bulk_items(entry.get("args", {}), takes.schema)
+        if items is None:
+            wrong = _each_row_problem(entry, takes, rows)
             shown += 1
+        else:
+            wrong = _bulk_problem(entry, takes, items, rows)
+            bulk += 1
+        if wrong:
+            return f"{where}: {wrong}"
         checking.called[name] = tool
         if entry.get("icon") is not None:
             checking.drawn.add(entry["icon"])
@@ -1096,35 +1101,26 @@ def _bulk_items(args: dict[str, str], schema: Any) -> object | None:
     bulk entry, or None for an entry of each row."""
     if len(args) != 1:
         return None
-    return json_schema.items_of(_property(schema, next(iter(args))), schema)
-
-
-def _property(schema: Any, name: str) -> object:
-    """The schema of the argument `name` of a function's input schema, or None."""
-    return json_schema.properties_of(schema).get(name)
+    argument = json_schema.properties_of(schema).get(next(iter(args)))
+    return json_schema.items_of(argument, schema)
 
 
 def _bulk_problem(
-    entry: dict[str, Any],
-    name: str,
-    calls: bool,
-    items: object,
-    rows: list[dict[str, Any]],
-    schema: Any,
-    required: set[str],
+    entry: dict[str, Any], takes: _Takes, items: object, rows: list[dict[str, Any]]
 ) -> str | None:
     """What is wrong with a bulk entry, or None: one whose `args` gives a list, which takes
     the field of each row the person selects, where its `when` is true, in one call. So it
     calls an action, which needs no other argument, and each row's value fits the list's
     items."""
+    name = takes.name
     [(argument, field)] = entry["args"].items()
-    if not calls:
+    if "view" in entry:
         return (
             f"{name} takes {argument} as a list, which a grid gives from the rows the person "
             "selects, and a view opens for one row. Call an action that takes the list, or open "
             "the view with one row's values."
         )
-    missing = sorted(required - {argument})
+    missing = sorted(takes.required - {argument})
     if missing:
         return (
             f"{name} needs {tools.listed(missing)} beside {argument}, the list of the rows "
@@ -1141,29 +1137,41 @@ def _bulk_problem(
                 f"the row {number} has no {field}, which {name} takes in its list {argument}. "
                 "Give every row a value, or leave the row out of the action with when."
             )
-        if not json_schema.fits(value, items, schema):
-            return _unfit(number, value, field, name, f"an item of {argument}", items, schema)
+        if not json_schema.fits(value, items, takes.schema):
+            return _unfit(takes, f"an item of {argument}", items, number, field, value)
     return None
 
 
-def _args_problem(
-    name: str, given: set[str], takes: set[str], required: set[str], upload: str | None
+def _each_row_problem(
+    entry: dict[str, Any], takes: _Takes, rows: list[dict[str, Any]]
 ) -> str | None:
-    """What is wrong with the arguments a grid's row gives the action or the view `name`, by
-    their names, or None: it takes them, they hold every one it requires, and none is the
-    file an action's `upload` argument takes."""
-    if upload is not None and (upload in required or upload in given):
+    """What is wrong with an entry that acts on one row, or None: the arguments it gives, by
+    their names, then by their values in each row."""
+    if wrong := _args_problem(takes, set(entry.get("args", {}))):
+        return wrong
+    for number, row in enumerate(rows, 1):
+        if wrong := _row_arguments_problem(entry, takes, row, number):
+            return wrong
+    return None
+
+
+def _args_problem(takes: _Takes, given: set[str]) -> str | None:
+    """What is wrong with the arguments a grid's row gives an action or a view, by their
+    names, or None: it takes them, they hold every one it requires, and none is the file it
+    takes."""
+    name, upload = takes.name, takes.upload
+    if upload is not None and (upload in takes.required or upload in given):
         return (
             f"{name}'s argument {upload} is a file the person uploads, which a row can't give. "
             "Leave the action to agents, who ask for the file with ask_for_file."
         )
-    unknown = sorted(given - takes)
+    unknown = sorted(given - set(takes.arguments))
     if unknown:
         return (
             f"args gives {tools.listed(unknown)}, which {name} doesn't take. It takes "
-            f"{tools.listed(sorted(takes)) or 'no arguments'}."
+            f"{_arguments_text(takes.arguments)}."
         )
-    missing = sorted(required - given)
+    missing = sorted(takes.required - given)
     if missing:
         return (
             f"{name} needs {tools.listed(missing)}: give each in args, from the field of the "
@@ -1189,36 +1197,30 @@ def _row_edits_problem(
             if name in checking.actions:
                 continue
             return f"{where}: {_no_action(name, checking, edit=True)}"
-        schema = tool["input"]
-        takes = set(json_schema.properties_of(schema))
-        required = json_schema.required_of(schema)
-        if arg not in takes:
+        takes = _Takes(checking.usable.actions[name])
+        if arg not in takes.arguments:
             return (
                 f"{where}: its edit's arg is {arg}, which {name} doesn't take. It takes "
-                f"{tools.listed(sorted(takes)) or 'no arguments'}: give the one that takes the "
-                "cell's new value."
+                f"{_arguments_text(takes.arguments)}: give the one that takes the cell's new "
+                "value."
             )
-        args: dict[str, str] = edit.get("args", {})
-        upload = checking.usable.actions[name].get("file_argument")
-        if wrong := _args_problem(name, {*args, arg}, takes, required, upload):
+        if wrong := _args_problem(takes, {*edit.get("args", {}), arg}):
             return f"{where}: {wrong}"
-        expected = _property(schema, arg)
-        edited = json_schema.edited(expected, schema)
+        expected = takes.arguments[arg]
+        edited = json_schema.edited(expected, takes.schema)
         if edited is None:
             return (
-                f"{where}: {name} takes {arg} as {_described(expected, schema)}, and an edit in "
-                "a cell takes a choice, a Literal or an enum, or a yes/no, a bool. Change "
-                "other values through a view's form."
+                f"{where}: {name} takes {arg} as {_described(expected, takes.schema)}, and an "
+                "edit in a cell takes a choice, a Literal or an enum, or a yes/no, a bool. "
+                "Change other values through a view's form."
             )
         for number, row in enumerate(rows, 1):
             value = row.get(field)
             # A yes/no is ticked by true alone: its cells are true, false or null.
             yes_no = edited == "yes/no" and value is not None and not isinstance(value, bool)
-            if yes_no or not json_schema.fits(value, expected, schema):
-                return f"{where}: {_unfit(number, value, field, name, arg, expected, schema)}"
-            if wrong := _row_arguments_problem(
-                {"args": args}, name, row, number, schema, required, "Give every row a value."
-            ):
+            if yes_no or not json_schema.fits(value, expected, takes.schema):
+                return f"{where}: {_unfit(takes, arg, expected, number, field, value)}"
+            if wrong := _row_arguments_problem(edit, takes, row, number, "Give every row a value."):
                 return f"{where}: {wrong}"
         checking.called[name] = tool
         if edited == "choice":
@@ -1256,40 +1258,46 @@ def _no_view(name: str, checking: _Checking) -> str:
 
 def _row_arguments_problem(
     entry: dict[str, Any],
-    name: str,
+    takes: _Takes,
     row: dict[str, Any],
     number: int,
-    schema: Any,
-    required: set[str],
     fix: str = "Give every row a value, or hide the action where it has none with when.",
 ) -> str | None:
-    """What is wrong with the values the row `number` gives the action or the view `name` of
-    one of its grid's actions, where it shows, or None. A row without a value leaves its
-    argument out, so that its default applies, and one without a required value is refused
-    with `fix`."""
+    """What is wrong with the values the row `number` gives the action or the view of one of
+    its grid's actions, where it shows, or None. A row without a value leaves its argument
+    out, so that its default applies, and one without a required value is refused with
+    `fix`."""
     if "when" in entry and row.get(entry["when"]) is not True:
         return None
-    properties = json_schema.properties_of(schema)
     for argument, field in entry.get("args", {}).items():
         value = row.get(field)
         if value is None:
-            if argument in required:
-                return f"the row {number} has no {field}, which {name} needs as {argument}. {fix}"
+            if argument in takes.required:
+                return (
+                    f"the row {number} has no {field}, which {takes.name} needs as {argument}. "
+                    f"{fix}"
+                )
             continue
-        expected = properties.get(argument)
-        if not json_schema.fits(value, expected, schema):
-            return _unfit(number, value, field, name, argument, expected, schema)
+        expected = takes.arguments.get(argument)
+        if not json_schema.fits(value, expected, takes.schema):
+            return _unfit(takes, argument, expected, number, field, value)
     return None
 
 
 def _unfit(
-    number: int, value: object, field: str, name: str, argument: str, expected: object, root: Any
+    takes: _Takes, argument: str, expected: object, number: int, field: str, value: object
 ) -> str:
-    """Why the row `number` can't give its `value` of `field` to `name` as `argument`."""
+    """Why the row `number` can't give its `value` of `field` as `argument`, which the schema
+    `expected` holds."""
     return (
         f"the row {number} has {json.dumps(value, ensure_ascii=False)[:60]} in {field}, which "
-        f"{name} can't take as {argument}: it takes {_described(expected, root)}."
+        f"{takes.name} can't take as {argument}: it takes {_described(expected, takes.schema)}."
     )
+
+
+def _arguments_text(names: Iterable[str]) -> str:
+    """The arguments a function takes, as a refusal lists them."""
+    return tools.listed(sorted(names)) or "no arguments"
 
 
 def _described(expected: object, schema: Any) -> str:
@@ -2405,7 +2413,7 @@ def _argument_problems(
     """Fields and fixed arguments a tool doesn't take, and arguments it needs that nothing
     gives. `giving` says where the fixed arguments come from."""
     problems: list[str] = []
-    takes_listed = tools.listed(sorted(takes)) or "no arguments"
+    takes_listed = _arguments_text(takes)
     wrong_fields = sorted(names - takes)
     if wrong_fields:
         problems.append(
