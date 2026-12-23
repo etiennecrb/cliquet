@@ -701,8 +701,15 @@ class SpritesExecutor:
             if current is None or current.owners:
                 return
             self._api.destroy(shard.name)
-            self._database.drop_shard(shard.id)
-            self._forget(shard.name)
+            self._destroyed(shard)
+
+    def _destroyed(self, shard: Shard) -> None:
+        """Remove the record of a Sprite just destroyed, and forget it. An owner may have been
+        assigned to it meanwhile: it is then kept as not set up, for their call to do so.
+        Expects the Sprite's lock."""
+        self._database.drop_shard(shard.id)
+        self._database.shard_torn_down(shard.id, secrets.token_hex(24))
+        self._forget(shard.name)
 
     def _leave(self, shard: Shard, owner: str) -> None:
         """Remove the owner from the Sprite they are assigned to, then their assignment, and
@@ -718,12 +725,12 @@ class SpritesExecutor:
             else:
                 self._remove_from(current, owner)
             left = self._database.unassign_shard(owner)
-            if left is not None and not left.owners:
-                if not alone:
-                    # Everyone else left meanwhile.
-                    self._api.destroy(left.name)
-                self._database.drop_shard(left.id)
-                self._forget(left.name)
+            if not alone:
+                if left is None or left.owners:
+                    return
+                # Everyone else left meanwhile.
+                self._api.destroy(current.name)
+            self._destroyed(current)
 
     def _remove_from(self, shard: Shard, owner: str) -> None:
         """Have the Sprite remove the owner, with their workers, their versions and their
