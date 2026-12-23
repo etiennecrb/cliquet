@@ -90,7 +90,7 @@ This guide deploys your own Cliquet server on [Fly](https://fly.io), with one ma
     curl https://<name>.fly.dev/healthz
     ```
 
-    It answers `{"ok":true,"version":"0.0.1"}`. It checks the database and the data disk, which fails when it is read-only or has less than 10 MB free. When a check fails, it answers 503, such as `{"ok":false,"version":"0.0.1","failing":["database"]}`, and the log says why.
+    It answers `{"ok":true,"version":"0.0.1","build":"…","built_at":"…"}`. It checks the database and the data disk, which fails when it is read-only or has less than 10 MB free. When a check fails, it answers 503, such as `{"ok":false,"version":"0.0.1","build":"…","built_at":"…","failing":["database"]}`, and the log says why.
 
 8. **Import a first app.** The image holds the example apps in `/app/packages/server/src/cliquet_server/builder/examples`.
 
