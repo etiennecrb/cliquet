@@ -816,6 +816,7 @@ def test_a_clean_screen_passes() -> None:
             "data-then='{\"month\": 1}'><button>a</button></form>",
             "data-then sets month, which till doesn't take",
         ),
+        ('<form data-call="count" data-then="{oops"><button>a</button></form>', "data-then isn't"),
         (
             '<form data-view><button>a</button><button data-variant="error">b</button></form>',
             "has 2 main buttons, each filled in its colour: a form has one",
@@ -830,6 +831,10 @@ def test_a_clean_screen_passes() -> None:
         ),
         ("<table><tr><td>1</td><td>2</td><td>3</td><td>4</td></tr></table>", "a phone shows 3"),
         ('<p id="a">1</p><p id="a">2</p>', 'id="a" is given to 2 elements'),
+        ('<label for="qty">Quantity</label>', 'names no element: give the field id="qty"'),
+        ("<form data-view><form data-view></form></form>", "a form is inside another form"),
+        ('<p src="x">a</p>', "src isn't allowed: a screen loads nothing"),
+        ('<p href="https://example.com">a</p>', "href is only for <a>"),
         ("<div><p>a</div>", "</div> closes <div> while <p>"),
         ("<div>a", "is never closed"),
         ("<div/>", "write <div></div>"),
@@ -949,6 +954,10 @@ def test_a_chart_is_held_to_cliquet_s_format() -> None:
         return found(f"<div data-chart='{json.dumps(value)}'></div>")
 
     assert chart() == ""
+    assert "from 1 to 400 labels" in chart(labels=[])
+    assert "from 1 to 400 labels" in chart(labels=["Jun"] * 401)
+    assert "a chart has from 1 to 12 series" in chart(series=[])
+    assert 'each series of a chart is {"name": "Food"' in chart(series=["Food"])
     assert "one value per label" in chart(series=[{"name": "Food", "values": [1]}])
     assert "a donut has one series" in chart(kind="donut", y=None)
     assert "isn't a finite number" in chart(series=[{"name": "Food", "values": [1, "2"]}])
@@ -959,6 +968,8 @@ def test_a_chart_is_held_to_cliquet_s_format() -> None:
     assert "data-chart isn't JSON" in found(f"<div data-chart='{nan}'></div>")
     huge = nan.replace("NaN", "1e999")
     assert "isn't a finite number" in found(f"<div data-chart='{huge}'></div>")
+    full = f"<div data-chart='{nan.replace('NaN', '1')}'>A chart</div>"
+    assert "an element with data-chart must be empty" in found(full)
 
 
 def test_a_series_can_say_what_its_colour_means() -> None:
@@ -2393,6 +2404,41 @@ def test_a_raw_block_holds_no_value() -> None:
             assert "{{ x }} sits inside a tag, outside quotes" in problem, (begin, end)
 
 
+def test_a_comment_or_a_sign_in_a_text_opens_no_tag() -> None:
+    from cliquet.screens import template_problems
+
+    assert template_problems("<!-- <p {{ x }}> or <{{ x }}> --><p>{{ x }}</p>") == ()
+    assert template_problems("<p>1 < 2 and <3, {{ x }}</p>") == ()
+    (problem,) = template_problems("<!-- a -->\n<p {{ x }}>b</p>")
+    assert problem.startswith("line 2 of the template: {{ x }} sits inside a tag")
+
+
+def test_a_screen_s_problems_come_in_the_order_of_its_elements() -> None:
+    # Each element's as it is met, then those of its tabs, popovers, stats, ids and labels.
+    html = (
+        '<label for="q">Quantity</label><dl class="stats"><dt>Films</dt></dl>'
+        '<p id="a" style="x" class="otline" data-variant="red">1</p><p id="a">2</p>'
+        '<button popovertarget="m">More</button><div role="tablist"></div>'
+        '<form data-view><svg></svg><input type="file" name="lines"></form>'
+    )
+    wanted = (
+        "style isn't allowed",
+        "Did you mean 'outline'?",
+        "isn't a tone",
+        "has no submit button",
+        "<svg> isn't allowed",
+        "an input of type 'file' isn't allowed",
+        "holds only its tabs",
+        "names no element with popover",
+        "each number is a <div>",
+        'id="a" is given to 2 elements',
+        '<label for="q"> names no element',
+        "has no label",
+    )
+    for problem, part in zip(found(html).split("\n"), wanted, strict=True):
+        assert part in problem
+
+
 def test_only_a_few_unknown_classes_get_a_hint() -> None:
     # A hint searches every class: a screen with thousands of mistakes stays quick to check.
     classes = " ".join(f"outlinx{number}" for number in range(40))
@@ -2417,6 +2463,10 @@ def test_the_server_checks_what_a_sandbox_answered() -> None:
         finish({"arguments": {}, "body": [["p", {"class": 1}]]}, MANIFEST, "staff", "till")
     with pytest.raises(AppError, match="onerror isn't allowed"):
         finish({"arguments": {}, "body": [["p", {"onerror": "x"}]]}, MANIFEST, "staff", "till")
+    with pytest.raises(AppError, match="the screen isn't a JSON object"):
+        finish(["Hello"], MANIFEST, "staff", "till")
+    with pytest.raises(AppError, match="the screen's arguments aren't a JSON object"):
+        finish({"arguments": [], "body": ["Hello"]}, MANIFEST, "staff", "till")
     # Only the body and the arguments are read: the rest is the server's own.
     made_up = {
         "arguments": {},
