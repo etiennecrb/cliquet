@@ -859,6 +859,27 @@ def test_a_form_whose_list_grows_keeps_what_was_typed(browser: Browser, host: st
     assert browser.evaluate(TASKS) == ["R-0012"]
 
 
+def test_things_alike_are_found_again_by_their_place(browser: Browser, host: str) -> None:
+    # Two forms of one action, with two fields of one name each; and three details, of which
+    # one has an id, which finds it wherever it goes.
+    field = ["input", {"name": "task", "aria-label": "Task"}]
+    form = ["form", {"data-call": "add"}, field, field, ["button", {}, "Add"]]
+    more = ["details", {}, ["summary", {}, "More"], "Hidden"]
+    own = ["details", {"id": "own"}, ["summary", {}, "Own"], "Hidden"]
+    body = [["a", {"id": "again", "data-view": ""}, "Again"], form, form, more, more]
+    show_laid_out(browser, host, {"board": screen("board", [*body, own])}, "board", 390)
+    opened = f"[...{DOC}.querySelectorAll('details')]"
+    browser.evaluate(
+        f"{DOC}.querySelectorAll('[name=task]').forEach((one, at) => {{ one.value = `${{at}}`; }});"
+        f"[1, 2].forEach((at) => {{ {opened}[at].open = true; }}); "
+        f"window.screens.board = {json.dumps(screen('board', [own, *body]))}; "
+        f"{DOC}.getElementById('again').click()"
+    )
+    wait_for(browser, f"{opened}[0].id === 'own'")
+    assert browser.evaluate(TASKS) == ["0", "1", "2", "3"]
+    assert browser.evaluate(f"{opened}.map((one) => one.open)") == [True, False, True]
+
+
 def test_tabs_show_one_panel_at_a_time_by_click_and_by_key(browser: Browser, host: str) -> None:
     # A tablist of buttons, then its panels in order: the renderer pairs them by place, as the
     # check asks, and a panel's own display never shows it while its tab isn't selected.
