@@ -106,14 +106,3 @@ def address(server: Starlette) -> Iterator[str]:
     """The address of the server, running for the length of a test."""
     with running(server) as where:
         yield where
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Keep the heavy, timing-sensitive tests on one worker.
-
-    Browsers and real sandboxes compete for CPU and make scripted screens flaky when
-    every worker starts one at once. Light tests still use all workers.
-    """
-    for item in items:
-        if item.get_closest_marker("browser") or item.get_closest_marker("slow"):
-            item.add_marker(pytest.mark.xdist_group("heavy"))
