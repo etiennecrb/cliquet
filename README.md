@@ -1,8 +1,12 @@
 # Cliquet
 
-Apps for you and your agents. Ask your agent for an app for a process, such as a tracker or a dashboard. Cliquet lets it build the app and run it safely, so you and your agents can use it from anywhere. Under the hood, it's git and CI/CD for everything your agents do that isn't code.
+**Apps for you and your agents.** Describe a process, and your agent builds the app. Cliquet runs it, checks your rules on every change and keeps the history.
 
-Agents can work on code alone because nothing ships until the tests pass, and git can take any change back. Their other work has none of that: a rule lives in one agent's prompt, a run that dies halfway leaves no trace, and a retry sends the same email twice. With Cliquet, your AI turns your process into a small app. Its rules are checked on every change, whichever agent or person makes it. Anything unfinished shows up, an email a retry asks for again isn't sent twice, and any change can be undone.
+AI makes software cheap to build. Cliquet makes it practical to run: storage, permissions, agent access, rules and history come with it, so your agent only writes what is specific to your process. Your agents use the app over MCP, and you use its screens. Cliquet runs no model: keep the agents you already use.
+
+A rule in a prompt or a skill is advice. A rule in the app is checked on every change, whichever agent or person makes it. Cliquet saves nothing of a change that breaks one, and says why, so the agent can fix it and try again. Each accepted change is a git commit, and you can undo it.
+
+Think of it as git and CI/CD for everything your agents do that isn't code. Agents can work on code alone because nothing ships until the tests pass, and git can take any change back. Cliquet gives their other work the same.
 
 Cliquet is open source. Run it on your own machine with one command and no account, or on a server for your team. [app.cliquet.dev](https://app.cliquet.dev) runs the same code, free within a monthly limit.
 
