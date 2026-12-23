@@ -16,9 +16,10 @@ from starlette.types import Message, Receive, Scope, Send
 from cliquet import screenshot, views
 from cliquet.app import RESERVED_ROLES
 from cliquet.limits import MAX_BODY
-from cliquet_server.app import BodyLimit, LocalHosts, create_app
+from cliquet_server.app import create_app
 from cliquet_server.db import ERRORS_KEPT_FOR
 from cliquet_server.executor import BuildProblems, LocalExecutor
+from cliquet_server.middleware import BodyLimit, LocalHosts
 from cliquet_server.settings import Settings
 from cliquet_server.web import TOO_LARGE, UPLOAD_PATH
 from cliquet_server.web.common import content_length

@@ -26,7 +26,7 @@ from starlette.types import ASGIApp
 from cliquet.logs import log_to_stderr
 from cliquet_server import __version__
 from cliquet_server.accounts import Accounts
-from cliquet_server.app import LocalHosts, create_app
+from cliquet_server.app import create_app
 from cliquet_server.app_auth import (
     LOCAL_PORT,
     app_address,
@@ -44,6 +44,7 @@ from cliquet_server.clock import utc_now
 from cliquet_server.db import AppExists, Database, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.identity import login_problem, name_login
+from cliquet_server.middleware import LocalHosts
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import LOCAL_NAMES, Settings, SettingsError
 
