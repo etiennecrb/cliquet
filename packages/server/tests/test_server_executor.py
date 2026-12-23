@@ -320,6 +320,18 @@ def test_the_client_stops_at_32_mb() -> None:
     assert len(sent) <= 34
 
 
+def test_an_answer_that_never_ends_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(executor_module, "time", FakeClock())
+
+    def chunks() -> Any:
+        while True:
+            yield b" " * 1024 * 1024
+
+    client = client_for(lambda request: httpx.Response(200, content=chunks()))
+    with pytest.raises(SandboxAway, match="the sandbox took more than 5 seconds"):
+        client.health(timeout=5)
+
+
 def built(manifest: dict[str, Any], lock: bytes = b"lock") -> Any:
     body = {"manifest": manifest, "lock": base64.b64encode(lock).decode()}
     return lambda request: httpx.Response(200, json=body)
