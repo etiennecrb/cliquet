@@ -1,6 +1,5 @@
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 import pytest
@@ -23,6 +22,8 @@ from cliquet_server.db import (
 )
 from cliquet_server.db.tables import Membership, UtcDateTime
 from cliquet_server.settings import Settings
+
+from .server_helpers import at_once
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
 
@@ -194,16 +195,12 @@ def test_owners_assigned_at_once_by_two_processes_fill_one_sandbox(
     logins = ["ann", "bob", "cyd", "dee", "eve", "fay"]
     _people(database, *logins)
     beside = Database(settings.database_url)
-    ready = threading.Barrier(len(logins))
-
-    def assign(number: int) -> None:
-        ready.wait(timeout=30)
-        one = database if number % 2 else beside
-        one.assign_shard(logins[number], f"shard-{number}", "token", shared_by=3)
-
+    assigns = [
+        partial(one.assign_shard, login, f"shard-{login}", "token", shared_by=3)
+        for one, login in zip([database, beside] * 3, logins, strict=True)
+    ]
     try:
-        with ThreadPoolExecutor(len(logins)) as pool:
-            list(pool.map(assign, range(len(logins))))
+        assert at_once(*assigns) == [None] * len(logins)
     finally:
         beside.close()
     # Everyone is assigned, and no sandbox holds more than its seats. Each process fills one
@@ -639,18 +636,12 @@ def test_two_sign_ins_at_once_claim_an_invitation_once(database: Database) -> No
         database.create_app("etienne", name, NOW)
         database.mark_published("etienne", name, NOW)
 
-    def claim(kid: PersonInfo, start: threading.Barrier) -> None:
-        start.wait(timeout=10)
-        database.claim_invitations(kid, NOW)
-
     for n in range(20):
         login = f"kid-{n}"
         for name, role in invited:
             database.share("etienne", name, f"{login}@example.com", role, NOW)
         kid = make_person(database, f"{login}@example.com", login, f"subject-{login}")
-        # Both must succeed: list() raises what either one raised.
-        with ThreadPoolExecutor(2) as pool:
-            list(pool.map(claim, [kid] * 2, [threading.Barrier(2)] * 2))
+        assert at_once(*[partial(database.claim_invitations, kid, NOW)] * 2) == [None, None]
         shares = database.pending_shares(kid.id)
         assert [(share.name, share.role) for share in shares] == invited, login
     assert database.pending_invitations("etienne", "shop") == []
