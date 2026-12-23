@@ -641,8 +641,8 @@ def test_an_embedded_app_s_member_is_told_its_owner_reads_an_error_with_the_buil
     apps.forget("etienne", "shop")
     loaded = AppRepo.code
 
-    def unloadable(self: AppRepo) -> dict[str, bytes]:
-        files = loaded(self)
+    def unloadable(self: AppRepo, at: str | None = None) -> dict[str, bytes]:
+        files = loaded(self, at)
         return {**files, "app.py": files["app.py"] + b'\nraise KeyError("Sencha costs 4.20")\n'}
 
     monkeypatch.setattr(AppRepo, "code", unloadable)

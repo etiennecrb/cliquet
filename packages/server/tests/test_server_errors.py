@@ -228,8 +228,8 @@ def test_a_failed_start_is_kept_for_the_owner(
     apps.forget("etienne", "shop")
     code = AppRepo.code
 
-    def unloadable(self: AppRepo) -> dict[str, bytes]:
-        files = code(self)
+    def unloadable(self: AppRepo, at: str | None = None) -> dict[str, bytes]:
+        files = code(self, at)
         return {**files, "app.py": files["app.py"] + b'\nraise KeyError("Sencha costs 4.20")\n'}
 
     # The live code can't be loaded any more, as when a new SDK refuses it.
