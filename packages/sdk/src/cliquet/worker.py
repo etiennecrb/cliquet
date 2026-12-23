@@ -516,7 +516,9 @@ def _thaw(root: Path) -> None:
 
 
 def _remove(directory: tempfile.TemporaryDirectory[str]) -> None:
-    _thaw(Path(directory.name))
+    # As Python exits, it removes each such folder itself, maybe before the worker's end does.
+    with suppress(FileNotFoundError):
+        _thaw(Path(directory.name))
     directory.cleanup()
 
 
