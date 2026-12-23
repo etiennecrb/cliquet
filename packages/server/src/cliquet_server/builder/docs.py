@@ -67,6 +67,18 @@ class _Place:
     path: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class _Found:
+    """A place that answers a search, how well, and its lines that do."""
+
+    place: _Place
+    # How many of the search's words it holds.
+    held: int
+    # What orders it among those that hold as many.
+    rank: tuple[bool, int, int]
+    lines: list[str]
+
+
 @cache
 def guide(topic: str) -> str:
     """The whole text of one guide."""
@@ -162,58 +174,82 @@ def _search(search: str, topic: str | None, part: str | None) -> str:
     if topic is not None and topic not in GUIDES + EXAMPLES:
         raise BuilderError(_no_topic(topic))
     places = _places(topic)
-    scored = [(*_score(place, words), place) for place in places]
-    most = max(rank[0] for rank, _, _ in scored)
-    where = f"the {topic} {'example' if topic in EXAMPLES else 'guide'}" if topic else "the docs"
-    if most == 0:
+    found = _best(places, words)
+    if not found:
         return (
-            f"Nothing in {where} holds every word of {search!r}. Search for fewer words or "
-            "other ones, or read docs() for the steps."
+            f"Nothing in {_where(topic)} holds every word of {search!r}. Search for fewer words "
+            "or other ones, or read docs() for the steps."
         )
-    found = sorted(
-        (one for one in scored if one[0][0] == most), key=lambda one: one[0], reverse=True
-    )
-    count, every = len(found), most == len(words)
-    hold = "holds" if count == 1 else "hold"
-    # How many parts, of how many in a guide: `where` is said once, in the head's first clause.
+    head = _head(search, topic, len(places), found, len(words))
     if topic in GUIDES:
-        whose = f"the {topic} guide's" if every else "its"
-        some = f"{count} of {whose} {len(places)} parts"
-    else:
-        some = f"{count} part{'' if count == 1 else 's'}" + (f" of {where}" if every else "")
-    if every:
-        head = f"{some} {hold} every word of {search!r}"
-    else:
-        head = (
-            f"Nothing in {where} holds every word of {search!r}; {some} {hold} {most} of the "
-            f"{len(words)}"
-        )
-    if topic in GUIDES:
-        return "\n".join(_outline(head, places, {place.call: lines for _, lines, place in found}))
-    said = [f"{head}: read one with its call."]
-    shown = found[:MAX_FOUND]
-    for group in GUIDES + EXAMPLES:
-        hits = [(place, lines) for _, lines, place in shown if place.topic == group]
-        if hits and topic is None:
-            said += ["", f"In the {group} {'guide' if group in GUIDES else 'example'}:"]
-        for place, lines in hits:
-            path = [" \u203a ".join((group, *place.path))] if group in GUIDES else []
-            said += ["", *path, place.call, *lines]
-    if count > MAX_FOUND:
-        said += ["", f"... and {count - MAX_FOUND} more: add a word, or name a topic."]
-    return "\n".join(said)
+        return "\n".join(_outline(head, places, {one.place.call: one.lines for one in found}))
+    return "\n".join(_by_topic(head, found, named=topic is None))
 
 
-def _score(place: _Place, words: list[str]) -> tuple[tuple[int, bool, int, int], list[str]]:
-    """How well a part answers a search, the number of the words it holds first, and its
-    lines that hold every word, or else one of them."""
+def _best(places: tuple[_Place, ...], words: list[str]) -> list[_Found]:
+    """The places that hold the most of the words, the best answer first: none when no place
+    holds any."""
+    scored = [_scored(place, words) for place in places]
+    most = max(one.held for one in scored)
+    best = [one for one in scored if one.held == most and most > 0]
+    return sorted(best, key=lambda one: one.rank, reverse=True)
+
+
+def _scored(place: _Place, words: list[str]) -> _Found:
+    """How well a place answers a search, with its lines that hold every word, or else one of
+    them."""
     lowered = [line.lower() for line in place.lines]
     held = sum(any(word in line for line in lowered) for word in words)
     every = [n for n, line in enumerate(lowered) if all(w in line for w in words)]
     some = [n for n, line in enumerate(lowered) if any(w in line for w in words)]
     # Where a line holds every word first, the heading's own, its first line, first of all.
-    rank = (held, 0 in every, len(every), len(some))
-    return rank, _matching(place.lines, place.first, every or some)
+    rank = (0 in every, len(every), len(some))
+    return _Found(place, held, rank, _matching(place.lines, place.first, every or some))
+
+
+def _where(topic: str | None) -> str:
+    """What a search looks in, as its answer says it."""
+    if topic is None:
+        return "the docs"
+    return f"the {topic} {'example' if topic in EXAMPLES else 'guide'}"
+
+
+def _head(search: str, topic: str | None, places: int, found: list[_Found], words: int) -> str:
+    """The head of a search's answer: how many parts it found, of how many `places` in a guide,
+    and how many of its `words` they hold."""
+    count, held = len(found), found[0].held
+    every = held == words
+    hold = "holds" if count == 1 else "hold"
+    # What it looked in is said once, in the head's first clause.
+    if topic in GUIDES:
+        whose = f"the {topic} guide's" if every else "its"
+        some = f"{count} of {whose} {places} parts"
+    else:
+        some = f"{count} part{'' if count == 1 else 's'}"
+        some += f" of {_where(topic)}" if every else ""
+    if every:
+        return f"{some} {hold} every word of {search!r}"
+    return (
+        f"Nothing in {_where(topic)} holds every word of {search!r}; {some} {hold} {held} of the "
+        f"{words}"
+    )
+
+
+def _by_topic(head: str, found: list[_Found], *, named: bool) -> list[str]:
+    """The parts found, those of each topic together, after its name when `named`: a section
+    under its headings' path."""
+    said = [f"{head}: read one with its call."]
+    shown = found[:MAX_FOUND]
+    for topic in GUIDES + EXAMPLES:
+        hits = [one for one in shown if one.place.topic == topic]
+        if hits and named:
+            said += ["", f"In {_where(topic)}:"]
+        for one in hits:
+            path = [" \u203a ".join((topic, *one.place.path))] if topic in GUIDES else []
+            said += ["", *path, one.place.call, *one.lines]
+    if len(found) > MAX_FOUND:
+        said += ["", f"... and {len(found) - MAX_FOUND} more: add a word, or name a topic."]
+    return said
 
 
 def _outline(head: str, places: tuple[_Place, ...], found: dict[str, list[str]]) -> list[str]:
@@ -240,33 +276,38 @@ def call_of(topic: str, part: str | None = None) -> str:
 @cache
 def _places(topic: str | None) -> tuple[_Place, ...]:
     """Where a search looks, in the order of the guides, then of the examples."""
-    places = []
-    for one_guide in (one for one in GUIDES if topic in (None, one)):
-        lines = tuple(guide(one_guide).splitlines())
-        marks = sections(one_guide)
+    guides = (_guide_places(one) for one in GUIDES if topic in (None, one))
+    examples = (_example_places(one) for one in EXAMPLES if topic in (None, one))
+    return tuple(place for places in (*guides, *examples) for place in places)
+
+
+def _guide_places(topic: str) -> list[_Place]:
+    """A guide's opening, then each of its sections, with its own text alone."""
+    lines = tuple(guide(topic).splitlines())
+    marks = sections(topic)
+    places = [_Place(topic, call_of(topic), lines[: marks[0].start if marks else None], 1)]
+    above: list[Section] = []
+    for mark in marks:
+        above = [*(one for one in above if one.level < mark.level), mark]
         places.append(
-            _Place(one_guide, call_of(one_guide), lines[: marks[0].start if marks else None], 1)
-        )
-        above: list[Section] = []
-        for mark in marks:
-            above = [*(one for one in above if one.level < mark.level), mark]
-            call = call_of(one_guide, mark.heading.replace("`", ""))
-            path = tuple(one.heading for one in above)
-            places.append(
-                _Place(
-                    one_guide,
-                    call,
-                    lines[mark.start : mark.own_end],
-                    mark.start + 1,
-                    mark.level,
-                    path,
-                )
+            _Place(
+                topic,
+                call_of(topic, mark.heading.replace("`", "")),
+                lines[mark.start : mark.own_end],
+                mark.start + 1,
+                mark.level,
+                tuple(one.heading for one in above),
             )
-    for example in (one for one in EXAMPLES if topic in (None, one)):
-        for path in example_files(example):
-            text = example_file(example, path)
-            places.append(_Place(example, call_of(example, path), tuple(text.splitlines()), 1))
-    return tuple(places)
+        )
+    return places
+
+
+def _example_places(example: str) -> list[_Place]:
+    """An example's files."""
+    return [
+        _Place(example, call_of(example, path), tuple(example_file(example, path).splitlines()), 1)
+        for path in example_files(example)
+    ]
 
 
 def _matching(lines: tuple[str, ...], first: int, chosen: list[int]) -> list[str]:
