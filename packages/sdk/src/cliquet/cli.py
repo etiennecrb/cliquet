@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from starlette.applications import Starlette
 
     from cliquet.execution import Interpreter
+    from cliquet.worker import Refusal
 
 # Set when the command runs again inside the app's own environment.
 _IN_APP_ENV = "CLIQUET_IN_APP_ENV"
@@ -294,8 +295,7 @@ def _check(app_dir: Path, argv: list[str]) -> int:
             return 1
         refusal = runtime.check()
         if refusal is not None:
-            print(f"cliquet: the current data breaks the app's rules:\n{refusal}", file=sys.stderr)
-            return 1
+            return _broken_rules(refusal)
         reserved = view_problems(runtime.manifest)
         if reserved:
             print("cliquet: the app's views take names Cliquet keeps:", file=sys.stderr)
@@ -352,8 +352,7 @@ def _serve(
         )
     refusal = runtime.check()
     if refusal is not None:
-        print(f"cliquet: the current data breaks the app's rules:\n{refusal}", file=sys.stderr)
-        return 1
+        return _broken_rules(refusal)
     from cliquet.mcp_server import AppServer, read_instructions, serve_http, serve_stdio
 
     instructions = read_instructions(_app_py(app_dir))
@@ -783,6 +782,12 @@ def _run_tests_here(app_dir: Path, pytest_args: list[str]) -> int:
 
 
 # Helpers
+
+
+def _broken_rules(refusal: Refusal) -> int:
+    """Say why the current data breaks the app's rules, and return the command's exit code."""
+    print(f"cliquet: the current data breaks the app's rules:\n{refusal}", file=sys.stderr)
+    return 1
 
 
 def _app_py(app_dir: Path) -> Path:
