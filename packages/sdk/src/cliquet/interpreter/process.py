@@ -8,13 +8,7 @@ import sys
 from collections.abc import Callable
 from typing import IO, Any
 
-from cliquet.execution import (
-    Answer,
-    Call,
-    Ended,
-    Lost,
-    Program,
-)
+from cliquet.execution import Answer, Call, Ended, Lost, Program
 
 from .monty import MontyInterpreter
 from .wire import (

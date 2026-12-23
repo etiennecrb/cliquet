@@ -6,17 +6,7 @@ Sprite, for one owner or for several. `client` speaks a sandbox's HTTP API, `ans
 it says, and `errors` names the ways it fails.
 """
 
-from .answers import (
-    MAX_ERROR,
-    Built,
-    Picture,
-    Scripted,
-    cut,
-    decoded,
-    encoded,
-    field,
-    png_height,
-)
+from .answers import MAX_ERROR, Built, Picture, Scripted, cut, decoded, encoded, field, png_height
 from .client import SandboxClient, SandboxConnection, wait_until_healthy
 from .core import Executor, make_executor, no_screenshots
 from .errors import (

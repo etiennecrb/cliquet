@@ -4,14 +4,7 @@ from typing import Any
 
 import pytest
 
-from cliquet import (
-    ActionContext,
-    App,
-    Caller,
-    InvariantContext,
-    QueryContext,
-    Screen,
-)
+from cliquet import ActionContext, App, Caller, InvariantContext, QueryContext, Screen
 from cliquet.errors import AppError
 from cliquet.icons import find_icons
 

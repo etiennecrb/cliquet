@@ -22,18 +22,7 @@ login yet, also gets `choose_login`, as `cliquet_server.newcomers` says.
 FastMCP server, thin tools over them, with the builder's over `Builder`.
 """
 
-from .names import (
-    ACCEPT,
-    ASK_FILE,
-    DECLINE,
-    DESCRIBE,
-    LEAVE,
-    LIST,
-    RUN,
-    SCREEN,
-    SHOW,
-    UPLOAD_FILE,
-)
+from .names import ACCEPT, ASK_FILE, DECLINE, DESCRIBE, LEAVE, LIST, RUN, SCREEN, SHOW, UPLOAD_FILE
 from .server import GROUP_TOOLS, INSTRUCTIONS, make_me
 
 __all__ = [

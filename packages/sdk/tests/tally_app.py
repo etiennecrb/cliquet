@@ -8,15 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from cliquet import (
-    ActionContext,
-    App,
-    BaseModel,
-    Field,
-    InvariantContext,
-    QueryContext,
-    Refused,
-)
+from cliquet import ActionContext, App, BaseModel, Field, InvariantContext, QueryContext, Refused
 
 tally = App("tally", files=["amounts.txt"], roles=["owner"])
 

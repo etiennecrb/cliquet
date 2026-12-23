@@ -26,14 +26,7 @@ from cliquet.tools import ASK_FOR_FILE
 from cliquet_server.builder.panel import file_panel_html
 from cliquet_server.builder.trying import _not_a_function
 from cliquet_server.inputs import LIFETIME, OPEN_REFERENCES, TOO_BIG, Pending, References
-from cliquet_server.me import (
-    ASK_FILE,
-    DESCRIBE,
-    RUN,
-    SHOW,
-    UPLOAD_FILE,
-    make_me,
-)
+from cliquet_server.me import ASK_FILE, DESCRIBE, RUN, SHOW, UPLOAD_FILE, make_me
 from cliquet_server.me import server as me_server_module
 from cliquet_server.me.server import answered
 from cliquet_server.parts import PART, PartRefused, Received

@@ -5,14 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pytest
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    PlainSerializer,
-    WrapSerializer,
-    computed_field,
-)
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WrapSerializer, computed_field
 
 from cliquet.checks import (
     check_clock,

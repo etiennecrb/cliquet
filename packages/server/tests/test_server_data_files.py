@@ -13,14 +13,7 @@ from cliquet_server.repos import AppRepo
 from cliquet_server.web import console, data_files
 from cliquet_server.web.data_files import preview
 
-from .server_helpers import (
-    a_shop_member,
-    act_as,
-    kept,
-    needs_browser,
-    signed_in,
-    wait_for,
-)
+from .server_helpers import a_shop_member, act_as, kept, needs_browser, signed_in, wait_for
 
 OVERVIEW = "/manage/etienne/shop"
 PRODUCTS = f"{OVERVIEW}/data/products.csv"

@@ -15,13 +15,7 @@ from cliquet_server.roles import role_label, roles_by_app
 from cliquet_server.sandbox_time import next_month, reset_words
 from cliquet_server.web_sign_in import safe_next
 
-from .common import (
-    Site,
-    app_identity,
-    day,
-    form_value,
-    to_login,
-)
+from .common import Site, app_identity, day, form_value, to_login
 
 _log = logging.getLogger(__name__)
 

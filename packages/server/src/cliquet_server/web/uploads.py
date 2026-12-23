@@ -18,15 +18,7 @@ from cliquet_server.inputs import TOO_BIG, Pending, References, upload_path
 from cliquet_server.pages import problem
 from cliquet_server.parts import PartRefused
 
-from .common import (
-    TOO_LARGE,
-    Site,
-    form_expired,
-    other_site,
-    readable_size,
-    states_size,
-    to_login,
-)
+from .common import TOO_LARGE, Site, form_expired, other_site, readable_size, states_size, to_login
 
 # The page of a reference: its body may pass `MAX_BODY`, up to `MAX_FILE_UPLOAD`, which the
 # server's `BodyLimit` checks.

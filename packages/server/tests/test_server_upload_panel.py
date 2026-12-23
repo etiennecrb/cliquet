@@ -20,12 +20,7 @@ from cliquet_server import access_tools
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder import tools as builder_tools
 from cliquet_server.builder.files import TOO_BIG
-from cliquet_server.builder.panel import (
-    file_panel_html,
-    panel_html,
-    panel_uri,
-    token_panel_html,
-)
+from cliquet_server.builder.panel import file_panel_html, panel_html, panel_uri, token_panel_html
 from cliquet_server.db import TokenLimit
 from cliquet_server.parts import IDLE, OPEN_UPLOADS, PART
 

@@ -16,16 +16,7 @@ from .access import drop_access
 from .groups import quit_group
 from .infos import Forgotten, PersonInfo, Right, may
 from .refusals import AccountDeleted, EmailTaken, LoginRefused, LoginTaken, account_deleted
-from .rows import (
-    Records,
-    aware,
-    checked_email,
-    exists,
-    hold,
-    hold_names,
-    name_taken,
-    person_info,
-)
+from .rows import Records, aware, checked_email, exists, hold, hold_names, name_taken, person_info
 from .tables import (
     LIVE,
     App,

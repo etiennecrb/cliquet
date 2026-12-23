@@ -20,14 +20,7 @@ from cliquet_server.icons import elements
 from cliquet_server.mark import STATIC
 from cliquet_server.web.app_pages import home_name
 
-from .server_helpers import (
-    NOW,
-    a_shop_member,
-    act_as,
-    published_with_icon,
-    signed_in,
-    with_accent,
-)
+from .server_helpers import NOW, a_shop_member, act_as, published_with_icon, signed_in, with_accent
 
 MANIFEST = "/apps/etienne/shop/{role}/manifest.webmanifest"
 ICONS = {"apple-touch-icon.png": 180, "icon-192.png": 192, "icon-512.png": 512}

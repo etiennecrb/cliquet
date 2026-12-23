@@ -26,15 +26,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import (
-    encoded,
-    needs_browser,
-    put_version,
-    query,
-    stock_data,
-    stock_files,
-    wait_until,
-)
+from conftest import encoded, needs_browser, put_version, query, stock_data, stock_files, wait_until
 from walls_probe import PROBE_APP, check_walls
 
 from cliquet import scaffold

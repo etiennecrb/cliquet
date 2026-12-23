@@ -31,14 +31,7 @@ from cliquet.runtime import (
     Runtime,
     data_version,
 )
-from cliquet.store import (
-    GIT_FLAGS,
-    GitFailed,
-    GitStore,
-    Moved,
-    StoreError,
-    scratch_repository,
-)
+from cliquet.store import GIT_FLAGS, GitFailed, GitStore, Moved, StoreError, scratch_repository
 from cliquet.testing import given
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
 from cliquet.worker import Worker, handle

@@ -26,13 +26,7 @@ from cliquet_server.db import Right, may
 from cliquet_server.limiter import Limits
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
-from cliquet_server.tooling import (
-    DESTROYS,
-    READS,
-    WRITES,
-    fault,
-    idempotent,
-)
+from cliquet_server.tooling import DESTROYS, READS, WRITES, fault, idempotent
 
 from .core import Builder
 from .docs import Topic

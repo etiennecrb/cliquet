@@ -9,13 +9,7 @@ from typing import Any, Protocol
 from cliquet.errors import SafeError
 from cliquet.execution import Answer, Call, Ended, Lost, Program
 from cliquet.interpreter import answer_json, call_of, ended_of, program_json
-from cliquet_server.executor import (
-    SandboxClient,
-    SandboxError,
-    SandboxFault,
-    UnknownProgram,
-    cut,
-)
+from cliquet_server.executor import SandboxClient, SandboxError, SandboxFault, UnknownProgram, cut
 
 _log = logging.getLogger(__name__)
 
