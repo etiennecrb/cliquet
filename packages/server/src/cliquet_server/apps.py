@@ -21,13 +21,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from cliquet.errors import AppFailed, SafeError, from_app, new_error_id, report
 from cliquet.files import LOCK, MIGRATION
-from cliquet.limits import data_problem
 from cliquet.runtime import Runtime, count_needs_you
 from cliquet.sandbox import bundle_of, version_id
 from cliquet.scaffold import set_sdk_source
 from cliquet.store import Moved
 from cliquet.tools import MAX_APP_NAME, view_problems
-from cliquet_server.candidate import Candidate, Migrated, PublishRefused
+from cliquet_server.candidate import Candidate, Migrated, PublishRefused, check_given
 from cliquet_server.clock import utc_now
 from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo, Right
 from cliquet_server.engine import SandboxEngine
@@ -792,17 +791,8 @@ class Apps:
         # use: the next one is the first again, on top of it. One whose data people changed is
         # live, whatever the registry says, as after a restore of an older database.
         live = info.published_at is not None or repo.has_changes()
-        if migration is not None and not live:
-            raise PublishRefused(["a migration is for an app that is live"])
-        if restores is not None and (migration is not None or data is not None):
-            raise PublishRefused(["a restore runs no migration, and brings no first data"])
         code = {path: content for path, content in code.items() if path not in (LOCK, MIGRATION)}
-        if "app.py" not in code:
-            raise PublishRefused(["the app has no app.py"])
-        if data is not None:
-            problem = data_problem("The first data", 0, sum(len(one) for one in data.values()))
-            if problem is not None:
-                raise PublishRefused([f"{problem} Start with less data."])
+        check_given(code, live=live, data=data, migration=migration, restores=restores)
         version = version_id(code)
         built_from = {**code, MIGRATION: migration} if migration is not None else code
         with self.busy(login):
