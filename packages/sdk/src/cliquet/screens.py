@@ -30,7 +30,7 @@ from jinja2 import (
 )
 from pydantic import BaseModel, ValidationError
 
-from cliquet import icons, tools, vocabulary
+from cliquet import icons, json_schema, tools, vocabulary
 from cliquet.errors import AppError, Problem, shortened
 
 # The version of a screen's format, which the renderer page draws.
@@ -1058,7 +1058,7 @@ def _bulk_items(args: dict[str, str], schema: Any) -> object | None:
     bulk entry, or None for an entry of each row."""
     if len(args) != 1:
         return None
-    return tools.items_of(_property(schema, next(iter(args))), schema)
+    return json_schema.items_of(_property(schema, next(iter(args))), schema)
 
 
 def _property(schema: Any, name: str) -> object:
@@ -1104,7 +1104,7 @@ def _bulk_problem(
                 f"the row {number} has no {field}, which {name} takes in its list {argument}. "
                 "Give every row a value, or leave the row out of the action with when."
             )
-        if not tools.fits(value, items, schema):
+        if not json_schema.fits(value, items, schema):
             return _unfit(number, value, field, name, f"an item of {argument}", items, schema)
     return None
 
@@ -1165,7 +1165,7 @@ def _row_edits_problem(
         if wrong := _args_problem(name, {*args, arg}, takes, required, upload):
             return f"{where}: {wrong}"
         expected = _property(schema, arg)
-        edited = tools.edited(expected, schema)
+        edited = json_schema.edited(expected, schema)
         if edited is None:
             return (
                 f"{where}: {name} takes {arg} as {_described(expected, schema)}, and an edit in "
@@ -1176,7 +1176,7 @@ def _row_edits_problem(
             value = row.get(field)
             # A yes/no is ticked by true alone: its cells are true, false or null.
             yes_no = edited == "yes/no" and value is not None and not isinstance(value, bool)
-            if yes_no or not tools.fits(value, expected, schema):
+            if yes_no or not json_schema.fits(value, expected, schema):
                 return f"{where}: {_unfit(number, value, field, name, arg, expected, schema)}"
             if wrong := _row_arguments_problem(
                 {"args": args}, name, row, number, schema, required, "Give every row a value."
@@ -1240,7 +1240,7 @@ def _row_arguments_problem(
                 return f"the row {number} has no {field}, which {name} needs as {argument}. {fix}"
             continue
         expected = properties.get(argument)
-        if not tools.fits(value, expected, schema):
+        if not json_schema.fits(value, expected, schema):
             return _unfit(number, value, field, name, argument, expected, schema)
     return None
 
@@ -1259,7 +1259,7 @@ def _described(expected: object, schema: Any) -> str:
     """A schema as a refusal shows it: its JSON, without its title and description, the
     definition it refers to followed."""
     if isinstance(expected, dict) and isinstance(expected.get("$ref"), str):
-        expected = tools.defined(expected["$ref"], schema) or expected
+        expected = json_schema.defined(expected["$ref"], schema) or expected
     if not isinstance(expected, dict):
         return "anything"
     shown = {key: one for key, one in expected.items() if key not in ("title", "description")}
@@ -1917,7 +1917,7 @@ class _Checking:
             return None
         # What the renderer reads of the result for data-then-result: its fields, or the whole
         # value as `result`. It never guesses from the value.
-        offers = tools.result_fields(spec.get("output_schema"))
+        offers = json_schema.result_fields(spec.get("output_schema"))
         shape = None if offers is None else "value" if offers[1] else "fields"
         return {"kind": "action", "input": spec["input_schema"], "result": shape}
 
@@ -2321,7 +2321,7 @@ def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
     spec = checking.usable.actions.get(tool)
     if spec is None:
         return  # the form can't call it, and the check said why
-    offers = tools.result_fields(spec.get("output_schema"))
+    offers = json_schema.result_fields(spec.get("output_schema"))
     if offers is None:
         checking.tell(
             f"{where}: {tool} returns nothing, so data-then-result has no field to read. Take "
@@ -2333,7 +2333,7 @@ def _then_result_problems(value: str, tool: str, checking: _Checking) -> None:
     if unknown and whole:
         checking.tell(
             f"{where}: data-then-result reads {tools.listed(unknown)}, but {tool} returns a "
-            f'single value, not an object of fields. Name it "{tools.WHOLE_RESULT}" for the '
+            f'single value, not an object of fields. Name it "{json_schema.WHOLE_RESULT}" for the '
             "whole value."
         )
     elif unknown:

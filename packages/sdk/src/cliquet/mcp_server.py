@@ -29,7 +29,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
-from cliquet import __version__, programs, tools, views
+from cliquet import __version__, json_schema, programs, tools, views
 from cliquet import effects as fx
 from cliquet import transactions as tx
 from cliquet.claims import Record as ClaimRecord
@@ -1172,7 +1172,7 @@ def _wraps(output_schema: Any) -> bool:
     """Whether a query's answer is `{"result": ...}`, beside the `data_version` Cliquet adds:
     when it isn't an object, or is one whose fields may hold a `data_version` of its own, as
     one that declares it, or a dict of any keys, may. Else the version goes beside its fields."""
-    if tools.result_is_wrapped(output_schema):
+    if json_schema.result_is_wrapped(output_schema):
         return True
     if not isinstance(output_schema, dict):
         return False
