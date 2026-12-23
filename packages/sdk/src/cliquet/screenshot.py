@@ -115,6 +115,28 @@ def no_sandbox_asked() -> bool:
     return os.geteuid() == 0 or asked in _TRUTHY
 
 
+def _arguments(profile: str, no_sandbox: bool) -> list[str]:
+    """What Chrome is started with, for its profile in the folder `profile`."""
+    arguments = [
+        "--headless",
+        "--remote-debugging-pipe",
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--disable-gpu",
+        # A picture needs no network: no updates, no safe browsing, no other background calls.
+        "--disable-background-networking",
+        "--disable-component-update",
+    ]
+    if sys.platform == "linux":
+        arguments.append("--disable-dev-shm-usage")  # containers have a small /dev/shm
+    if no_sandbox or no_sandbox_asked():
+        # Chrome refuses to start as root, and in a container without its own sandbox.
+        arguments.append("--no-sandbox")
+    return [*arguments, "about:blank"]
+
+
 class Browser:
     """A headless Chrome, driven through the DevTools protocol's pipe."""
 
@@ -123,49 +145,8 @@ class Browser:
             raise StoreError("screenshots aren't supported on Windows: open the address instead")
         self._path = path
         self._profile = tempfile.TemporaryDirectory(prefix="cliquet-chrome-")
-        low_read, self._commands = os.pipe()
-        self._events, low_write = os.pipe()
-        # Chrome reads commands on fd 3 and writes on fd 4. A small Python process puts our
-        # pipes there, then becomes Chrome. A shell can't: dash only knows fds 0 to 9.
-        # Higher numbers first, so that neither copy overwrites the other's source.
-        commands_read = fcntl.fcntl(low_read, fcntl.F_DUPFD, 10)
-        events_write = fcntl.fcntl(low_write, fcntl.F_DUPFD, 10)
-        # Keep no copy of Chrome's ends here, or its exit would go unnoticed.
-        os.close(low_read)
-        os.close(low_write)
-        arguments = [
-            "--headless",
-            "--remote-debugging-pipe",
-            f"--user-data-dir={self._profile.name}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--hide-scrollbars",
-            "--disable-gpu",
-            # A picture needs no network: no updates, no safe browsing, no other background calls.
-            "--disable-background-networking",
-            "--disable-component-update",
-        ]
-        if sys.platform == "linux":
-            arguments.append("--disable-dev-shm-usage")  # containers have a small /dev/shm
-        if no_sandbox or no_sandbox_asked():
-            # Chrome refuses to start as root, and in a container without its own sandbox.
-            arguments.append("--no-sandbox")
-        arguments.append("about:blank")
         self._errors = Path(self._profile.name) / "stderr.txt"
-        try:
-            pipes = [str(commands_read), str(events_write)]
-            self._process = subprocess.Popen(
-                [sys.executable, "-c", _BECOME, *pipes, path, *arguments],
-                pass_fds=(commands_read, events_write),
-                stdout=subprocess.DEVNULL,
-                stderr=self._errors.open("wb"),
-                start_new_session=True,  # its own group, so close() stops its helpers too
-            )
-        except OSError as e:
-            raise StoreError(f"{path} can't be started: {e}") from e
-        finally:
-            os.close(commands_read)
-            os.close(events_write)
+        self._start([path, *_arguments(self._profile.name, no_sandbox)])
         self._buffer = b""
         self._next = 0
         self._session: str | None = None
@@ -177,6 +158,37 @@ class Browser:
             with contextlib.suppress(Exception):  # the reason it failed matters more
                 self.close()
             raise
+
+    def _start(self, command: list[str]) -> None:
+        """Start the browser, which reads commands on fd 3 and writes on fd 4. A small Python
+        process puts our pipes there, then becomes the browser. A shell can't: dash only knows
+        fds 0 to 9."""
+        low_read, self._commands = os.pipe()
+        self._events, low_write = os.pipe()
+        # Higher numbers first, so that neither copy overwrites the other's source.
+        commands_read = fcntl.fcntl(low_read, fcntl.F_DUPFD, 10)
+        events_write = fcntl.fcntl(low_write, fcntl.F_DUPFD, 10)
+        # Keep no copy of the browser's ends here, or its exit would go unnoticed.
+        os.close(low_read)
+        os.close(low_write)
+        become = [sys.executable, "-c", _BECOME, str(commands_read), str(events_write)]
+        try:
+            with self._errors.open("wb") as errors:
+                self._process = subprocess.Popen(
+                    [*become, *command],
+                    pass_fds=(commands_read, events_write),
+                    stdout=subprocess.DEVNULL,
+                    stderr=errors,
+                    start_new_session=True,  # its own group, so close() stops its helpers too
+                )
+        except OSError as e:
+            os.close(self._commands)
+            os.close(self._events)
+            self._profile.cleanup()
+            raise StoreError(f"{self._path} can't be started: {e}") from e
+        finally:
+            os.close(commands_read)
+            os.close(events_write)
 
     def close(self) -> None:
         """Stop the browser and its helpers, and remove its profile."""
