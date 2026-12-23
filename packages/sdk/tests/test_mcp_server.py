@@ -1,12 +1,16 @@
+import asyncio
 import logging
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +18,7 @@ from typing import Any
 import anyio
 import mcp_types as types
 import pytest
-from conftest import APPS, one_unexpected, unexpected
+from conftest import APPS, one_unexpected, unexpected, wait_until
 from mcp import Client, StdioServerParameters
 from test_runtime import (
     DAYS_APP,
@@ -40,7 +44,7 @@ from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
 from cliquet.instructions import from_the_author, read_instructions
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.mcp_server import AppServer, Hosting
+from cliquet.mcp_server import AppServer, Hosting, serve_stdio
 from cliquet.results import write_answer
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app
@@ -2116,3 +2120,41 @@ def test_a_call_runs_in_a_thread_of_the_server_s_limiter(shop: Runtime) -> None:
 
     run(scenario)
     assert borrowed == [0, 1]
+
+
+def test_a_server_on_stdio_is_told_to_stop_while_it_waits(
+    shop: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, told, in_time = AppServer(shop, OWNER), threading.Event(), []
+    main = threading.main_thread().ident
+
+    @asynccontextmanager
+    async def silent() -> AsyncGenerator[tuple[Any, Any]]:
+        """A client that sends nothing, and leaves once the signal was seen, or wasn't."""
+        loop = asyncio.get_running_loop()
+        leave, read = anyio.create_memory_object_stream[Any]()
+        write, _ = anyio.create_memory_object_stream[Any]()
+
+        def waits() -> bool:
+            return main is not None and sys._current_frames()[main].f_code.co_name == "select"
+
+        def stop() -> None:
+            try:
+                wait_until(waits, "the loop waits for a message")
+                # Sent to this thread, the signal doesn't interrupt the loop's wait: neither
+                # does one that comes just before it.
+                signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+                in_time.append(told.wait(5))
+            finally:
+                loop.call_soon_threadsafe(leave.close)
+
+        threading.Thread(target=stop).start()
+        yield read, write
+
+    monkeypatch.setattr("cliquet.mcp_server.stdio_server", silent)
+    before = signal.signal(signal.SIGTERM, lambda *_: told.set())
+    try:
+        serve_stdio(server)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert in_time == [True]

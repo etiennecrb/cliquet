@@ -11,9 +11,11 @@ The server only uses the runtime's public methods, so a Cliquet server can later
 remote executor behind the same methods.
 """
 
+import asyncio
 import copy
 import logging
 import secrets
+import signal
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -906,6 +908,13 @@ def serve_stdio(app: AppServer) -> None:
     """Serve over stdin and stdout until the client disconnects."""
 
     async def run() -> None:
+        stop = signal.getsignal(signal.SIGTERM)
+        if callable(stop):
+            # A signal always wakes the loop that handles it. Python's own handler runs between
+            # two instructions: for a signal that comes just before the loop waits, that is at
+            # the next message.
+            loop = asyncio.get_running_loop()
+            loop.add_signal_handler(signal.SIGTERM, partial(stop, signal.SIGTERM, None))
         async with stdio_server() as (read, write):
             await app.server.run(read, write, app.server.create_initialization_options())
 
