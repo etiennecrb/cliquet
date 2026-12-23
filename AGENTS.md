@@ -14,6 +14,14 @@ Cliquet gives people and their agents an app: a tracker, a dashboard or a whole 
 | `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md` | The licences, which the README's Licences section maps to each part, how to report a vulnerability, and why pull requests are closed for now |
 | `packages/sdk/` | The SDK, runner, test harness and the CLI for developing Cliquet: package `cliquet-sdk`, imported as `cliquet`, with its tests in `packages/sdk/tests/` |
 | `packages/server/` | The Cliquet server: package `cliquet-server`, with its tests in `packages/server/tests/` |
+| `packages/sdk/src/cliquet/runtime/` | The write path: how a call, a program, a transaction, a claim, an effect or an inbox item becomes a commit or a refusal, and the history |
+| `packages/sdk/src/cliquet/manifest/` | Loads an app's module, checks its definition and builds its manifest |
+| `packages/sdk/src/cliquet/screens/` | What a view returns, how it is laid out, and how it is checked. `renderer/`, beside it, is what draws it in the browser |
+| `packages/sdk/src/cliquet/sandbox/` | The service that keeps versions of apps, and runs their code for the server |
+| `packages/server/src/cliquet_server/me/` | The person's endpoint: its server, and what answers the tools that list and use apps and accept shares |
+| `packages/server/src/cliquet_server/builder/` | The builder: drafts, previews, checks and publishes, and its tools on the person's endpoint |
+| `packages/server/src/cliquet_server/web/` | The console, and each app's own pages |
+| `packages/server/src/cliquet_server/db/` | The database's tables, and all that reads and writes them. `migrations/`, beside it, holds Alembic's revisions |
 | `packages/sdk/tests/apps/` | Whole apps the tests run, such as a tea shop's `stock`: test fixtures, not examples |
 | `packages/server/src/cliquet_server/builder/guides/` | The builder's guides: the only guide to writing an app |
 | `packages/server/src/cliquet_server/builder/examples/` | The example apps, which the builder's `docs` tool serves, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |
