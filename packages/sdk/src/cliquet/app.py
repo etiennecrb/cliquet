@@ -317,7 +317,16 @@ class App:
         arrives, as the caller that added it, and its kept call completes the item. Pass what
         it returns to an action's `claims` and `completes`, as a kind of claim.
         """
-        kind = InboxKind(name, description, tuple(roles), None, None, tuple(add), wait, handler)
+        kind = InboxKind(
+            name,
+            description,
+            roles=tuple(roles),
+            minutes=None,
+            max_minutes=None,
+            add=tuple(add),
+            wait=wait,
+            handler=handler,
+        )
         self.inbox_kinds.append(kind)
         return kind
 
