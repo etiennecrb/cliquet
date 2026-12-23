@@ -3,20 +3,17 @@ who may build: `build_app`, which runs a program over the builder's steps, and t
 program can't replace. `add_builder` adds them to a FastMCP server, and `BuildersOnly` keeps
 them to those people."""
 
-import json
 from collections.abc import Callable, Collection, Sequence
 from functools import partial, wraps
 from typing import Annotated, Any
 
-import anyio
 import mcp_types as mt
 from fastmcp import FastMCP
 from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.resources import Resource, ResourceResult
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
-from fastmcp.utilities.types import Image
-from mcp_types import CallToolRequestParams, CallToolResult, TextContent
+from mcp_types import CallToolRequestParams, CallToolResult
 from pydantic import Field, WithJsonSchema
 
 from cliquet import views
@@ -24,29 +21,26 @@ from cliquet.errors import described, report_unexpected
 from cliquet.execution import Interpreter
 from cliquet_server.apps import Apps, AppStarting, SandboxStarting
 from cliquet_server.arguments import App, Arguments, Role
-from cliquet_server.callers import caller, draws_screens, token_group, token_newcomer
+from cliquet_server.callers import caller, token_newcomer
 from cliquet_server.db import Right, may
 from cliquet_server.limiter import Limits
-from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import OverBudget
 from cliquet_server.settings import Settings
 from cliquet_server.tooling import (
     DESTROYS,
-    OPEN_PAGE,
     READS,
     WRITES,
-    answer,
     fault,
     idempotent,
 )
 
 from .core import Builder
 from .docs import Topic
-from .errors import BuilderError, made_elsewhere
-from .panel import NOWHERE_TO_UPLOAD, panel_html, panel_uri, panel_uris
-from .programs import answer_texts, build, functions_text
-from .steps import STEPS, admit, admit_try
-from .trying import ENDED
+from .errors import BuilderError
+from .panel import panel_html, panel_uri, panel_uris
+from .programs import functions_text
+from .steps import STEPS
+from .tools import BuilderTools
 
 # Follows the person's endpoint's own instructions, for a person who may build.
 INSTRUCTIONS = """\
@@ -187,70 +181,6 @@ class BuildersOnly(Middleware):
             return await call_next(context)
 
 
-async def owned_app(apps: Apps, app: str, *, creates: bool = False) -> tuple[str, str]:
-    """The caller's login and the name of their app, named alone or as their own owner/name:
-    an app of anyone else's is refused. A token limited to a group changes only the apps it
-    started for the group: one of theirs the group has, made elsewhere, is refused as one it
-    only uses, and any other in the same words as a missing one, so its name stays private,
-    unless the tool `creates` one: a new name then goes on, for builder.create() to start an
-    app for the group, and a taken one can't be used. Every builder's tool finds its app
-    here."""
-    mine = caller(apps).login
-    owner, slash, name = app.strip().rpartition("/")
-    if slash and owner != mine:
-        raise ToolError(
-            f"Only {owner} builds {app}. Name one of your own apps, alone or as "
-            f"{mine}/<name>: list_apps lists them."
-        )
-    group = token_group()
-    if group is None:
-        return mine, name
-    database = apps.database
-
-    def refusal() -> str | None:
-        if database.app(mine, name) is None:
-            return None if creates else _no_group_app(name, group)
-        if any(one.name == name for one in database.built_for_group(mine, group)):
-            return None
-        found = database.group(group)
-        shares = () if found is None else found.shares
-        if any((one.login, one.name) == (mine, name) for one in shares):
-            return made_elsewhere(f"{mine}/{name}", group)
-        if creates:
-            return (
-                f"The name {name} can't be used for an app of the group {group}. Call "
-                "list_apps to see the group's apps, or choose another name."
-            )
-        return _no_group_app(name, group)
-
-    refused = await anyio.to_thread.run_sync(refusal)
-    if refused is not None:
-        raise ToolError(refused)
-    return mine, name
-
-
-def _no_group_app(name: str, group: str) -> str:
-    """Why a token limited to the group finds no app of its person's to change: none by that
-    name, or one it may not even name."""
-    return (
-        f"You have no app named {name} for the group {group}. Call list_apps to see the "
-        "group's apps, or start one for it with build_app and builder.create()."
-    )
-
-
-async def builds_for_group(apps: Apps, login: str, name: str, group: str) -> bool:
-    """Whether a token of `login`'s limited to the group may build their app `name`: one it
-    started for the group, or none yet, which it may start."""
-    database = apps.database
-
-    def builds() -> bool:
-        if database.app(login, name) is None:
-            return True
-        return any(one.name == name for one in database.built_for_group(login, group))
-
-    return await anyio.to_thread.run_sync(builds)
-
-
 def builder_tool(
     mcp: FastMCP,
     names: set[str],
@@ -298,32 +228,18 @@ def builder_tool(
 def add_builder(
     mcp: FastMCP,
     apps: Apps,
-    core: Builder,
+    builder: Builder,
     limits: Limits | None = None,
     interpreter: Interpreter | None = None,
 ) -> frozenset[str]:
     """Add the builder's tools and its upload panel to `mcp`, and give the tools' names, for
     `BuildersOnly` to keep them to the people who may build. The server draws screens with the
-    renderer it serves itself. With `limits`, each step that runs in the owner's sandbox counts
-    against their runs per hour. `build_app` runs its programs with `interpreter`, by default
-    in the owner's sandbox, counted as its time."""
+    renderer it serves itself. `limits` and `interpreter` are `BuilderTools`'s."""
+    core = BuilderTools(apps, builder, limits, interpreter)
+    # A tool's description that promises a web page is its docstring, else the one given here.
+    pages = core.pages
     names: set[str] = set()
-    runs = interpreter or CallerSandbox(apps)
     tool = partial(builder_tool, mcp, names)
-
-    owned = partial(owned_app, apps)
-    # Whether the drafts and apps have web pages to link to: only with web sign-in. A tool's
-    # description that promises one is its docstring, else the one given here.
-    pages = core.workshop.pages
-
-    async def run(action: Any, *args: Any, **kwargs: Any) -> Any:
-        """Run a `Builder` method in one of the builder's own worker threads."""
-        call = partial(action, *args, **kwargs)
-        return await anyio.to_thread.run_sync(call, limiter=apps.builder_calls)
-
-    def noticed(text: str, notice: str | None) -> str:
-        """A preview tool's text, then what to say about the preview, if anything."""
-        return text if notice is None else f"{text}\n\n{notice}"
 
     @mcp.resource(
         panel_uri(),
@@ -348,22 +264,7 @@ def add_builder(
     ) -> CallToolResult:
         """Let the person upload a data file to the draft, without you copying it: in the
         conversation, or from the link it gives."""
-        asked = await run(core.ask_for_file, *await owned(app), path)
-        if draws_screens():
-            how = (
-                "The person now sees a panel in the conversation where they choose the file and "
-                "upload it. Once it is in, the panel sends you its path and size, or asks the "
-                "person to tell you."
-            )
-            if "link" in asked:
-                how += " If it doesn't open their file chooser, give them the link instead."
-            asked["next"] = f"{how} {asked['next']}"
-        elif "link" in asked:
-            asked["next"] = f"Give the person this link. {asked['next']}"
-        else:
-            # Nowhere to upload it: the server has no upload page, and the host no panel.
-            asked["next"] = NOWHERE_TO_UPLOAD
-        return answer(json.dumps(asked, indent=2), asked)
+        return await core.ask_for_data_file(app, path)
 
     @tool(title="Upload a data file", annotations=WRITES, meta={"ui": {"visibility": ["app"]}})
     async def upload_file(
@@ -375,21 +276,7 @@ def add_builder(
         upload: str | None = None,
     ) -> CallToolResult:
         """Used by the panel ask_for_data_file shows. Don't call it yourself."""
-        # The panel sends the file in parts: `size` is the whole file's, in bytes, `offset`
-        # where this part starts, `data` the part in base64, and `upload` the id the first
-        # part's answer gave. The last part puts the file in the draft.
-        login, app = await owned(app)
-        # The file passes through the host, never through the model: a client that draws no
-        # panel may still list the tool to its model, which would retype the person's data.
-        if not draws_screens():
-            instead = " Give the person the link from ask_for_data_file instead." if pages else ""
-            raise ToolError(f"upload_file is for the panel ask_for_data_file shows.{instead}")
-        taken = await run(core.upload_file, login, app, path, size, offset, data, upload)
-        if taken["done"]:
-            text = f"{path} is in the draft: {size:,} bytes."
-        else:
-            text = f"{taken['received']:,} of {size:,} bytes received."
-        return answer(text, taken)
+        return await core.upload_file(app, path, size=size, offset=offset, data=data, upload=upload)
 
     @tool(
         title="Delete an app",
@@ -404,7 +291,7 @@ def add_builder(
     ) -> dict[str, Any]:
         """Delete an app for good, with its data, history, draft and shares: keep a copy first
         from builder.overview()'s download_url. Only when the person asks."""
-        return await run(core.delete_app, *await owned(app), confirm)
+        return await core.delete_app(app, confirm)
 
     @tool(
         title="Read the docs on building",
@@ -419,7 +306,7 @@ def add_builder(
         part: Annotated[str | None, Field(description="A heading, or a file.")] = None,
         search: Annotated[str | None, Field(description="Words.")] = None,
     ) -> str:
-        return await run(core.docs, topic, part, search)
+        return await core.docs(topic, part, search)
 
     @tool(title="Build an app", annotations=DESTROYS, description=BUILD_APP)
     async def build_app(
@@ -436,14 +323,7 @@ def add_builder(
         ] = None,
         role: Annotated[str | None, Field(description="The role app's calls act as.")] = None,
     ) -> ToolResult:
-        login, name = await owned(app, creates=True)
-        # A token limited to a group starts its new apps for the group.
-        given = (code, files, edits or [], role, token_group())
-        built = await run(build, core, runs, limits, login, name, *given)
-        content: list[str | Image] = [*answer_texts(built)]
-        for line, png in built.pictures:
-            content += [line, Image(data=png, format="png")]
-        return ToolResult(content=blocks(content), is_error=built.stopped is not None)
+        return await core.build_app(app, code=code, files=files, edits=edits, role=role)
 
     @tool(
         title="Show a view of the preview",
@@ -458,25 +338,7 @@ def add_builder(
     ) -> CallToolResult:
         """Show a draft's view to the person in the conversation, on the preview. A host
         that draws no views gets the preview's page."""
-        login, app = await owned(app)
-        # Showing a view starts the preview when none runs: a run of its own.
-        admit_try(core, limits, login, app)
-        shown, notice = await run(core.show_preview, login, app, view, role, arguments)
-        if not draws_screens():
-            text = (
-                "This assistant can't draw views. Look at the view yourself with "
-                "builder.screenshot, and click through it with builder.click."
-            )
-            if pages:
-                link = core.workshop.build_url(app, "preview")
-                text += f" The person uses the preview on its page, {link}. {OPEN_PAGE}"
-            return answer(noticed(text, notice))
-        text = (
-            f"The person now sees the view {shown['view']} of the draft, on the preview. They "
-            "can click through it: what they change is kept in the preview, not in the live app. "
-            "Don't repeat what it shows."
-        )
-        return answer(noticed(text, notice), shown)
+        return await core.preview_app(app, view=view, role=role, arguments=arguments)
 
     @tool(
         title="Call the preview from a view",
@@ -495,24 +357,8 @@ def add_builder(
         request_id: str | None = None,
     ) -> ToolResult:
         """Used by a view shown with preview_app. Don't call it yourself."""
-        # One call from the view, on the preview it was shown on, as the role it was shown
-        # as: `tool` is the app tool it calls, or the view it lays out again.
-        login, group = caller(apps).login, token_group()
-        if group is not None:
-            # As every builder's tool, only on an app a token limited to a group may build.
-            session = core.previews.get(preview)
-            if session is not None and not await builds_for_group(apps, login, session.app, group):
-                raise ToolError(ENDED)
-        # A screen's call into the sandbox is never a run of its own.
-        admit(apps, limits, login, runs=False)
-        result = await run(
-            core.preview_call, login, preview, app_py, tool, arguments, role, request_id
-        )
-        text = "\n".join(part.text for part in result.content if isinstance(part, TextContent))
-        if result.is_error:
-            raise ToolError(text)
-        return ToolResult(
-            content=list(result.content), structured_content=result.structured_content
+        return await core.preview_call(
+            preview, tool, arguments=arguments, role=role, app_py=app_py, request_id=request_id
         )
 
     return frozenset(names)
@@ -542,14 +388,6 @@ SANDBOX_STARTING = (
     "Your sandbox is still starting, which can take a few minutes after a deploy. "
     "Call the same tool again in a minute: the start goes on meanwhile."
 )
-
-
-def blocks(parts: Sequence[str | Image]) -> list[TextContent | Image]:
-    """A tool's content, each text its own block: FastMCP sends a list of plain strings as one
-    JSON text, `["..."]`, which a model reads as code."""
-    return [
-        TextContent(type="text", text=part) if isinstance(part, str) else part for part in parts
-    ]
 
 
 def crashed(name: str, error: Exception) -> ToolError:

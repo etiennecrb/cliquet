@@ -18,7 +18,7 @@ from cliquet import screenshot, views, vocabulary
 from cliquet.limits import MAX_DATA_FILE
 from cliquet_server import access_tools
 from cliquet_server.builder import Builder, BuilderError
-from cliquet_server.builder import server as builder_server
+from cliquet_server.builder import tools as builder_tools
 from cliquet_server.builder.files import TOO_BIG
 from cliquet_server.builder.panel import (
     file_panel_html,
@@ -67,7 +67,7 @@ def parts_on_disk(builder: Builder) -> list[str]:
 
 def ask(builder: Builder, draws: bool, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Call ask_for_data_file over MCP, from a client that draws screens or not."""
-    monkeypatch.setattr(builder_server, "draws_screens", lambda: draws)
+    monkeypatch.setattr(builder_tools, "draws_screens", lambda: draws)
 
     async def main() -> Any:
         async with BuilderClient(me_server(builder.apps, builder)) as client:
@@ -153,7 +153,7 @@ def test_only_a_client_that_draws_the_panel_may_upload(
     builder: Builder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     builder.create_app("etienne", "books")
-    monkeypatch.setattr(builder_server, "draws_screens", lambda: False)
+    monkeypatch.setattr(builder_tools, "draws_screens", lambda: False)
     sent = {"app": "books", "path": PATH, "size": 4, "offset": 0, "data": "YSxiCg=="}
 
     async def main() -> Any:
@@ -171,7 +171,7 @@ def test_an_uploaded_part_is_answered_in_words(
     builder: Builder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     builder.create_app("etienne", "books")
-    monkeypatch.setattr(builder_server, "draws_screens", lambda: True)
+    monkeypatch.setattr(builder_tools, "draws_screens", lambda: True)
     sent = {"app": "books", "path": PATH, "size": 4, "offset": 0, "data": "YSxiCg=="}
 
     async def main() -> Any:
@@ -340,7 +340,7 @@ def test_uploads_nobody_finishes_are_dropped(builder: Builder) -> None:
 def host(builder: Builder, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """The host page and the builder's panels, served on this machine, with the builder behind
     them."""
-    monkeypatch.setattr(builder_server, "draws_screens", lambda: True)
+    monkeypatch.setattr(builder_tools, "draws_screens", lambda: True)
     monkeypatch.setattr(access_tools, "draws_screens", lambda: True)
     pages = {"/panel.html": panel_html().encode(), "/token.html": token_panel_html().encode()}
     with panel_host(me_server(builder.apps, builder), pages) as url:
