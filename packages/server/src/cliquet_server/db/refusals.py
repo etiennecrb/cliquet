@@ -54,7 +54,7 @@ class TokenExpired(Exception):
 
 class MakerExpiring(ValueError):
     """The token that would make a token expires `at`, sooner than the shortest lifetime:
-    `app_auth.maker_expiring` says it, with where to make another."""
+    `token_words.maker_expiring` says it, with where to make another."""
 
     def __init__(self, at: datetime) -> None:
         super().__init__(f"the token expires on {api_tokens.expiry(at)}")

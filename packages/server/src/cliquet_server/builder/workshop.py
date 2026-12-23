@@ -7,13 +7,12 @@ from typing import Any
 from cliquet.files import LOCK, MIGRATION
 from cliquet.sandbox import version_id
 from cliquet.tools import view_problems
-from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.apps import Apps
 from cliquet_server.candidate import Migrated, migrate, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, SandboxError
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 
 from .drafts import Drafts
 from .errors import BuilderError, no_such_app

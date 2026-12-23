@@ -48,7 +48,6 @@ from cliquet.tools import (
 )
 from cliquet_server.access_tools import add_access_tools
 from cliquet_server.admission import app_key, own_sandbox_refusal
-from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import (
@@ -97,7 +96,7 @@ from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
 from cliquet_server.roles import groups_through, held_roles, role_label
 from cliquet_server.sandbox_time import runs_app_code
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 from cliquet_server.tokens import ApiToken
 from cliquet_server.tooling import (
     DESTROYS,

@@ -10,7 +10,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet_server import person_tokens, tokens
-from cliquet_server.app_auth import filled_tokens_link
+from cliquet_server.addresses import filled_tokens_link
 from cliquet_server.arguments import Refusal
 from cliquet_server.db import Database, MakerExpiring, PersonInfo, TokenExpired, TokenLimit
 from cliquet_server.executor import SandboxError

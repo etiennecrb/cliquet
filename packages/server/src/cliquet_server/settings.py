@@ -527,3 +527,19 @@ def _readable(error: ValidationError) -> str:
             name = f"CLIQUET_{name}"
         return f"{name}: {message}"
     return message
+
+
+def has_web_sign_in(settings: Settings) -> bool:
+    """Whether people sign in on the server's web pages: with the development login or a
+    sign-in provider. A server without, `none` or `embed`, has no console and no app pages:
+    each answers how the server is used, and no answer gives their addresses."""
+    return settings.auth in ("dev", "oidc")
+
+
+def how_used(settings: Settings) -> str:
+    """How a server with no web sign-in is used, as its one page says it."""
+    if settings.auth == "embed":
+        return "This server is used through the app it is embedded in. Open your apps there."
+    return (
+        "This server is used from an assistant or an agent, with an API token. It has no web pages."
+    )

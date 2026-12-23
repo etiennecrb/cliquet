@@ -17,14 +17,13 @@ from starlette.types import Scope
 
 from cliquet import views
 from cliquet_server.accounts import Accounts
-from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.app_icon import HOME_ICONS, ICON
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.endpoints import Registry
 from cliquet_server.mark import FILES, STATIC, MarkFile
 from cliquet_server.pages import how_used_page
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 from cliquet_server.web_sign_in import CHOOSE_LOGIN_PATH, WebAuth
 
 from .account import AccountPage

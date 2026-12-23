@@ -28,7 +28,6 @@ from cliquet.mcp_server import NO_UPLOAD_PAGE
 from cliquet.tools import ASK_FOR_FILE
 from cliquet_server import cli
 from cliquet_server.app import create_app
-from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
 from cliquet_server.builder.core import Builder
 from cliquet_server.builder.describing import SHOW_MCP_ADDRESSES
 from cliquet_server.builder.docs import GUIDES
@@ -39,7 +38,8 @@ from cliquet_server.executor import LocalExecutor
 from cliquet_server.me import ASK_FILE, DESCRIBE, LIST, RUN, SCREEN, SHOW, UPLOAD_FILE
 from cliquet_server.repos import AppRepo
 from cliquet_server.sandbox_time import SandboxTime
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in, how_used
+from cliquet_server.token_words import token_giver
 
 from .server_helpers import (
     APPS,

@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse, Response
 
 from cliquet_server import person_tokens
 from cliquet_server import tokens as api_tokens
-from cliquet_server.app_auth import limit_value
+from cliquet_server.addresses import limit_value
 from cliquet_server.db import PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.roles import NO_ROLE
 

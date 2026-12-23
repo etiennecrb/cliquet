@@ -17,7 +17,7 @@ from fastmcp.server import create_proxy
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import FastMCPProxy
 
-from cliquet_server.app_auth import DEV_TOKEN, me_address
+from cliquet_server.addresses import DEV_TOKEN, me_address
 from cliquet_server.build import Build, this_build
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS

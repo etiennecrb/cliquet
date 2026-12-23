@@ -8,10 +8,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 
-from cliquet_server.app_auth import has_web_sign_in, how_used
 from cliquet_server.endpoints import rpc_error
 from cliquet_server.icons import icon_svg
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in, how_used
 from cliquet_server.sign_in import LockedOut
 
 

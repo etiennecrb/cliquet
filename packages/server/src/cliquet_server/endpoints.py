@@ -29,20 +29,9 @@ from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
 from cliquet.mcp_server import AppServer
 from cliquet_server import tokens
+from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.admission import Admission, OwnerBudget, app_key
-from cliquet_server.app_auth import (
-    AppAuth,
-    PersonAccess,
-    app_address,
-    expired_token,
-    group_elsewhere,
-    has_web_sign_in,
-    limited_elsewhere,
-    me_address,
-    needs_limited_token,
-    token_giver,
-    tokens_link,
-)
+from cliquet_server.app_auth import AppAuth, PersonAccess
 from cliquet_server.app_bar import BAR, app_bar
 from cliquet_server.app_errors import keeper, where_kept
 from cliquet_server.app_icon import app_icons
@@ -55,7 +44,14 @@ from cliquet_server.limiter import Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.roles import NO_ROLE, caller_role, role_of
 from cliquet_server.sandbox_time import PROGRAM_GRACE, OverBudget
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
+from cliquet_server.token_words import (
+    expired_token,
+    group_elsewhere,
+    limited_elsewhere,
+    needs_limited_token,
+    token_giver,
+)
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the
 # token an agent connected with.

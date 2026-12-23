@@ -13,10 +13,10 @@ import pytest
 from starlette.applications import Starlette
 
 from cliquet_server.access_tools import NOT_EVERYWHERE, NOT_FOR_GOOD
-from cliquet_server.app_auth import limited_elsewhere
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import APP_STARTING
 from cliquet_server.db import TokenLimit
+from cliquet_server.token_words import limited_elsewhere
 
 from .server_helpers import (
     APPS,

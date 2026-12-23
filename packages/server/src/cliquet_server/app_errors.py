@@ -11,10 +11,9 @@ from typing import Any
 from cliquet.context import Caller
 from cliquet.errors import shortened
 from cliquet.mcp_server import KeepError
-from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.apps import Apps
 from cliquet_server.db import ERRORS_KEPT, ERRORS_KEPT_FOR, ErrorInfo
-from cliquet_server.settings import Settings
+from cliquet_server.settings import Settings, has_web_sign_in
 
 _log = logging.getLogger(__name__)
 
