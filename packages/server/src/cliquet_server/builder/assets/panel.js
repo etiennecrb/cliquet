@@ -6,9 +6,8 @@ window.CliquetPanel = (() => {
   "use strict";
 
   // The bridge to the host, shared with the renderer: see cliquet/renderer/bridge.js.
-  const { request } = window.CliquetBridge;
+  const { request, isObject } = window.CliquetBridge;
   const $ = (id) => document.getElementById(id);
-  const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
   // Follow the host's theme. A change of context may leave the theme out.
   function applyHostContext(context) {
