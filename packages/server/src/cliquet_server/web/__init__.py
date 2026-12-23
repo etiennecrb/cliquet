@@ -36,6 +36,7 @@ from .data_files import DataFiles
 from .download import Download
 from .groups import GroupPages
 from .icon import AppIcon, send_validated
+from .tokens import TokenPages
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
 
 __all__ = [
@@ -147,7 +148,7 @@ def web_routes(
     # The pages and their forms, which a server has only with web sign-in.
     shown = [
         *_sign_in_routes(page, auth),
-        *_console_routes(page, console),
+        *_console_routes(page, site, console),
         *_group_routes(page, site),
         *_account_routes(page, site, accounts),
         *_draft_routes(page, site, drafts, builder_core),
@@ -191,15 +192,16 @@ def _sign_in_routes(page: _PageRoute, auth: WebAuth) -> list[Route]:
     ]
 
 
-def _console_routes(page: _PageRoute, console: Console) -> list[Route]:
+def _console_routes(page: _PageRoute, site: Site, console: Console) -> list[Route]:
     """The console's pages about a person's apps as a whole."""
+    tokens = TokenPages(site)
     return [
         page("/", console.home),
         page("/build", console.build),
         page("/assistants", console.assistants),
-        page("/tokens", console.tokens),
-        _form("/tokens", console.make_token),
-        _form("/tokens/{token_id:int}/revoke", console.revoke_token),
+        page("/tokens", tokens.tokens),
+        _form("/tokens", tokens.make_token),
+        _form("/tokens/{token_id:int}/revoke", tokens.revoke_token),
     ]
 
 
