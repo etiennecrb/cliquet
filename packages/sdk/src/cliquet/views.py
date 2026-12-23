@@ -1,10 +1,10 @@
-"""Views: the page that draws every screen, and what a screen carries besides its body.
+"""Views: the page that draws every screen, and what the server adds to a screen it shows.
 
 A view returns a `Screen`: an HTML template and its values. The worker lays it out, and
-`cliquet.screens` turns it into a checked tree. This module serves the one renderer page that
-draws every screen of every app, and adds to a screen what the server knows: the tools it may
-call, the app's accent, the drawings of its icons, the transaction its calls stay in, and how
-its calls reach the app.
+`cliquet.screens` turns it into a checked tree, with the tools it may call, the app's accent and
+the drawings of its icons. This module serves the one renderer page that draws every screen of
+every app, and adds to a screen what only the server that shows it knows: the transaction its
+calls stay in, and how they reach the app.
 See the builder's views guide and the Screens principles in ARCHITECTURE.md.
 """
 
