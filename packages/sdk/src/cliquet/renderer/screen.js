@@ -794,9 +794,9 @@
       grid.parts.scroll.scrollTop = grid.top;
       grid.parts.scroll.scrollLeft = grid.left;
     }
-    restoreState(kept);
     state.charts = context.charts;
     state.grids = context.grids;
+    restoreState(kept);
     for (const item of state.charts) item.chart = makeChart(item);
     drawBar(screen.view);
     tellModel(screen);
@@ -1463,6 +1463,20 @@
     return entries;
   }
 
+  // The search and the filters' fields of the screen's grids, each with its key: its grid's,
+  // then its column and its label. Only the focus needs them: `gridState` keeps their values.
+  function gridFieldEntries() {
+    return state.grids.flatMap(({ key, parts }) => {
+      const entries = parts.search ? [[`${key}\u0001search`, parts.search]] : [];
+      for (const [at, fields] of parts.inputs ?? []) {
+        for (const field of fields) {
+          entries.push([`${key}\u0001${at}\u0001${field.parentElement.textContent}`, field]);
+        }
+      }
+      return entries;
+    });
+  }
+
   // Each details of the screen with its key: its id, else its name and place, else its place.
   function detailsEntries() {
     const counts = new Map();
@@ -1513,10 +1527,11 @@
   // What the person changed on the screen: fields, open details, and the field with the focus.
   function captureState() {
     const entries = fieldEntries();
+    const focused = [...entries, ...gridFieldEntries()]
+      .find(([, field]) => field === document.activeElement);
+    const focus = focused ? { key: focused[0], selection: selectionOf(focused[1]) } : null;
     const fields = new Map();
-    let focus = null;
     for (const [key, field] of entries) {
-      if (field === document.activeElement) focus = { key, selection: selectionOf(field) };
       if (field.type === "radio") continue;
       const laid = laidValue(field);
       const now = currentValue(field);
@@ -1561,11 +1576,6 @@
       if (group.radios.has(old.now)) group.radios.get(old.now).checked = true;
       else if (old.now === null) for (const radio of group.radios.values()) radio.checked = false;
     }
-    for (const [key, field] of entries) {
-      if (!kept.focus || kept.focus.key !== key) continue;
-      field.focus({ preventScroll: true });
-      restoreSelection(field, kept.focus.selection);
-    }
     for (const [key, element] of detailsEntries()) {
       const old = kept.details.get(key);
       if (old && old.laid === laidOpen.get(element)) element.open = old.open;
@@ -1577,6 +1587,12 @@
       const usable = old && old.now >= 0 && !set.tabs[old.now].disabled;
       if (usable && old.laid === set.laid && old.now !== set.laid) selectTab(tablist, old.now);
     }
+    // Last: a field can take the focus only once its tab, its details or its grid shows it.
+    if (!kept.focus) return;
+    const field = new Map([...entries, ...gridFieldEntries()]).get(kept.focus.key);
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    restoreSelection(field, kept.focus.selection);
   }
 
   // Where the caret is in a text field, if it has one.
