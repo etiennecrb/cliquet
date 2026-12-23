@@ -23,6 +23,7 @@ from .answers import (
 )
 from .arrivals import Handling, inbox_files
 from .core import Runtime
+from .given import checked_limit
 from .needs_you import count_needs_you, role_work
 from .program_calls import A_REFERENCE, PROGRAM_BUILT_INS
 from .program_run import NO_FILES
@@ -53,6 +54,7 @@ __all__ = [
     "Replaced",
     "Runtime",
     "TooLarge",
+    "checked_limit",
     "claim_answer",
     "count_needs_you",
     "data_version",
