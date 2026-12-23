@@ -180,6 +180,12 @@ def why_not_started(
     )
 
 
+def cant_start(error: SandboxError, who: str, login: str, name: str, settings: Settings) -> str:
+    """The sentence that says `login`'s app `name` can't be started, and why, as the person
+    `who` may read it (`why_not_started`)."""
+    return f"{login}/{name} can't be started: {why_not_started(error, who, login, name, settings)}"
+
+
 # How long one failure to start keeps its id, and how many are kept.
 _LOGGED_FOR = 600.0
 _LOGGED_MOST = 256

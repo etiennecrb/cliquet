@@ -40,7 +40,7 @@ from cliquet_server.diffs import change_entry
 from cliquet_server.endpoints import (
     Registry,
     app_key,
-    why_not_started,
+    cant_start,
 )
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import rule_texts, tool_rows
@@ -815,8 +815,8 @@ class Console:
         failed = self.apps.failed(login, name)
         if failed is not None:
             # Its add would start it, and fail again.
-            why = why_not_started(failed, login, login, name, self.settings)
-            cannot = cannot or f"{login}/{name} can't be started: {why}"
+            told = cant_start(failed, login, login, name, self.settings)
+            cannot = cannot or told
         elif roles is None:
             # Published before its roles were kept, and not started since.
             cannot = cannot or (

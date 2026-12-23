@@ -21,7 +21,7 @@ from cliquet_server.app_auth import app_address, limits_label, maker_expiring, t
 from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
-from cliquet_server.endpoints import why_not_started
+from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
 from cliquet_server.roles import NO_ROLE, roles_by_app
 from cliquet_server.sign_in import verify_first
@@ -72,8 +72,7 @@ async def named_places(apps: Apps, person: PersonInfo, wanted: list[str]) -> lis
         except UnknownApp:
             raise Refusal(no_app(f"{login}/{name}")) from None
         except SandboxError as error:
-            why = why_not_started(error, person.login, login, name, apps.settings)
-            raise Refusal(f"{login}/{name} can't be started: {why}") from None
+            raise Refusal(cant_start(error, person.login, login, name, apps.settings)) from None
     return found
 
 

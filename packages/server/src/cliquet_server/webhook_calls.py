@@ -40,7 +40,7 @@ from cliquet_server.apps import Apps
 from cliquet_server.arguments import Refusal as Refused
 from cliquet_server.arguments import chosen_role
 from cliquet_server.db import AppInfo, WebhookInfo
-from cliquet_server.endpoints import why_not_started
+from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
 from cliquet_server.settings import Settings
 from cliquet_server.webhooks import (
@@ -529,8 +529,7 @@ async def make_webhook(
         declared = await apps.declared_roles(login, name)
     except SandboxError as error:
         # Its roles aren't kept yet, and it can't start to read them.
-        why = why_not_started(error, login, login, name, apps.settings)
-        raise Refused(f"{named} can't be started: {why}") from None
+        raise Refused(cant_start(error, login, login, name, apps.settings)) from None
     chosen = chosen_role(named, role, declared)
     given = url.strip()
     resolve = system_resolve if calls is None else calls.resolve
