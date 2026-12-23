@@ -11,7 +11,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import IO, Literal
 
-from cliquet.store import GIT_FLAGS, Entry, GitStore, StoreError
+from cliquet.commits import Entry
+from cliquet.store import GIT_FLAGS, GitStore, StoreError
 
 # A change is named by its commit's full id, as the history page links to it. Anything else
 # git reads, such as `HEAD~2` or `:/text`, never reaches git.

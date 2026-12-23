@@ -11,21 +11,11 @@ from datetime import datetime
 from pathlib import Path
 
 from cliquet import Refused
+from cliquet.commits import ACTION, CALLER, RESTORES, VERSION, Entry, trailer_format, trailer_line
 from cliquet.files import Kind, kind_of
 from cliquet.sandbox import version_id
 from cliquet.scaffold import IGNORE
-from cliquet.store import (
-    ACTION,
-    CALLER,
-    GIT_FLAGS,
-    OBJECT_FORMAT,
-    RESTORES,
-    VERSION,
-    Entry,
-    GitStore,
-    trailer_format,
-    trailer_line,
-)
+from cliquet.store import GIT_FLAGS, OBJECT_FORMAT, GitStore
 from cliquet.tools import PUBLISH
 from cliquet.undo import undo_files
 

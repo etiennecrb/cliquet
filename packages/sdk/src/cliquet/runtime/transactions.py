@@ -10,11 +10,11 @@ from typing import Any
 
 from cliquet import claims as cl
 from cliquet import transactions as tx
+from cliquet.commits import Entry, Marks
 from cliquet.context import Caller
 from cliquet.outcomes import Committed, Outcome, Refusal
-from cliquet.store import Entry
 
-from .call_keys import Marks, Reliance
+from .call_keys import Reliance
 from .claims import CallerClaims
 from .effects import Effects, branch_effects
 from .items import Items

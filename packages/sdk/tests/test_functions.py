@@ -15,6 +15,7 @@ import pytest
 from conftest import APPS, EXAMPLES, WriteApp, module_name
 from pydantic_monty import Monty, MontyTypingError
 
+from cliquet.commits import Entry
 from cliquet.execution import (
     ALIASES,
     Call,
@@ -30,7 +31,6 @@ from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
 from cliquet.runtime import history_entry
 from cliquet.scaffold import local_sdk, set_sdk_source
-from cliquet.store import Entry
 from cliquet.tools import BUILT_IN, CHANGES_SINCE, CLIQUET, access
 
 # Every example agents read, and every app the tests run, with the roles each has. The ledger

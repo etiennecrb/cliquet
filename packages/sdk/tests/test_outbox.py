@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cliquet import effects as fx
-from cliquet.store import GitStore, effect_value, freed_value, scratch_repository
+from cliquet.commits import effect_value, freed_value
+from cliquet.store import GitStore, scratch_repository
 
 NOW = datetime(2026, 11, 10, 7, 0, tzinfo=ZoneInfo("Europe/Paris"))
 TOLD = {"decision": "d-7", "draft": "m-12"}

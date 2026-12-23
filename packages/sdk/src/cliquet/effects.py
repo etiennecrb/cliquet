@@ -27,8 +27,9 @@ from pathlib import Path
 from typing import Any
 
 from cliquet import claim_rules
+from cliquet.commits import EFFECT, Entry, key_mention
 from cliquet.records import HASHED, hashed, read_keys, read_record, read_records, write_json
-from cliquet.store import EFFECT, Entry, GitStore, key_mention
+from cliquet.store import GitStore
 
 WAITING = "waiting"
 CLAIMED = "claimed"

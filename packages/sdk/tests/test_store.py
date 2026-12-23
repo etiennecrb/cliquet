@@ -10,16 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cliquet.store import (
-    FULL_ID,
-    GitFailed,
-    GitStore,
-    Moved,
-    effect_value,
-    freed_value,
-    key_mention,
-    scratch_repository,
-)
+from cliquet.commits import effect_value, freed_value, key_mention
+from cliquet.store import FULL_ID, GitFailed, GitStore, Moved, scratch_repository
 
 NOW = datetime(2026, 11, 10, 18, 30, tzinfo=ZoneInfo("Europe/Paris"))
 BRANCH = "refs/app/transactions/t-0123456789abcdef"

@@ -6,10 +6,11 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from cliquet.commits import REVERTS, Entry, trailer_value
 from cliquet.context import Caller, NotRead
 from cliquet.errors import AppError, AppFailed, Denied, Refused
 from cliquet.outcomes import Changes, InvalidArguments, Outcome, Refusal
-from cliquet.store import FULL_ID, NULL_ID, REVERTS, Entry, StoreError, trailer_value
+from cliquet.store import FULL_ID, NULL_ID, StoreError
 from cliquet.tools import (
     CLIQUET,
     DATA_VERSION,

@@ -13,34 +13,28 @@ from typing import Any
 from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import transactions as tx
+from cliquet.commits import (
+    AGENT,
+    CLAIM,
+    CODE,
+    REQUEST,
+    REVERTS,
+    TRANSACTION,
+    UNDO,
+    Marks,
+    commit_message,
+    trailer_value,
+)
 from cliquet.context import Caller
 from cliquet.errors import Refused
 from cliquet.inputs import Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, data_problem, file_too_big
 from cliquet.outcomes import Changes, Committed, InvalidArguments, Outcome, Refusal
-from cliquet.store import (
-    ACTION,
-    AGENT,
-    CALLER,
-    CLAIM,
-    CODE,
-    COMPLETED,
-    EFFECT,
-    EFFECT_FREED,
-    REQUEST,
-    REVERTS,
-    ROLE,
-    TRANSACTION,
-    UNDO,
-    Moved,
-    effect_value,
-    freed_value,
-    trailer_value,
-)
+from cliquet.store import Moved
 from cliquet.tools import CHANGE, REQUEST_ID
 
 from .answers import CHANGED, data_version
-from .call_keys import CallKeys, Marks, Reliance
+from .call_keys import CallKeys, Reliance
 from .claims import CallerClaims
 from .effects import Effects
 from .given import claim_ids, expected_version, sent_trailers
@@ -513,24 +507,3 @@ def with_claims(trailers: dict[str, str], claims: list[str]) -> dict[str, str]:
     """`trailers` with the `App-Claim` of a change made under `claims`, by their ids, in
     order: unchanged under none."""
     return {**trailers, CLAIM: ", ".join(claims)} if claims else trailers
-
-
-def commit_message(label: str, caller: Caller, trailers: dict[str, str], marks: Marks) -> str:
-    """A commit's message: its label, then its trailers, with an `App-Completed` for each key
-    it completes, an `App-Effect` for each effect it asks for, and an `App-Effect-Freed` for
-    each key it frees."""
-    lines = {ACTION: label, CALLER: caller.id}
-    if caller.role is not None:
-        lines[ROLE] = caller.role
-    lines.update(trailers)
-    pairs = [
-        *lines.items(),
-        *((COMPLETED, key) for key in marks.completed),
-        *(
-            (EFFECT, effect_value(one["key"], one["effect"], one["arguments"]))
-            for one in marks.asked
-        ),
-        *((EFFECT_FREED, freed_value(key)) for key in marks.freed),
-    ]
-    body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in pairs)
-    return f"{label}\n\n{body}\n"

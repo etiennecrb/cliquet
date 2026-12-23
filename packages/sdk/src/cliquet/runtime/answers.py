@@ -6,11 +6,12 @@ from typing import Any
 
 from cliquet import claims as cl
 from cliquet import transactions as tx
+from cliquet.commits import HIDDEN_FIELDS, Entry
 from cliquet.errors import SafeError
 from cliquet.execution import Failed
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
 from cliquet.outcomes import Refusal
-from cliquet.store import HIDDEN_FIELDS, NULL_ID, Entry
+from cliquet.store import NULL_ID
 from cliquet.tools import DATA_VERSION
 from cliquet.wire import json_length
 

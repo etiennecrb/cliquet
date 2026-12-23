@@ -11,11 +11,12 @@ from functools import partial
 from typing import Any
 
 from cliquet import transactions as tx
+from cliquet.commits import CALLS, CODE, calls_value, commit_message
 from cliquet.context import Caller
 from cliquet.execution import Answer, Call, Ended, Failed, Finished, Interpreter, Lost, Program
 from cliquet.inputs import Inputs
 from cliquet.outcomes import InvalidArguments, Outcome, Refusal
-from cliquet.store import CALLS, CODE, Moved, calls_value
+from cliquet.store import Moved
 from cliquet.tools import CLIQUET, EXECUTE_ACTION, REQUEST_ID, TRANSACTION_CALLS
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 
@@ -28,7 +29,7 @@ from .program_branches import ProgramBranches
 from .program_calls import ProgramCalls
 from .program_run import DataMoved, ProgramClaims, ProgramRun, ProgramUploads
 from .served import ServedApp
-from .writes import ATTEMPTS, commit_message, with_claims
+from .writes import ATTEMPTS, with_claims
 
 # What a program is refused with after `ATTEMPTS` runs, each stopped by someone's commit.
 KEPT_CHANGING = (

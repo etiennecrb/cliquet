@@ -11,8 +11,9 @@ import json
 from datetime import datetime
 from typing import Any
 
+from cliquet.commits import Entry
 from cliquet.context import Caller
-from cliquet.store import Entry, GitStore
+from cliquet.store import GitStore
 from cliquet_server.apps import Live
 from cliquet_server.db import PersonInfo
 from cliquet_server.diffs import COMMIT, MAX_LINES, change_entry, csv_table, read_diff
