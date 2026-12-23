@@ -33,6 +33,7 @@ from cliquet_server.apps import SandboxStarting
 from cliquet_server.candidate import PublishRefused
 from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
+from cliquet_server.manifest import first_view
 
 from .errors import BuilderError
 from .pictures import next_picture
@@ -464,14 +465,6 @@ def _started(answer: dict[str, Any]) -> str:
     said = [f"A preview of {answer['app']} started, on a copy of the current data: {files}."]
     said += [answer[key] for key in ("restore", "migration") if key in answer]
     return " ".join(said)
-
-
-def first_view(manifest: dict[str, Any], role: str | None) -> str | None:
-    """The first view `role` may lay out, as the app's page opens first, or None."""
-    for view in manifest["views"]:
-        if view["roles"] is None or role in view["roles"]:
-            return view["name"]
-    return None
 
 
 def acting_role(manifest: dict[str, Any], role: str | None) -> str | None:

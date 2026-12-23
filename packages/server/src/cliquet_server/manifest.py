@@ -5,6 +5,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from cliquet import tools
 from cliquet.claim_rules import (
     is_text_schema,
     is_wait_minutes,
@@ -90,6 +91,13 @@ def tool_rows(manifest: dict[str, Any], role: str | None = None) -> list[dict[st
                 }
             )
     return rows
+
+
+def first_view(manifest: dict[str, Any], role: str | None) -> str | None:
+    """The view a role's page opens on, its first, or None for a role with none: as the
+    role's server lists its views, without starting one."""
+    views = tools.access(manifest, role).views.values()
+    return next((view["name"] for view in views if tools.view_problem(view) is None), None)
 
 
 def rule_texts(manifest: dict[str, Any]) -> list[str]:
