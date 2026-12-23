@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cliquet import claims as cl
+from cliquet.commits import Marks
 from cliquet.context import Caller
 from cliquet.errors import Refused
 from cliquet.inputs import Input, Inputs, Upload
@@ -13,7 +14,6 @@ from cliquet.outcomes import Committed
 from cliquet.tools import INBOX_FILE
 
 from .arrivals import Handling
-from .call_keys import Marks
 from .program_branches import PROGRAM_BRANCHES
 from .writes import Write
 

@@ -16,18 +16,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeIs
 
+from cliquet.commits import ACTION, CALLER, TRANSACTION, trailer_value
 from cliquet.outcomes import Committed, InvalidArguments, Outcome, Refusal
 from cliquet.records import read_record, read_records, write_json
-from cliquet.store import (
-    ACTION,
-    CALLER,
-    TRANSACTION,
-    GitStore,
-    Moved,
-    StoreError,
-    Tip,
-    trailer_value,
-)
+from cliquet.store import GitStore, Moved, StoreError, Tip
 from cliquet.tools import COMMIT_ACTION, DATA_VERSION
 
 # A transaction is dropped this long after its last change.

@@ -1,5 +1,5 @@
 """The keys a call works on, which its arguments make: those it claims, those it completes,
-and that of the effect it asks for. And what a change does to keys, once it is kept."""
+and that of the effect it asks for."""
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -178,14 +178,3 @@ class CallKeys:
         if validated is None or not covered:
             raise AppFailed(f"the engine gave no {missing}")
         return validated
-
-
-@dataclass(frozen=True)
-class Marks:
-    """What a change does to keys, as its commit says it, which counts once it is kept on HEAD:
-    those it completes, the effects it asks for, each `{"key", "effect", "arguments"}`, and the
-    keys its undos free, each with the commit that asked for it."""
-
-    completed: list[str] = field(default_factory=list)
-    asked: list[dict[str, Any]] = field(default_factory=list)
-    freed: dict[str, str] = field(default_factory=dict)

@@ -4,8 +4,9 @@ import re
 from contextlib import suppress
 from datetime import datetime
 
+from cliquet.commits import AGENT, REMARK, REQUEST
 from cliquet.outcomes import InvalidArguments
-from cliquet.store import AGENT, FULL_ID, REMARK, REQUEST
+from cliquet.store import FULL_ID
 from cliquet.tools import (
     CLAIMS,
     CLIQUET,

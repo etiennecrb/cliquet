@@ -14,6 +14,7 @@ from typing import Any, Final, Literal
 
 from pydantic import TypeAdapter
 
+from cliquet.commits import HIDDEN_FIELDS, Entry
 from cliquet.execution import Namespace, by_position, keyword_only
 from cliquet.json_schema import properties_of, required_of
 from cliquet.schema_types import (
@@ -31,7 +32,6 @@ from cliquet.schema_types import (
     render,
     union,
 )
-from cliquet.store import HIDDEN_FIELDS, Entry
 from cliquet.tools import (
     APP,
     ASK_FOR_FILE,

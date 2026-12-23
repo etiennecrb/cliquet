@@ -14,11 +14,11 @@ from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import effects as fx
 from cliquet import transactions as tx
+from cliquet.commits import Entry, Marks
 from cliquet.context import Caller
 from cliquet.errors import Denied, Refused
 from cliquet.limits import size_text
 from cliquet.outcomes import Committed, InvalidArguments, Refusal
-from cliquet.store import Entry
 from cliquet.tools import (
     CLIQUET,
     EFFECT_DONE,
@@ -30,7 +30,7 @@ from cliquet.tools import (
 )
 
 from .answers import second
-from .call_keys import Asking, Marks
+from .call_keys import Asking
 from .declared import claimable_roles
 from .given import checked_limit
 from .served import ServedApp

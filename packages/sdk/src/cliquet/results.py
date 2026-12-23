@@ -8,9 +8,9 @@ import mcp_types as types
 
 from cliquet import json_schema, programs, views
 from cliquet.claims import Record as ClaimRecord
+from cliquet.commits import Entry
 from cliquet.runtime import Committed, Outcome, Refusal, claim_answer, history_entry
 from cliquet.screens import FORMAT
-from cliquet.store import Entry
 from cliquet.tools import DATA_VERSION, REQUEST_ID, UNCHANGED
 
 
