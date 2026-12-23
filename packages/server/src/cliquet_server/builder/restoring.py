@@ -5,8 +5,9 @@ from typing import Any
 
 from cliquet_server.repos import AppRepo, CantRestore, Publish
 
+from .describing import version_row
 from .errors import BuilderError
-from .publishing import Publishing, data_sentence, version_row
+from .publishing import Publishing, data_sentence
 from .workshop import Workshop
 
 # What refuses a restore while the draft holds changes of its own.

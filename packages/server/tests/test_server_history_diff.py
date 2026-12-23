@@ -13,7 +13,7 @@ from cliquet.context import Caller
 from cliquet.mcp_server import AppServer
 from cliquet.store import GitStore, scratch_repository
 from cliquet_server import diffs
-from cliquet_server.builder.publishing import MAX_DIFF_CHARS
+from cliquet_server.builder.describing import MAX_DIFF_CHARS
 from cliquet_server.db import Right
 from cliquet_server.diffs import Line, read_diff
 
