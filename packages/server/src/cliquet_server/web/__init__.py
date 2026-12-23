@@ -37,6 +37,7 @@ from .download import Download
 from .groups import GroupPages
 from .history import HistoryPages
 from .icon import AppIcon, send_validated
+from .sharing import SharingPages
 from .tokens import TokenPages
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
 from .webhooks import WebhookPages
@@ -255,13 +256,13 @@ def _manage_routes(
 ) -> list[Route]:
     """The pages where an app's owner manages it, and their forms."""
     history = HistoryPages(site, builder_core, registry)
-    webhooks = WebhookPages(site)
+    sharing, webhooks = SharingPages(site), WebhookPages(site)
     download, data_files = Download(site), DataFiles(site)
     return [
         page(_MANAGE, console.overview),
         page(f"{_MANAGE}/views", console.views_tab),
         page(f"{_MANAGE}/preview", console.old_views_tab),
-        page(f"{_MANAGE}/sharing", console.sharing),
+        page(f"{_MANAGE}/sharing", sharing.sharing),
         page(f"{_MANAGE}/webhooks", webhooks.webhooks_tab),
         _form(f"{_MANAGE}/webhooks", webhooks.add_webhook),
         _form(f"{_MANAGE}/webhooks/{{webhook}}/delete", webhooks.delete_webhook),
@@ -276,12 +277,12 @@ def _manage_routes(
         page(f"{_MANAGE}/delete", console.delete_page),
         _form(f"{_MANAGE}/delete", console.delete_app),
         page(f"{_MANAGE}/data/{{file:path}}", data_files.show),
-        _form(f"{_MANAGE}/share", console.share),
-        _form(f"{_MANAGE}/share-group", console.share_with_group),
-        _form(f"{_MANAGE}/groups/{{group}}/{{role}}/remove", console.remove_group_share),
-        _form(f"{_MANAGE}/members/{{person_id:int}}/{{role}}/remove", console.remove_member),
+        _form(f"{_MANAGE}/share", sharing.share),
+        _form(f"{_MANAGE}/share-group", sharing.share_with_group),
+        _form(f"{_MANAGE}/groups/{{group}}/{{role}}/remove", sharing.remove_group_share),
+        _form(f"{_MANAGE}/members/{{person_id:int}}/{{role}}/remove", sharing.remove_member),
         # An email may hold a slash, which the address carries decoded.
-        _form(f"{_MANAGE}/shares/{{email:path}}/{{role}}/remove", console.remove_share),
+        _form(f"{_MANAGE}/shares/{{email:path}}/{{role}}/remove", sharing.remove_share),
     ]
 
 
