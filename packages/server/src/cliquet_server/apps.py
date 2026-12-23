@@ -932,8 +932,8 @@ class Apps:
         the app's lock, so a start that begins meanwhile, from a list or the warm-up, finds no
         app rather than build it again.
 
-        The sandbox comes first, so that one still starting, `SandboxStarting`, leaves the
-        app as it was. Not `in_sandbox`, the sandbox is left alone, never woken: all it keeps
+        The sandbox is asked for first, so that one still starting, `SandboxStarting`, leaves
+        the app as it was. Not `in_sandbox`, the sandbox is left alone, never woken: all it keeps
         of the owner is removed next, as when an account is deleted."""
         client: SandboxClient | None = None
         if in_sandbox:
@@ -944,10 +944,11 @@ class Apps:
             if live is not None:
                 live.runtime.close()
             self._drop_failure(login, name)
+            # Before the sandbox stops its workers: a call that fails for it is then told why.
+            self.repo(login, name).delete()
             if client is not None:
                 with contextlib.suppress(SandboxError), self.busy(login):
                     client.delete_app(login, name)
-            self.repo(login, name).delete()
             self.database.delete_app(login, name)
 
     def import_folder(
