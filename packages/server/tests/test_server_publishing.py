@@ -10,12 +10,11 @@ from cliquet import claims as cl
 from cliquet.context import Caller
 from cliquet.runtime import Committed, InvalidArguments
 from cliquet.screenshot import NO_BROWSER
-from cliquet_server import executor as executor_module
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.version_changes import NO_CHANGE, manifest_changes
 from cliquet_server.candidate import left_behind
-from cliquet_server.executor import SandboxError
+from cliquet_server.executor import SandboxError, core
 from cliquet_server.tooling import OPEN_PAGE
 
 from .server_helpers import (
@@ -421,7 +420,7 @@ def test_check_app_warns_that_a_draft_s_views_can_t_be_seen(
 
     # On a server that can take no screenshot, a draft with views is told from its first
     # check, and may publish.
-    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    monkeypatch.setattr(core, "no_browser", lambda: NO_BROWSER)
     checked = builder.check_app("etienne", "shop")
     assert checked["ok"] is True
     assert checked["warnings"] == [
@@ -432,7 +431,7 @@ def test_check_app_warns_that_a_draft_s_views_can_t_be_seen(
     viewless = builder.check_app("etienne", "tasks")
     assert viewless["ok"] is True and viewless["warnings"] == []
     # A server that finds a browser warns of nothing.
-    monkeypatch.setattr(executor_module, "no_browser", lambda: None)
+    monkeypatch.setattr(core, "no_browser", lambda: None)
     assert builder.check_app("etienne", "shop")["warnings"] == []
 
 
@@ -789,7 +788,7 @@ def test_publish_checks_the_live_data_as_it_is(
     live = builder.apps.live("etienne", "shop").runtime.query_json(STAFF, "stock", {})
     assert next(row["quantity"] for row in live if row["sku"] == "TEA-SEN") == 9
     # On a server that can take no screenshot, it says so instead.
-    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    monkeypatch.setattr(core, "no_browser", lambda: NO_BROWSER)
     again = builder.publish_app("etienne", "shop", "Same version again")
     assert (
         "The page asks the person to sign in, so you can't fetch it. Screenshots and clicks "

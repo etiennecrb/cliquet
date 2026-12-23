@@ -10,13 +10,9 @@ from typing import Any
 import httpx
 
 from cliquet.errors import report
-from cliquet_server.executor import (
-    ExecResult,
-    SandboxAway,
-    SandboxError,
-    SandboxFault,
-    call_of,
-)
+
+from .common import ExecResult, call_of
+from .errors import SandboxAway, SandboxError, SandboxFault
 
 # How long a call to Docker waits, unless it says otherwise: the setup runs longer.
 API_TIMEOUT = httpx.Timeout(60.0, connect=10.0)

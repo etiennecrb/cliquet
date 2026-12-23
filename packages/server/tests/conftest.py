@@ -7,12 +7,11 @@ import pytest
 from sqlalchemy import event
 from starlette.applications import Starlette
 
-from cliquet_server import executor as executor_module
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps, Live
 from cliquet_server.builder import Builder
 from cliquet_server.db import Database
-from cliquet_server.executor import LocalExecutor
+from cliquet_server.executor import LocalExecutor, core
 from cliquet_server.settings import Settings
 
 from .server_helpers import APPS, NOW, FakeSandboxes, Meanwhile, fake_sandboxes, running
@@ -45,7 +44,7 @@ def cliquet_log() -> Iterator[None]:
 def browser_found(monkeypatch: pytest.MonkeyPatch) -> None:
     """The local sandbox finds a browser, whatever this machine has: the tests of a server
     without one say so."""
-    monkeypatch.setattr(executor_module, "no_browser", lambda: None)
+    monkeypatch.setattr(core, "no_browser", lambda: None)
 
 
 @pytest.fixture

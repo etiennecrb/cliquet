@@ -15,21 +15,6 @@ from cliquet.store import write_atomically
 from cliquet.wheels import Wheels, default_cache
 from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, SandboxInfo
-from cliquet_server.docker_api import DockerApi
-from cliquet_server.docker_container import ContainerSpec
-from cliquet_server.executor import (
-    OwnerGone,
-    SandboxAway,
-    SandboxClient,
-    SandboxError,
-    SandboxFault,
-    SdkArchive,
-    Traffic,
-    new_sandbox_token,
-    owned,
-    save_or_destroy,
-    wait_until_healthy,
-)
 from cliquet_server.settings import (
     DEFAULT_PREFIX,
     DEFAULT_SANDBOX_IDLE_SECONDS,
@@ -37,6 +22,14 @@ from cliquet_server.settings import (
     DEFAULT_SANDBOX_MEMORY_MB,
 )
 from cliquet_server.threads import KeyedLocks, Repeated
+
+from .archive import SdkArchive
+from .client import SandboxClient, wait_until_healthy
+from .common import new_sandbox_token, owned, save_or_destroy
+from .docker_api import DockerApi
+from .docker_container import ContainerSpec
+from .errors import OwnerGone, SandboxAway, SandboxError, SandboxFault
+from .traffic import Traffic
 
 _log = logging.getLogger(__name__)
 

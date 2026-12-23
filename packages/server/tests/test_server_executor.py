@@ -18,10 +18,8 @@ from cliquet.limits import MAX_ANSWER
 from cliquet.sandbox import version_id
 from cliquet.screenshot import NO_BROWSER
 from cliquet.wheels import Locked, Wheel, Wheels, WheelUnavailable, default_cache
-from cliquet_server import executor as executor_module
 from cliquet_server.app import create_app
 from cliquet_server.db import Database
-from cliquet_server.docker import DockerExecutor
 from cliquet_server.executor import (
     BuildProblems,
     Built,
@@ -34,13 +32,16 @@ from cliquet_server.executor import (
     SandboxFault,
     UnknownVersion,
     WrongShard,
+    core,
     make_executor,
     no_screenshots,
-    sandbox_environment,
     wait_until_healthy,
 )
+from cliquet_server.executor import client as client_module
+from cliquet_server.executor.docker import DockerExecutor
+from cliquet_server.executor.local import sandbox_environment
+from cliquet_server.executor.sprites import SpritesExecutor
 from cliquet_server.settings import Settings, SettingsError
-from cliquet_server.sprites import SpritesExecutor
 
 from .server_helpers import SDK, example_code, example_data, sent, template_code
 
@@ -352,7 +353,7 @@ def test_the_client_reads_no_answer_that_would_fill_the_memory() -> None:
 
 
 def test_an_answer_that_never_ends_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(executor_module, "time", FakeClock())
+    monkeypatch.setattr(client_module, "time", FakeClock())
 
     def chunks() -> Any:
         while True:
@@ -617,7 +618,7 @@ def test_a_closed_local_executor_starts_no_sandbox(
 
 def test_make_executor(tmp_path: Path, database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     # Only the local sandbox runs on this machine: Docker's image and the Sprites have Chromium.
-    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    monkeypatch.setattr(core, "no_browser", lambda: NO_BROWSER)
     settings = Settings.from_env({"CLIQUET_DATA_DIR": str(tmp_path / "data")})
     made = make_executor(settings, database)
     assert (
@@ -667,9 +668,7 @@ def test_a_client_can_speak_over_a_unix_socket(tmp_path: Path) -> None:
 def test_a_client_says_each_call_and_wakes_a_stopped_sandbox(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import cliquet_server.executor as executor
-
-    monkeypatch.setattr(executor.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(client_module.time, "sleep", lambda seconds: None)
     answers: list[Any] = [
         httpx.ConnectError("it was stopped"),
         httpx.Response(200, json={"ok": True}),
@@ -745,10 +744,9 @@ def answer_health(monkeypatch: pytest.MonkeyPatch, fake: FakeHealth) -> None:
 
 def test_a_sandbox_is_healthy_only_as_this_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     import cliquet
-    import cliquet_server.executor as executor
 
     # No test waits: the clock moves by itself, so the sandbox answers at once or never does.
-    monkeypatch.setattr(executor, "time", FakeClock())
+    monkeypatch.setattr(client_module, "time", FakeClock())
     healthy = FakeHealth({"sdk": cliquet.__version__})
     answer_health(monkeypatch, healthy)
     wait_until_healthy(client_for(lambda request: httpx.Response(200, json={})))
@@ -766,9 +764,7 @@ def test_a_sandbox_is_healthy_only_as_this_sdk(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_a_sandbox_that_never_answers_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    import cliquet_server.executor as executor
-
-    monkeypatch.setattr(executor, "time", FakeClock())
+    monkeypatch.setattr(client_module, "time", FakeClock())
     answer_health(monkeypatch, FakeHealth(SandboxError("the sandbox took more than 30 seconds")))
     with pytest.raises(SandboxError, match="didn't start: the sandbox took more than 30 seconds"):
         wait_until_healthy(client_for(lambda request: httpx.Response(200, json={})))
@@ -909,5 +905,5 @@ def test_the_server_warns_at_start_when_its_sandbox_can_t_take_screenshots(
         return [one.getMessage() for one in caplog.records if one.name == "cliquet_server.app"]
 
     assert warned() == []
-    monkeypatch.setattr(executor_module, "no_browser", lambda: NO_BROWSER)
+    monkeypatch.setattr(core, "no_browser", lambda: NO_BROWSER)
     assert warned() == [f"Screenshots and clicks can't be taken on this server: {NO_BROWSER}"]
