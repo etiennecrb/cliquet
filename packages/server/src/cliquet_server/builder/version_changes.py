@@ -13,59 +13,20 @@ _KINDS = (("action", "actions"), ("query", "queries"), ("view", "views"))
 
 def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[str]:
     """What a new version changes for those who use the app, one sentence each."""
+    if old is None:
+        return ["This is the app's first version.", *_changes({}, new)]
+    changes = _changes(old, new)
+    # A first version's roles and files are part of what it is, not a change to say.
+    changes += _role_changes(old.get("roles", []), new.get("roles", []))
+    changes += _file_changes(old.get("files", []), new.get("files", []))
+    return changes or [NO_CHANGE]
+
+
+def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """What changes between two versions, or since nothing, but in the roles and the files."""
     changes: list[str] = []
-    first = old is None
-    if first:
-        changes.append("This is the app's first version.")
-        old = {
-            "actions": [],
-            "queries": [],
-            "views": [],
-            "invariants": [],
-            "roles": [],
-            "files": [],
-        }
-
     for kind, key in _KINDS:
-        old_tools = _by_name(old.get(key, []))
-        new_tools = _by_name(new.get(key, []))
-        for name, tool in new_tools.items():
-            what = _what(kind, tool)
-            if name not in old_tools:
-                keyed = f", keyed by {by}" if (by := _effect_key(tool)) else ""
-                changes.append(f"New {what} {name}{keyed}, for {_roles(tool.get('roles'))}.")
-                continue
-            was = old_tools[name]
-            if tool.get("input_schema") != was.get("input_schema"):
-                changes.append(f"The arguments of {what} {name} changed.")
-            if kind != "view" and tool.get("output_schema") != was.get("output_schema"):
-                changes.append(f"The result of {what} {name} changed.")
-            if tool.get("roles") != was.get("roles"):
-                changes.append(
-                    f"{what.capitalize()} {name} is now for {_roles(tool.get('roles'))}. "
-                    f"It was for {_roles(was.get('roles'))}."
-                )
-            # A version from before claims has no `claims`: its actions claimed nothing.
-            if tool.get("claims") != was.get("claims"):
-                changes.append(
-                    f"{what.capitalize()} {name} now claims {_claimed(tool.get('claims'))}. "
-                    f"It claimed {_claimed(was.get('claims'))}."
-                )
-            # Nor `completes`, before completions: its actions completed nothing.
-            if tool.get("completes") != was.get("completes"):
-                changes.append(
-                    f"{what.capitalize()} {name} now completes "
-                    f"{_completed(tool.get('completes'))}. "
-                    f"It completed {_completed(was.get('completes'))}."
-                )
-            # Nor `effect`, before effects: none of its actions was one.
-            change = _effect_change(name, _effect_key(was), _effect_key(tool))
-            if change is not None:
-                changes.append(change)
-        for name, tool in old_tools.items():
-            if name not in new_tools:
-                changes.append(f"Removed {_what(kind, tool)} {name}.")
-
+        changes += _tool_changes(kind, old.get(key, []), new.get(key, []))
     # An effect's own kind of claim is said with the effect, but for how long its claim lasts,
     # and an inbox kind's with the kind.
     old_kinds, new_kinds = old.get("claimables", []), new.get("claimables", [])
@@ -75,49 +36,56 @@ def manifest_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> list[st
     )
     changes += _effect_length_changes(old_kinds, new_kinds)
     changes += _inbox_changes(old.get("inbox", []), new.get("inbox", []))
-
-    old_rules = _by_name(old.get("invariants", []))
-    new_rules = _by_name(new.get("invariants", []))
-    for name, rule in new_rules.items():
-        if name not in old_rules:
-            changes.append(f"New rule: {rule.get('description', '')}.")
-        elif rule.get("description", "") != old_rules[name].get("description", ""):
-            changes.append(
-                f"Rule reworded: {rule.get('description', '')}. "
-                f"It was: {old_rules[name].get('description', '')}."
-            )
-    for name, rule in old_rules.items():
-        if name not in new_rules:
-            changes.append(
-                f"Removed rule: {rule.get('description', '')}. Changes it refused will now pass."
-            )
-
-    if not first:
-        old_roles = old.get("roles", [])
-        new_roles = new.get("roles", [])
-        for role in new_roles:
-            if role not in old_roles:
-                changes.append(f"New role {role}.")
-        for role in old_roles:
-            if role not in new_roles:
-                changes.append(f"Removed role {role}.")
-
-        old_files = old.get("files", [])
-        new_files = new.get("files", [])
-        for name in new_files:
-            if name not in old_files:
-                what = "data files matching" if is_pattern(name) else "data file"
-                changes.append(f"New {what} {name}.")
-        for name in old_files:
-            if name not in new_files:
-                what = "the files matching " if is_pattern(name) else ""
-                changes.append(f"The app no longer keeps {what}{name}.")
-
-    if first:
-        return changes
-    if not changes:
-        return [NO_CHANGE]
+    changes += _rule_changes(old.get("invariants", []), new.get("invariants", []))
     return changes
+
+
+def _tool_changes(kind: str, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """What a version changes in the app's actions, queries or views, the tools of one `kind`."""
+    changes = []
+    old_tools, new_tools = _by_name(old), _by_name(new)
+    for name, tool in new_tools.items():
+        if name in old_tools:
+            changes += _tool_change(kind, old_tools[name], tool)
+            continue
+        keyed = f", keyed by {by}" if (by := _effect_key(tool)) else ""
+        changes.append(f"New {_what(kind, tool)} {name}{keyed}, for {_roles(tool.get('roles'))}.")
+    changes += [
+        f"Removed {_what(kind, tool)} {name}."
+        for name, tool in old_tools.items()
+        if name not in new_tools
+    ]
+    return changes
+
+
+def _tool_change(kind: str, was: dict[str, Any], tool: dict[str, Any]) -> list[str]:
+    """What a version changes in one action, query or view that it keeps."""
+    changes = []
+    what, name = _what(kind, tool), tool["name"]
+    if tool.get("input_schema") != was.get("input_schema"):
+        changes.append(f"The arguments of {what} {name} changed.")
+    if kind != "view" and tool.get("output_schema") != was.get("output_schema"):
+        changes.append(f"The result of {what} {name} changed.")
+    if tool.get("roles") != was.get("roles"):
+        changes.append(
+            f"{what.capitalize()} {name} is now for {_roles(tool.get('roles'))}. "
+            f"It was for {_roles(was.get('roles'))}."
+        )
+    # A version from before claims has no `claims`: its actions claimed nothing.
+    if tool.get("claims") != was.get("claims"):
+        changes.append(
+            f"{what.capitalize()} {name} now claims {_claimed(tool.get('claims'))}. "
+            f"It claimed {_claimed(was.get('claims'))}."
+        )
+    # Nor `completes`, before completions: its actions completed nothing.
+    if tool.get("completes") != was.get("completes"):
+        changes.append(
+            f"{what.capitalize()} {name} now completes {_completed(tool.get('completes'))}. "
+            f"It completed {_completed(was.get('completes'))}."
+        )
+    # Nor `effect`, before effects: none of its actions was one.
+    effect = _effect_change(name, _effect_key(was), _effect_key(tool))
+    return changes if effect is None else [*changes, effect]
 
 
 def _claim_kind_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
@@ -173,6 +141,44 @@ def _inbox_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list
     for name in old_kinds:
         if name not in new_kinds:
             changes.append(f"Removed inbox kind {name}.")
+    return changes
+
+
+def _rule_changes(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:
+    """What a version changes in the app's rules, by what each says, one sentence each."""
+    changes = []
+    old_rules = {name: rule.get("description", "") for name, rule in _by_name(old).items()}
+    new_rules = {name: rule.get("description", "") for name, rule in _by_name(new).items()}
+    for name, says in new_rules.items():
+        if name not in old_rules:
+            changes.append(f"New rule: {says}.")
+        elif says != old_rules[name]:
+            changes.append(f"Rule reworded: {says}. It was: {old_rules[name]}.")
+    changes += [
+        f"Removed rule: {says}. Changes it refused will now pass."
+        for name, says in old_rules.items()
+        if name not in new_rules
+    ]
+    return changes
+
+
+def _role_changes(old: list[str], new: list[str]) -> list[str]:
+    """The roles a version adds and removes, one sentence each."""
+    added = [f"New role {role}." for role in new if role not in old]
+    return added + [f"Removed role {role}." for role in old if role not in new]
+
+
+def _file_changes(old: list[str], new: list[str]) -> list[str]:
+    """The data files a version begins and stops to keep, one sentence each."""
+    changes = []
+    for name in new:
+        if name not in old:
+            what = "data files matching" if is_pattern(name) else "data file"
+            changes.append(f"New {what} {name}.")
+    for name in old:
+        if name not in new:
+            what = "the files matching " if is_pattern(name) else ""
+            changes.append(f"The app no longer keeps {what}{name}.")
     return changes
 
 
