@@ -132,6 +132,48 @@ def test_the_page_is_the_screen_with_the_app_s_bar(
     wait_for(browser, "location.pathname === '/manage/etienne/shop'")
 
 
+def test_the_address_follows_the_views_after_a_back_that_came_to_nothing(
+    server: Starlette, address: str, browser: screenshot.Browser
+) -> None:
+    opened(browser, address, "/apps/etienne/shop/owner", 1280)
+    host = "document.getElementById('screen').contentWindow"
+
+    def tab(index: int) -> None:
+        with in_screen(browser):
+            browser.evaluate(f"{TABS}[{index}].click()")
+
+    with in_screen(browser):
+        assert browser.evaluate(f"{TABS}[2].textContent") == "Delivery"
+    tab(1)
+    wait_for(browser, "location.search === '?view=shelves'")
+
+    # Back asks for the till, and a tab for the delivery before the till is drawn.
+    browser.evaluate(
+        f"{host}.answers = {host}.rpc; {host}.held = []; {host}.rpc = (...call) => "
+        f"new Promise((go) => {host}.held.push(() => go({host}.answers(...call))))"
+    )
+    browser.evaluate("history.back()")
+    wait_for(browser, f"{host}.held.length === 1")
+    tab(2)
+    wait_for(browser, f"{host}.held.length === 2")
+    browser.evaluate(
+        f"{host}.rpc = {host}.answers; for (const answer of {host}.held) answer(); null"
+    )
+    wait_for(browser, "location.search === '?view=delivery'")
+    tab(1)
+    wait_for(browser, "location.search === '?view=shelves'")
+    assert browser.evaluate("document.title") == "Shop - Shelves"
+
+    # Back asks for the delivery, which Cliquet can't lay out: the shelves stay on the screen.
+    browser.evaluate(f"{host}.rpc = async () => {{ throw new Error('away'); }}")
+    browser.evaluate("history.back()")
+    wait_for(browser, f"{host}.cliquetError")
+    browser.evaluate(f"{host}.rpc = {host}.answers; null")
+    assert browser.evaluate("location.search") == "?view=delivery"
+    tab(1)
+    wait_for(browser, "location.search === '?view=shelves'")
+
+
 @pytest.mark.usefixtures("office")
 def test_back_shows_a_view_laid_out_with_its_arguments_again(
     address: str, browser: screenshot.Browser
