@@ -66,10 +66,11 @@ from cliquet import screens
 from cliquet.app import App, InboxKind, Invariant
 from cliquet.context import ActionContext, Caller, QueryContext
 from cliquet.effects import DONE, FAILED
-from cliquet.errors import Denied, Refused, shortened
+from cliquet.errors import Denied, Refused
 from cliquet.files import declares
 from cliquet.inputs import Given, Upload
 from cliquet.manifest import arguments_model, return_adapter
+from cliquet.roles import Access, access
 from cliquet.runtime import (
     EVERYONE,
     Committed,
@@ -86,9 +87,8 @@ from cliquet.tools import (
     INBOX_STATUSES,
     NEEDS_YOU_LIMIT,
     NEEDS_YOU_MOST,
-    Access,
-    access,
 )
+from cliquet.words import shortened
 
 if TYPE_CHECKING:
     from cliquet.screens import Screen

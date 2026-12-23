@@ -15,7 +15,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from cliquet.host import answer_rpc, host_page
 from cliquet.limits import MAX_DATA_FILE
 from cliquet.mcp_server import AppServer
-from cliquet.tools import NoSuchRole, app_role
+from cliquet.roles import NoSuchRole, app_role
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.errors import LiveData
 from cliquet_server.builder.files import TOO_BIG

@@ -7,7 +7,7 @@ from fastmcp import Client as BuilderClient
 
 from cliquet import Caller, screenshot
 from cliquet.execution import DENIED, REFUSED, WRONG_ARGUMENTS, Call
-from cliquet.tools import NoSuchRole
+from cliquet.roles import NoSuchRole
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.previews import PreviewEnded, Previews
 from cliquet_server.builder.publishing import PREVIEW_ENDED

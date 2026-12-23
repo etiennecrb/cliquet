@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from cliquet import icons, vocabulary
-from cliquet.errors import shortened
 from cliquet.scaffold import write_template
 from cliquet.screenshot import Theme
 from cliquet.tools import MAX_APP_NAME
+from cliquet.words import shortened
 from cliquet_server import app_errors
 from cliquet_server.apps import Apps
 from cliquet_server.clock import utc_now

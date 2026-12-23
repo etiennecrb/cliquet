@@ -16,6 +16,7 @@ from cliquet.errors import Denied
 from cliquet.functions import app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.mcp_server import AppServer, Hosting
+from cliquet.roles import access
 from cliquet.runtime import Executed, Handling, NotKept
 
 SECRET = "The customer's card ends in 4242"
@@ -165,8 +166,8 @@ def test_a_collector_s_token_reads_nothing_else(desk: Desk) -> None:
     functions = app_functions(desk.rt.manifest, "collector")
     assert functions.functions == {}
     assert set(functions.built_ins) == {"inbox_add", "history", "needs_you"}
-    access = tools.access(desk.rt.manifest, "collector")
-    assert {tool.name for tool in tools.built_ins(access)} == {"inbox_add", "history", "needs_you"}
+    usable = access(desk.rt.manifest, "collector")
+    assert {tool.name for tool in tools.built_ins(usable)} == {"inbox_add", "history", "needs_you"}
     server = AppServer(desk.rt, COLLECTOR, interpreter=MontyInterpreter())
     answers = [
         # A repeat answers the item kept, never its content.

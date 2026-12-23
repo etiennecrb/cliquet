@@ -8,6 +8,7 @@ from typing import Any
 from cliquet import tools
 from cliquet.context import Caller
 from cliquet.functions import NAME
+from cliquet.roles import Access
 from cliquet.tools import CLIQUET, DATA_VERSION, EXECUTE, REMARK, REQUEST_ID, UNCHANGED
 
 
@@ -20,7 +21,7 @@ def server_instructions(
     manifest: dict[str, Any],
     caller: Caller,
     app_text: str,
-    access: tools.Access,
+    access: Access,
     *,
     upload_pages: bool = True,
 ) -> str:

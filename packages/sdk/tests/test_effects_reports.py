@@ -28,6 +28,7 @@ from cliquet import tools
 from cliquet.errors import Denied, Refused
 from cliquet.mcp_server import AppServer
 from cliquet.outcomes import InvalidArguments
+from cliquet.roles import access
 from cliquet.runtime import Committed, Executed, NotKept, Refusal
 
 
@@ -330,7 +331,7 @@ def test_a_program_s_report_takes_the_lock_and_comes_alone(office: Office) -> No
 
 def test_reporting_is_a_function_of_those_who_may_claim_effects(office: Office) -> None:
     def names(role: str, owner: bool = False) -> list[str]:
-        usable = tools.access(office.rt.manifest, role, owner=owner)
+        usable = access(office.rt.manifest, role, owner=owner)
         reports = (tools.EFFECT_DONE, tools.EFFECT_FAILED, tools.EFFECTS)
         return [tool.name for tool in tools.built_ins(usable) if tool.name in reports]
 
@@ -351,7 +352,7 @@ def test_reporting_is_a_function_of_those_who_may_claim_effects(office: Office) 
 
 def test_an_app_with_no_effect_has_no_report(tmp_path: Path) -> None:
     rt = make_app(tmp_path / "log", LOG_APP, {"log.txt": "start\n"}, owner="sam")
-    usable = tools.access(rt.manifest, "owner", owner=True)
+    usable = access(rt.manifest, "owner", owner=True)
     names = [tool.name for tool in tools.built_ins(usable)]
     assert not {"effect_done", "effect_failed", "effects"} & set(names)
     rt.close()

@@ -3,7 +3,7 @@ next. On a server with no web sign-in, whoever gives the tokens is named instead
 
 from datetime import datetime
 
-from cliquet.tools import listed
+from cliquet.words import listed
 from cliquet_server import tokens
 from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.db import TokenLimit

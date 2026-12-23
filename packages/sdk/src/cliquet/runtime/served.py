@@ -17,8 +17,8 @@ from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import Denied, SafeError
 from cliquet.outcomes import Engine
+from cliquet.roles import Access, access
 from cliquet.store import GitStore
-from cliquet.tools import Access, access
 from cliquet.worker import Worker
 
 from .declared import Declared

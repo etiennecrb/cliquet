@@ -16,6 +16,7 @@ from cliquet.claim_rules import (
 from cliquet.context import SHOWN, InboxItem
 from cliquet.json_schema import defined, properties_of
 from cliquet.manifest import title_problem
+from cliquet.roles import access
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
 
@@ -97,7 +98,7 @@ def tool_rows(manifest: dict[str, Any], role: str | None = None) -> list[dict[st
 def first_view(manifest: dict[str, Any], role: str | None) -> str | None:
     """The view a role's page opens on, its first, or None for a role with none: as the
     role's server lists its views, without starting one."""
-    views = tools.access(manifest, role).views.values()
+    views = access(manifest, role).views.values()
     return next((view["name"] for view in views if tools.view_problem(view) is None), None)
 
 

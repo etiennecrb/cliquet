@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 from cliquet.commits import HIDDEN_FIELDS, Entry
 from cliquet.execution import Namespace, by_position, keyword_only
 from cliquet.json_schema import properties_of, required_of
+from cliquet.roles import Access, access
 from cliquet.schema_types import (
     NONE,
     TYPING,
@@ -60,8 +61,6 @@ from cliquet.tools import (
     TAKE_CLAIM,
     TRANSACTION,
     TRANSACTION_CALLS,
-    Access,
-    access,
     file_actions,
 )
 

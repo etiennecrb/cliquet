@@ -4,7 +4,7 @@ from typing import Any
 
 from cliquet.commits import Entry
 from cliquet.context import Caller
-from cliquet.errors import shortened
+from cliquet.words import shortened
 from cliquet_server import app_errors, sharing
 from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.apps import AppStarting

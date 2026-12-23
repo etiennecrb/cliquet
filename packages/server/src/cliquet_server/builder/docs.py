@@ -20,8 +20,8 @@ from functools import cache
 from pathlib import Path
 from typing import Literal, get_args
 
-from cliquet.errors import shortened
 from cliquet.scaffold import set_sdk_source
+from cliquet.words import shortened
 
 from .drafts import check_path
 from .errors import BuilderError

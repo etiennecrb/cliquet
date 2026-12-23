@@ -9,7 +9,7 @@ from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet.errors import AppFailed
 from cliquet.outcomes import Refusal
-from cliquet.tools import listed
+from cliquet.words import listed
 
 from .declared import completes_by_argument, effect_key
 

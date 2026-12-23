@@ -15,9 +15,9 @@ from typing import TYPE_CHECKING, Any
 from cliquet import views
 from cliquet.execution import Answer, Call
 from cliquet.mcp_server import AppServer
+from cliquet.roles import app_role
 from cliquet.runtime import EVERYONE, Runtime
 from cliquet.store import scratch_repository
-from cliquet.tools import app_role
 
 if TYPE_CHECKING:
     from .workshop import Build

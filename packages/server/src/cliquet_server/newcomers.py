@@ -21,7 +21,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from pydantic import Field
 
-from cliquet.tools import listed
+from cliquet.words import listed
 from cliquet_server.app_auth import CHOOSE_LOGIN
 from cliquet_server.apps import Apps
 from cliquet_server.callers import caller, token_newcomer

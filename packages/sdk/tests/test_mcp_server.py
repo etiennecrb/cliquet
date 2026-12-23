@@ -48,7 +48,8 @@ from cliquet.mcp_server import AppServer, Hosting, serve_stdio
 from cliquet.results import write_answer
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app
-from cliquet.tools import BUILT_IN, SCREEN_CALL, listed, view_problems
+from cliquet.tools import BUILT_IN, SCREEN_CALL, view_problems
+from cliquet.words import listed
 
 OWNER = Caller("sam", "owner")
 STAFF = Caller("till", "staff")

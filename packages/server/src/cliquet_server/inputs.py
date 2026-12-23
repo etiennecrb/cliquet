@@ -21,11 +21,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import BinaryIO
 
-from cliquet.errors import Refused, shortened
+from cliquet.errors import Refused
 from cliquet.files import input_name
 from cliquet.inputs import Asked, Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
 from cliquet.tools import ASK_FOR_FILE
+from cliquet.words import shortened
 from cliquet_server.parts import OPEN_UPLOADS, PartRefused, Parts, Received
 
 # How long a reference lasts, in seconds: after its file came, or after it was asked for.

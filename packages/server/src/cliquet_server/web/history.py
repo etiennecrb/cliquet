@@ -7,7 +7,8 @@ import anyio
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from cliquet.tools import REVERT, NoSuchRole, access
+from cliquet.roles import NoSuchRole, access
+from cliquet.tools import REVERT
 from cliquet_server.admission import app_key
 from cliquet_server.apps import Apps, AppStarting, Live, UnknownApp
 from cliquet_server.builder import Builder, BuilderError

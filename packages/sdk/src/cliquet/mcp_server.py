@@ -30,6 +30,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 
 from cliquet import __version__, json_schema, programs, results, tools, views
+from cliquet.arguments import takes_text, unknown_text
 from cliquet.built_ins import BuiltIns
 from cliquet.context import Caller
 from cliquet.errors import (
@@ -48,6 +49,7 @@ from cliquet.functions import NAME, app_functions
 from cliquet.inputs import Inputs, Upload
 from cliquet.instructions import server_instructions, summary
 from cliquet.outcomes import WrongArguments
+from cliquet.roles import access
 from cliquet.runtime import (
     A_REFERENCE,
     NO_FILES,
@@ -77,6 +79,7 @@ from cliquet.tools import (
     UNCHANGED,
 )
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
+from cliquet.words import listed
 
 _log = logging.getLogger(__name__)
 
@@ -169,7 +172,7 @@ class AppServer:
         # Only the app's owner reads the text of an error in the app's code.
         self._owner = runtime.is_owner(caller)
         manifest = runtime.manifest
-        self._access = tools.access(manifest, caller.role, owner=self._owner)
+        self._access = access(manifest, caller.role, owner=self._owner)
         self._actions = self._access.actions
         self._queries = self._access.queries
         self._views = self._access.views
@@ -226,13 +229,13 @@ class AppServer:
     def _build_tools(self) -> list[types.Tool]:
         """The caller's tools: one per view, the screens' `screen_call`, `execute`, and
         `ask_for_file` for a role with an action that takes a file."""
-        listed = []
+        offered = []
         for view in self._views.values():
             if tools.view_problem(view) is not None:
                 # From a version kept before its name, or an argument's, was Cliquet's: it
                 # isn't offered, and the app's errors say why. Its screens still lay it out.
                 continue
-            listed.append(
+            offered.append(
                 types.Tool(
                     name=view["name"],
                     # The wording of its tab, when the app chose one.
@@ -244,9 +247,9 @@ class AppServer:
                 )
             )
         if self._views:
-            listed.append(self._screen_call_tool())
+            offered.append(self._screen_call_tool())
         if self.functions is not None:
-            listed.append(
+            offered.append(
                 types.Tool(
                     name=EXECUTE,
                     title="Run a program",
@@ -258,7 +261,7 @@ class AppServer:
             )
         asks = self._built_ins.tools.get(tools.ASK_FOR_FILE)
         if asks is not None:
-            listed.append(
+            offered.append(
                 types.Tool(
                     name=asks.name,
                     description=asks.description,
@@ -266,7 +269,7 @@ class AppServer:
                     annotations=_READ,
                 )
             )
-        return listed
+        return offered
 
     def _screen_call_tool(self) -> types.Tool:
         """The tool the app's screens call it with, which a host never shows its model."""
@@ -420,7 +423,7 @@ class AppServer:
                 f"`{CLIQUET}.{built_in}(...)` in a program, with {EXECUTE}."
             )
         role = f" for the role {self.caller.role}" if self.caller.role else ""
-        names = tools.listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
+        names = listed([tool.name for tool in self.tools if tool.name != SCREEN_CALL])
         return f"There is no tool {name!r}{role}. The tools are {names}."
 
     def call(
@@ -625,7 +628,7 @@ class AppServer:
         given = arguments.get("arguments") or {}
         if kind not in SCREEN_KINDS or not isinstance(name, str) or not isinstance(given, dict):
             return (
-                f"{SCREEN_CALL} takes the kind of call, one of {tools.listed(list(SCREEN_KINDS))}, "
+                f"{SCREEN_CALL} takes the kind of call, one of {listed(list(SCREEN_KINDS))}, "
                 "the name of the app's action, query or view, and its arguments as an object."
             )
         found = {"action": self._actions, "query": self._queries, "view": self._views}[kind]
@@ -721,7 +724,7 @@ class AppServer:
         own = [key for key in takes if name not in self._views or key != TRANSACTION]
         first, *rest = text.split("\n")
         if first.startswith(f"{name} doesn't take "):
-            first = first.replace(tools.takes_text(own), tools.takes_text(takes), 1)
+            first = first.replace(takes_text(own), takes_text(takes), 1)
         return "\n".join([first, *rest])
 
     def _dispatch(
@@ -785,7 +788,7 @@ class AppServer:
         takes = list(self._execute_schema()["properties"])
         claims = arguments.pop(CLAIMS, None) if CLAIMS in takes else None
         if arguments:
-            raise WrongArguments(tools.unknown_text(EXECUTE, sorted(arguments), takes))
+            raise WrongArguments(unknown_text(EXECUTE, sorted(arguments), takes))
         if not isinstance(code, str) or not code.strip():
             raise WrongArguments(f"{EXECUTE} takes the program as `code`, its Python text.")
         if not isinstance(read_only, bool | None):
