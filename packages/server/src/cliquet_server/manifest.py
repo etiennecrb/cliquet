@@ -70,6 +70,16 @@ def title(manifest: Mapping[str, Any]) -> str | None:
     return checked_title(manifest.get("title"))
 
 
+def shown(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """What the lists of apps show of a version, as `Database.keep_shown` takes it."""
+    return {
+        "description": manifest["description"],
+        "accent": accent(manifest),
+        "icon": icon(manifest),
+        "title": title(manifest),
+    }
+
+
 def letter(words: str | None, name: str) -> str:
     """The letter of an app's tile without an icon: its title's first letter or digit, so
     "(Beta) Stock" shows B, else its name's."""

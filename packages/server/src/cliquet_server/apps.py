@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Generator
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -32,7 +32,7 @@ from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, Executor, SandboxClient, SandboxError
 from cliquet_server.limiter import Once
-from cliquet_server.manifest import accent, icon, title
+from cliquet_server.manifest import shown
 from cliquet_server.repos import AppRepo
 from cliquet_server.sandbox_time import OverBudget, SandboxTime
 from cliquet_server.settings import Settings
@@ -677,11 +677,6 @@ class Apps:
         # Already up: a failure now is logged by `_start_once`, as the start's.
         client = self.executor.sandbox(login)
         built = client.put_version(login, name, version, code)
-        look = accent(built.manifest), icon(built.manifest), title(built.manifest)
-        if (info.accent, info.icon, info.title) != look:
-            # An app published before the registry kept its look gets it here, at its start.
-            self.database.set_look(login, name, *look)
-            info = replace(info, accent=look[0], icon=look[1], title=look[2])
         self._keep_view_problems(login, name, built.manifest)
         runtime = Runtime(
             repo.folder,
@@ -706,14 +701,18 @@ class Apps:
                 published = repo.published()
                 if published is not None:
                     runtime.end_transactions(published)
+            # What the lists show of it, its manifest and its roles are kept at each start too,
+            # so an app published before they were kept at publish, or one whose publish stopped
+            # before, has them right once it started. Unless a publish since kept a newer
+            # version's: this one is no longer live.
+            if repo.version() == version:
+                info = self.database.keep_shown(login, name, **shown(built.manifest))
+                if info is None:
+                    raise UnknownApp(f"{login} has no published app called {name}")
+                self.database.keep_manifest(login, name, built.manifest)
         except BaseException:
             runtime.close()
             raise
-        # Its manifest and roles are kept at each start too, so an app published before they
-        # were kept at publish, or one whose publish stopped before, has them right once it
-        # started. Unless a publish since kept a newer version's: this one is no longer live.
-        if repo.version() == version:
-            self.database.keep_manifest(login, name, built.manifest)
         instructions = code.get("instructions.md", b"").decode()
         live = Live(info, version, runtime, instructions)
         self._cache[(login, name)] = live
@@ -862,15 +861,7 @@ class Apps:
     ) -> None:
         """Keep in the database that the version went live, and what the lists show of it."""
         try:
-            self.database.mark_published(
-                login,
-                name,
-                now,
-                manifest["description"],
-                accent=accent(manifest),
-                icon=icon(manifest),
-                title=title(manifest),
-            )
+            self.database.mark_published(login, name, now, **shown(manifest))
             self.database.keep_manifest(login, name, manifest)
         except BaseException:
             # The commit made the version live: the one before must not run on its data. The next

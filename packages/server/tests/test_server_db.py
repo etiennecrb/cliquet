@@ -104,22 +104,26 @@ def test_the_look_is_kept_at_publish(database: Database) -> None:
     assert [info.icon for info in database.visible_apps("sam")] == ["calculator"]
     database.mark_published("sam", "a", NOW)
     assert look() == (None, None)
-    database.set_look("sam", "a", "#be123c", "clapperboard", None)
+    shown = database.keep_shown(
+        "sam", "a", "y" * 600, accent="#be123c", icon="clapperboard", title=None
+    )
     assert look() == ("#be123c", "clapperboard")
+    assert shown is not None and shown.description == "y" * 500
+    assert shown == database.app("sam", "a")
     # It is written into a page's style: nothing but #rrggbb is kept.
     with pytest.raises(ValueError, match="#rrggbb"):
-        database.set_look("sam", "a", "red; background: url(x)", None, None)
+        database.keep_shown("sam", "a", "", accent="red; top: 0", icon=None, title=None)
     # The app's name as people read it is kept with the look, and goes with it.
     database.mark_published("sam", "a", NOW, title="FoodBank HQ")
     info = database.app("sam", "a")
     assert info is not None and info.title == "FoodBank HQ"
-    database.set_look("sam", "a", None, None, "Food Bank")
+    database.keep_shown("sam", "a", "", accent=None, icon=None, title="Food Bank")
     assert [one.title for one in database.visible_apps("sam")] == ["Food Bank"]
     database.mark_published("sam", "a", NOW)
     info = database.app("sam", "a")
     assert info is not None and info.title is None
     with pytest.raises(ValueError, match="title"):
-        database.set_look("sam", "a", None, None, "x" * 41)
+        database.keep_shown("sam", "a", "", accent=None, icon=None, title="x" * 41)
     database.delete_app("sam", "a")
     assert database.apps() == []
 

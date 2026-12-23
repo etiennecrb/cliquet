@@ -300,14 +300,18 @@ def test_a_version_the_registry_misses_is_served_all_the_same(
     shop, apps, monkeypatch: pytest.MonkeyPatch, write: str
 ) -> None:
     code = apps.repo("etienne", "shop").code()
-    code["app.py"] += b"\n# a comment\n"
+    # An app's docstring describes it.
+    code["app.py"] = code["app.py"].replace(b'"""Stock for a small tea shop', b'"""A tea shop')
     lose_the_registry_once(apps, monkeypatch, write)
     with pytest.raises(OperationalError):
-        apps.publish("etienne", "shop", code, note="A comment")
+        apps.publish("etienne", "shop", code, note="A description")
 
     # The commit made it live: the version before never runs on its data again.
     live = apps.live("etienne", "shop")
     assert live.version == apps.repo("etienne", "shop").version() != shop.version
+    # The lists then say of it what they would have.
+    assert live.info.description.startswith("A tea shop: products")
+    assert live.info == apps.database.app("etienne", "shop")
 
 
 RENAME = b'''\

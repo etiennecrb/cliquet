@@ -880,6 +880,25 @@ def test_a_start_during_a_delete_finds_no_app(shop, apps: Apps, monkeypatch) -> 
     assert apps.current("etienne", "shop") is None
 
 
+def test_an_app_another_process_deletes_as_it_starts_is_unknown(
+    shop, apps: Apps, monkeypatch
+) -> None:
+    apps.forget("etienne", "shop")
+    sandbox = type(apps.executor.sandbox("etienne"))
+    real = sandbox.put_version
+
+    def put_version(self, *args: Any) -> Any:
+        built = real(self, *args)
+        # The command that deletes an account holds no lock of this server's.
+        apps.database.delete_app("etienne", "shop")
+        return built
+
+    monkeypatch.setattr(sandbox, "put_version", put_version)
+    with pytest.raises(UnknownApp):
+        apps.live("etienne", "shop")
+    assert apps.current("etienne", "shop") is None
+
+
 @pytest.mark.parametrize("code", ["builder.check()", 'builder.publish(remark="Again")'])
 def test_a_builder_check_doesn_t_start_the_live_app(
     shop, apps: Apps, settings: Settings, monkeypatch, code: str

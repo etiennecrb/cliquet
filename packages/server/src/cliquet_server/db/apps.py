@@ -150,9 +150,8 @@ class AppRecords(Records):
         icon: str | None = None,
         title: str | None = None,
     ) -> None:
-        """Keep the first publish time, this description, cut to 500 characters, and the
-        look: the accent, which must be `#rrggbb` or None, the icon's name or None, and the
-        app's name as people read it or None."""
+        """Keep the first publish time, and what the lists show of the app, as `keep_shown`
+        does."""
         aware(now)
         with self._sessions.begin() as session:
             row = app_row(session, login, name)
@@ -160,19 +159,27 @@ class AppRecords(Records):
                 raise ValueError(f"{login} has no app called {name}")
             if row.published_at is None:
                 row.published_at = now
-            row.description = description[:500]
-            _set_look(row, accent, icon, title)
+            _show(row, description, accent, icon, title)
 
-    def set_look(
-        self, login: str, name: str, accent: str | None, icon: str | None, title: str | None
-    ) -> None:
-        """Keep the app's accent, which must be `#rrggbb` or None, its icon's name, and its
-        name as people read it."""
+    def keep_shown(
+        self,
+        login: str,
+        name: str,
+        description: str,
+        *,
+        accent: str | None,
+        icon: str | None,
+        title: str | None,
+    ) -> AppInfo | None:
+        """Keep what the lists show of the app: its description, cut to 500 characters, its
+        accent, which must be `#rrggbb` or None, its icon's name or None, and its name as people
+        read it or None. Give the app as they now show it, or None when there is no such app."""
         with self._sessions.begin() as session:
             row = app_row(session, login, name)
             if row is None:
-                raise ValueError(f"{login} has no app called {name}")
-            _set_look(row, accent, icon, title)
+                return None
+            _show(row, description, accent, icon, title)
+            return app_info(row, login)
 
     def delete_app(self, login: str, name: str) -> None:
         """Remove the app, if there is one."""
@@ -189,12 +196,15 @@ class AppRecords(Records):
             session.delete(row)
 
 
-def _set_look(row: App, accent: str | None, icon: str | None, title: str | None) -> None:
-    """Keep how the app's tile looks and its title, as `Database.set_look` says."""
+def _show(
+    row: App, description: str, accent: str | None, icon: str | None, title: str | None
+) -> None:
+    """Keep what the lists show of the app, as `Database.keep_shown` says."""
     if accent is not None and not ACCENT.fullmatch(accent):
         raise ValueError(f"an accent is written #rrggbb: {accent!r} is not one")
     if title is not None and (problem := title_problem(title)) is not None:
         raise ValueError(f"{title!r} can't be an app's title: {problem}")
+    row.description = description[:500]
     if title is None:
         row.titled = None
     elif row.titled is None:
