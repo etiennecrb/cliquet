@@ -35,7 +35,8 @@ from cliquet_server.apps import Apps
 from cliquet_server.arguments import App, Refusal, Role, either_group, group_name
 from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.panel import token_panel_html, token_panel_uri
-from cliquet_server.builder.server import builder_tool, owned_app
+from cliquet_server.builder.server import builder_tool
+from cliquet_server.builder.tools import owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.clock import iso
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
