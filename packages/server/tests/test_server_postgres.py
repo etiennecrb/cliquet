@@ -12,6 +12,7 @@ which the project doesn't install, so they run by hand:
 import os
 import secrets
 from collections.abc import Iterator
+from functools import partial
 
 import pytest
 from alembic import command
@@ -19,10 +20,10 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, make_url, text
 
-from cliquet_server.db import Base, Database, Right, TokenLimit
+from cliquet_server.db import Base, Database, EmailTaken, Right, TokenLimit
 from cliquet_server.migrations import BASELINE, SCRIPTS, _config, migration_engine
 
-from .server_helpers import NOW
+from .server_helpers import NOW, Meanwhile, at_once
 
 ADDRESS = os.environ.get("CLIQUET_TEST_POSTGRES", "")
 
@@ -56,6 +57,14 @@ def url() -> Iterator[str]:
         server.dispose()
 
 
+@pytest.fixture
+def database(url: str) -> Iterator[Database]:
+    """The server's database, on PostgreSQL."""
+    database = Database(url)
+    yield database
+    database.close()
+
+
 def test_the_revisions_make_exactly_the_models_tables(url: str) -> None:
     Database(url).close()
     engine = create_engine(url)
@@ -83,20 +92,41 @@ def test_a_token_limited_at_the_baseline_keeps_its_limit(url: str) -> None:
         engine.dispose()
 
 
-def test_a_server_started_again_finds_what_it_kept(url: str) -> None:
+def test_a_name_taken_at_once_goes_to_a_login_or_to_a_group(database: Database) -> None:
+    for n in range(20):
+        name = f"name-{n}"
+        sign_up = partial(database.person_for, "issuer", name, f"{name}@example.com", name, NOW)
+        assert at_once(sign_up, partial(database.make_group, name, NOW)).count(None) == 1, name
+        assert (database.person_by_login(name) is None) != (database.group(name) is None), name
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_an_email_a_sign_in_verifies_meanwhile_is_taken(
+    database: Database, meanwhile: Meanwhile, embedded: bool
+) -> None:
+    # SQLite lets nothing in between: the one write it allows is the new account's.
+    database.person_for("issuer", "sam", None, "sam", NOW)
+    signed_in = meanwhile(lambda: database.known_person("issuer", "sam", "one@example.com", NOW))
+    with pytest.raises(EmailTaken, match=r"already (uses|has) the email 'one@example\.com'"):
+        if embedded:
+            database.embedded_person("kim", "one@example.com", NOW, builds=False)
+        else:
+            database.person_for("issuer", "kim", "one@example.com", "kim", NOW)
+    assert [one.email for one in signed_in] == ["one@example.com"]
+    assert database.person_by_login("kim") is None
+
+
+def test_a_server_started_again_finds_what_it_kept(url: str, database: Database) -> None:
     limit = TokenLimit("sam", "shop", "owner")
-    database = Database(url)
-    try:
-        sam = database.person_for("issuer", "sam", "sam@example.com", "sam", NOW)
-        database.grant("sam", Right.BUILD)
-        database.create_app("sam", "shop", NOW)
-        database.mark_published("sam", "shop", NOW)
-        database.make_group("family", NOW, by=sam.id)
-        database.share_with_group("sam", "shop", "family", "owner", NOW)
-        _, routine = database.create_token(sam.id, "routine", NOW, [limit])
-        webhook = database.add_webhook("sam", "shop", "owner", "https://runner.example.com", NOW)
-    finally:
-        database.close()
+    sam = database.person_for("issuer", "sam", "sam@example.com", "sam", NOW)
+    database.grant("sam", Right.BUILD)
+    database.create_app("sam", "shop", NOW)
+    database.mark_published("sam", "shop", NOW)
+    database.make_group("family", NOW, by=sam.id)
+    database.share_with_group("sam", "shop", "family", "owner", NOW)
+    _, routine = database.create_token(sam.id, "routine", NOW, [limit])
+    webhook = database.add_webhook("sam", "shop", "owner", "https://runner.example.com", NOW)
+    database.close()
 
     database = Database(url)
     try:

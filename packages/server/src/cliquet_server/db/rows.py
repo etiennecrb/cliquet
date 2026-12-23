@@ -14,6 +14,9 @@ from cliquet_server.identity import is_email
 from .infos import AppInfo, PersonInfo, Right
 from .tables import App, Base, Group, GroupMember, Person, Sandbox, Token, Webhook
 
+# PostgreSQL's lock for whoever takes a name: any number, as nothing else here takes such a lock.
+NAMES_LOCK = 1
+
 
 class Records:
     """A part of `Database`: the sessions it reads and writes with, which every part shares."""
@@ -30,6 +33,18 @@ def hold(
     other transaction that does the same, in any process, until this one ends, so that what
     it counts next is all there is. False when the row is gone, deleted since it was read."""
     return changed(session.execute(update(table).where(table.id == row_id).values(id=table.id)))
+
+
+def hold_names(session: Session) -> None:
+    """Hold back any other transaction that takes a login or a group's name, in any process,
+    until this one ends, so that a name `name_taken` finds free stays free: no key of the
+    database spans the two. It comes before any row is held, so that two transactions never
+    wait for each other."""
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(select(func.pg_advisory_xact_lock(NAMES_LOCK)))
+    else:
+        # SQLite lets one transaction write at a time, whatever it writes: here, nothing.
+        hold(session, Person, 0)
 
 
 def changed(result: Result[Any]) -> bool:

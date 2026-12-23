@@ -1,8 +1,10 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from sqlalchemy import event
 from starlette.applications import Starlette
 
 from cliquet_server import executor as executor_module
@@ -13,7 +15,7 @@ from cliquet_server.db import Database
 from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings
 
-from .server_helpers import APPS, NOW, FakeSandboxes, fake_sandboxes, running
+from .server_helpers import APPS, NOW, FakeSandboxes, Meanwhile, fake_sandboxes, running
 
 
 @pytest.fixture
@@ -60,6 +62,26 @@ def database(settings: Settings) -> Iterator[Database]:
     database = Database(settings.database_url)
     yield database
     database.close()
+
+
+@pytest.fixture
+def meanwhile(database: Database) -> Iterator[Meanwhile]:
+    """`meanwhile(other)` runs `other`, another request, right before the next write of this
+    one, on a connection of its own. The list it gives then holds what `other` returned."""
+    waiting: list[Callable[[], Any]] = []
+    said: list[Any] = []
+
+    def before(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if waiting and statement.startswith(("INSERT", "UPDATE", "DELETE")):
+            said.append(waiting.pop()())
+
+    def meanwhile(other: Callable[[], Any]) -> list[Any]:
+        waiting.append(other)
+        return said
+
+    event.listen(database._engine, "before_cursor_execute", before)
+    yield meanwhile
+    assert not waiting, "nothing was written, so the other request never ran"
 
 
 @pytest.fixture(scope="session")

@@ -93,6 +93,11 @@ EXAMPLES = Path(__file__).parents[1] / "src" / "cliquet_server" / "builder" / "e
 SDK = Path(__file__).parents[3] / "packages" / "sdk"
 
 
+# What the `meanwhile` fixture gives: it takes another request, to run before this one's next
+# write, and gives the list that then holds what the other returned.
+type Meanwhile = Callable[[Callable[[], Any]], list[Any]]
+
+
 def at_once(*calls: Callable[[], object]) -> list[Exception | None]:
     """Run the calls in threads that start together, and give what each raised, or None."""
     start = threading.Barrier(len(calls))

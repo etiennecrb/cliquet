@@ -652,6 +652,14 @@ def test_logins_and_group_names_are_one_namespace(database: Database) -> None:
     assert free_login(database, "family@example.com", "seed") != "family"
 
 
+def test_a_name_taken_at_once_goes_to_a_login_or_to_a_group(database: Database) -> None:
+    for n in range(20):
+        name = f"name-{n}"
+        takes = partial(person, database, name), partial(database.make_group, name, NOW)
+        assert at_once(*takes).count(None) == 1, name
+        assert (database.person_by_login(name) is None) != (database.group(name) is None), name
+
+
 def test_a_group_token_is_kept_with_its_group(database: Database) -> None:
     ann = person(database, "ann")
     database.grant("ann", Right.BUILD)
