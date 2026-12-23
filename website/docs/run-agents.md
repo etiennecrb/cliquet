@@ -251,8 +251,8 @@ A runner refuses a call whose signature doesn't match, or whose timestamp is mor
 
     The route is live at once. It checks the calls' Standard Webhooks signature, and its prompt starts with the call's `text`.
 
-5. **Give the agent the app.** The agent reaches the meeting rooms at the app's own URL, with an [API token](agents.md#api-tokens) limited to the app, as `admin`. Hermes gives a webhook's run few tools by default: check in [Hermes's webhook docs](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/messaging/webhooks.md) that the route's run reaches the app.
+5. **Give the agent the app.** The agent reaches the meeting rooms at the app's own URL, with an [API token](agents.md#api-tokens) limited to the app, as `admin`. Hermes gives a webhook's run few tools by default: check in [Hermes's webhook docs](https://hermesagent.com/docs/user-guide/messaging/webhooks#per-route-toolsets) that the route's run reaches the app.
 
 </div>
 
-Add an item to the inbox: within seconds, Hermes's log shows the call, and `list_webhooks` gives its last status, `200`. Hermes answers `404` both for a route it doesn't have and for a signature that doesn't match: check the route's name and its secret. Hermes keeps each delivery id for an hour, so a call tried again after it went through runs no second agent.
+Add an item to the inbox: within seconds, Hermes's log shows the call, and `list_webhooks` gives its last status, `202`. Hermes answers `404` both for a route it doesn't have and for a signature that doesn't match: check the route's name and its secret. Hermes keeps each delivery id for an hour, so a call tried again after it went through runs no second agent.
