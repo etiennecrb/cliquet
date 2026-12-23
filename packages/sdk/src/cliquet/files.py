@@ -22,27 +22,9 @@ _DATA_LENGTH = 200
 
 def data_name_problem(name: str) -> str | None:
     """Why `name` can't be a data file, or None when it can."""
-    parts = name.split("/")
-    if not name:
-        why = "it is empty"
-    elif len(name) > _DATA_LENGTH:
-        why = f"it is longer than {_DATA_LENGTH} characters"
-    elif name.startswith("/"):
-        why = "it starts with /, but it must be a path inside the app's data folder"
-    elif len(parts) > _DATA_PARTS:
-        why = f"it has more than {_DATA_PARTS} parts"
-    elif "" in parts:
-        why = "it has an empty part, from a / at the end or two in a row"
-    else:
-        bad = next((part for part in parts if not _DATA_PART.fullmatch(part)), None)
-        if bad is None:
-            return None
-        if bad.startswith("."):
-            why = f"its part {bad!r} starts with a dot"
-        elif len(bad) > 100:
-            why = f"its part {bad[:20]!r}... is longer than 100 characters"
-        else:
-            why = f"its part {bad!r} has a character other than letters, digits, ., _ and -"
+    why = _path_problem(name) or _part_problem(name, _DATA_PART, "letters, digits, ., _ and -")
+    if why is None:
+        return None
     return (
         f"{name!r} can't be a data file: {why}. Use up to {_DATA_PARTS} parts joined by /, each "
         "made of letters, digits, ., _ and -, not starting with a dot, such as stock.csv or "
@@ -69,40 +51,63 @@ def declared_problem(entry: str) -> str | None:
     one `*` inside a part, which matches any characters but /, as `Path.glob` means them."""
     if not is_pattern(entry):
         return data_name_problem(entry)
-    parts = entry.split("/")
-    stars = entry.replace("**", "").count("*")
-    if len(entry) > _DATA_LENGTH:
-        why = f"it is longer than {_DATA_LENGTH} characters"
-    elif entry.startswith("/"):
-        why = "it starts with /, but it must be a path inside the app's data folder"
-    elif len(parts) > _DATA_PARTS:
-        why = f"it has more than {_DATA_PARTS} parts"
-    elif "" in parts:
-        why = "it has an empty part, from a / at the end or two in a row"
-    elif any("**" in part and part != "**" for part in parts):
-        why = "its ** is inside a part, but it must be a whole part, such as **/*.csv"
-    elif entry.count("**") > 1 or stars > 1:
-        why = "it has more than one ** or more than one *"
-    elif not parts[-1].replace("*", ""):
-        why = (
-            "its last part is only a wildcard, which would match any file, such as a "
-            "database's journal or a cache: end it with a name's end, such as *.csv"
-        )
-    else:
-        bad = next((p for p in parts if not _PATTERN_PART.fullmatch(p) or len(p) > 100), None)
-        if bad is None:
-            return None
-        if bad.startswith("."):
-            why = f"its part {bad!r} starts with a dot"
-        elif len(bad) > 100:
-            why = f"its part {bad[:20]!r}... is longer than 100 characters"
-        else:
-            why = f"its part {bad!r} has a character other than letters, digits, ., _, - and *"
+    why = (
+        _path_problem(entry)
+        or _wildcard_problem(entry)
+        or _part_problem(entry, _PATTERN_PART, "letters, digits, ., _, - and *")
+    )
+    if why is None:
+        return None
     return (
         f"{entry!r} can't be declared: {why}. Declare a data file's name, such as stock.csv, "
         "or a pattern of names with at most one ** as a whole part, for any folders, and one * "
         "inside a part, ending in a name's end, such as **/*.beancount or 2026/*.csv."
     )
+
+
+def _path_problem(path: str) -> str | None:
+    """Why `path`, a name or a pattern, isn't inside the app's data folder, whatever its parts
+    are, or None when it is."""
+    parts = path.split("/")
+    if not path:
+        return "it is empty"
+    if len(path) > _DATA_LENGTH:
+        return f"it is longer than {_DATA_LENGTH} characters"
+    if path.startswith("/"):
+        return "it starts with /, but it must be a path inside the app's data folder"
+    if len(parts) > _DATA_PARTS:
+        return f"it has more than {_DATA_PARTS} parts"
+    if "" in parts:
+        return "it has an empty part, from a / at the end or two in a row"
+    return None
+
+
+def _wildcard_problem(pattern: str) -> str | None:
+    """Why a pattern can't have the `*` and the `**` it has, or None when it can."""
+    parts = pattern.split("/")
+    if any("**" in part and part != "**" for part in parts):
+        return "its ** is inside a part, but it must be a whole part, such as **/*.csv"
+    if pattern.count("**") > 1 or pattern.replace("**", "").count("*") > 1:
+        return "it has more than one ** or more than one *"
+    if not parts[-1].replace("*", ""):
+        return (
+            "its last part is only a wildcard, which would match any file, such as a "
+            "database's journal or a cache: end it with a name's end, such as *.csv"
+        )
+    return None
+
+
+def _part_problem(path: str, right: re.Pattern[str], characters: str) -> str | None:
+    """Why the first part of `path` that isn't `right` isn't, or None when each is:
+    `characters` says which a part may have."""
+    bad = next((p for p in path.split("/") if not right.fullmatch(p) or len(p) > 100), None)
+    if bad is None:
+        return None
+    if bad.startswith("."):
+        return f"its part {bad!r} starts with a dot"
+    if len(bad) > 100:
+        return f"its part {bad[:20]!r}... is longer than 100 characters"
+    return f"its part {bad!r} has a character other than {characters}"
 
 
 @functools.cache
