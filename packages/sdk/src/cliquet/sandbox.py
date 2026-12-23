@@ -1255,65 +1255,95 @@ def create_sandbox(
         code = sdk_path / "src"
         compileall.compile_dir(code if code.is_dir() else sdk_path, quiet=2)
     building = _Building(sdk_path, built_for, pool, _WheelStore(root / "wheels"))
-    pictures = threading.Semaphore(2)
-    # Threads of their own, apart from the 40 that serve every other route: a preview keeps its
-    # thread for long, its wait for a turn included, and health answers whatever else is asked.
-    previewing, checking = anyio.CapacityLimiter(40), anyio.CapacityLimiter(1)
-    locks: dict[Path, threading.Lock] = {}
-    locks_lock = threading.Lock()
+    service = _Service(root, pool, owners, building, shard)
 
-    def lock_for(folder: Path) -> threading.Lock:
-        with locks_lock:
-            return locks.setdefault(folder, threading.Lock())
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            await anyio.to_thread.run_sync(pool.close)
 
-    async def owner_of(request: Request) -> _Owner:
-        """Whose app the request is about: in a thread only when the launcher must open them."""
-        login = request.path_params["login"]
-        if owners is None:
-            return _Owner(root / "apps" / login, DIRECT)
-        owner_id = request.headers.get(OWNER_ID_HEADER)
-        known = owners.known(owner_id, login)
-        return known or await anyio.to_thread.run_sync(owners.of, owner_id, login)
+    app = Starlette(
+        routes=service.routes(),
+        middleware=[
+            *([Middleware(_Token, token=token)] if token else []),
+            *([Middleware(_Shard, shard=shard)] if shard is not None else []),
+            gzipped_answers(),
+        ],
+        exception_handlers={_Refusal: _refused},
+        lifespan=lifespan,
+    )
+    app.state.pool = pool
+    return app
 
-    def on_version(
-        work: _VersionWork, threads: anyio.CapacityLimiter | None = None
-    ) -> Callable[[Request], Awaitable[_Answer]]:
-        """The handler of a route about one version of an app: `work` does it, in a thread, of
-        `threads` if given."""
 
-        async def handle(request: Request) -> _Answer:
-            login, app_name, version = _route(request)
-            if not _known(login, app_name) or not _VERSION.fullmatch(version):
-                raise _Refusal(404, "not found")
-            owner = await owner_of(request)
-            body = await _body(request)
-            if body is None:
-                raise _Refusal(422, "not JSON")
-            folder = owner.folder / app_name / version
-            answer, status = await anyio.to_thread.run_sync(
-                work, owner.starter, folder, body, limiter=threads
-            )
-            return _Answer(answer, status_code=status)
+class _Service:
+    """What the sandbox's routes share, and one method per route."""
 
-        return handle
+    def __init__(
+        self,
+        root: Path,
+        pool: WorkerPool,
+        owners: _Owners | None,
+        building: _Building,
+        shard: str | None,
+    ) -> None:
+        self.root = root
+        self.pool = pool
+        self.owners = owners
+        self.building = building
+        self.shard = shard
+        self.python, self.platform = sandbox_platform()
+        # Two previews run at once, each with its browser: the others wait for their turn.
+        self._turns = threading.Semaphore(2)
+        # Threads of their own, apart from the 40 that serve every other route: a preview keeps
+        # its thread for long, its wait for a turn included, and health answers whatever else is
+        # asked.
+        self._previewing, self._checking = anyio.CapacityLimiter(40), anyio.CapacityLimiter(1)
+        self._locks: dict[Path, threading.Lock] = {}
+        self._locks_lock = threading.Lock()
 
-    python, platform = sandbox_platform()
+    def routes(self) -> list[Route]:
+        """Every route of the sandbox."""
+        version = "/apps/{login}/{app}/versions/{version}"
+        put = self._on_version(partial(_put, self.building, self._lock_for))
+        run = self._on_version(partial(_run, self.pool))
+        pictures = self._on_version(partial(_pictures, self._turns), self._previewing)
+        script = self._on_version(partial(_script, self._turns), self._previewing)
+        execution = "/people/{login}/executions/{execution}"
+        return [
+            Route("/health", self.health),
+            Route("/wheels/{name}", self.put_wheel, methods=["PUT"]),
+            Route(version, put, methods=["PUT"]),
+            Route(f"{version}/run", run, methods=["POST"]),
+            Route(f"{version}/test", self._on_version(_test), methods=["POST"]),
+            Route(f"{version}/pictures", pictures, methods=["POST"]),
+            Route(f"{version}/script", script, methods=["POST"]),
+            Route("/apps/{login}/{app}", self.delete_app, methods=["DELETE"]),
+            Route("/owners/{login}", self.delete_owner, methods=["DELETE"]),
+            Route("/people/{login}/executions", self.start_program, methods=["POST"]),
+            Route(execution, self.answer_program, methods=["POST"]),
+            Route(execution, self.stop_program, methods=["DELETE"]),
+        ]
 
-    async def health(request: Request) -> _Answer:
+    async def health(self, request: Request) -> _Answer:
+        """Say that the sandbox is there, with which SDK and platform, and if a worker is."""
         answer = {
             "ok": True,
             "sdk": cliquet.__version__,
-            "python": python,
-            "platform": platform,
-            "worker": await anyio.to_thread.run_sync(pool.running, limiter=checking),
+            "python": self.python,
+            "platform": self.platform,
+            "worker": await anyio.to_thread.run_sync(self.pool.running, limiter=self._checking),
         }
-        if shard is not None:
-            answer["shard"] = shard
-        if owners is not None:
+        if self.shard is not None:
+            answer["shard"] = self.shard
+        if self.owners is not None:
             answer["launcher"] = True
         return _Answer(answer)
 
-    async def put_wheel(request: Request) -> _Answer:
+    async def put_wheel(self, request: Request) -> _Answer:
+        """Keep a wheel that versions need, once it is checked against its hash."""
         name = request.path_params["name"]
         digest = request.query_params.get("sha256", "")
         problem = wheel_name_problem(name) or sha256_problem(digest)
@@ -1326,41 +1356,37 @@ def create_sandbox(
                 status_code=422,
             )
         content = await read_body(request, MAX_WHEEL)
-        error = await anyio.to_thread.run_sync(partial(building.wheels.put, name, digest, content))
+        error = await anyio.to_thread.run_sync(
+            partial(self.building.wheels.put, name, digest, content)
+        )
         if error is not None:
             return _Answer({"error": error}, status_code=422)
         return _Answer({})
 
-    async def delete_app(request: Request) -> _Answer:
+    async def delete_app(self, request: Request) -> _Answer:
+        """Remove an app: its workers and all its versions."""
         login, app_name, _ = _route(request)
         if not _known(login, app_name):
             raise _Refusal(404, "not found")
-        owner = await owner_of(request)
-        return _Answer(await anyio.to_thread.run_sync(_delete, pool, owner.folder / app_name))
+        owner = await self._owner_of(request)
+        await anyio.to_thread.run_sync(_delete, self.pool, owner.folder / app_name)
+        return _Answer({})
 
-    async def delete_owner(request: Request) -> _Answer:
+    async def delete_owner(self, request: Request) -> _Answer:
+        """Remove an owner, with all that the sandbox keeps of them."""
         login = request.path_params["login"]
         if not _NAME.fullmatch(login):
             raise _Refusal(404, "not found")
+        if self.owners is None:
+            await anyio.to_thread.run_sync(_delete, self.pool, self.root / "apps" / login)
+        else:
+            owner_id = request.headers.get(OWNER_ID_HEADER)
+            await anyio.to_thread.run_sync(self.owners.remove, owner_id, login, self.pool)
+        return _Answer({})
 
-        def delete() -> dict[str, Any]:
-            if owners is None:
-                return _delete(pool, root / "apps" / login)
-            owners.remove(request.headers.get(OWNER_ID_HEADER), login, pool)
-            return {}
-
-        return _Answer(await anyio.to_thread.run_sync(delete))
-
-    def program_key(owner: _Owner, request: Request) -> Path:
-        """Where the program a request names is kept in the pool, refused as unknown when its
-        id isn't one."""
-        execution = request.path_params["execution"]
-        if not _PROGRAM_ID.fullmatch(execution):
-            raise _Refusal(404, _UNKNOWN_PROGRAM)
-        return _program_key(owner, execution)
-
-    async def start_program(request: Request) -> _Answer:
-        owner = await person_of(request)
+    async def start_program(self, request: Request) -> _Answer:
+        """Start a person's program, and answer its first call, or how it ended."""
+        owner = await self._person_of(request)
         body = await _body(request) or {}
         sent = body.get("program")
         try:
@@ -1372,12 +1398,15 @@ def create_sandbox(
         if not isinstance(execution, str) or not _PROGRAM_ID.fullmatch(execution):
             raise _Refusal(422, "a program's id is 32 hexadecimal digits, in lower case")
         key = _program_key(owner, execution)
-        said = await anyio.to_thread.run_sync(pool.start_program, key, owner.starter, sent, seconds)
+        said = await anyio.to_thread.run_sync(
+            self.pool.start_program, key, owner.starter, sent, seconds
+        )
         return _program_said(execution, said)
 
-    async def answer_program(request: Request) -> _Answer:
-        owner = await person_of(request)
-        key = program_key(owner, request)
+    async def answer_program(self, request: Request) -> _Answer:
+        """Hand a program the answer to its call, and answer what it says next."""
+        owner = await self._person_of(request)
+        key = _program_key(owner, request.path_params["execution"])
         body = await _body(request) or {}
         step = body.get("step")
         try:
@@ -1386,71 +1415,66 @@ def create_sandbox(
             raise _Refusal(422, f"not an answer: {error}") from None
         if not isinstance(step, int) or isinstance(step, bool):
             raise _Refusal(422, "an answer names the step it answers, a number")
-        said = await anyio.to_thread.run_sync(pool.answer_program, key, step, body["answer"])
+        said = await anyio.to_thread.run_sync(self.pool.answer_program, key, step, body["answer"])
         if said is None:
             raise _Refusal(404, _UNKNOWN_PROGRAM)
         return _program_said(key.name, said)
 
-    async def stop_program(request: Request) -> _Answer:
-        owner = await person_of(request)
-        key = program_key(owner, request)
-        if not await anyio.to_thread.run_sync(pool.stop_program, key):
+    async def stop_program(self, request: Request) -> _Answer:
+        """Stop a program."""
+        owner = await self._person_of(request)
+        key = _program_key(owner, request.path_params["execution"])
+        if not await anyio.to_thread.run_sync(self.pool.stop_program, key):
             raise _Refusal(404, _UNKNOWN_PROGRAM)
         return _Answer({})
 
-    async def person_of(request: Request) -> _Owner:
+    # What the routes share
+
+    async def _owner_of(self, request: Request) -> _Owner:
+        """Whose app the request is about: in a thread only when the launcher must open them."""
+        login = request.path_params["login"]
+        if self.owners is None:
+            return _Owner(self.root / "apps" / login, DIRECT)
+        owner_id = request.headers.get(OWNER_ID_HEADER)
+        known = self.owners.known(owner_id, login)
+        return known or await anyio.to_thread.run_sync(self.owners.of, owner_id, login)
+
+    async def _person_of(self, request: Request) -> _Owner:
         """The person a request about programs names: an owner, as the sandbox keeps them."""
         if not _NAME.fullmatch(request.path_params["login"]):
             raise _Refusal(404, "not found")
-        return await owner_of(request)
+        return await self._owner_of(request)
 
-    async def refused(request: Request, refusal: Exception) -> _Answer:
-        assert isinstance(refusal, _Refusal)
-        return _Answer({"error": refusal.error}, status_code=refusal.status)
+    def _on_version(
+        self, work: _VersionWork, threads: anyio.CapacityLimiter | None = None
+    ) -> Callable[[Request], Awaitable[_Answer]]:
+        """The handler of a route about one version of an app: `work` does it, in a thread, of
+        `threads` if given."""
 
-    version = "/apps/{login}/{app}/versions/{version}"
-    routes = [
-        Route("/health", health),
-        Route("/wheels/{name}", put_wheel, methods=["PUT"]),
-        Route(version, on_version(partial(_put, building, lock_for)), methods=["PUT"]),
-        Route(f"{version}/run", on_version(partial(_run, pool)), methods=["POST"]),
-        Route(f"{version}/test", on_version(_test), methods=["POST"]),
-        Route(
-            f"{version}/pictures",
-            on_version(partial(_pictures, pictures), previewing),
-            methods=["POST"],
-        ),
-        Route(
-            f"{version}/script",
-            on_version(partial(_script, pictures), previewing),
-            methods=["POST"],
-        ),
-        Route("/apps/{login}/{app}", delete_app, methods=["DELETE"]),
-        Route("/owners/{login}", delete_owner, methods=["DELETE"]),
-        Route("/people/{login}/executions", start_program, methods=["POST"]),
-        Route("/people/{login}/executions/{execution}", answer_program, methods=["POST"]),
-        Route("/people/{login}/executions/{execution}", stop_program, methods=["DELETE"]),
-    ]
+        async def handle(request: Request) -> _Answer:
+            login, app_name, version = _route(request)
+            if not _known(login, app_name) or not _VERSION.fullmatch(version):
+                raise _Refusal(404, "not found")
+            owner = await self._owner_of(request)
+            body = await _body(request)
+            if body is None:
+                raise _Refusal(422, "not JSON")
+            folder = owner.folder / app_name / version
+            answer, status = await anyio.to_thread.run_sync(
+                work, owner.starter, folder, body, limiter=threads
+            )
+            return _Answer(answer, status_code=status)
 
-    @asynccontextmanager
-    async def lifespan(app: Starlette) -> AsyncGenerator[None]:
-        try:
-            yield
-        finally:
-            await anyio.to_thread.run_sync(pool.close)
+        return handle
 
-    app = Starlette(
-        routes=routes,
-        middleware=[
-            *([Middleware(_Token, token=token)] if token else []),
-            *([Middleware(_Shard, shard=shard)] if shard is not None else []),
-            gzipped_answers(),
-        ],
-        exception_handlers={_Refusal: refused},
-        lifespan=lifespan,
-    )
-    app.state.pool = pool
-    return app
+    def _lock_for(self, folder: Path) -> threading.Lock:
+        with self._locks_lock:
+            return self._locks.setdefault(folder, threading.Lock())
+
+
+async def _refused(request: Request, refusal: Exception) -> _Answer:
+    assert isinstance(refusal, _Refusal)
+    return _Answer({"error": refusal.error}, status_code=refusal.status)
 
 
 class _Shard:
@@ -2033,12 +2057,11 @@ def _script(
         }, 200
 
 
-def _delete(pool: WorkerPool, folder: Path) -> dict[str, Any]:
+def _delete(pool: WorkerPool, folder: Path) -> None:
     """Stop the workers of the versions under `folder`, an app's or an owner's, and remove
     it."""
     pool.stop_under(folder)
     shutil.rmtree(folder, ignore_errors=True)
-    return {}
 
 
 # Programs: each is kept in the pool under its person's folder, by an id of its own, and the
@@ -2049,7 +2072,9 @@ _UNKNOWN_PROGRAM = "unknown program"
 
 
 def _program_key(owner: _Owner, execution: str) -> Path:
-    """Where a person's program is kept in the pool."""
+    """Where a person's program is kept in the pool, refused as unknown when its id isn't one."""
+    if not _PROGRAM_ID.fullmatch(execution):
+        raise _Refusal(404, _UNKNOWN_PROGRAM)
     return owner.folder / _PROGRAMS / execution
 
 
