@@ -1259,6 +1259,9 @@ def create_sandbox(
         compileall.compile_dir(code if code.is_dir() else sdk_path, quiet=2)
     building = _Building(sdk_path, built_for, pool, _WheelStore(root / "wheels"))
     pictures = threading.Semaphore(2)
+    # Threads of their own, apart from the 40 that serve every other route: a preview keeps its
+    # thread for long, its wait for a turn included, and health answers whatever else is asked.
+    previewing, checking = anyio.CapacityLimiter(40), anyio.CapacityLimiter(1)
     locks: dict[Path, threading.Lock] = {}
     locks_lock = threading.Lock()
 
@@ -1275,8 +1278,11 @@ def create_sandbox(
         known = owners.known(owner_id, login)
         return known or await anyio.to_thread.run_sync(owners.of, owner_id, login)
 
-    def on_version(work: _VersionWork) -> Callable[[Request], Awaitable[_Answer]]:
-        """The handler of a route about one version of an app: `work` does it, in a thread."""
+    def on_version(
+        work: _VersionWork, threads: anyio.CapacityLimiter | None = None
+    ) -> Callable[[Request], Awaitable[_Answer]]:
+        """The handler of a route about one version of an app: `work` does it, in a thread, of
+        `threads` if given."""
 
         async def handle(request: Request) -> _Answer:
             login, app_name, version = _route(request)
@@ -1287,7 +1293,9 @@ def create_sandbox(
             if body is None:
                 raise _Refusal(422, "not JSON")
             folder = owner.folder / app_name / version
-            answer, status = await anyio.to_thread.run_sync(work, owner, folder, body)
+            answer, status = await anyio.to_thread.run_sync(
+                work, owner, folder, body, limiter=threads
+            )
             return _Answer(answer, status_code=status)
 
         return handle
@@ -1300,7 +1308,7 @@ def create_sandbox(
             "sdk": cliquet.__version__,
             "python": python,
             "platform": platform,
-            "worker": await anyio.to_thread.run_sync(pool.running),
+            "worker": await anyio.to_thread.run_sync(pool.running, limiter=checking),
         }
         if shard is not None:
             answer["shard"] = shard
@@ -1410,8 +1418,16 @@ def create_sandbox(
         Route(version, on_version(partial(_put, building, lock_for)), methods=["PUT"]),
         Route(f"{version}/run", on_version(partial(_run, pool)), methods=["POST"]),
         Route(f"{version}/test", on_version(_test), methods=["POST"]),
-        Route(f"{version}/pictures", on_version(partial(_pictures, pictures)), methods=["POST"]),
-        Route(f"{version}/script", on_version(partial(_script, pictures)), methods=["POST"]),
+        Route(
+            f"{version}/pictures",
+            on_version(partial(_pictures, pictures), previewing),
+            methods=["POST"],
+        ),
+        Route(
+            f"{version}/script",
+            on_version(partial(_script, pictures), previewing),
+            methods=["POST"],
+        ),
         Route("/apps/{login}/{app}", delete_app, methods=["DELETE"]),
         Route("/owners/{login}", delete_owner, methods=["DELETE"]),
         Route("/people/{login}/executions", start_program, methods=["POST"]),
