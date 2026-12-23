@@ -35,6 +35,7 @@ from .console import Console
 from .data_files import DataFiles
 from .download import Download
 from .groups import GroupPages
+from .history import HistoryPages
 from .icon import AppIcon, send_validated
 from .tokens import TokenPages
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
@@ -142,7 +143,7 @@ def web_routes(
     page = partial(_page, apps)
     site = Site(apps, settings, auth, registry.limits, previews, first_try=first_try)
     # The pages of more than one area below: each area makes the others it needs.
-    console = Console(site, builder_core, registry)
+    console = Console(site, builder_core)
     drafts = DraftPages(site, builder_core)
     pages = AppPages(site, registry)
     # The pages and their forms, which a server has only with web sign-in.
@@ -152,7 +153,7 @@ def web_routes(
         *_group_routes(page, site),
         *_account_routes(page, site, accounts),
         *_draft_routes(page, site, drafts, builder_core),
-        *_manage_routes(page, site, console),
+        *_manage_routes(page, site, console, builder_core, registry),
         *_app_routes(page, site, console, pages, registry),
     ]
     if not has_web_sign_in(settings):
@@ -244,8 +245,15 @@ def _draft_routes(
     return [*preview, page(UPLOAD_PATH, uploads.show), _form(UPLOAD_PATH, uploads.receive)]
 
 
-def _manage_routes(page: _PageRoute, site: Site, console: Console) -> list[Route]:
+def _manage_routes(
+    page: _PageRoute,
+    site: Site,
+    console: Console,
+    builder_core: Builder | None,
+    registry: Registry,
+) -> list[Route]:
     """The pages where an app's owner manages it, and their forms."""
+    history = HistoryPages(site, builder_core, registry)
     download, data_files = Download(site), DataFiles(site)
     return [
         page(_MANAGE, console.overview),
@@ -256,10 +264,10 @@ def _manage_routes(page: _PageRoute, site: Site, console: Console) -> list[Route
         _form(f"{_MANAGE}/webhooks", console.add_webhook),
         _form(f"{_MANAGE}/webhooks/{{webhook}}/delete", console.delete_webhook),
         page(f"{_MANAGE}/tools", console.tools),
-        page(f"{_MANAGE}/history", console.history),
-        page(f"{_MANAGE}/history/{{commit}}", console.change),
-        _form(f"{_MANAGE}/history/{{commit}}/undo", console.undo),
-        _form(f"{_MANAGE}/versions/{{commit}}/restore", console.restore),
+        page(f"{_MANAGE}/history", history.history),
+        page(f"{_MANAGE}/history/{{commit}}", history.change),
+        _form(f"{_MANAGE}/history/{{commit}}/undo", history.undo),
+        _form(f"{_MANAGE}/versions/{{commit}}/restore", history.restore),
         page(f"{_MANAGE}/errors", console.errors),
         page(f"{_MANAGE}/errors/{{error}}", console.error),
         Route(f"{_MANAGE}/download", download.download),
