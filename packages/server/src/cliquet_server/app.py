@@ -165,6 +165,7 @@ def create_app(
     provider = Provider(settings, oidc_transport) if settings.auth == "oidc" else None
     builder = Builder(apps, settings) if builder_enabled(settings) else None
     accounts = Accounts(apps, builder, registry.inputs)
+    accounts.settle_moves()
     # An account a sign-in closed, as its person became the one waiting for their email.
     retire = functools.partial(_finish_retired, accounts)
     app_auth = AppAuth(

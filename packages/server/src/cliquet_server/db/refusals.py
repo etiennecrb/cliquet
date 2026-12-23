@@ -32,6 +32,10 @@ class GroupRefused(ValueError):
     """A change to a group that isn't allowed, in a sentence that says why and what to do."""
 
 
+class MoveRefused(Exception):
+    """An app that can't move to another account, in a sentence that says why and what to do."""
+
+
 class Raced(Exception):
     """Another request made or removed what this one had looked for: it starts again."""
 

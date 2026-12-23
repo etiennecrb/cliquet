@@ -1,4 +1,5 @@
-"""Deleting a person's account: everything they own, and every access they hold.
+"""Deleting a person's account: everything they own, and every access they hold. And moving an
+app to another account first, for the embedding app, so that it outlives its owner's.
 
 A person deletes their own account from the console, and the operator anyone's with
 `cliquet-server delete-account`: both call `Accounts.delete`. So does a sign-in that makes a
@@ -13,6 +14,7 @@ removes files before the rows that describe them, so a stop leaves rows that say
 left, and the next run, or the server's next start, finishes it.
 """
 
+import contextlib
 import logging
 import shutil
 from collections.abc import Callable
@@ -21,14 +23,15 @@ from pathlib import Path
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.builder.drafts import Drafts
-from cliquet_server.db import Forgotten
+from cliquet_server.db import AppInfo, Forgotten
 from cliquet_server.inputs import References
 
 _log = logging.getLogger(__name__)
 
 
 class Accounts:
-    """The one way an account is deleted, from the console or the server's command line."""
+    """The one way an account is deleted, from the console or the server's command line, and an
+    app changes accounts, from the embed API."""
 
     def __init__(
         self, apps: Apps, builder: Builder | None = None, inputs: References | None = None
@@ -65,6 +68,10 @@ class Accounts:
             )
         if forgotten is not None:
             forgotten(closed)
+        # An app whose move from or to this account was cut off goes back first: its files are
+        # its owner's, whoever's folder they wait in. No move takes a closed account after.
+        with self.apps.moves.settled((login, None)):
+            pass
         # Open uploads go first, so none finishes into a draft once its app is gone.
         if self.builder is not None:
             self.builder.uploads.drop(login)
@@ -87,6 +94,33 @@ class Accounts:
         self.database.delete_sandbox(login)
         _log.info("deleted the account %s", login)
         return closed
+
+    def move_app(self, login: str, name: str, to: str, new_name: str) -> AppInfo:
+        """Give a published app to the account `to`, under `new_name`, as `Apps.move` says, and
+        drop its draft and its preview: they were its old owner's work."""
+        old, new = (login, name), (to, new_name)
+        with contextlib.ExitStack() as held:
+            # A publish holds the draft's lock until the app is live: move it after. In one
+            # order, so that two moves never wait for each other.
+            for one in sorted({old, new}):
+                held.enter_context(self._drafts.locked(*one))
+            moved = self.apps.move(*old, *new)
+            if self.builder is not None:
+                self.builder.previews.stop(*old)
+            # One left at the new address, by an app deleted since, isn't this app's either.
+            for one in (old, new):
+                self._drafts.remove(*one)
+        return moved
+
+    def settle_moves(self) -> None:
+        """Settle the moves a stop cut off, as the server starts, before it serves an app: each
+        app is at one of its two addresses, whole. What fails is logged."""
+        try:
+            for old, _ in self.apps.moves.settle_all():
+                # Its old owner's draft, which the move would have dropped next.
+                self._drafts.remove(*old)
+        except Exception:
+            _log.exception("unexpected: the moves cut off weren't settled at boot")
 
     def left(self, login: str) -> bool:
         """Whether something of a deleted account is still there, which a stop left: an app,

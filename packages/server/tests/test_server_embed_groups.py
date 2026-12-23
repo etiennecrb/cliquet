@@ -396,7 +396,7 @@ def test_group_routes_need_the_secret(embedded: Starlette) -> None:
     assert anyone.status_code == 401
     assert missing.status_code == 404
     assert error(missing) == (
-        "There is nothing at /embed/nothing: the API is under /embed/people/<login> and "
-        "/embed/groups/<name>."
+        "There is nothing at /embed/nothing: the API is under /embed/people/<login>, "
+        "/embed/groups/<name> and /embed/apps/<owner>/<app>."
     )
     assert unused.status_code == 405

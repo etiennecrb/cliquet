@@ -16,11 +16,11 @@ from cliquet.context import Caller
 from cliquet.execution import Answer, Call, Ended, Failed, Finished, Interpreter, Lost, Program
 from cliquet.inputs import Inputs
 from cliquet.outcomes import InvalidArguments, Outcome, Refusal
-from cliquet.store import Moved
+from cliquet.store import Gone, Moved
 from cliquet.tools import CLIQUET, EXECUTE_ACTION, REQUEST_ID, TRANSACTION_CALLS
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
 
-from .answers import CHANGED, LOST_RUN, Executed, NotKept, data_version, kept_calls
+from .answers import CHANGED, GONE_RUN, LOST_RUN, Executed, NotKept, data_version, kept_calls
 from .arrivals import Handling
 from .call_keys import Reliance
 from .given import claim_ids, expected_version, sent_trailers
@@ -104,7 +104,8 @@ class Programs:
         keeps nothing: the answer is `NotKept`. If someone commits meanwhile, it runs again from
         the start on the new data, up to `ATTEMPTS` runs, then is refused; so it does when the
         sandbox lost it (`Lost`), then raises it. One lost after it acted at once, or lost in a
-        transaction, isn't run again: it is `NotKept`, with `LOST_RUN`. With
+        transaction, isn't run again: it is `NotKept`, with `LOST_RUN`, as one that acted at
+        once is with `GONE_RUN` when its app then goes from its address. With
         `if_unchanged_since`, it runs only on that version, and is refused with `CHANGED` on any
         other, as a write is.
 
@@ -194,12 +195,18 @@ class Programs:
                     number=number,
                 )
                 try:
-                    ended = self._ended(execution, run)
-                    if isinstance(ended, Failed):
-                        return NotKept(ended, run.calls, acted=tuple(run.acted))
-                    if read_only:
-                        return self._executed(run, ended, data_version(base))
-                    return self._keep(execution, run, ended)
+                    with self.app.until_gone():
+                        ended = self._ended(execution, run)
+                        if isinstance(ended, Failed):
+                            return NotKept(ended, run.calls, acted=tuple(run.acted))
+                        if read_only:
+                            return self._executed(run, ended, data_version(base))
+                        return self._keep(execution, run, ended)
+                except Gone:
+                    if not run.acted:
+                        raise
+                    # As for a lost one: what it did at once is told, never done again.
+                    return NotKept(GONE_RUN, run.calls, acted=tuple(run.acted))
                 except Lost as error:
                     if run.acted:
                         # What it did at once can't be done again, nor be undone.
@@ -249,17 +256,25 @@ class Programs:
             ended = LOST_RUN
         finally:
             if not isinstance(ended, Finished) and run.commits:
-                with self.app.locked() as now:
-                    dropped = self.app.transactions.drop_calls(
-                        caller.id, transaction, start, run.commits, now
-                    )
-                stayed = not dropped
+                try:
+                    with self.app.until_gone(), self.app.locked() as now:
+                        stayed = not self.app.transactions.drop_calls(
+                            caller.id, transaction, start, run.commits, now
+                        )
+                except Gone:
+                    # They went with the app, in its transaction.
+                    stayed = True
             if isinstance(ended, Finished) or stayed:
                 execution.uploads.keep(run.taken)
         if isinstance(ended, Failed):
             return NotKept(ended, run.calls, transaction, stayed)
         tip = run.commits[-1] if run.commits else start
-        files = self.app.store.changed(start, tip) if run.commits else []
+        try:
+            with self.app.until_gone():
+                files = self.app.store.changed(start, tip) if run.commits else []
+        except Gone:
+            # The app moved since, with the transaction: what each call said it changed.
+            files = sorted(run.files)
         calls = kept_calls(run.calls)
         return self._executed(run, ended, data_version(tip), files=files, calls=calls)
 

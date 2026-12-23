@@ -107,7 +107,7 @@ Sam's calls can now build the meeting rooms and share them with `alex@example.co
 
 A *group* is a few people who share apps, such as a family or the office. An app shared with a group reaches each of its members, now and later, with the role the group gets. Nobody accepts anything: your app adds each member already accepted.
 
-Each app stays its maker's. Only its owner shares it with a group, and only while they are a member.
+Each app stays its maker's, unless your app [moves it](#move-an-app). Only its owner shares it with a group, and only while they are a member.
 
 <div class="steps" markdown>
 
@@ -179,6 +179,7 @@ The embed API is under `/embed/`, at Cliquet's own address, and only an `embed` 
 | `DELETE /embed/groups/{name}/members/{login}` | | `204` |
 | `PUT /embed/groups/{name}/apps/{owner}/{app}` | `{"role"}` | `201` with the group when shared, or `200` when shared already as that role |
 | `DELETE /embed/groups/{name}/apps/{owner}/{app}` | | `204`. With `?role=`, only that role |
+| `POST /embed/apps/{owner}/{app}/move` | `{"owner", "name"}` | `200` with the app's new address and owner |
 
 An account answers as `{"login", "email", "rights"}`. A group answers as `{"name", "members", "apps"}`: each member as `{"login", "since"}`, and each app shared with it as `{"app", "owner", "role"}`, with `role` `null` for an app without roles. A token answers as `{"id", "name", "apps", "group", "created_at", "last_used_at", "expires_at"}`. When it is made, it also has its secret in `token`, and the tokens it replaced in `revoked`. Its times are ISO 8601, in UTC, and `null` when it was never used or never expires.
 
@@ -229,9 +230,33 @@ A person has at most 50 tokens, expired ones included. The API answers `400` to 
 - **Sharing an app** needs its owner in the group, and the app published. `role` is one the app declares. Leave it out when the app has one role or none. Shared again under another role, the group holds both, until a `DELETE` with `?role=` takes one back.
 - **A group made in a console,** on a server that ran with a sign-in provider before, is a group like any other here. As there, it goes once nobody is left in it: a `PUT` that empties it answers `204`.
 
+### Move an app
+
+A published app can go to another account, with its data and its whole [history](../../history.md#the-history). Move the apps others use before you delete their owner's account, since a deletion takes every app the person owns.
+
+Sam leaves the office, and Alex keeps the meeting rooms:
+
+```bash
+curl -X POST http://cliquet:8080/embed/apps/sam/meeting-rooms/move \
+  -H "Authorization: Bearer $CLIQUET_EMBED_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"owner": "alex"}'
+```
+
+Cliquet answers `200` with `{"app": "alex/meeting-rooms", "owner": "alex"}`. Send a `name` too to give the app another name, as when Alex has a `meeting-rooms` already. The app is then at its new address only: the old one answers as if the app were deleted.
+
+- **What moves:** the app's code, data and history, its errors, the people who hold a role in it, the shares that wait to be accepted, and other people's tokens limited to it. The history still names Sam in the changes Sam made.
+- **Groups:** the app stays shared with the groups Alex is a member of, with the same roles, now as Alex's. It leaves the others.
+- **What doesn't move:** the app's webhooks, draft and preview are deleted. Sam keeps a role in the app only through a group, and Sam's tokens limited to it lose it.
+- **Alex's rights** stay as they are. As the owner, Alex holds every role, but changes the app's code only with `build`. The move ignores `CLIQUET_APPS_PER_OWNER`.
+
+A refused or failed move changes nothing. If the server stops midway, it settles the move when it next starts: the app is whole, at its old address or at its new one. Until then, nobody can make or delete an app over its files. If you get no answer, send the same request again. A `404` for the app then means that the first request moved it.
+
+Only the embed API moves an app: no tool or command does. Move one only when its owner, or whoever answers for your people's accounts, asks for it in your app.
+
 ### Delete an account
 
-`DELETE /embed/people/{login}` deletes the account as `cliquet-server delete-account` does. Everything the person owns goes, as [Removed and kept](../account.md#removed-and-kept) lists, and their tokens stop working at once. Afterwards, the login answers `404`, and a `PUT` with it `409`.
+`DELETE /embed/people/{login}` deletes the account as `cliquet-server delete-account` does. Everything the person owns goes, as [Removed and kept](../account.md#removed-and-kept) lists, and their tokens stop working at once. To keep an app others use, [move it](#move-an-app) first. Afterwards, the login answers `404`, and a `PUT` with it `409`.
 
 The deletion's first step closes the account, so nobody reaches anything of it from then on. If a later step stops, the API still answers `204`. The server finishes the rest when it next starts, or when you run `cliquet-server delete-account`, as [Delete an account](operations.md#delete-an-account) shows. If the account couldn't be closed, nothing was deleted, and the API answers `500`: try again.
 
@@ -239,13 +264,13 @@ The deletion's first step closes the account, so nobody reaches anything of it f
 
 | Status | When |
 | --- | --- |
-| `400` | The login, the group's name or the body is wrong. The error names the first thing wrong |
+| `400` | The login, the group's name, the app's new name or the body is wrong. The error names the first thing wrong |
 | `401` | The request sends no secret, or another one |
 | `404` | Nobody has the login, the account was deleted, the person has no token with that id, there is no such group, or the owner has no such app. Or nothing is at that path |
 | `405` | The path doesn't take that method |
-| `409` | The login or the email is held otherwise, as [Accounts](#accounts) lists. Or a group's change is refused: its name is taken, a login is nobody's, a group or a person is full, the owner or the token's person isn't a member, the token's group isn't there, or the app isn't published or has no such role |
+| `409` | The login or the email is held otherwise, as [Accounts](#accounts) lists. Or a group's change is refused: its name is taken, a login is nobody's, a group or a person is full, the owner or the token's person isn't a member, the token's group isn't there, or the app isn't published or has no such role. Or an app can't move: it isn't published, its new owner has no account, owns it already or has an app of that name, or its files aren't on the server. When files are left at its new address, send another `name` |
 | `429` | Too many calls |
-| `500` | The account couldn't be deleted, and nothing was. Or the server failed unexpectedly: its log says why |
+| `500` | The account couldn't be deleted, and nothing was. Or the app couldn't be moved: send the same move again. Or the server failed unexpectedly: its log says why |
 | `503` | An app of the token, or the app to share, is starting |
 
 Requests count against the server's [limits](operations.md#limits) of calls, `CLIQUET_CALLS_PER_MINUTE` and `CLIQUET_CALLS_AT_ONCE`, 300 a minute and 8 at once by default. Your app's requests, with the right secret, count together. Those with no secret or a wrong one count apart, under the address they come from, so guesses never use up your app's calls, even behind a proxy. Over a limit, a request answers `429`, with a `Retry-After` header in seconds. A secret of 32 characters or more can't be guessed anyway: this limit only adds to it.

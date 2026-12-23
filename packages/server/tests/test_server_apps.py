@@ -394,7 +394,10 @@ def test_a_call_under_way_when_its_app_is_deleted_says_so(
 
     monkeypatch.setattr(client, "run", deleted)
     answer = AppServer(shop.runtime, OWNER).call("set_price", {"sku": "TEA-SEN", "price": "9.00"})
-    assert text(answer) == "Not done: the app was deleted. Nothing was changed."
+    assert text(answer) == (
+        "Not done: the app was moved to another address or deleted meanwhile, so this call "
+        "changed nothing. List your apps to find it."
+    )
     assert unexpected(caplog) == []
     assert not apps.repo("etienne", "shop").folder.exists()
 

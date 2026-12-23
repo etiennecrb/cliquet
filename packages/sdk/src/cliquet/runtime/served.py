@@ -18,7 +18,7 @@ from cliquet.context import Caller
 from cliquet.errors import Denied, SafeError
 from cliquet.outcomes import Engine
 from cliquet.roles import Access, access
-from cliquet.store import GitStore
+from cliquet.store import GitStore, Gone
 from cliquet.worker import Worker
 
 from .declared import Declared
@@ -40,10 +40,6 @@ class Replaced(SafeError):
     data no more: the new version may keep it in another form, or under other rules."""
 
     passes = True
-
-
-class Deleted(SafeError):
-    """The app was deleted while a call ran, which then failed for want of its files."""
 
 
 class ServedApp:
@@ -102,15 +98,16 @@ class ServedApp:
             raise Replaced("the app was published again before this could be done")
 
     @contextmanager
-    def until_deleted(self) -> Generator[None]:
-        """Raise `Deleted` in place of what fails in the block, once the app is deleted: a call
-        then fails in as many ways as it reads and writes files, and its app isn't to blame."""
+    def until_gone(self) -> Generator[None]:
+        """Raise `Gone` in place of what fails in the block, once the app was moved to another
+        address or deleted: a call then fails in as many ways as it reads and writes files, and
+        its app isn't to blame."""
         try:
             yield
         except Exception as error:
             if self.store.exists():
                 raise
-            raise Deleted("the app was deleted") from error
+            raise Gone from error
 
     def is_owner(self, caller: Caller) -> bool:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""

@@ -1,4 +1,5 @@
 import errno
+import fcntl
 import json
 import logging
 import subprocess
@@ -11,7 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cliquet.commits import effect_value, freed_value, key_mention
-from cliquet.store import FULL_ID, GitFailed, GitStore, Moved, scratch_repository
+from cliquet.store import FULL_ID, GitFailed, GitStore, Gone, Moved, scratch_repository
 
 NOW = datetime(2026, 11, 10, 18, 30, tzinfo=ZoneInfo("Europe/Paris"))
 BRANCH = "refs/app/transactions/t-0123456789abcdef"
@@ -792,3 +793,45 @@ def test_what_an_app_declares_is_read_from_the_tree_of_each_commit(tmp_path: Pat
     # Plain names are read as `read` reads them, and nothing at no commit.
     assert store.read_declared(first, ["notes.txt"]) == store.read(first, ("notes.txt",))
     assert store.read_declared(None, declared) == {}
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_write_that_waited_while_the_repository_moved_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: bool
+) -> None:
+    folder, elsewhere = tmp_path / "app", tmp_path / "moved"
+    folder.mkdir()
+    store = GitStore(scratch_repository(folder, {"log.txt": b"start\n"}))
+    real = fcntl.flock
+
+    def flock(handle: int, operation: int) -> None:
+        """Take the lock once the repository moved, and maybe another came where it was."""
+        folder.rename(elsewhere)
+        if again:
+            store.git_dir.mkdir(parents=True)
+            (store.git_dir / "app.lock").touch()
+        real(handle, operation)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(fcntl, "flock", flock)
+        with pytest.raises(Gone, match="moved to another address"), store.write_lock():
+            pytest.fail("the lock of a repository that moved was held")
+    assert folder.exists() == again
+    if not again:
+        # So is one that comes after, which makes no folder either.
+        with pytest.raises(Gone, match="moved to another address"), store.write_lock():
+            pytest.fail("the lock of a repository that moved was held")
+        assert not folder.exists()
+    with GitStore(elsewhere / "data").write_lock():
+        pass
+
+
+def test_a_store_never_makes_the_folder_its_data_is_in(tmp_path: Path) -> None:
+    scratch_repository(tmp_path, {})
+    with pytest.raises(Gone, match="moved to another address"):
+        GitStore(tmp_path / "gone" / "data")
+    with pytest.raises(Gone, match="moved to another address"):
+        GitStore(tmp_path / "gone", make=False)
+    assert not (tmp_path / "gone").exists()
+    # The data's own folder is, as git keeps none that is empty.
+    assert GitStore(tmp_path / "fresh").data_dir.is_dir()

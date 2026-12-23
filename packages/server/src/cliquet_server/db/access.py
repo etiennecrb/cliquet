@@ -1,7 +1,7 @@
 """Who reaches which app: the one rule that grants access, which every check and every list
 reads, and what goes when an app does."""
 
-from sqlalchemy import Select, String, cast, delete, null, or_, select, union_all
+from sqlalchemy import Select, String, cast, delete, null, or_, select, union_all, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Subquery
 
@@ -16,6 +16,7 @@ from .tables import (
     Membership,
     Person,
     Share,
+    Token,
     TokenApp,
     Webhook,
 )
@@ -125,6 +126,26 @@ def drop_access(session: Session, apps: Select[int]) -> None:
     called about apps on their way out."""
     for table in _ACCESS:
         session.execute(delete(table).where(table.app_id.in_(apps)))
+
+
+def move_access(session: Session, app_id: int, old_id: int, new_id: int) -> None:
+    """Take away what follows no app from its owner `old_id` to `new_id`: its webhooks, either
+    one's own roles and shares in it, the old one's tokens' limits to it, and its shares with the
+    groups the new one isn't a member of, as only members share with a group. The other groups'
+    are the new owner's from now on."""
+    session.execute(delete(Webhook).where(Webhook.app_id == app_id))
+    for table in (Membership, Share):
+        own = table.person_id.in_((old_id, new_id))
+        session.execute(delete(table).where(table.app_id == app_id, own))
+    tokens = select(Token.id).where(Token.person_id == old_id)
+    limits = delete(TokenApp).where(TokenApp.app_id == app_id, TokenApp.token_id.in_(tokens))
+    session.execute(limits)
+    groups = select(GroupMember.group_id).where(
+        GroupMember.person_id == new_id, GroupMember.accepted_at.is_not(None)
+    )
+    shared = GroupShare.app_id == app_id
+    session.execute(delete(GroupShare).where(shared, GroupShare.group_id.not_in(groups)))
+    session.execute(update(GroupShare).where(shared).values(shared_by_id=new_id))
 
 
 def _held(person_id: int, only_group: str | None = None) -> Subquery:

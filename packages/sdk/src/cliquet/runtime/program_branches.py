@@ -1,5 +1,6 @@
 """The branches programs run on: one per run, dropped when the run ends."""
 
+import logging
 import re
 import secrets
 import threading
@@ -8,7 +9,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from cliquet.store import StoreError
+
 from .served import ServedApp
+
+_log = logging.getLogger(__name__)
 
 # Where a program's run keeps its calls' commits: one branch per run, named by when it began.
 PROGRAM_BRANCHES = "refs/app/programs/"
@@ -31,7 +36,9 @@ class ProgramBranches:
     def opened(self, base: str | None) -> Generator[str]:
         """A branch for a program's run from `base`, live in this process until the run ends,
         then dropped: what the run kept is on HEAD. With no data yet, the branch is made by its
-        first commit."""
+        first commit. One that can't be dropped is logged, never raised in place of what the run
+        answers: the app may have moved since the write lock was let go. A later program's
+        `sweep` drops it."""
         store = self.app.store
         name = f"{PROGRAM_BRANCHES}p-{int(self.app.now().timestamp())}-{secrets.token_hex(8)}"
         # Made before it is marked live: a sweep meanwhile spares it, named as begun now.
@@ -44,6 +51,8 @@ class ProgramBranches:
         finally:
             try:
                 store.drop(name)
+            except (OSError, StoreError) as error:
+                _log.warning("could not drop %s in %s: %s", name, store.git_dir, error)
             finally:
                 with _LIVE_LOCK:
                     _LIVE.discard((store.git_dir, name))

@@ -12,6 +12,7 @@ from cliquet_server.candidate import Migrated, migrate, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, SandboxError
+from cliquet_server.moves import MoveUnsettled
 from cliquet_server.settings import Settings, has_web_sign_in
 
 from .drafts import Drafts
@@ -65,7 +66,18 @@ class Workshop:
         info = self.apps.database.app(login, app)
         if info is None:
             raise BuilderError(no_such_app(app))
+        # Before its files are read: a draft would start from none.
+        self.settle(login, app)
         return info
+
+    def settle(self, login: str, app: str) -> None:
+        """Settle a move of the app that was cut off, if one was, before its files or its draft
+        are touched, or raise a BuilderError saying why it can't be."""
+        try:
+            with self.apps.moves.settled((login, app)):
+                pass
+        except MoveUnsettled as unsettled:
+            raise BuilderError(str(unsettled)) from None
 
     def ensure_draft(self, login: str, app: str, info: AppInfo | None = None) -> AppInfo:
         """The app, with a draft: a published app's draft starts from its live code."""

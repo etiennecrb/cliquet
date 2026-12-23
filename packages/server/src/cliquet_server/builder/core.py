@@ -22,6 +22,7 @@ from cliquet_server.apps import Apps
 from cliquet_server.clock import utc_now
 from cliquet_server.db import APP_NAME, ERRORS_KEPT, ERRORS_KEPT_FOR, AppExists, AppInfo
 from cliquet_server.executor import Picture
+from cliquet_server.moves import MoveUnsettled
 from cliquet_server.settings import Settings
 
 from . import docs
@@ -110,12 +111,14 @@ class Builder:
             )
         files = self._template_files(app)
         try:
-            self.apps.database.create_app(login, app, utc_now(), made_for_group=group)
+            self.apps.create(login, app, utc_now(), made_for_group=group)
         except AppExists:
             raise BuilderError(
                 f"You already have an app named {app}. Change its files with build_app, "
                 "or choose another name."
             ) from None
+        except MoveUnsettled as unsettled:
+            raise BuilderError(str(unsettled)) from None
         try:
             self.drafts.start(login, app, files)
         except BaseException:
@@ -172,6 +175,8 @@ class Builder:
                 pass
         # A publish holds the draft's lock until the app is live: delete it after.
         with self.drafts.locked(login, app):
+            # Before its draft goes: one whose files can't be found is left as it is.
+            self.workshop.settle(login, app)
             self.previews.stop(login, app)
             self.drafts.remove(login, app)
             self.apps.delete(login, app, in_sandbox=in_sandbox)

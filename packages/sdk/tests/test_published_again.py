@@ -147,7 +147,8 @@ def test_a_call_of_an_app_deleted_meanwhile_says_so(rt: Runtime, caplog: Any) ->
         answer = server.call(name, arguments)
         assert answer.is_error
         assert [part.text for part in answer.content if part.type == "text"] == [
-            "Not done: the app was deleted. Nothing was changed."
+            "Not done: the app was moved to another address or deleted meanwhile, so this call "
+            "changed nothing. List your apps to find it."
         ]
     assert unexpected(caplog) == []
 

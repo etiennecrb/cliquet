@@ -128,4 +128,4 @@ Cliquet never calls the sign-in provider: it only forgets the person's identity.
 
 - **A Docker container is broken:** run the same command, then restart the server, which otherwise keeps using the container it holds. The owner's next call sets up a new one.
 
-- **Back up `/data`**, which holds `server.db` and every app's repository, in `apps/<login>/<app>/`.
+- **Back up `/data`**, which holds `server.db`, every app's repository, in `apps/<login>/<app>/`, and a note of each [move](embed.md#move-an-app) under way, in `moves/`.

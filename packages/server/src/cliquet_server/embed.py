@@ -5,11 +5,13 @@ The embedding app signs its people in itself, and nobody signs in on Cliquet's w
 `CLIQUET_EMBED_TOKEN`, which it sends as `Authorization: Bearer <secret>` with every request under
 `/embed/`, and which acts as anyone on the server: it makes a person's account by email, mints
 tokens that act as that person, revokes them, and deletes the account. It makes groups too, with
-no managers, chooses their members, already accepted, and shares an app with one for its owner. A
-person's errors name them by login: the embedding app knows its people, so what an invitation
-hides of an email is no secret here. Each token it mints is named `embed: <name>`, which no
-person's own token may be, so the history of an app says which changes it made. Everything is
-JSON, and every error is `{"error": "<what was wrong and what to do>"}`.
+no managers, chooses their members, already accepted, and shares an app with one for its owner. It
+moves an app to another account, with its data and history, as before its owner's is deleted: only
+this API can, never a person or an agent. A person's errors name them by login: the embedding app
+knows its people, so what an invitation hides of an email is no secret here. Each token it mints
+is named `embed: <name>`, which no person's own token may be, so the history of an app says which
+changes it made. Everything is JSON, and every error is
+`{"error": "<what was wrong and what to do>"}`.
 
 The secret is compared in constant time, first. Then each request counts against the
 server's limits of calls: one with the right secret under `embed`, and one without it under
@@ -34,20 +36,23 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from cliquet.tools import MAX_APP_NAME
 from cliquet_server import person_tokens, sharing
 from cliquet_server import tokens as api_tokens
 from cliquet_server.accounts import Accounts
-from cliquet_server.apps import Apps, AppStarting
+from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import Refusal
 from cliquet_server.callers import bearer, unauthorized
 from cliquet_server.clock import iso
 from cliquet_server.db import (
+    APP_NAME,
     AppInfo,
     EmailTaken,
     GroupInfo,
     GroupRefused,
     LoginRefused,
     LoginTaken,
+    MoveRefused,
     PersonInfo,
     Right,
     TokenInfo,
@@ -122,6 +127,16 @@ class _Share(BaseModel):
     role: str | None = None
 
 
+class _Move(BaseModel):
+    """What `POST /embed/apps/{owner}/{app}/move` takes: the new owner's login, and the app's
+    name there, left out to keep its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner: str
+    name: str | None = None
+
+
 class _Refused(Exception):
     """A request the API answers with an error: its status and the sentence that says why."""
 
@@ -160,6 +175,7 @@ class EmbedApi:
                 Route(member, answer(self.remove_member), methods=["DELETE"]),
                 Route(shared, answer(self.share), methods=["PUT"]),
                 Route(shared, answer(self.unshare), methods=["DELETE"]),
+                Route("/apps/{owner}/{app}/move", answer(self.move), methods=["POST"]),
             ],
             exception_handlers={HTTPException: _no_route},
         )
@@ -438,13 +454,41 @@ class EmbedApi:
         await self._run(self.database.unshare_from_group, owner, app, name, role)
         return Response(status_code=204)
 
+    async def move(self, request: Request, owner: str, app: str) -> Response:
+        """`POST /embed/apps/{owner}/{app}/move`: make the owner's published app another
+        person's, with its data, its history and the people who hold a role in it, and answer
+        its new address. A refusal changes nothing. Sent again after a stop, it finishes the
+        move."""
+        wanted = await _body(request, _Move)
+        if wanted.name is not None and not APP_NAME.fullmatch(wanted.name):
+            raise _Refused(
+                400,
+                f"{wanted.name!r} isn't an app's name: give at most {MAX_APP_NAME} lower case "
+                "letters, digits, - or _, starting with a letter.",
+            )
+        await self._app(owner, app)
+        name = app if wanted.name is None else wanted.name
+        try:
+            moved = await self._run(self.accounts.move_app, owner, app, wanted.owner, name)
+        except MoveRefused as refused:
+            raise _Refused(409, str(refused)) from None
+        except UnknownApp:
+            # It moved or was deleted meanwhile.
+            raise _no_app(owner, app) from None
+        return JSONResponse({"app": f"{moved.login}/{moved.name}", "owner": moved.login})
+
     async def _app(self, owner: str, name: str) -> AppInfo:
         """The owner's app. Raises `_Refused` with 404 when there is none."""
         await self._live(owner)
         found = await self._run(self.database.app, owner, name)
         if found is None:
-            raise _Refused(404, f"{owner} has no app {name!r}: check its name.")
+            raise _no_app(owner, name)
         return found
+
+
+def _no_app(owner: str, name: str) -> _Refused:
+    """Why a request for an app its owner doesn't have is refused."""
+    return _Refused(404, f"{owner} has no app {name!r}: check its name.")
 
 
 def _no_group(name: str, status: int = 404) -> _Refused:
@@ -518,8 +562,8 @@ async def _no_route(request: Request, exc: Exception) -> Response:
         return _error(405, f"{request.method} isn't taken at {request.url.path}.", exc.headers)
     return _error(
         exc.status_code,
-        f"There is nothing at {request.url.path}: the API is under {PATH}/people/<login> "
-        f"and {PATH}/groups/<name>.",
+        f"There is nothing at {request.url.path}: the API is under {PATH}/people/<login>, "
+        f"{PATH}/groups/<name> and {PATH}/apps/<owner>/<app>.",
     )
 
 
