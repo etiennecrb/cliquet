@@ -27,7 +27,7 @@ from .needs_you import count_needs_you, role_work
 from .program_calls import A_REFERENCE, PROGRAM_BUILT_INS
 from .program_run import NO_FILES
 from .programs import KEPT_CHANGING
-from .served import EVERYONE, Everyone, Replaced
+from .served import EVERYONE, Deleted, Everyone, Replaced
 from .writes import with_claims
 
 __all__ = [
@@ -41,6 +41,7 @@ __all__ = [
     "PROGRAM_BUILT_INS",
     "Caller",
     "Committed",
+    "Deleted",
     "Everyone",
     "Executed",
     "Handling",

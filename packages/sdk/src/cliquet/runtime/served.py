@@ -41,6 +41,10 @@ class Replaced(SafeError):
     passes = True
 
 
+class Deleted(SafeError):
+    """The app was deleted while a call ran, which then failed for want of its files."""
+
+
 class ServedApp:
     """The app one runtime serves.
 
@@ -95,6 +99,17 @@ class ServedApp:
         commit its code is of can tell: any other may run code nobody committed."""
         if self._committed and self._code_of(head) != self.code:
             raise Replaced("the app was published again before this could be done")
+
+    @contextmanager
+    def until_deleted(self) -> Generator[None]:
+        """Raise `Deleted` in place of what fails in the block, once the app is deleted: a call
+        then fails in as many ways as it reads and writes files, and its app isn't to blame."""
+        try:
+            yield
+        except Exception as error:
+            if self.store.exists():
+                raise
+            raise Deleted("the app was deleted") from error
 
     def is_owner(self, caller: Caller) -> bool:
         """Whether the caller is the app's owner: the person whose app it is, never a role."""

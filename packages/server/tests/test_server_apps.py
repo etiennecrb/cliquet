@@ -27,6 +27,8 @@ from .server_helpers import (
     example_code,
     example_data,
     fail_first_end,
+    text,
+    unexpected,
 )
 
 
@@ -316,6 +318,25 @@ def test_the_version_before_writes_nothing_once_a_new_one_is_live(shop, apps) ->
     assert isinstance(
         apps.live("etienne", "shop").runtime.call(OWNER, "set_price", price), Committed
     )
+
+
+def test_a_call_under_way_when_its_app_is_deleted_says_so(
+    shop, apps, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = apps.executor.sandbox("etienne")
+    run = client.run
+
+    def deleted(*args: Any) -> Any:
+        # The owner deletes the app while the action runs, which stops the action's worker.
+        monkeypatch.setattr(client, "run", run)
+        apps.delete("etienne", "shop")
+        return {"error": {"kind": "failed", "message": "the worker stopped during the call"}}
+
+    monkeypatch.setattr(client, "run", deleted)
+    answer = AppServer(shop.runtime, OWNER).call("set_price", {"sku": "TEA-SEN", "price": "9.00"})
+    assert text(answer) == "Not done: the app was deleted. Nothing was changed."
+    assert unexpected(caplog) == []
+    assert not apps.repo("etienne", "shop").folder.exists()
 
 
 def test_a_sandbox_is_sent_the_code_of_the_version_it_lost(

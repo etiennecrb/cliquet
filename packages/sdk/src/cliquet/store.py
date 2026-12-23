@@ -288,6 +288,10 @@ class GitStore:
 
     # Reading
 
+    def exists(self) -> bool:
+        """Whether the repository is still there: that of an app deleted since is not."""
+        return self.git_dir.is_dir()
+
     def head(self, ref: str = "HEAD") -> str | None:
         """The commit `ref` points at, or None when there is none, such as in a new repository.
         One whose object git lost is answered too: what reads it fails, and never finds no data."""

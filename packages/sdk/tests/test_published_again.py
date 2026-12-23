@@ -1,11 +1,13 @@
-"""An app published again while the version before still has calls under way: that version's code
-changes nothing any more."""
+"""An app published again, or deleted, while it still has calls under way: the code of the version
+before changes nothing any more."""
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import unexpected
 from inbox_app import Desk, desk_at
 from test_runtime import LOG_APP, NOW, OWNER, READER, branches, data, git, make_app
 from test_runtime_programs import execute
@@ -125,6 +127,29 @@ def test_a_change_says_which_code_made_it(rt: Runtime) -> None:
     publish(rt, app=LOG_APP)
     late.call(OWNER, "append", {"line": "one"})
     assert f"App-Code: {code}" in git(rt.store.root, "log", "-1", "--format=%B").splitlines()
+
+
+def test_a_call_of_an_app_deleted_meanwhile_says_so(rt: Runtime, caplog: Any) -> None:
+    server = AppServer(rt, OWNER)
+    real = rt.engine.run_action
+
+    def deleted(*args: Any, **kwargs: Any) -> Any:
+        shutil.rmtree(rt.store.root)
+        return real(*args, **kwargs)
+
+    rt.engine.run_action = deleted  # ty: ignore[invalid-assignment]
+    # The call under way, then one that was waiting for it, and a read.
+    for name, arguments in (
+        ("append", {"line": "one"}),
+        ("append", {"line": "two"}),
+        ("lines", {}),
+    ):
+        answer = server.call(name, arguments)
+        assert answer.is_error
+        assert [part.text for part in answer.content if part.type == "text"] == [
+            "Not done: the app was deleted. Nothing was changed."
+        ]
+    assert unexpected(caplog) == []
 
 
 @pytest.fixture
