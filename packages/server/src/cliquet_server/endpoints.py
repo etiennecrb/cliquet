@@ -54,10 +54,7 @@ from cliquet_server.inputs import References
 from cliquet_server.limiter import Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.roles import NO_ROLE, caller_role, role_of
-from cliquet_server.sandbox_time import (
-    PROGRAM_GRACE,
-    OverBudget,
-)
+from cliquet_server.sandbox_time import PROGRAM_GRACE, OverBudget
 from cliquet_server.settings import Settings
 
 # What an error of an app kept before any tool was called names as its tool: a refusal of the

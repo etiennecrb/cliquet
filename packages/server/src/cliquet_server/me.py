@@ -50,11 +50,7 @@ from cliquet_server.access_tools import add_access_tools
 from cliquet_server.admission import app_key, own_sandbox_refusal
 from cliquet_server.app_auth import has_web_sign_in
 from cliquet_server.app_bar import BAR, app_bar
-from cliquet_server.apps import (
-    Apps,
-    AppStarting,
-    UnknownApp,
-)
+from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import (
     App,
     Arguments,
