@@ -96,13 +96,6 @@ def status(state: State, holds: Holds, now: datetime) -> str:
     return state.status
 
 
-def effect_of(key: str) -> str | None:
-    """The effect a key is of, `tell_customer` for `tell_customer:d-7`, or None when its text
-    can't name one, and so a folder."""
-    effect = key.partition(":")[0]
-    return effect if claim_rules.KIND_NAME.fullmatch(effect) else None
-
-
 class Outbox:
     """The effects of one repository. `save`, `settle`, `asked` and `free` write, under the
     runtime's lock; `load`, `open` and `done` only read, and take none."""
@@ -121,7 +114,7 @@ class Outbox:
     def _paths(self, key: str) -> tuple[Path, Path] | None:
         """Where the state of `key` is while open, and once closed: None for a key no effect
         can have."""
-        effect = effect_of(key)
+        effect = claim_rules.key_kind(key)
         if effect is None:
             return None
         name = hashed(key)

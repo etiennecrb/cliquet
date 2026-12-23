@@ -207,7 +207,7 @@ class Effects:
             raise InvalidArguments("key must be an effect's key, such as tell_customer:d-7.")
         state = (
             self.app.outbox.asked(self.app.store, key)
-            if fx.effect_of(key) in self.app.declared.effects
+            if claim_rules.key_kind(key) in self.app.declared.effects
             else None
         )
         if state is None or not self._sees_state(caller, state):
@@ -225,7 +225,9 @@ class Effects:
 
     def state(self, key: str) -> fx.State | None:
         """The state of `key` if it is one of the app's effects' and has one."""
-        return self.app.outbox.load(key) if fx.effect_of(key) in self.app.declared.effects else None
+        if claim_rules.key_kind(key) not in self.app.declared.effects:
+            return None
+        return self.app.outbox.load(key)
 
     def visible(self, caller: Caller, done: bool = True) -> list[fx.State]:
         """The effects the caller may see: the open ones, and with `done`, the latest

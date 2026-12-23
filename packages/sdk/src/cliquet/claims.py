@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TypeIs
 
 from cliquet import claim_rules
-from cliquet.dropped import Dropped, claimable_of
+from cliquet.dropped import Dropped
 from cliquet.outcomes import InvalidArguments, Refusal
 from cliquet.records import read_record, read_records, write_json
 
@@ -118,7 +118,9 @@ class Record:
         """The keys it drops when it ends: those it holds that no change completed, of the
         claimables in `completes`, those some action completes."""
         return [
-            key for key in self.keys if key not in self.completed and claimable_of(key) in completes
+            key
+            for key in self.keys
+            if key not in self.completed and claim_rules.key_kind(key) in completes
         ]
 
 

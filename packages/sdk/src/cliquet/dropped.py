@@ -45,13 +45,6 @@ class Item:
         return datetime.fromisoformat(self.since)
 
 
-def claimable_of(key: str) -> str | None:
-    """The claimable a key is of, `investigation` for `investigation:r-12`, or None when its
-    text can't name one, and so a folder."""
-    claimable = key.partition(":")[0]
-    return claimable if claim_rules.KIND_NAME.fullmatch(claimable) else None
-
-
 class Dropped:
     """The dropped items of one repository. `add` and `remove` write, under the runtime's
     lock; the rest only read, and take none."""
@@ -62,7 +55,7 @@ class Dropped:
     def path(self, key: str) -> Path | None:
         """Where the item of `key` is, whether or not there is one: None for a key no claim
         can hold."""
-        claimable = claimable_of(key)
+        claimable = claim_rules.key_kind(key)
         if claimable is None:
             return None
         return self.folder / claimable / hashed(key)
