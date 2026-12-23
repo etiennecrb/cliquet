@@ -12,7 +12,7 @@ from starlette.testclient import TestClient
 from test_runtime import LOG_APP, OWNER, make_app
 
 from cliquet import limits, preview
-from cliquet.limits import read_body
+from cliquet.bodies import read_body
 from cliquet.mcp_server import AppServer
 
 
