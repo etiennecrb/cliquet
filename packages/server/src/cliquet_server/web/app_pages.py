@@ -42,7 +42,6 @@ from .common import (
     Site,
     addresses,
     app_identity,
-    content_length,
     foreign_call,
     form_expired,
     form_value,
@@ -52,6 +51,7 @@ from .common import (
     readable_size,
     readable_time,
     refusal_text,
+    states_size,
     to_login,
 )
 
@@ -293,18 +293,15 @@ class AppPages:
 
         if request.scope.get(TOO_LARGE):
             return await refused(_TOO_MUCH, 413)
-        try:
-            length = content_length(request.headers)
-        except ValueError:
-            length = None
-        if length is None:
+        if not states_size(request):
             return problem(request, 411, "The form has no size", "Send it from the inbox page.")
         try:
             async with request.form(
                 max_files=MAX_INBOX_FILES + _SPARE_FILES, max_fields=8, max_part_size=_MAX_FIELD
             ) as form:
-                if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-                    return form_expired(request)
+                expired = self.site.expired(request, form)
+                if expired is not None:
+                    return expired
                 given = InboxForm(
                     kind=form_value(form.get("kind")),
                     subject=form_value(form.get("subject")),

@@ -9,7 +9,6 @@ from typing import Any
 from urllib.parse import quote
 
 import anyio
-from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -69,7 +68,6 @@ from .common import (
     Site,
     addresses,
     ago,
-    form_expired,
     form_value,
     manage_context,
     manage_header,
@@ -150,7 +148,7 @@ class Console:
 
     async def accept_share(self, request: Request) -> Response:
         """Accept an app shared with the signed-in person: open it if asked, else go home."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -166,7 +164,7 @@ class Console:
 
     async def decline_share(self, request: Request) -> Response:
         """Decline an app someone shared with the signed-in person."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, _form = posted
@@ -177,17 +175,6 @@ class Console:
         if not declined:
             return _nothing_waits(request, login, name)
         return RedirectResponse("/?notice=declined", status_code=303)
-
-    async def _posted(self, request: Request) -> tuple[PersonInfo, FormData] | Response:
-        """The signed-in person and the form they sent with its token, or the answer that
-        refuses them: sign-in first, or the page of a form that expired."""
-        person = await self.auth.person(request)
-        if person is None:
-            return to_login(request)
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
-        return person, form
 
     async def build(self, request: Request) -> Response:
         """Where the build page was: the home page's guide to building an app."""
@@ -224,7 +211,7 @@ class Console:
 
     async def make_token(self, request: Request) -> Response:
         """Make a named token, and show it this once."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -279,7 +266,7 @@ class Console:
 
     async def revoke_token(self, request: Request) -> Response:
         """Revoke one of the person's tokens."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, _form = posted
@@ -444,9 +431,9 @@ class Console:
         if isinstance(found, Response):
             return found
         person, info = found
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
+        form = await self.site.form(request)
+        if isinstance(form, Response):
+            return form
         login, name = info.login, info.name
         typed = form_value(form.get("name"))
         if typed != name:
@@ -522,9 +509,9 @@ class Console:
         if isinstance(found, Response):
             return found
         person, live = found
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
+        form = await self.site.form(request)
+        if isinstance(form, Response):
+            return form
         login, name = live.info.login, live.info.name
         if self.builder_core is None:
             return no_such_app(request, login, name)
@@ -591,9 +578,9 @@ class Console:
         if isinstance(found, Response):
             return found
         person, live = found
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
+        form = await self.site.form(request)
+        if isinstance(form, Response):
+            return form
         login, name = live.info.login, live.info.name
         commit = request.path_params["commit"]
         entry = await anyio.to_thread.run_sync(change_entry, live.runtime.store, commit)
@@ -768,7 +755,7 @@ class Console:
         if isinstance(found, Response):
             return found
         person, live = found
-        form = await self._form(request)
+        form = await self.site.form(request)
         if isinstance(form, Response):
             return form
         role = form_value(form.get("role")) or None
@@ -802,7 +789,7 @@ class Console:
         found = await self.site.owner_of(request)
         if isinstance(found, Response):
             return found
-        form = await self._form(request)
+        form = await self.site.form(request)
         if isinstance(form, Response):
             return form
         _person, info = found
@@ -811,13 +798,6 @@ class Console:
         gone = await forget_webhook(self.apps, calls, login, name, request.path_params["webhook"])
         notice = "deleted" if gone else "missing"
         return RedirectResponse(f"/manage/{login}/{name}/webhooks?notice={notice}", 303)
-
-    async def _form(self, request: Request) -> FormData | Response:
-        """The form the owner sent, with its token, or the page that refuses it."""
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
-        return form
 
     async def _webhooks_page(
         self,
@@ -965,9 +945,10 @@ class Console:
         person, live = found
         form = await request.form()
         partial = request.headers.get("HX-Request") == "true"
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
+        expired = self.site.expired(request, form)
+        if expired is not None:
             if not partial:
-                return form_expired(request)
+                return expired
             code, message = None, "The form expired. Reload the page and try again."
         else:
             code, message = await change(live, form)

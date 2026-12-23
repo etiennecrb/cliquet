@@ -19,7 +19,6 @@ from .common import (
     Site,
     app_identity,
     day,
-    form_expired,
     form_value,
     roles_by_app,
     to_login,
@@ -53,12 +52,10 @@ class AccountPage:
         """Ask the sign-in provider to send the signed-in person their verification email
         again, then go back where they were, which says what came of it. One whose time to
         verify their email is over asks too: they need it most."""
-        person = await self.auth.person(request, even_locked_out=True)
-        if person is None:
-            return to_login(request)
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
+        posted = await self.site.posted(request, even_locked_out=True)
+        if isinstance(posted, Response):
+            return posted
+        person, form = posted
         emails = self.auth.emails
         if emails is None:
             return no_page(request)
@@ -71,12 +68,10 @@ class AccountPage:
     async def delete(self, request: Request) -> Response:
         """Delete the signed-in person's account, once they typed their login exactly, and sign
         them out: one whose time to verify their email is over too."""
-        person = await self.auth.person(request, even_locked_out=True)
-        if person is None:
-            return to_login(request)
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
+        posted = await self.site.posted(request, even_locked_out=True)
+        if isinstance(posted, Response):
+            return posted
+        person, form = posted
         if form_value(form.get("login")) != person.login:
             refusal = (
                 f"Nothing was deleted: type your login, {person.login}, exactly as it is, to "

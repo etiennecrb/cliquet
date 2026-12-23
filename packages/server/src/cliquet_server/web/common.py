@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import anyio
+from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
@@ -51,9 +52,18 @@ def content_length(headers: Mapping[str, str]) -> int | None:
     return int(length)
 
 
+def states_size(request: Request) -> bool:
+    """Whether the request states its body's size, as a browser does for a form with a file. A
+    body without one is counted as it comes, up to `MAX_BODY`."""
+    try:
+        return content_length(request.headers) is not None
+    except ValueError:
+        return False
+
+
 class Site:
-    """What every page needs: the apps, the settings and the sign-in, and what limits the
-    calls of the apps' screens, if anything does."""
+    """What every page needs: the apps, the settings and the sign-in, the checks of a form, and
+    what limits the calls of the apps' screens, if anything does."""
 
     def __init__(
         self,
@@ -108,6 +118,30 @@ class Site:
         logged(refusal, limits.logged, who)
         headers = {"Retry-After": str(refusal.retry_after)}
         yield JSONResponse({"error": why(refusal, what)}, status_code=429, headers=headers)
+
+    async def posted(
+        self, request: Request, *, even_locked_out: bool = False
+    ) -> tuple[PersonInfo, FormData] | Response:
+        """The signed-in person and the form they sent with its token, or the answer that
+        refuses them: sign-in first, or the page of a form that expired."""
+        person = await self.auth.person(request, even_locked_out=even_locked_out)
+        if person is None:
+            return to_login(request)
+        form = await self.form(request)
+        return form if isinstance(form, Response) else (person, form)
+
+    async def form(self, request: Request) -> FormData | Response:
+        """The form the person sent, with its token, or the page that refuses it."""
+        form = await request.form()
+        expired = self.expired(request, form)
+        return form if expired is None else expired
+
+    def expired(self, request: Request, form: FormData) -> Response | None:
+        """The page that refuses a form whose token isn't this session's, or None. Every form is
+        checked here before anything in it is read."""
+        if self.auth.csrf_ok(request, form.get("csrf")):
+            return None
+        return form_expired(request)
 
     async def console(
         self,
