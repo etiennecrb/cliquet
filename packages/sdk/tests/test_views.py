@@ -1081,14 +1081,16 @@ def test_a_value_of_another_type_is_told_as_any_other_mistake() -> None:
 def test_a_value_nested_too_deep_to_quote_is_told_as_no_json() -> None:
     chart = '{"kind": "bar", "labels": ["a"], "series": [{"name": "Food", "values": [1]}], '
     grid = '{"columns": [{"field": "title"'
-    # Python reads JSON deeper than it writes it, by an amount that depends on the machine.
-    for depth in range(20_000, 60_000, 2_500):
+    # Python reads JSON a little deeper than it writes it: at some of these depths, it reads the
+    # value and can't quote it.
+    for depth in range(3_000, 12_000, 200):
         deep = '{"a":' * depth + "1" + "}" * depth
         for name, value in (
             ("data-chart", f'{chart}"format": {deep}}}'),
             ("data-grid", f'{grid}, "edit": {deep}}}], "rows": []}}'),
         ):
-            problems, _ = check([["div", {name: value}]], {}, MANIFEST, "staff", "till")
+            tree = [["div", {name: value}]]
+            problems, _ = on_a_small_stack(check, tree, {}, MANIFEST, "staff", "till")
             assert len(problems) == 1
 
 
