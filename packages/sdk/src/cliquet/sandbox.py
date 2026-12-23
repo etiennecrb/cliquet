@@ -37,6 +37,7 @@ import tempfile
 import threading
 import time
 import zlib
+from collections import defaultdict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -168,7 +169,9 @@ class WorkerPool:
         self.timeout = timeout
         self.cpu_seconds = cpu_seconds
         self._workers: dict[Path, _Warm] = {}
-        self._starting: dict[Path, threading.Lock] = {}
+        # One lock per version, held by the call that starts its worker. Never dropped: a call
+        # that still waited for it would start a worker beside the next call's.
+        self._starting: defaultdict[Path, threading.Lock] = defaultdict(threading.Lock)
         # The owner of each program whose process is starting, by the program's key.
         self._programs_starting: dict[Path, str | None] = {}
         self._lock = threading.Lock()
@@ -320,7 +323,7 @@ class WorkerPool:
                     retired = self._workers.pop(folder)
                     warm = None
                 if warm is None:
-                    gate = self._starting.setdefault(folder, threading.Lock())
+                    gate = self._starting[folder]
             if retired is not None:
                 _retire(retired)
             if warm is not None:
@@ -339,7 +342,6 @@ class WorkerPool:
                     # each keeps room for one.
                     victims = self._make_room(starter.owner) or []
                     self._workers[folder] = new
-                    self._starting.pop(folder, None)
             for victim in victims:
                 _retire(victim)
             return new
