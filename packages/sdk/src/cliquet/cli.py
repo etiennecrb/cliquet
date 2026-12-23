@@ -11,10 +11,13 @@ import getpass
 import hashlib
 import json
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Generator
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -358,14 +361,34 @@ def _serve(
     who = f"{caller.id} ({caller.role})" if caller.role else caller.id
     where = f"http://{http[0]}:{http[1]}/mcp" if http else "stdio"
     print(f"{runtime.manifest['name']}: serving as {who} on {where}.", file=sys.stderr)
-    try:
+    with _cleaned_up(runtime.close):
         if http:
             serve_http(server, *http)
         else:
             serve_stdio(server)
-    finally:
-        runtime.close()
     return 0
+
+
+@contextlib.contextmanager
+def _cleaned_up(clean: Callable[[], None]) -> Generator[None]:
+    """Call `clean` once the command is done, or told to stop: SIGTERM would otherwise end it
+    at once, and leave its copies of the app's data on the disk. Only for a command whose own
+    thread runs none of the app's code, which could hold what `clean` waits for."""
+
+    def stopped(*_: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        try:
+            clean()
+        finally:
+            signal.raise_signal(signal.SIGTERM)
+
+    before = signal.signal(signal.SIGTERM, stopped)
+    try:
+        yield
+    finally:
+        # Put back first, so that it never cleans up in the middle of itself.
+        signal.signal(signal.SIGTERM, before)
+        clean()
 
 
 def _programs() -> Interpreter | None:
@@ -480,7 +503,12 @@ def _preview(
             clock=running_from(now) if now is not None else None,
         )
         caller = runtime.caller(caller_id, _serve_role(manifest, role))
-        try:
+
+        def clean() -> None:
+            runtime.close()
+            shutil.rmtree(scratch, ignore_errors=True)
+
+        with _cleaned_up(clean):
             server = AppServer(runtime, caller)
             available = [tool.name for tool in server.views]
             if requested:
@@ -528,8 +556,6 @@ def _preview(
             for view in views:
                 print(f"  http://{host}:{port}/?view={view}{dark}", file=sys.stderr)
             serve_preview(server, host, port, views)
-        finally:
-            runtime.close()
     return 0
 
 
