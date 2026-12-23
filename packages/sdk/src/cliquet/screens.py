@@ -2081,136 +2081,176 @@ def _checked(
         checking.tell("the screen's arguments aren't a JSON object")
         return checking
     checking.open_view(view)
-    ids: dict[str, int] = {}
-    labelled_for: set[str] = set()
-    fields: list[tuple[list[Any], list[list[Any]]]] = []
-    # What the tabs', the popovers' and the stats' checks read, gathered on the way.
-    # A tablist is read with the others in its parent, the parents in order.
-    tablists: list[tuple[int, list[Any], list[Any]]] = []
-    tab_parts: list[list[Any]] = []
-    popovers: list[list[Any]] = []
-    stats: list[list[Any]] = []
-    root = ["body", {}, *body]
-    order = {id(root): -1}
+    found = _Found(body)
     for node, around in _elements(body):
-        tag, attributes = node[0], node[1]
-        order[id(node)] = len(order)
-        aria = _role(node)
-        if aria == "tablist":
-            parent = around[-1] if around else root
-            tablists.append((order[id(parent)], node, parent))
-        elif aria in ("tab", "tabpanel"):
-            tab_parts.append(node)
-        if "popover" in attributes or "popovertarget" in attributes:
-            popovers.append(node)
-        if tag == "dl" and _has_class(node, "stats"):
-            stats.append(node)
-        problem = vocabulary.element_problem(tag)
-        if problem is not None:
-            checking.tell(problem)
+        refused = vocabulary.element_problem(node[0])
+        found.add(node, around, allowed=refused is None)
+        if refused is not None:
+            checking.tell(refused)
             continue
-        for name in attributes:
-            if not vocabulary.allows(tag, name):
-                checking.tell(_attribute_problem(node, name))
-        for name in attributes.get("class", "").split():
-            problem = checking.class_problem(name)
-            if problem is None:
-                problem = vocabulary.class_place_problem(name, tag)
-            if problem is not None:
-                checking.tell(problem)
-        checking.tell(*_variant_problems(node))
+        _vocabulary_problems(node, checking)
+        _control_problems(node, around, checking)
+        if node[0] == "table" and (wrong := _wide_table_problem(node, around)):
+            checking.tell(wrong)
+        _drawn_problems(node, checking)
+    _whole_screen_problems(found, checking)
+    return checking
+
+
+class _Found:
+    """What the checks of the whole screen read, gathered from its elements on the way."""
+
+    def __init__(self, body: list[Any]) -> None:
+        self.ids: dict[str, int] = {}
+        self.labelled_for: set[str] = set()
+        self.fields: list[tuple[list[Any], list[list[Any]]]] = []
+        self.tab_parts: list[list[Any]] = []
+        self.popovers: list[list[Any]] = []
+        self.stats: list[list[Any]] = []
+        self._tablists: list[tuple[int, list[Any], list[Any]]] = []
+        self._root = ["body", {}, *body]
+        self._order = {id(self._root): -1}
+
+    def add(self, node: list[Any], around: list[list[Any]], allowed: bool) -> None:
+        """Keep what an element holds, inside those `around` it. One that isn't `allowed` is no
+        field, and its id names nothing."""
+        tag, attributes = node[0], node[1]
+        self._order[id(node)] = len(self._order)
+        role = _role(node)
+        if role == "tablist":
+            parent = around[-1] if around else self._root
+            self._tablists.append((self._order[id(parent)], node, parent))
+        elif role in ("tab", "tabpanel"):
+            self.tab_parts.append(node)
+        if "popover" in attributes or "popovertarget" in attributes:
+            self.popovers.append(node)
+        if tag == "dl" and _has_class(node, "stats"):
+            self.stats.append(node)
+        if not allowed:
+            return
         if "id" in attributes:
-            ids[attributes["id"]] = ids.get(attributes["id"], 0) + 1
+            self.ids[attributes["id"]] = self.ids.get(attributes["id"], 0) + 1
         if tag == "label" and "for" in attributes:
-            labelled_for.add(attributes["for"])
-        in_form = any(one[0] == "form" for one in around)
-        if tag == "input" and attributes.get("type", "text") not in vocabulary.INPUT_TYPES:
-            checking.tell(
-                f"{_describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
-                f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
-            )
-        # A tab or a popover's button opens something in the screen: it needs no form.
-        if tag == "button" and not _opens(node):
-            kind = attributes.get("type", "submit")
-            if kind not in vocabulary.BUTTON_TYPES:
-                checking.tell(
-                    f"{_describe(node)}: a button of type {kind!r} does nothing, since a screen "
-                    "runs no script of its own. Use a form with data-call or data-view, and a "
-                    "submit button."
-                )
-            elif not in_form:
-                checking.tell(
-                    f"{_describe(node)} is outside any form, so it does nothing. Put it in a "
-                    "<form> with data-call or data-view."
-                )
+            self.labelled_for.add(attributes["for"])
         if tag in _FIELDS:
-            choice = tag == "input" and attributes.get("type") in ("radio", "checkbox")
-            if not in_form and not choice:
-                checking.tell(
-                    f"{_describe(node)} is outside any form, so what is typed in it goes "
-                    "nowhere. Put it in a <form> with data-call or data-view."
-                )
-            fields.append((node, around))
-        if tag == "form":
-            if in_form:
-                checking.tell("a form is inside another form: close the first one before.")
-            _form_problems(node, around, checking)
-        if tag == "a":
-            _link_problems(node, checking)
-        if tag == "table":
-            problem = _wide_table_problem(node, around)
-            if problem is not None:
-                checking.tell(problem)
-        if tag in ("button", "a") and not _named(node):
-            checking.tell(
-                f"{_describe(node)} shows only an icon, so a screen reader has no name to read. "
-                'Give it aria-label, such as aria-label="Close", or words beside the icon.'
-            )
-        if "data-icon" in attributes and vocabulary.allows(tag, "data-icon"):
-            checking.tell(*_icon_problems(node, checking))
-        if tag == "data":
-            checking.tell(*_data_problems(node))
-        if "data-chart" in attributes:
-            wrong = _drawing_problem("data-chart", attributes["data-chart"], checking)
-            if wrong is not None:
-                checking.tell(wrong)
-            if len(node) > 2:
-                checking.tell(
-                    "an element with data-chart must be empty: the renderer draws the chart, and "
-                    "a table of its numbers for screen readers, in it."
-                )
-        if "data-grid" in attributes and vocabulary.allows(tag, "data-grid"):
-            if "data-chart" in attributes:
-                checking.tell(
-                    "an element takes data-chart or data-grid, not both: put the chart and the "
-                    "grid in a <div> each."
-                )
-            wrong = _drawing_problem("data-grid", attributes["data-grid"], checking)
-            if wrong is not None:
-                checking.tell(wrong)
-            if len(node) > 2:
-                checking.tell(
-                    "an element with data-grid must be empty: the renderer draws the table, its "
-                    "search, filters and pages in it."
-                )
-    tablists.sort(key=lambda found: found[0])
-    checking.tell(*_tab_problems([(node, parent) for _, node, parent in tablists], tab_parts))
-    checking.tell(*_popover_problems(popovers))
-    checking.tell(*_stats_problems(stats))
-    for name, count in ids.items():
+            self.fields.append((node, around))
+
+    def tablists(self) -> list[tuple[list[Any], list[Any]]]:
+        """Each tablist with its parent: those of one parent together, the parents in order."""
+        found = sorted(self._tablists, key=lambda one: one[0])
+        return [(node, parent) for _, node, parent in found]
+
+
+def _whole_screen_problems(found: _Found, checking: _Checking) -> None:
+    """What is wrong between a screen's elements: its tabs, popovers, stats, ids and labels."""
+    checking.tell(*_tab_problems(found.tablists(), found.tab_parts))
+    checking.tell(*_popover_problems(found.popovers))
+    checking.tell(*_stats_problems(found.stats))
+    for name, count in found.ids.items():
         if count > 1:
             checking.tell(f'id="{name}" is given to {count} elements: an id names one element.')
-    for name in sorted(labelled_for - set(ids)):
+    for name in sorted(found.labelled_for - set(found.ids)):
         checking.tell(f'<label for="{name}"> names no element: give the field id="{name}".')
-    for node, around in fields:
-        if not _labelled(node, around, labelled_for):
+    for node, around in found.fields:
+        if not _labelled(node, around, found.labelled_for):
             checking.tell(
                 f"{_describe(node)} has no label. Wrap it in a <label> with its words, or put a "
                 '<label for="…"> before it and give it that id, or give it aria-label. A '
                 "placeholder isn't a label: it goes away as soon as the person types, and a "
                 "<legend> names a group of choices, not one field."
             )
-    return checking
+
+
+def _vocabulary_problems(node: list[Any], checking: _Checking) -> None:
+    """What of an element's attributes, classes and tone isn't in Cliquet's vocabulary."""
+    tag, attributes = node[0], node[1]
+    for name in attributes:
+        if not vocabulary.allows(tag, name):
+            checking.tell(_attribute_problem(node, name))
+    for name in attributes.get("class", "").split():
+        problem = checking.class_problem(name)
+        if problem is None:
+            problem = vocabulary.class_place_problem(name, tag)
+        if problem is not None:
+            checking.tell(problem)
+    checking.tell(*_variant_problems(node))
+
+
+def _control_problems(node: list[Any], around: list[list[Any]], checking: _Checking) -> None:
+    """What is wrong with an element that a person uses, inside those `around` it: a field, a
+    button, a form or a link."""
+    tag, attributes = node[0], node[1]
+    in_form = any(one[0] == "form" for one in around)
+    if tag == "input" and attributes.get("type", "text") not in vocabulary.INPUT_TYPES:
+        checking.tell(
+            f"{_describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
+            f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
+        )
+    # A tab or a popover's button opens something in the screen: it needs no form.
+    if tag == "button" and not _opens(node):
+        kind = attributes.get("type", "submit")
+        if kind not in vocabulary.BUTTON_TYPES:
+            checking.tell(
+                f"{_describe(node)}: a button of type {kind!r} does nothing, since a screen "
+                "runs no script of its own. Use a form with data-call or data-view, and a "
+                "submit button."
+            )
+        elif not in_form:
+            checking.tell(
+                f"{_describe(node)} is outside any form, so it does nothing. Put it in a "
+                "<form> with data-call or data-view."
+            )
+    if tag in _FIELDS and not in_form:
+        choice = tag == "input" and attributes.get("type") in ("radio", "checkbox")
+        if not choice:
+            checking.tell(
+                f"{_describe(node)} is outside any form, so what is typed in it goes "
+                "nowhere. Put it in a <form> with data-call or data-view."
+            )
+    if tag == "form":
+        if in_form:
+            checking.tell("a form is inside another form: close the first one before.")
+        _form_problems(node, around, checking)
+    if tag == "a":
+        _link_problems(node, checking)
+    if tag in ("button", "a") and not _named(node):
+        checking.tell(
+            f"{_describe(node)} shows only an icon, so a screen reader has no name to read. "
+            'Give it aria-label, such as aria-label="Close", or words beside the icon.'
+        )
+
+
+def _drawn_problems(node: list[Any], checking: _Checking) -> None:
+    """What is wrong with what the renderer draws in an element: an icon, a number, a chart or
+    a grid."""
+    tag, attributes = node[0], node[1]
+    if "data-icon" in attributes and vocabulary.allows(tag, "data-icon"):
+        checking.tell(*_icon_problems(node, checking))
+    if tag == "data":
+        checking.tell(*_data_problems(node))
+    if "data-chart" in attributes:
+        wrong = _drawing_problem("data-chart", attributes["data-chart"], checking)
+        if wrong is not None:
+            checking.tell(wrong)
+        if len(node) > 2:
+            checking.tell(
+                "an element with data-chart must be empty: the renderer draws the chart, and "
+                "a table of its numbers for screen readers, in it."
+            )
+    if "data-grid" in attributes and vocabulary.allows(tag, "data-grid"):
+        if "data-chart" in attributes:
+            checking.tell(
+                "an element takes data-chart or data-grid, not both: put the chart and the "
+                "grid in a <div> each."
+            )
+        wrong = _drawing_problem("data-grid", attributes["data-grid"], checking)
+        if wrong is not None:
+            checking.tell(wrong)
+        if len(node) > 2:
+            checking.tell(
+                "an element with data-grid must be empty: the renderer draws the table, its "
+                "search, filters and pages in it."
+            )
 
 
 def _drawing_problem(name: str, value: str, checking: _Checking) -> str | None:
