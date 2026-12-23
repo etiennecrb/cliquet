@@ -670,14 +670,19 @@ def _not_json(constant: str) -> Any:
     raise ValueError(f"{constant} isn't JSON")
 
 
+def _unreadable(what: str) -> str:
+    """What to say of the attribute `what`, whose text can't be read as JSON."""
+    return (
+        f"{what} isn't JSON. Write it with tojson, such as "
+        f"{what}='{{{{ {{\"lines\": lines}} | tojson }}}}'."
+    )
+
+
 def _json_object(value: str, what: str) -> tuple[dict[str, Any] | None, str | None]:
     try:
         found = json.loads(value, parse_constant=_not_json)
     except ValueError, RecursionError:
-        return None, (
-            f"{what} isn't JSON. Write it with tojson, such as "
-            f"{what}='{{{{ {{\"lines\": lines}} | tojson }}}}'."
-        )
+        return None, _unreadable(what)
     if not isinstance(found, dict):
         return None, f'{what} must be a JSON object, such as {{"lines": []}}.'
     return found, None
@@ -2098,7 +2103,7 @@ def _checked(
         if tag == "data":
             checking.tell(*_data_problems(node))
         if "data-chart" in attributes:
-            wrong = chart_problem(attributes["data-chart"])
+            wrong = _drawing_problem("data-chart", attributes["data-chart"], checking)
             if wrong is not None:
                 checking.tell(wrong)
             if len(node) > 2:
@@ -2112,7 +2117,7 @@ def _checked(
                     "an element takes data-chart or data-grid, not both: put the chart and the "
                     "grid in a <div> each."
                 )
-            wrong = grid_problem(attributes["data-grid"], checking)
+            wrong = _drawing_problem("data-grid", attributes["data-grid"], checking)
             if wrong is not None:
                 checking.tell(wrong)
             if len(node) > 2:
@@ -2138,6 +2143,15 @@ def _checked(
                 "<legend> names a group of choices, not one field."
             )
     return checking
+
+
+def _drawing_problem(name: str, value: str, checking: _Checking) -> str | None:
+    """What is wrong with a `data-chart` or a `data-grid`, or None."""
+    try:
+        return chart_problem(value) if name == "data-chart" else grid_problem(value, checking)
+    except RecursionError:
+        # Python reads JSON nested a little deeper than it writes it, as a refusal quotes a value.
+        return _unreadable(name)
 
 
 def _attribute_problem(node: list[Any], name: str) -> str:
