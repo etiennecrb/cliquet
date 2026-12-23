@@ -9,9 +9,7 @@ import base64
 import importlib.util
 import json
 import math
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -19,10 +17,10 @@ import time
 import traceback
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import chdir, contextmanager, suppress
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import Any, Protocol, TextIO
+from typing import Any, TextIO
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
@@ -37,7 +35,6 @@ from cliquet.context import (
     EffectItem,
     InvariantContext,
     NeedsYou,
-    NeedsYouItem,
     QueryContext,
     reads_of,
 )
@@ -47,174 +44,62 @@ from cliquet.inputs import Input
 from cliquet.limits import MAX_RESULT, size_text
 from cliquet.logs import answers_apart, log_to_stderr
 from cliquet.manifest import arguments_model, load_app, manifest_of, return_adapter
+from cliquet.outcomes import (
+    Changes,
+    Checked,
+    Committed,
+    Engine,
+    InvalidArguments,
+    Outcome,
+    Refusal,
+    WrongArguments,
+)
 from cliquet.screens import finish, lay_out
 from cliquet.store import write_files
 from cliquet.tools import CHECK, PUBLISH, listed, wrong_arguments
+from cliquet.undo import undo_files
+from cliquet.wire import (
+    MAX_TRACEBACK,
+    NAMED_OPS,
+    claims_json,
+    claims_of,
+    effects_json,
+    effects_of,
+    error_json,
+    json_length,
+    needs_you_json,
+    needs_you_of,
+)
+
+# With the types, the wire format and the undo, for those who import them from here.
+__all__ = [
+    "MAX_TRACEBACK",
+    "NAMED_OPS",
+    "Changes",
+    "Checked",
+    "Committed",
+    "Engine",
+    "InvalidArguments",
+    "Outcome",
+    "Refusal",
+    "Worker",
+    "WrongArguments",
+    "claims_json",
+    "effects_json",
+    "effects_of",
+    "handle",
+    "json_length",
+    "main",
+    "needs_you_json",
+    "needs_you_of",
+    "result_json",
+    "serve",
+    "undo_files",
+]
 
 # App functions run with their folder as the current directory, which is shared by the
 # whole process. One lock keeps two calls from changing it at the same time.
 _APP_CODE = threading.RLock()
-
-
-class InvalidArguments(ValueError):
-    """The call can't be made as it was asked, such as with arguments that don't match the
-    action's or the query's schema."""
-
-
-class WrongArguments(InvalidArguments):
-    """The arguments don't fit the tool's schema: one it doesn't take, one missing, or a value
-    of the wrong type."""
-
-
-@dataclass(frozen=True)
-class Refusal:
-    """The change was refused, by the action itself (`message`) or by invariants."""
-
-    message: str | None = None
-    invariants: dict[str, list[str]] = field(default_factory=dict)
-    descriptions: dict[str, str] = field(default_factory=dict)
-
-    def __str__(self) -> str:
-        lines = [self.message] if self.message else []
-        for name, problems in self.invariants.items():
-            lines.append(f"Refused by: {self.descriptions.get(name, name)}")
-            lines += [f"  - {p}" for p in problems]
-        return "\n".join(lines)
-
-
-@dataclass(frozen=True)
-class Committed:
-    """The change was committed. `commit` is None when it changed nothing.
-
-    `result` is what the action returned, as JSON data: None for `-> None`. It isn't
-    stored, so a call `replayed` by its request id has no result. A committed transaction
-    lists in `commits` every commit it kept, oldest first, one per call, and `commit` is
-    the last; for anything else `commits` is empty. `relied` holds the claims the call relied
-    on, each with the keys the call named that it holds, and `unheld` the keys it named that
-    nobody held. `completed` holds the keys its commit completes.
-
-    In an app with effects, `asked` holds the effects its commit asked for, each `{"key",
-    "effect", "arguments"}`, `answered` the keys of those it was answered without running,
-    asked already, and `freed` the keys an undo freed, each with the commit that asked for
-    it. `effects` is what a change kept on
-    HEAD, or a committed transaction, answers of its effects, as `Effects.answer`
-    gives each: None in an app without effects.
-    """
-
-    commit: str | None
-    files: list[str]
-    result: Any = None
-    replayed: bool = False
-    commits: list[str] = field(default_factory=list)
-    relied: dict[str, list[str]] = field(default_factory=dict)
-    unheld: list[str] = field(default_factory=list)
-    completed: list[str] = field(default_factory=list)
-    asked: list[dict[str, Any]] = field(default_factory=list)
-    answered: list[str] = field(default_factory=list)
-    freed: dict[str, str] = field(default_factory=dict)
-    effects: list[dict[str, Any]] | None = None
-
-
-type Outcome = Committed | Refusal
-
-
-@dataclass(frozen=True)
-class Changes:
-    """The files a change touched: each file's new content, or None if it was removed.
-
-    `result` is what the action returned, as JSON data: None for `-> None`, and for any
-    change that isn't an action's. `keyed` holds, for an action whose arguments make keys, those
-    it claims or completes and an effect's key, the value each of them has once validated, by
-    its name in the schema, when it is text: the value its keys are made of, which may differ
-    from the one the call sent. None for any other.
-    """
-
-    files: dict[str, bytes | None]
-    result: Any = None
-    keyed: dict[str, str] | None = None
-
-
-@dataclass(frozen=True)
-class Checked:
-    """What a check of the data found: the invariants' refusal, and the views' problems."""
-
-    refusal: Refusal | None
-    views: list[Problem]
-
-
-class Engine(Protocol):
-    """What runs an app's code. `Runtime` works on any engine.
-
-    Every engine reports a failure of the app's code as `AppFailed`; `Refused` and `Denied`
-    keep the app's own message. An invariant that raises, or returns something other than a
-    list of messages, is such a failure: nothing is committed.
-    """
-
-    manifest: dict[str, Any]
-
-    def run_action(
-        self,
-        caller: Caller,
-        now: datetime,
-        action: str,
-        arguments: dict[str, Any],
-        files: dict[str, bytes],
-        inputs: Mapping[str, Input] | None = None,
-    ) -> Changes | Refusal:
-        """Run an action on a working copy of `files`, then every invariant. `inputs` holds
-        the file of its file argument, if it takes one and the call gave it."""
-        ...
-
-    def apply(
-        self,
-        caller: Caller,
-        label: str,
-        files: dict[str, bytes],
-        result: dict[str, bytes],
-    ) -> Changes | Refusal:
-        """Check a change made elsewhere: `files` before, `result` after."""
-        ...
-
-    def query_json(
-        self,
-        caller: Caller,
-        now: datetime,
-        query: str,
-        arguments: dict[str, Any],
-        files: dict[str, bytes],
-        state: str | None,
-        claims: Mapping[str, Claim] | None = None,
-        needs_you: NeedsYou | None = None,
-        effects: Sequence[EffectItem] | None = None,
-        unbuilt: Collection[str] = (),
-    ) -> Any:
-        """Run a query read-only, and return its result as JSON data. `claims` are the live
-        claims it sees as `ctx.claims`, `needs_you` what it sees as `ctx.needs_you`, and
-        `effects` what it sees as `ctx.effects`. Reading one of those `unbuilt` names, which
-        Cliquet didn't build for it, raises `NotRead`."""
-        ...
-
-    def view(
-        self,
-        caller: Caller,
-        now: datetime,
-        view: str,
-        arguments: dict[str, Any],
-        files: dict[str, bytes],
-        state: str | None,
-        claims: Mapping[str, Claim] | None = None,
-        needs_you: NeedsYou | None = None,
-        effects: Sequence[EffectItem] | None = None,
-        unbuilt: Collection[str] = (),
-    ) -> dict[str, Any]:
-        """Lay out a view read-only, and return `{"arguments", "body"}`: the arguments that draw
-        it again, and its tree, which the runtime checks. `claims`, `needs_you`, `effects` and
-        `unbuilt` are as a query's."""
-        ...
-
-    def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
-        """Run every invariant on `files`, and lay out every view for each of its roles."""
-        ...
 
 
 class Worker:
@@ -629,36 +514,6 @@ def result_json(fn: Callable[..., Any], value: Any, where: str, *, bounded: bool
     return json.loads(raw)
 
 
-def json_length(data: Any) -> int:
-    """How many bytes `data` takes as compact UTF-8 JSON: what `MAX_RESULT` bounds."""
-    return len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
-
-
-def undo_files(
-    current: dict[str, bytes], before: dict[str, bytes], after: dict[str, bytes], commit: str
-) -> dict[str, bytes]:
-    """The data with what `commit` changed undone, keeping later changes. Raises `Refused`."""
-    result = dict(current)
-    short = commit[:7]
-    for name in sorted({*before, *after}):
-        old, new = before.get(name), after.get(name)
-        if old == new:
-            continue
-        now = result.get(name)
-        if now == old:
-            continue
-        if now == new:
-            if old is None:
-                del result[name]
-            else:
-                result[name] = old
-            continue
-        if now is None or old is None or new is None:
-            raise Refused(f"{short} can't be undone: {name} was added or removed, then changed")
-        result[name] = _merge(now, new, old, name, short)
-    return result
-
-
 @contextmanager
 def _inputs(given: Mapping[str, Input]) -> Generator[None]:
     """The files of a call in its working copy, the current folder, in `INPUTS`, read-only:
@@ -732,29 +587,8 @@ def _read_only(root: Path) -> Generator[None]:
         _thaw(root)
 
 
-def _merge(current: bytes, base: bytes, target: bytes, name: str, short: str) -> bytes:
-    """Three-way merge: apply base -> target onto current, as `git merge-file` does."""
-    with tempfile.TemporaryDirectory(prefix="cliquet-merge-") as tmp:
-        paths = []
-        for label, content in (("current", current), ("base", base), ("target", target)):
-            p = os.path.join(tmp, label)
-            Path(p).write_bytes(content)
-            paths.append(p)
-        result = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True)
-    if result.returncode != 0:
-        raise Refused(f"{short} can't be undone: {name} changed since in the same places")
-    return result.stdout
-
-
 # The worker process: a Worker behind a pipe, one JSON object per line.
 
-# The ops that name a function of the app: what it is, and its list in the manifest. The
-# server's engine names what it asked for by it too.
-NAMED_OPS = {
-    "call": ("action", "actions"),
-    "query": ("query", "queries"),
-    "view": ("view", "views"),
-}
 _MIGRATE_ERROR = "migrate.py must define migrate()"
 
 
@@ -765,10 +599,6 @@ class _UnknownOp(Exception):
 
 class _MissingMigration(Exception):
     pass
-
-
-# How much of a traceback a failed call's answer carries: its end, where the app's code is.
-MAX_TRACEBACK = 8_000
 
 
 def handle(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
@@ -933,120 +763,10 @@ def _now(request: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(request["now"])
 
 
-def claims_of(sent: Sequence[Mapping[str, Any]] | None) -> dict[str, Claim]:
-    """The live claims a query or a view sees, from what a request to the worker carries: none
-    for None, as for an app that declares no kind of claim."""
-    return {
-        one["key"]: Claim(
-            one["key"],
-            one["by"],
-            one.get("token_name"),
-            datetime.fromisoformat(one["until"]),
-            bool(one["mine"]),
-        )
-        for one in sent or []
-    }
-
-
 def _unbuilt(request: dict[str, Any]) -> frozenset[str]:
     """What Cliquet didn't build for a query or a view, as the request names it: nothing when
     it names nothing, as from a server that builds everything."""
     return frozenset(request.get("unbuilt") or ())
-
-
-def claims_json(claims: Mapping[str, Claim] | None) -> list[dict[str, Any]]:
-    """The live claims as a request to the worker carries them, each time as ISO text."""
-    return [
-        {
-            "key": one.key,
-            "by": one.by,
-            "token_name": one.token_name,
-            "until": one.until.isoformat(),
-            "mine": one.mine,
-        }
-        for one in (claims or {}).values()
-    ]
-
-
-def needs_you_of(sent: Mapping[str, Any] | None) -> NeedsYou:
-    """What needs the caller, from what `cliquet.needs_you` answers, as a request to the worker
-    carries it too: nothing for None, as for an app whose actions complete nothing."""
-    sent = sent or {}
-    return NeedsYou(
-        (
-            NeedsYouItem(
-                one["source"],
-                one["key"],
-                tuple(one["roles"]),
-                datetime.fromisoformat(one["since"]),
-                one["what"],
-            )
-            for one in sent.get("items") or []
-        ),
-        int(sent.get("more", 0)),
-        int(sent.get("not_kept", 0)),
-    )
-
-
-def needs_you_json(needs_you: NeedsYou | None) -> dict[str, Any] | None:
-    """What needs the caller as a request to the worker carries it, each time as ISO text:
-    None when there is nothing to say, so the request carries nothing."""
-    if needs_you is None or not (needs_you or needs_you.more or needs_you.not_kept):
-        return None
-    return {
-        "items": [
-            {
-                "source": one.source,
-                "key": one.key,
-                "roles": list(one.roles),
-                "since": one.since.isoformat(),
-                "what": one.what,
-            }
-            for one in needs_you
-        ],
-        "more": needs_you.more,
-        "not_kept": needs_you.not_kept,
-    }
-
-
-def effects_of(sent: Sequence[Mapping[str, Any]] | None) -> tuple[EffectItem, ...]:
-    """The effects the caller may see, from what `Runtime.effects_for_view` gives, as a request
-    to the worker carries them too: none for None, as for an app with no effect."""
-    return tuple(
-        EffectItem(
-            one["effect"],
-            one["key"],
-            dict(one["arguments"]),
-            one["status"],
-            datetime.fromisoformat(one["asked"]),
-            datetime.fromisoformat(one["since"]),
-            None if one.get("until") is None else datetime.fromisoformat(one["until"]),
-            one.get("result"),
-            one.get("reason"),
-        )
-        for one in sent or []
-    )
-
-
-def effects_json(effects: Sequence[EffectItem] | None) -> list[dict[str, Any]] | None:
-    """The effects the caller may see as a request to the worker carries them, each time as
-    ISO text: None when there are none, so the request carries nothing."""
-    if not effects:
-        return None
-    return [
-        {
-            "effect": one.effect,
-            "key": one.key,
-            "arguments": dict(one.arguments),
-            "status": one.status,
-            "asked": one.asked.isoformat(),
-            "since": one.since.isoformat(),
-            "until": None if one.until is None else one.until.isoformat(),
-            "result": one.result,
-            "reason": one.reason,
-        }
-        for one in effects
-    ]
 
 
 def _decode(files: dict[str, str]) -> dict[str, bytes]:
@@ -1098,11 +818,6 @@ def _migration(folder: Path) -> Callable[[], None]:
     if not callable(migrate):
         raise _MissingMigration
     return migrate
-
-
-def error_json(kind: str, message: str) -> dict[str, Any]:
-    """The answer of a call that failed: `kind` says how, `message` what to tell the caller."""
-    return {"error": {"kind": kind, "message": message}}
 
 
 def _failed(
