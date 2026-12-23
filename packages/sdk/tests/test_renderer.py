@@ -534,7 +534,9 @@ def test_a_refusal_shows_in_its_form_once_the_view_is_refreshed(
 
 
 def test_a_call_s_answer_goes_to_the_form_laid_out_meanwhile(browser: Browser, host: str) -> None:
-    show_laid_out(browser, host, {"board": screen("board", [TASK_FORM, AGAIN])}, "board", 390)
+    # The first of two alike: the answer never goes to the other.
+    form = ["form", {"data-call": "add"}, *TASK_FORM[2:]]
+    show_laid_out(browser, host, {"board": screen("board", [form, form, AGAIN])}, "board", 390)
     browser.evaluate(f"window.holding = true; {refusing('add', 'Tea is there already')}")
 
     # A link followed while the form's call runs draws the form again, with what was typed.
