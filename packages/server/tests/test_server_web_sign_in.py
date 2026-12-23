@@ -1,6 +1,11 @@
+import base64
+import hashlib
+import hmac
+import json
 import os
 import subprocess
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode
 
@@ -19,6 +24,7 @@ from cliquet_server.web_sign_in import _authorize_params
 from .server_helpers import (
     APPS,
     NOW,
+    SECRET_KEY,
     FakeProvider,
     act_as,
     auth0_provider,
@@ -508,6 +514,115 @@ def test_a_state_that_isn_t_ascii_is_refused_as_any_wrong_one(
     assert (accented.status_code, accented.text) == (wrong.status_code, wrong.text)
     assert accented.status_code == 400
     assert "took too long or came from another browser" in accented.text
+
+
+def signed(payload: bytes) -> str:
+    """`payload` signed as the server signs its cookies, with the secret of the tests."""
+    signature = hmac.new(SECRET_KEY.encode(), payload, hashlib.sha256).digest()
+    parts = (base64.urlsafe_b64encode(part).rstrip(b"=").decode() for part in (payload, signature))
+    return ".".join(parts)
+
+
+def test_only_a_session_the_server_signed_and_still_running_signs_in(
+    tmp_path: Path, executor: LocalExecutor
+) -> None:
+    app = hosted(tmp_path, executor)
+    sam = app.state.apps.database.person_for("https://i", "sam", "sam@example.com", "sam", NOW)
+    good = app.state.web_auth.session_cookie(sam)
+    payload, signature = good.split(".")
+    end = int(NOW.timestamp()) + 60
+    refused = {
+        "another person's": f"{signed(b'{}').split('.')[0]}.{signature}",
+        "a wrong signature": f"{payload}.{signature[::-1]}",
+        "no signature": payload,
+        "three parts": f"{good}.{signature}",
+        "not base64": f"{payload}.é",
+        "not JSON": signed(b"sam"),
+        "not text": signed(b"\xff"),
+        "not an object": signed(f"[{sam.id}, {end}]".encode()),
+        "without an end": signed(json.dumps({"pid": sam.id}).encode()),
+        "at its end": signed(json.dumps({"pid": sam.id, "exp": end - 60}).encode()),
+        "without a person": signed(json.dumps({"exp": end}).encode()),
+        "of nobody": signed(json.dumps({"pid": sam.id + 1, "exp": end}).encode()),
+    }
+    taken = {
+        "the server's": good,
+        "ours": signed(json.dumps({"pid": sam.id, "exp": end}).encode()),
+    }
+
+    def answer(cookie: str) -> tuple[int, str | None]:
+        with TestClient(app, base_url="https://testserver") as client:
+            headers = {b"cookie": b"session=" + cookie.encode()}
+            page = client.get("/tokens", headers=headers, follow_redirects=False)
+        return page.status_code, page.headers.get("location")
+
+    assert {name: answer(cookie) for name, cookie in taken.items()} == dict.fromkeys(
+        taken, (200, None)
+    )
+    assert {name: answer(cookie) for name, cookie in refused.items()} == dict.fromkeys(
+        refused, (303, "/login?next=%2Ftokens")
+    )
+
+
+def test_a_sign_in_that_took_too_long_starts_again(tmp_path: Path, executor: LocalExecutor) -> None:
+    now = [NOW]
+    app = oidc_server(tmp_path, executor, clock=lambda: now[0])
+    with TestClient(app) as client:
+        start = client.get("/login", follow_redirects=False)
+        back = app.state.fake_provider.authorize(start.headers["location"], "sam")
+        now[0] = NOW + timedelta(minutes=10)
+        late = client.get(back, follow_redirects=False)
+    with TestClient(app) as client:
+        elsewhere = client.get(back, follow_redirects=False)
+    assert late.status_code == elsewhere.status_code == 400
+    said = "The sign-in took too long or came from another browser. Start again."
+    assert said in late.text and said in elsewhere.text
+
+
+def test_a_provider_that_doesn_t_answer_is_said_at_each_step(
+    tmp_path: Path, executor: LocalExecutor
+) -> None:
+    app = hosted(tmp_path, executor)
+    provider = app.state.fake_provider
+    provider.down = True
+    said = f"The sign-in provider {provider.issuer} did not answer at"
+    with TestClient(app, base_url="https://testserver") as client:
+        start = client.get("/login", follow_redirects=False)
+        assert start.status_code == 502 and said in start.text
+        # Whatever the answer holds, as nothing of it can be checked.
+        back = client.get("/auth/callback?error=access_denied", follow_redirects=False)
+        assert back.status_code == 502 and said in back.text
+        # Signing out of Cliquet needs no provider.
+        sam = app.state.apps.database.person_for("https://i", "s", "sam@example.com", "sam", NOW)
+        act_as(app, client, sam)
+        form = {"csrf": app.state.web_auth.csrf_for_session(client.cookies.get("session"))}
+        gone = client.post("/logout", data=form, follow_redirects=False)
+        assert gone.status_code == 200 and "You are signed out of Cliquet." in gone.text
+
+
+def test_a_provider_s_answer_means_nothing_without_one(server) -> None:
+    with TestClient(server) as client:
+        answer = client.get("/auth/callback?code=a&state=b", follow_redirects=False)
+    assert (answer.status_code, answer.headers["location"]) == (303, "/login")
+
+
+@pytest.mark.parametrize(
+    ("asked", "goes_to"),
+    [
+        ("/tokens", "/tokens"),
+        ("https://elsewhere.example/", "/"),
+        ("//elsewhere.example/", "/"),
+        ("/\\elsewhere.example/", "/"),
+        ("tokens", "/"),
+        ("", "/"),
+    ],
+)
+def test_a_sign_in_goes_on_to_one_of_the_server_s_own_pages(
+    server, asked: str, goes_to: str
+) -> None:
+    with TestClient(server) as client:
+        answer = client.get(f"/login?{urlencode({'next': asked})}", follow_redirects=False)
+    assert (answer.status_code, answer.headers["location"]) == (303, goes_to)
 
 
 @pytest.mark.skipif(
