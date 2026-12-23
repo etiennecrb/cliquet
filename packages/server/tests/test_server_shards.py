@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy.exc import OperationalError
 
 import cliquet
 from cliquet.scaffold import sdk_code_hash
@@ -27,10 +28,12 @@ from .server_helpers import (
     FakeSprites,
     checked,
     host,
+    one_unexpected,
     own_sprite,
     sent,
     sprite_url,
     sprites_executor,
+    unexpected,
     wait_until,
 )
 
@@ -738,6 +741,61 @@ def test_a_running_server_reads_what_was_forgotten_each_minute(
     )
     assert shard_of(database, "ann").token != "token-cliquet-shard-one"
     executor.close()
+
+
+@pytest.mark.parametrize("read", ["shards", "forgotten_shards"])
+def test_a_read_of_the_database_that_fails_stops_no_later_turn(
+    database: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read: str
+) -> None:
+    import cliquet_server.sprites as sprites
+
+    monkeypatch.setattr(sprites, "FORGOTTEN_READ_EVERY", 0.01)
+    shared_sprite(database, "cliquet-shard-one", "ann")
+    database.forget_shard("ann", NOW)
+    real = getattr(database, read)
+    failed: list[OperationalError] = []
+
+    def fails_once() -> list[Shard]:
+        if failed:
+            return real()
+        failed.append(OperationalError("SELECT", {}, Exception("the database is locked")))
+        raise failed[0]
+
+    monkeypatch.setattr(database, read, fails_once)
+    api = FakeSprites()
+    executor = sprites_executor(api, database, owners_per_sprite=2)
+    executor.sweep(set())
+    wait_until(lambda: api.made() == ["cliquet-shard-one"], "it was never set up again")
+    assert one_unexpected(caplog, OperationalError).getMessage() == (
+        "unexpected: the Sprites weren't kept in line"
+    )
+    executor.close()
+
+
+@pytest.mark.parametrize("turn", ["bring_in_line", "rebuild_forgotten", "_look_for"])
+def test_what_a_stop_of_the_server_cuts_off_is_not_unexpected(
+    database: Database, caplog: pytest.LogCaptureFixture, turn: str
+) -> None:
+    shared_sprite(database, "cliquet-shard-one", "ann")
+    api = FakeSprites()
+    api.state = "warm"
+    executor = sprites_executor(api, database, owners_per_sprite=2)
+    executor.sandbox("ann")
+    # One Sprite to set up again, and one to destroy, as the settings no longer ask for it.
+    database.forget_shard("ann", NOW)
+    own_sprite(database, "cyd")
+
+    def cut_off(name: str) -> None:
+        executor.close()
+        raise RuntimeError("Cannot send a request, as the client has been closed.")
+
+    api.destroy = cut_off  # type: ignore[method-assign]
+    if turn == "_look_for":
+        executor._look_for("cliquet-shard-one")
+    else:
+        getattr(executor, turn)()
+    assert ("close", "") in api.calls
+    assert unexpected(caplog) == []
 
 
 def test_a_sprite_forgotten_while_no_server_ran_is_set_up_again_at_the_next_start(

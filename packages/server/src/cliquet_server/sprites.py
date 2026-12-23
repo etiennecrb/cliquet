@@ -558,7 +558,7 @@ class SpritesExecutor:
                 # Sprites being away at boot is the operator's, not Cliquet's fault.
                 _log.warning("sandbox %s: not brought in line at boot: %s", shard.name, error)
             except Exception:
-                _log.exception("unexpected: sandbox %s wasn't brought in line", shard.name)
+                self._log_unexpected("unexpected: sandbox %s wasn't brought in line", shard.name)
 
     def rebuild_forgotten(self) -> None:
         """Set up again each Sprite `cliquet-server forget-sandbox` asked for, once no call
@@ -584,17 +584,28 @@ class SpritesExecutor:
                 # Sprites being away is the operator's, not Cliquet's fault.
                 _log.warning("sandbox %s: not set up again yet: %s", asked.name, error)
             except Exception:
-                _log.exception("unexpected: sandbox %s wasn't set up again", asked.name)
+                self._log_unexpected("unexpected: sandbox %s wasn't set up again", asked.name)
 
     def _keep(self) -> None:
         """What the keeper's thread runs, until the executor closes."""
+        self._keep_once(self.bring_in_line)
+        self._keep_once(self.rebuild_forgotten)
+        while not self._stopping.wait(FORGOTTEN_READ_EVERY):
+            self._keep_once(self.rebuild_forgotten)
+
+    def _keep_once(self, turn: Callable[[], None]) -> None:
+        """Run one of the keeper's turns: the next one runs even when this one fails, as when
+        the database can't be read."""
         try:
-            self.bring_in_line()
-            self.rebuild_forgotten()
-            while not self._stopping.wait(FORGOTTEN_READ_EVERY):
-                self.rebuild_forgotten()
+            turn()
         except Exception:
-            _log.exception("unexpected: the Sprites are no longer kept in line")
+            self._log_unexpected("unexpected: the Sprites weren't kept in line")
+
+    def _log_unexpected(self, message: str, *args: object) -> None:
+        """Log the exception being handled, unless the executor is closed: a close, as at a
+        deploy, cuts off what it does in the background."""
+        if not self._stopping.is_set():
+            _log.exception(message, *args)
 
     def _set_up(self, owner: str) -> _Owner:
         """The owner's client, made for the Sprite they are assigned to, which is set up for
@@ -968,7 +979,7 @@ class SpritesExecutor:
         try:
             self._set_up_if_needed(name)
         except Exception:
-            _log.exception("unexpected: sandbox %s wasn't set up again", name)
+            self._log_unexpected("unexpected: sandbox %s wasn't set up again", name)
 
     def _forget(self, name: str) -> None:
         """Forget a Sprite that was destroyed, with the clients that speak to it: their owners
