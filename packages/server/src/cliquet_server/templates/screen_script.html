@@ -81,6 +81,12 @@
         screen.style.height = message.height + "px";
       } else if (message.cliquet === "working") {
         bar.hidden = message.working !== true;
+        // Nothing asked for runs any more: what Back or Forward waited for was drawn, or never
+        // will be, as when a tab pressed since overtook it.
+        if (bar.hidden) {
+          asked = null;
+          stale.clear();
+        }
       } else if (message.cliquet === "view" && typeof message.view === "string") {
         showing(message.view, message.arguments);
       } else if (message.cliquet === "open" && typeof message.url === "string") {
