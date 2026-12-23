@@ -50,15 +50,15 @@ class SandboxInterpreter:
         timeout = program.limits.seconds + _PROGRAM_TIMEOUT
         with _theirs(person):
             said = client.start_program(person, program_json(program), timeout)
-        execution = said.get("id") if isinstance(said, dict) else None
+        execution = said.get("id")
         if not isinstance(execution, str):
             raise SandboxFault("the sandbox started a program without saying its id")
         while True:
-            read = _read(said, execution)
-            if not isinstance(read, tuple):
-                return read
-            call, step = read
             try:
+                read = _read(said, execution)
+                if not isinstance(read, tuple):
+                    return read
+                call, step = read
                 answered = answer(call)
             except BaseException:
                 _stop(client, person, execution)
@@ -93,10 +93,10 @@ def _theirs(person: str, *, logged: bool = True) -> Generator[None]:
         ) from error
 
 
-def _read(said: Any, execution: str) -> Ended | tuple[Call, int]:
+def _read(said: dict[str, Any], execution: str) -> Ended | tuple[Call, int]:
     """What a program said, checked: the call it makes with its step, or how it ended. The
     sandbox may run anything the person's program does, so nothing it says is trusted."""
-    if not isinstance(said, dict) or said.get("id") != execution:
+    if said.get("id") != execution:
         raise SandboxFault("the sandbox answered for another program than the one it runs")
     try:
         if "ended" in said:

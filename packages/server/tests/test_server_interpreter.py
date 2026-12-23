@@ -190,6 +190,24 @@ def test_the_sandbox_s_answers_are_checked() -> None:
         faked(another).run("sam", program(), office)
 
 
+@pytest.mark.parametrize("calls", [0, 1])
+def test_a_program_whose_call_can_t_be_read_is_stopped_in_the_sandbox(calls: int) -> None:
+    call = call_json(Call("app", "bookings", {"room": "oak"}, 2))
+    # It waits at a call it says without its step, the first one or the next.
+    said = iter([{"id": "p1", "call": call, "step": 1}] * calls + [{"id": "p1", "call": call}])
+    stopped: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            stopped.append(request.url.path)
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json=next(said))
+
+    with pytest.raises(SandboxFault, match="a call comes with its step"):
+        faked(handler).run("sam", program(), office)
+    assert stopped == ["/people/sam/executions/p1"]
+
+
 def test_the_answers_go_to_the_person_s_program_step_by_step() -> None:
     sent: list[tuple[str, str, Any]] = []
     said = iter(
