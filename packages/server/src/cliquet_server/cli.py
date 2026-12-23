@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -40,7 +40,7 @@ from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.clock import utc_now
-from cliquet_server.db import AppExists, Forgotten, Right, open_database
+from cliquet_server.db import AppExists, Database, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.identity import login_problem, name_login
 from cliquet_server.migrations import DatabaseRefused
@@ -178,30 +178,39 @@ class _Version(argparse.Action):
         parser.exit()
 
 
+def _database(settings: Settings) -> contextlib.closing[Database]:
+    """The server's database, for a command: closed as its `with` ends."""
+    return contextlib.closing(open_database(settings.data_dir, settings.database_url))
+
+
+@contextlib.contextmanager
+def _apps(settings: Settings, database: Database) -> Generator[Apps]:
+    """The server's apps, for a command: closed as its `with` ends, then their sandboxes."""
+    with (
+        contextlib.closing(make_executor(settings, database)) as executor,
+        contextlib.closing(Apps(settings, database, executor)) as apps,
+    ):
+        yield apps
+
+
 def _import(folder: Path, owner: str, name: str | None, email: str | None) -> int:
     """Import an app folder, publish it, and say where it is served."""
     settings = Settings.from_env()
     _warn_about_root(settings)
-    database = open_database(settings.data_dir, settings.database_url)
-    if email is None and database.person_by_login(owner) is None:
-        database.close()
-        print(
-            f"cliquet-server: {owner} has no person yet: pass --email with the email they "
-            "sign in with, so that only that email can claim the app",
-            file=sys.stderr,
-        )
-        return 1
-    executor = make_executor(settings, database)
-    apps = Apps(settings, database, executor)
-    try:
-        live = apps.import_folder(folder, owner, name, email=email)
-    except (BuildProblems, PublishRefused, AppExists, ValueError, SandboxError) as error:
-        _fail_import(error)
-        return 1
-    finally:
-        apps.close()
-        database.close()
-        executor.close()
+    with _database(settings) as database:
+        if email is None and database.person_by_login(owner) is None:
+            print(
+                f"cliquet-server: {owner} has no person yet: pass --email with the email they "
+                "sign in with, so that only that email can claim the app",
+                file=sys.stderr,
+            )
+            return 1
+        with _apps(settings, database) as apps:
+            try:
+                live = apps.import_folder(folder, owner, name, email=email)
+            except (BuildProblems, PublishRefused, AppExists, ValueError, SandboxError) as error:
+                _fail_import(error)
+                return 1
     _print_imported(settings, live)
     return 0
 
@@ -216,15 +225,13 @@ def _change_right(command: str, login: str, name: str) -> int:
         )
         return 1
     settings = Settings.from_env()
-    database = open_database(settings.data_dir, settings.database_url)
-    change = database.grant if command == "grant" else database.withdraw
-    try:
-        change(login, Right(name))
-    except ValueError as error:
-        print(f"cliquet-server: {error}", file=sys.stderr)
-        return 1
-    finally:
-        database.close()
+    with _database(settings) as database:
+        change = database.grant if command == "grant" else database.withdraw
+        try:
+            change(login, Right(name))
+        except ValueError as error:
+            print(f"cliquet-server: {error}", file=sys.stderr)
+            return 1
     print(f"{login} {'now has' if command == 'grant' else 'no longer has'} the right {name}.")
     if name == Right.PLUS:
         print("A running server applies it within a minute.")
@@ -239,8 +246,7 @@ def _forget_sandbox(login: str) -> int:
     owner's record is removed, and the server sets their sandbox up again once restarted.
     """
     settings = Settings.from_env()
-    database = open_database(settings.data_dir, settings.database_url)
-    try:
+    with _database(settings) as database:
         if settings.executor != "sprites":
             database.delete_sandbox(login)
             print(
@@ -249,8 +255,6 @@ def _forget_sandbox(login: str) -> int:
             )
             return 0
         shard = database.forget_shard(login, utc_now())
-    finally:
-        database.close()
     if shard is None:
         print(
             f"{login} is assigned to no Sprite, so there is nothing to forget: their next "
@@ -286,31 +290,25 @@ def _delete_account(login: str, confirm: str) -> int:
         )
         return 1
     settings = Settings.from_env()
-    database = open_database(settings.data_dir, settings.database_url)
-    account = database.account(login)
-    if account is None:
-        database.close()
-        print(f"cliquet-server: nobody has or had the login {login!r} here.", file=sys.stderr)
-        return 1
-    if account.deleted_at is not None:
-        print(f"The account {login} was deleted already: finishing what is left of it.")
-    executor = make_executor(settings, database)
-    apps = Apps(settings, database, executor)
-    builder = Builder(apps, settings) if builder_enabled(settings) else None
-    try:
-        Accounts(apps, builder).delete(login, forgotten=_print_forgotten)
-    except SandboxError as error:
-        said = str(error).rstrip(".")
-        print(
-            f"cliquet-server: the deletion stopped: {said}. The account is closed: run the "
-            "same command again to finish it.",
-            file=sys.stderr,
-        )
-        return 1
-    finally:
-        apps.close()
-        database.close()
-        executor.close()
+    with _database(settings) as database:
+        account = database.account(login)
+        if account is None:
+            print(f"cliquet-server: nobody has or had the login {login!r} here.", file=sys.stderr)
+            return 1
+        if account.deleted_at is not None:
+            print(f"The account {login} was deleted already: finishing what is left of it.")
+        with _apps(settings, database) as apps:
+            builder = Builder(apps, settings) if builder_enabled(settings) else None
+            try:
+                Accounts(apps, builder).delete(login, forgotten=_print_forgotten)
+            except SandboxError as error:
+                said = str(error).rstrip(".")
+                print(
+                    f"cliquet-server: the deletion stopped: {said}. The account is closed: run "
+                    "the same command again to finish it.",
+                    file=sys.stderr,
+                )
+                return 1
     print(f"Deleted the account {login} and everything it owned. Its login stays reserved.")
     return 0
 
