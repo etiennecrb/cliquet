@@ -16,7 +16,6 @@ key it still holds that isn't completed, of a claimable the app completes, is ke
 (`cliquet.dropped`).
 """
 
-import json
 import re
 import secrets
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -28,7 +27,7 @@ from typing import TypeIs
 from cliquet import claim_rules
 from cliquet.dropped import Dropped, claimable_of
 from cliquet.outcomes import InvalidArguments, Refusal
-from cliquet.store import write_atomically
+from cliquet.records import read_record, read_records, write_json
 
 # An ended claim is kept this long, with how it ended, then forgotten.
 KEPT = timedelta(days=1)
@@ -39,6 +38,7 @@ TRANSACTION_ENDED = "transaction_ended"
 RELEASED_BY_OWNER = "released_by_owner"
 
 _ID = re.compile(r"c-[0-9a-f]{16}")
+_FILE = re.compile(rf"{_ID.pattern}\.json")
 
 # When the transaction of this id ended, at this time, or None while it is open.
 type TransactionEnd = Callable[[str, datetime], datetime | None]
@@ -138,23 +138,21 @@ class Records:
         if not is_id(claim):
             return None
         name = f"{claim}.json"
-        live = _read(self.folder / name)
-        return _read(self.ended / name) or live
+        live = read_record(Record, self.folder / name)
+        return read_record(Record, self.ended / name) or live
 
     def save(self, record: Record) -> None:
-        """Write a record in one step, so a crash leaves the old one or the new one. One that
-        ended moves to the ended folder: written there first, so a stop between leaves both,
-        and the ended one wins."""
+        """Write a record. One that ended moves to the ended folder: written there first, so a
+        stop between leaves both, and the ended one wins."""
         saved = asdict(record)
         if not record.completed:
             # As before completions, so an older version reads it.
             del saved["completed"]
-        data = json.dumps(saved, ensure_ascii=False).encode()
         name = f"{record.id}.json"
         if record.ended is None:
-            write_atomically(self.folder / name, data)
+            write_json(self.folder / name, saved)
             return
-        write_atomically(self.ended / name, data)
+        write_json(self.ended / name, saved)
         (self.folder / name).unlink(missing_ok=True)
 
     def remove(self, record: Record) -> None:
@@ -164,41 +162,18 @@ class Records:
 
     def live(self) -> list[Record]:
         """The records not marked ended, from the live folder only."""
-        found = [_read(path) for path in _listed(self.folder)]
         return [
             record
-            for record in found
-            if record is not None
-            and record.ended is None
-            and not (self.ended / f"{record.id}.json").exists()
+            for record in read_records(Record, self.folder, _FILE)
+            if record.ended is None and not (self.ended / f"{record.id}.json").exists()
         ]
 
     def every(self) -> list[Record]:
         """Every record, live or ended."""
         live = self.live()
-        found = [_read(path) for path in _listed(self.ended)]
-        ended = [record for record in found if record is not None]
+        ended = read_records(Record, self.ended, _FILE)
         gone = {record.id for record in ended}
         return [*(record for record in live if record.id not in gone), *ended]
-
-
-def _listed(folder: Path) -> list[Path]:
-    """The files of claim records in `folder`, by id."""
-    if not folder.is_dir():
-        return []
-    return [path for path in sorted(folder.glob("c-*.json")) if is_id(path.stem)]
-
-
-def _read(path: Path) -> Record | None:
-    """The record in `path`, or None when there is none there."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        # Moved or removed by a write since: a read takes no lock.
-        return None
-    return Record(**json.loads(text))
 
 
 class Claims:

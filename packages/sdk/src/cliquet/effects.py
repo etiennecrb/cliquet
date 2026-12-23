@@ -20,8 +20,6 @@ A state says waiting, claimed, done, failed or freed. Ambiguous is computed when
 effect still marked claimed whose claim has ended without a report (`status`).
 """
 
-import hashlib
-import json
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -29,7 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from cliquet import claim_rules
-from cliquet.store import EFFECT, Entry, GitStore, key_mention, write_atomically
+from cliquet.records import HASHED, hashed, read_keys, read_record, read_records, write_json
+from cliquet.store import EFFECT, Entry, GitStore, key_mention
 
 WAITING = "waiting"
 CLAIMED = "claimed"
@@ -125,7 +124,7 @@ class Outbox:
         effect = effect_of(key)
         if effect is None:
             return None
-        name = f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+        name = hashed(key)
         return self.folder / effect / "open" / name, self.folder / effect / "closed" / name
 
     def path(self, key: str) -> Path | None:
@@ -142,22 +141,22 @@ class Outbox:
         paths = self._paths(key)
         if paths is None:
             return None
-        found = [state for state in map(_read, paths) if state is not None]
-        return max(found, key=_latest, default=None)
+        found = [read_record(State, path) for path in paths]
+        return max((state for state in found if state is not None), key=_latest, default=None)
 
     def save(self, state: State) -> None:
-        """Write a state in one step, so a crash leaves the old one or the new one: open or
-        closed as its status says, then remove the other. A done one heads its index."""
+        """Write a state, open or closed as its status says, then remove the other. A done one
+        heads its index."""
         paths = self._paths(state.key)
         if paths is None:
             raise ValueError(f"{state.key!r} can't be an effect's key")
         closed = state.status in CLOSED
         kept, other = (paths[1], paths[0]) if closed else paths
-        write_atomically(kept, json.dumps(asdict(state), ensure_ascii=False).encode())
+        write_json(kept, asdict(state))
         other.unlink(missing_ok=True)
         self._unasked.discard(state.key)
         index = self.folder / state.effect / "done.json"
-        listed = _keys(index)
+        listed = read_keys(index)
         if state.status == DONE:
             keys = [state.key, *(key for key in listed if key != state.key)]
         elif state.key in listed:
@@ -165,24 +164,24 @@ class Outbox:
             keys = [key for key in listed if key != state.key]
         else:
             return
-        write_atomically(index, json.dumps(keys[:RECENT], ensure_ascii=False).encode())
+        write_json(index, keys[:RECENT])
 
     def _index(self, effect: str) -> None:
         """Write the index of an effect anew from its closed states: the latest `RECENT` done.
         A stop between writing a state and its index leaves a done effect out of it."""
-        found = [state for state in _every(self.folder / effect / "closed") if state.status == DONE]
-        found.sort(key=_latest, reverse=True)
+        closed = read_records(State, self.folder / effect / "closed", HASHED)
+        found = sorted((one for one in closed if one.status == DONE), key=_latest, reverse=True)
         keys = [state.key for state in found[:RECENT]]
         index = self.folder / effect / "done.json"
-        if keys != _keys(index):
-            write_atomically(index, json.dumps(keys, ensure_ascii=False).encode())
+        if keys != read_keys(index):
+            write_json(index, keys)
 
     def open(self, effects: Collection[str]) -> list[State]:
         """The open states of `effects`: waiting, claimed, failed or ambiguous, in no order.
         One whose key has a later closed state too, as a stop in `save` leaves it, is not."""
         found = []
         for effect in effects:
-            for state in _every(self.folder / effect / "open"):
+            for state in read_records(State, self.folder / effect / "open", HASHED):
                 if state.effect == effect and self.load(state.key) == state:
                     found.append(state)
         return found
@@ -190,7 +189,7 @@ class Outbox:
     def done(self, effects: Collection[str]) -> list[State]:
         """The latest `RECENT` done states of each of `effects`, as their index lists them."""
         indexes = (self.folder / effect / "done.json" for effect in effects)
-        found = (self.load(key) for index in indexes for key in _keys(index))
+        found = (self.load(key) for index in indexes for key in read_keys(index))
         return [state for state in found if state is not None and state.status == DONE]
 
     def asked(self, store: GitStore, key: str) -> State | None:
@@ -271,37 +270,9 @@ def asked_state(
     return State(key, effect, arguments, commit, WAITING, when, when)
 
 
-def _keys(index: Path) -> list[str]:
-    """The keys an effect's index of its latest done lists, newest first."""
-    try:
-        keys = json.loads(index.read_text())
-    except FileNotFoundError:
-        return []
-    return [key for key in keys if isinstance(key, str)]
-
-
 def _latest(state: State) -> tuple[datetime, int]:
     """How late a state is, of an open and a closed one of the same key: the latest changed.
     Of two changed at once, a freed one comes first, since only an ask in the same change as
     its undo follows it at once, and a done one last, since nothing follows it."""
     rank = 0 if state.status == FREED else 2 if state.status == DONE else 1
     return datetime.fromisoformat(state.changed), rank
-
-
-def _every(folder: Path) -> list[State]:
-    """Every state in `folder`, in no order."""
-    if not folder.is_dir():
-        return []
-    found = (_read(path) for path in folder.iterdir() if path.suffix == ".json")
-    return [state for state in found if state is not None]
-
-
-def _read(path: Path) -> State | None:
-    """The state in `path`, or None when there is none there."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        return None
-    return State(**json.loads(text))

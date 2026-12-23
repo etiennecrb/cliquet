@@ -12,18 +12,22 @@ in `not_kept.json`, each time it is dropped: the count of a claimable goes back 
 the owner, who reads it beside its items, dismisses a key of that claimable, kept or not.
 """
 
-import hashlib
-import json
-import re
 from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
 from cliquet import claim_rules
-from cliquet.store import write_atomically
+from cliquet.records import (
+    HASHED,
+    hashed,
+    read_json,
+    read_record,
+    read_records,
+    record_files,
+    write_json,
+)
 
-_ITEM = re.compile(r"[0-9a-f]{64}\.json")
 _NOT_KEPT = "not_kept.json"
 
 
@@ -61,8 +65,7 @@ class Dropped:
         claimable = claimable_of(key)
         if claimable is None:
             return None
-        name = hashlib.sha256(key.encode()).hexdigest()
-        return self.folder / claimable / f"{name}.json"
+        return self.folder / claimable / hashed(key)
 
     def add(self, key: str, how: str, since: datetime) -> None:
         """Keep `key` as dropped, `how` its claim ended and `since` when. A key dropped
@@ -70,17 +73,16 @@ class Dropped:
         path = self.path(key)
         if path is None:
             return
-        kept = _read(path)
+        kept = read_record(Item, path)
         if kept is not None and kept.since_time() <= since:
             return
         if kept is None and self.total() >= claim_rules.MAX_DROPPED:
             counts = self.not_kept()
             claimable = path.parent.name
             counts[claimable] = counts.get(claimable, 0) + 1
-            write_atomically(self.folder / _NOT_KEPT, json.dumps(counts).encode())
+            write_json(self.folder / _NOT_KEPT, counts)
             return
-        item = Item(key, path.parent.name, how, since.isoformat())
-        write_atomically(path, json.dumps(asdict(item), ensure_ascii=False).encode())
+        write_json(path, asdict(Item(key, path.parent.name, how, since.isoformat())))
 
     def remove(self, key: str, *, dismissed: bool = False) -> bool:
         """Forget the item of `key`, and answer whether there was one. A key the owner
@@ -99,7 +101,7 @@ class Dropped:
         if not dismissed or path.parent.name not in counts:
             return removed
         del counts[path.parent.name]
-        write_atomically(self.folder / _NOT_KEPT, json.dumps(counts).encode())
+        write_json(self.folder / _NOT_KEPT, counts)
         return True
 
     def has(self, key: str) -> bool:
@@ -109,47 +111,24 @@ class Dropped:
 
     def items(self, claimables: Collection[str]) -> list[Item]:
         """The items of these claimables, in no order."""
-        found = (_read(path) for name in claimables for path in self._listed(name))
-        return [item for item in found if item is not None]
+        folders = self._folders(claimables)
+        return [item for folder in folders for item in read_records(Item, folder, HASHED)]
 
     def count(self, claimables: Collection[str]) -> int:
         """How many items these claimables have, without opening one."""
-        return sum(len(self._listed(name)) for name in claimables)
+        return sum(len(record_files(folder, HASHED)) for folder in self._folders(claimables))
 
     def total(self) -> int:
         """How many items the app keeps, of every claimable."""
         if not self.folder.is_dir():
             return 0
-        return sum(len(_listed(folder)) for folder in self.folder.iterdir() if folder.is_dir())
+        return sum(len(record_files(folder, HASHED)) for folder in self.folder.iterdir())
 
     def not_kept(self) -> dict[str, int]:
         """By claimable, how many items were dropped and not kept, past `MAX_DROPPED`."""
-        try:
-            counts = json.loads((self.folder / _NOT_KEPT).read_text())
-        except FileNotFoundError:
-            return {}
+        counts = read_json(self.folder / _NOT_KEPT) or {}
         return {name: count for name, count in counts.items() if isinstance(count, int)}
 
-    def _listed(self, claimable: str) -> list[Path]:
-        if not claim_rules.KIND_NAME.fullmatch(claimable):
-            return []
-        return _listed(self.folder / claimable)
-
-
-def _listed(folder: Path) -> list[Path]:
-    """The items' files in a claimable's folder."""
-    if not folder.is_dir():
-        return []
-    return [path for path in folder.iterdir() if _ITEM.fullmatch(path.name)]
-
-
-def _read(path: Path) -> Item | None:
-    """The item in `path`, or None when there is none there."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        text = path.read_text()
-    except FileNotFoundError:
-        # Removed by a write since: a read takes no lock.
-        return None
-    return Item(**json.loads(text))
+    def _folders(self, claimables: Collection[str]) -> list[Path]:
+        """Where the items of these claimables are."""
+        return [self.folder / name for name in claimables if claim_rules.KIND_NAME.fullmatch(name)]

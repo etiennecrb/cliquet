@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from cliquet import Caller
+from cliquet import Caller, records
 from cliquet import inbox as ib
 from cliquet.limits import MAX_INBOX_CONTENT, MAX_INBOX_FILE
 
@@ -63,7 +63,8 @@ def stopping_at(monkeypatch: pytest.MonkeyPatch, k: int) -> None:
             raise Stop
         real(path, data, mode)
 
-    monkeypatch.setattr(ib, "write_atomically", write)
+    for module in (ib, records):
+        monkeypatch.setattr(module, "write_atomically", write)
 
 
 def writes(monkeypatch: pytest.MonkeyPatch, change: Any) -> int:
@@ -77,7 +78,8 @@ def writes(monkeypatch: pytest.MonkeyPatch, change: Any) -> int:
         real(path, data, mode)
 
     with monkeypatch.context() as patch:
-        patch.setattr(ib, "write_atomically", write)
+        for module in (ib, records):
+            patch.setattr(module, "write_atomically", write)
         change()
     return count
 

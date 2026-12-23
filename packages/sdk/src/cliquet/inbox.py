@@ -32,7 +32,6 @@ between two of them leaves safe:
   never misses a key it should list, short of being cut to its latest `RECENT`.
 """
 
-import hashlib
 import json
 import re
 import shutil
@@ -54,6 +53,7 @@ from cliquet.limits import (
     MAX_INBOX_WAITING,
     size_text,
 )
+from cliquet.records import hashed, read_json, read_keys, record_files, write_json
 from cliquet.store import write_atomically
 
 WAITING = "waiting"
@@ -140,23 +140,22 @@ class Item:
             "added": self.added.isoformat(),
         }
 
-    def record(self) -> bytes:
+    def record(self) -> dict[str, Any]:
         """Its record, as kept."""
-        record = {"key": self.key, **asdict(self)}
-        record |= {name: _iso(getattr(self, name)) for name in _TIMES}
-        return json.dumps(record, ensure_ascii=False).encode()
+        times = {name: _iso(getattr(self, name)) for name in _TIMES}
+        return {"key": self.key, **asdict(self), **times}
 
     @classmethod
-    def read(cls, data: bytes) -> Item:
+    def read(cls, record: dict[str, Any]) -> Item:
         """An item from its record."""
-        record = json.loads(data)
-        del record["key"]
+        fields = dict(record)
+        del fields["key"]
         for name in _TIMES:
-            if record[name] is not None:
-                record[name] = datetime.fromisoformat(record[name])
-        if record["by"] is not None:
-            record["by"] = Caller(**record["by"])
-        return cls(**record)
+            if fields[name] is not None:
+                fields[name] = datetime.fromisoformat(fields[name])
+        if fields["by"] is not None:
+            fields["by"] = Caller(**fields["by"])
+        return cls(**fields)
 
 
 def parse_key(key: str) -> tuple[str, int] | None:
@@ -190,7 +189,7 @@ class Inbox:
         Raises `OverLimit` past a limit."""
         folder = self._kind(kind)
         _check_ids(source, id)
-        index = folder / "sources" / f"{_source_hash(source, id)}.json"
+        index = folder / "sources" / _source_name(source, id)
         n = _source_n(index, source, id)
         if n is not None:
             kept = self._load(kind, n)
@@ -204,10 +203,10 @@ class Inbox:
                 "kind keeps: complete some before adding more."
             )
         if n is None:
-            n = _counter(folder) + 1
-            write_atomically(folder / "counter.json", str(n).encode())
-            entry = {"source": source, "id": id, "n": n}
-            write_atomically(index, json.dumps(entry, ensure_ascii=False).encode())
+            # The last `n` a kind gave, if it gave one.
+            n = (read_json(folder / "counter.json") or 0) + 1
+            write_json(folder / "counter.json", n)
+            write_json(index, {"source": source, "id": id, "n": n})
         # A stop before the record may have left files that this add doesn't send.
         shutil.rmtree(folder / "files" / str(n), ignore_errors=True)
         for name, content in named.items():
@@ -227,7 +226,7 @@ class Inbox:
         Raises `OverLimit` for a source or an id that isn't a key's value, as `add` does."""
         _check_ids(source, id)
         folder = self._kind(kind)
-        n = _source_n(folder / "sources" / f"{_source_hash(source, id)}.json", source, id)
+        n = _source_n(folder / "sources" / _source_name(source, id), source, id)
         return None if n is None else self._load(kind, n)
 
     def file(self, key: str, name: str) -> Path | None:
@@ -328,14 +327,14 @@ class Inbox:
         item.revision += 1
         waiting, closed = self._paths(item.kind, item.n)
         kept, other = (closed, waiting) if item.status in CLOSED else (waiting, closed)
-        write_atomically(kept, item.record())
+        write_json(kept, item.record())
         other.unlink(missing_ok=True)
 
     def _waiting(self, kinds: Collection[str]) -> Iterator[Item]:
         """The waiting items of `kinds`, due or not, in no order. One a stop in a move left
         behind a later closed record is not."""
         for kind in kinds:
-            for path in _records(self._kind(kind) / "waiting"):
+            for path in record_files(self._kind(kind) / "waiting", _RECORD):
                 item = _read(path)
                 if item is None or item.kind != kind or item.status != WAITING:
                     continue
@@ -346,19 +345,19 @@ class Inbox:
 
     def _waiting_count(self, kind: str) -> int:
         """How many items of a kind wait, due or not, without opening one."""
-        return len(_records(self.folder / kind / "waiting"))
+        return len(record_files(self.folder / kind / "waiting", _RECORD))
 
     def _closed(self, kind: str, status: str) -> list[Item]:
         """The latest `RECENT` items of a kind closed with `status`, as its index lists them."""
-        found = (self.load(key) for key in _keys(self._kind(kind) / f"{status}.json"))
+        found = (self.load(key) for key in read_keys(self._kind(kind) / f"{status}.json"))
         return [item for item in found if item is not None and item.status == status]
 
     def _index(self, kind: str, status: str, *, add: str = "", remove: str = "") -> None:
         """Put a key at the head of a closed status's index, or take one out of it."""
         path = self._kind(kind) / f"{status}.json"
-        listed = [key for key in _keys(path) if key not in (add, remove)]
+        listed = [key for key in read_keys(path) if key not in (add, remove)]
         keys = [add, *listed] if add else listed
-        write_atomically(path, json.dumps(keys[:RECENT], ensure_ascii=False).encode())
+        write_json(path, keys[:RECENT])
 
 
 def _check_ids(source: str, id: str) -> None:
@@ -416,55 +415,23 @@ def _named(files: Mapping[str, bytes]) -> dict[str, bytes]:
     return named
 
 
-def _source_hash(source: str, id: str) -> str:
+def _source_name(source: str, id: str) -> str:
     """The name of the index entry of a source and an id."""
-    return hashlib.sha256(json.dumps([source, id]).encode()).hexdigest()
+    return hashed(json.dumps([source, id]))
 
 
 def _source_n(index: Path, source: str, id: str) -> int | None:
     """The `n` a source and id were given, or None when they never were."""
-    try:
-        entry = json.loads(index.read_text())
-    except FileNotFoundError:
-        return None
+    entry = read_json(index) or {}
     if entry.get("source") != source or entry.get("id") != id:
         return None
     return entry["n"] if isinstance(entry.get("n"), int) else None
 
 
-def _counter(folder: Path) -> int:
-    """The last `n` a kind gave, or 0."""
-    try:
-        return int((folder / "counter.json").read_text())
-    except FileNotFoundError:
-        return 0
-
-
-def _keys(index: Path) -> list[str]:
-    """The keys an index lists, newest first."""
-    try:
-        keys = json.loads(index.read_text())
-    except FileNotFoundError:
-        return []
-    return [key for key in keys if isinstance(key, str)]
-
-
-def _records(folder: Path) -> list[Path]:
-    """The records in a folder of a kind's."""
-    if not folder.is_dir():
-        return []
-    return [path for path in folder.iterdir() if _RECORD.fullmatch(path.name)]
-
-
 def _read(path: Path) -> Item | None:
     """The item recorded in `path`, or None when there is none there."""
-    if path.is_symlink() or not path.is_file():
-        return None
-    try:
-        return Item.read(path.read_bytes())
-    except FileNotFoundError:
-        # Moved by a write since: a read takes no lock.
-        return None
+    record = read_json(path)
+    return None if record is None else Item.read(record)
 
 
 def _iso(value: datetime | None) -> str | None:
