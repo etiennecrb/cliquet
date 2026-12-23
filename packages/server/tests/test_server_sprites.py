@@ -36,9 +36,8 @@ from cliquet_server.identity import login_problem
 from cliquet_server.interpreter import SandboxInterpreter
 from cliquet_server.limiter import Once
 from cliquet_server.settings import Settings, SettingsError
-from cliquet_server.sprites import (
+from cliquet_server.sprite_setup import (
     BUILD_POLICY,
-    COLD_AFTER,
     LAUNCHER,
     LAUNCHER_PATH,
     LAUNCHER_STATE,
@@ -49,10 +48,8 @@ from cliquet_server.sprites import (
     SETUP_POLICY,
     START_SANDBOX,
     SUDOERS,
-    WAKE_TIMEOUT,
-    SpritesExecutor,
-    shared_name,
 )
+from cliquet_server.sprites import COLD_AFTER, WAKE_TIMEOUT, SpritesExecutor, shared_name
 from cliquet_server.sprites_api import SpritesApi, parse_exec
 
 from .server_helpers import (
@@ -953,7 +950,7 @@ def _shown_steps() -> logging.Handler:
     """Show the executor's steps to whoever reads a real Sprite's run."""
     import sys
 
-    steps = logging.getLogger("cliquet_server.sprites")
+    steps = logging.getLogger("cliquet_server")
     shown = logging.StreamHandler(sys.stdout)
     steps.addHandler(shown)
     steps.setLevel(logging.INFO)
@@ -1032,7 +1029,7 @@ def test_a_real_sprite_runs_an_app(database: Database, sandboxes: FakeSandboxes)
         assert again.sandbox("etienne").health()["ok"] is True
         again.close()
     finally:
-        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
+        logging.getLogger("cliquet_server").removeHandler(shown)
         try:
             api.destroy(name)
         finally:
@@ -1135,7 +1132,7 @@ def test_a_real_sprite_keeps_two_owners_apart(database: Database, sandboxes: Fak
         executor.destroy("bob")
         assert api.get(name) is None and database.shards() == []
     finally:
-        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
+        logging.getLogger("cliquet_server").removeHandler(shown)
         try:
             for made in database.shards():
                 api.destroy(made.name)
@@ -1198,7 +1195,7 @@ def test_a_real_sprite_runs_a_member_s_program_as_the_member(
         )
         assert found.code == 0 and found.stdout.strip() == "", found
     finally:
-        logging.getLogger("cliquet_server.sprites").removeHandler(shown)
+        logging.getLogger("cliquet_server").removeHandler(shown)
         try:
             for made in database.shards():
                 api.destroy(made.name)
