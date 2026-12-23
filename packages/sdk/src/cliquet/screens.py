@@ -18,7 +18,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, TypeGuard
 
 from jinja2 import (
     Environment,
@@ -41,7 +41,8 @@ MAX_NODES = 20_000
 MAX_TEXT = 1_000_000
 # The columns a phone shows at once: a wider table scrolls, its rows' names pinned.
 PHONE_COLUMNS = 3
-_CHART_KINDS = frozenset({"bar", "stacked-bar", "line", "area", "donut", "scatter"})
+_BARS = ("bar", "stacked-bar")
+_CHART_KINDS = frozenset({*_BARS, "line", "area", "donut", "scatter"})
 # A number format, and the digits it may take after a colon, as Angular's digitsInfo writes them:
 # {minIntegerDigits}.{minFractionDigits}-{maxFractionDigits}, such as currency:EUR:1.0-0, with a
 # + before them for a sign on gains, such as currency:EUR:+1.0-0. A duration is a number of
@@ -778,7 +779,7 @@ def _series_problem(chart: dict[str, Any], kind: str) -> str | None:
                 return (
                     f"the series {name!r} is a line already, in a line chart: leave its kind out."
                 )
-            if kind not in ("bar", "stacked-bar"):
+            if kind not in _BARS:
                 return (
                     f"the series {name!r} has a kind, which only a bar chart's series take: to "
                     'draw bars with a line, make the chart a bar chart and give the line "kind": '
@@ -794,7 +795,7 @@ def _series_problem(chart: dict[str, Any], kind: str) -> str | None:
         if axis == "y2" and kind != "line" and line != "line":
             fix = (
                 'give it "kind": "line", or leave its axis out'
-                if kind in ("bar", "stacked-bar")
+                if kind in _BARS
                 else "leave its axis out"
             )
             return f"the series {name!r} is on y2, a second axis that only a line takes: {fix}."
@@ -872,6 +873,24 @@ def grid_problem(value: str, checking: _Checking) -> str | None:
     )
 
 
+def _is_name(value: object) -> TypeGuard[str]:
+    """Whether a value names an argument, a field of the rows, an action or a view."""
+    return isinstance(value, str) and _IDENTIFIER.fullmatch(value) is not None
+
+
+def _gives_fields(args: object) -> TypeGuard[dict[str, str]]:
+    """Whether a call's `args` maps names of arguments to the fields of the row that give them."""
+    return isinstance(args, dict) and all(_is_name(one) for one in (*args, *args.values()))
+
+
+def _custom_field(form: object) -> str | None:
+    """What a custom: format says after its colon, the field whose text it shows, or None for
+    another format."""
+    if not isinstance(form, str) or not form.startswith(_CUSTOM):
+        return None
+    return form.removeprefix(_CUSTOM)
+
+
 def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
     """The fields a grid's rows may hold beside those its columns show, each with the key that
     names it: a column's link, the address its cells open, its detail, the line under them, or
@@ -882,9 +901,9 @@ def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
     side: dict[str, str] = {}
     for column in grid["columns"]:
         named = {key: column[key] for key in _SIDE_KEYS if key in column}
-        form = column.get("format")
-        if isinstance(form, str) and form.startswith(_CUSTOM):
-            named["custom"] = form.removeprefix(_CUSTOM)
+        custom = _custom_field(column.get("format"))
+        if custom is not None:
+            named["custom"] = custom
         for key, field in named.items():
             if side.get(field) != "link":
                 side[field] = key
@@ -920,7 +939,7 @@ def _actions_problem(actions: object) -> str | None:
                 "the view it opens, and only one of them."
             )
         name = entry["call"] if "call" in entry else entry["view"]
-        if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+        if not _is_name(name):
             return (
                 f"a grid's action names the action it calls or the view it opens, such as "
                 f"mark_paid, not {name!r}."
@@ -940,14 +959,13 @@ def _actions_problem(actions: object) -> str | None:
                 f"{icons.suggestion(icon)} Find one with builder.find_icons(text)."
             )
         args = entry.get("args", {})
-        named = [*args, *args.values()] if isinstance(args, dict) else [None]
-        if not all(isinstance(one, str) and _IDENTIFIER.fullmatch(one) for one in named):
+        if not _gives_fields(args):
             return (
                 f"{where} has the args {args!r}: map each argument of {name} to the field of "
                 'the row that gives it, such as {"invoice": "number"}.'
             )
         when = entry.get("when")
-        if "when" in entry and not (isinstance(when, str) and _IDENTIFIER.fullmatch(when)):
+        if "when" in entry and not _is_name(when):
             return (
                 f"{where} has the when {when!r}: give the field of the rows that is true where "
                 'the action shows, such as "when": "unpaid".'
@@ -1252,7 +1270,7 @@ def _group_problem(group: object, kinds: dict[str, str]) -> str | None:
     """What is wrong with the field a grid groups its rows by, or None."""
     if group is None:
         return None
-    if not isinstance(group, str) or not _IDENTIFIER.fullmatch(group):
+    if not _is_name(group):
         return (
             f"a grid's group_by is the field of its rows that names their group, such as "
             f"section, not {group!r}."
@@ -1300,11 +1318,11 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
             "else."
         )
     field = column["field"]
-    if not isinstance(field, str) or not _IDENTIFIER.fullmatch(field):
+    if not _is_name(field):
         return f"a grid's field is a name of letters, digits and _, such as paid_to, not {field!r}."
     for key, (holds, example) in _SIDE_KEYS.items():
         named = column.get(key)
-        if key in column and not (isinstance(named, str) and _IDENTIFIER.fullmatch(named)):
+        if key in column and not _is_name(named):
             return (
                 f"the column {field!r} has the {key} {named!r}: give the field of the rows that "
                 f'holds {holds}, such as "{key}": "{example}".'
@@ -1315,10 +1333,11 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     if not isinstance(header, str) or not header.strip():
         return f"the column {field!r} has a header that isn't text: give it the words to show."
     form = column.get("format", "text")
+    custom = _custom_field(form)
     if form == "text":
         kind = "text"
-    elif isinstance(form, str) and form.startswith(_CUSTOM):
-        if wrong := _custom_problem(column, field, form.removeprefix(_CUSTOM)):
+    elif custom is not None:
+        if wrong := _custom_problem(column, field, custom):
             return wrong
         kind = "text"
     elif _label_kind(form):
@@ -1363,11 +1382,7 @@ def _edit_problem(column: dict[str, Any], field: str) -> str | None:
     if (
         not isinstance(edit, dict)
         or set(edit) - _EDIT_KEYS
-        or not {"call", "arg"} <= set(edit)
-        or not all(
-            isinstance(edit[key], str) and _IDENTIFIER.fullmatch(edit[key])
-            for key in ("call", "arg")
-        )
+        or not (_is_name(edit.get("call")) and _is_name(edit.get("arg")))
     ):
         return (
             f"the column {field!r} has the edit {json.dumps(edit, ensure_ascii=False)[:80]}: "
@@ -1376,8 +1391,7 @@ def _edit_problem(column: dict[str, Any], field: str) -> str | None:
             '"args": {"task": "id"}}.'
         )
     args = edit.get("args", {})
-    named = [*args, *args.values()] if isinstance(args, dict) else [None]
-    if not all(isinstance(one, str) and _IDENTIFIER.fullmatch(one) for one in named):
+    if not _gives_fields(args):
         return (
             f"the column {field!r} has an edit whose args are {args!r}: map each other "
             f"argument of {edit['call']} to the field of the row that gives it, such as "
@@ -1388,8 +1402,7 @@ def _edit_problem(column: dict[str, Any], field: str) -> str | None:
             f"the column {field!r} gives {edit['arg']} in its edit's args, and its cell gives "
             "it already, as the new value: take it out of args."
         )
-    form = column.get("format", "text")
-    if "link" in column or (isinstance(form, str) and form.startswith(_CUSTOM)):
+    if "link" in column or _custom_field(column.get("format")) is not None:
         taken = "a link" if "link" in column else "a custom: format"
         return (
             f"the column {field!r} has an edit and {taken}: its cell is the control that "
@@ -1402,7 +1415,7 @@ def _edit_problem(column: dict[str, Any], field: str) -> str | None:
 def _custom_problem(column: dict[str, object], field: str, shown: str) -> str | None:
     """What is wrong with a custom: column, which shows the text of the field `shown` and sorts
     by its own values, or None."""
-    if not _IDENTIFIER.fullmatch(shown):
+    if not _is_name(shown):
         return (
             f"the column {field!r} has the format 'custom:{shown}': write custom: and the field "
             "of the rows that holds the text to show, such as custom:priority."
@@ -1774,7 +1787,7 @@ def _axis_problem(axis: object, key: str, kind: str) -> str | None:
     if low is not None and high is not None and low >= high:
         return f"the {key} axis has a min of {low} and a max of {high}: give a min below the max."
     first = key in ("y", "y1")
-    if first and low is not None and low > 0 and kind in ("bar", "stacked-bar", "area"):
+    if first and low is not None and low > 0 and kind in (*_BARS, "area"):
         return (
             f"a {kind} chart's {key} axis starts at zero, since a bar or an area cut short "
             "misrepresents its value: leave its min out, or draw a line chart."
