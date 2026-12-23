@@ -310,9 +310,10 @@ class Apps:
             if start is not None:
                 return start
             start = self._sandboxes[login] = Future()
+            closes = self._closes
         thread = threading.Thread(
             target=self._run_sandbox,
-            args=(start, login),
+            args=(start, login, closes),
             name=f"sandbox {login}",
             # Setting a Sprite up takes minutes: the server never waits for it to stop.
             daemon=True,
@@ -325,14 +326,14 @@ class Apps:
             start.set_exception(SandboxError(f"the server can't start it now ({error}): {_RETRY}"))
         return start
 
-    def _run_sandbox(self, start: Future[SandboxClient], login: str) -> None:
+    def _run_sandbox(self, start: Future[SandboxClient], login: str, closes: int) -> None:
         """Bring the owner's sandbox up, in its own thread, and end `start` with what it gave.
         It is forgotten first: the next call asks the executor again, which keeps a sandbox
         that is up and starts one that failed or stopped."""
         try:
             # Only a builder's tool or a person's program asks for it: their call, counted.
             with self.busy(login):
-                client = self._owner_sandbox(login)
+                client = self._owner_sandbox(login, closes)
         except BaseException as error:
             self._forget_sandbox(start, login)
             start.set_exception(error if isinstance(error, SandboxError) else start_fault(error))
@@ -340,12 +341,14 @@ class Apps:
         self._forget_sandbox(start, login)
         start.set_result(client)
 
-    def _owner_sandbox(self, login: str) -> SandboxClient:
+    def _owner_sandbox(self, login: str, closes: int | None = None) -> SandboxClient:
         """The owner's sandbox, from the executor: the one way every start, publish and tool
         asks for it. A failure is Cliquet's own, never the app's, and logged here once, as
         unexpected: a `SandboxError` as it is raised, anything else as a `StartFault` in
-        Cliquet's fixed words. A set-up cut off by a close, as at a deploy, isn't logged."""
-        closes = self._closes
+        Cliquet's fixed words. A set-up cut off by a close, as at a deploy, isn't logged, nor
+        is one that a start begun after `closes` closes, now by default, asks for later."""
+        if closes is None:
+            closes = self._closes
         try:
             return self.executor.sandbox(login)
         except Exception as error:
@@ -531,7 +534,7 @@ class Apps:
         if self.over_budget(login) is not None:
             return
         try:
-            self._owner_sandbox(login)
+            self._owner_sandbox(login, closes)
         except SandboxError:
             return
         for name in names:
@@ -644,7 +647,7 @@ class Apps:
         try:
             # The owner's sandbox first, with no lock held: setting a Sprite up again takes a
             # minute, and a forget or a delete of the app doesn't wait for it.
-            self._owner_sandbox(login)
+            self._owner_sandbox(login, closes)
         except BaseException:
             with self._app_lock(key):
                 self._keep_failure(start, login, name)

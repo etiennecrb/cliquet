@@ -4,6 +4,7 @@ import gzip
 import json
 import logging
 import re
+import subprocess
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ from cliquet_server.executor import (
     Built,
     CaptureFailed,
     LocalExecutor,
+    SandboxAway,
     SandboxClient,
     SandboxConnection,
     SandboxError,
@@ -532,6 +534,19 @@ def test_the_sandbox_is_started_again_if_it_stopped(tmp_path: Path) -> None:
         assert again.health()["ok"] is True
     finally:
         local.close()
+
+
+def test_a_closed_local_executor_starts_no_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def started(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a sandbox was started, which nothing will stop")
+
+    monkeypatch.setattr(subprocess, "Popen", started)
+    local = LocalExecutor(tmp_path / "sandbox")
+    local.close()
+    with pytest.raises(SandboxAway, match="the server is stopping"):
+        local.sandbox("etienne")
 
 
 def test_make_executor(tmp_path: Path, database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
