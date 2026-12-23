@@ -150,6 +150,8 @@ class Site:
         name: str,
         context: dict[str, Any],
         read: AppsRead | None = None,
+        *,
+        status: int = 200,
     ) -> Response:
         """Render a console page, with the sidebar's apps and drafts, the links to build
         and manage them for a person who may build, and what Cliquet tells the person. The
@@ -198,7 +200,7 @@ class Site:
                 request.url.path if request.method == "GET" else context.get("here", "/")
             ),
         }
-        return render(request, name, {**page, **context})
+        return render(request, name, {**page, **context}, status)
 
     async def owner_of(
         self, request: Request, *, builds: bool = True
@@ -241,9 +243,8 @@ class Site:
             # A data file's page belongs to the overview, which lists the files.
             context["tab"] = "overview" if tab in ("", "data") else tab
             context.update({"why": str(error), "error_id": error.error_id})
-            response = await self.console(request, person, "manage_not_started.html", context)
-            response.status_code = 503
-            return response
+            page = "manage_not_started.html"
+            return await self.console(request, person, page, context, status=503)
         return person, live
 
     async def draft(

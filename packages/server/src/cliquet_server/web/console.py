@@ -340,8 +340,7 @@ class Console:
                 for one in listed
             ],
         }
-        response = await self.site.console(request, person, "tokens.html", context)
-        response.status_code = status
+        response = await self.site.console(request, person, "tokens.html", context, status=status)
         # The page may hold a token: no cache keeps it.
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -476,9 +475,7 @@ class Console:
     ) -> Response:
         # The page shows no tabs: its errors aren't counted.
         context = {**manage_header(info, ""), "refusal": refusal, "error_count": 0}
-        response = await self.site.console(request, person, "delete_app.html", context)
-        response.status_code = status
-        return response
+        return await self.site.console(request, person, "delete_app.html", context, status=status)
 
     async def history(self, request: Request) -> Response:
         """The app's latest changes."""
@@ -497,10 +494,8 @@ class Console:
         context.update(
             {"can_restore": self.builder_core is not None, "notice": notice, "failed": failed}
         )
-        response = await self.site.console(request, person, "manage_history.html", context)
-        if failed:
-            response.status_code = 409
-        return response
+        page, status = "manage_history.html", 409 if failed else 200
+        return await self.site.console(request, person, page, context, status=status)
 
     async def restore(self, request: Request) -> Response:
         """Restore an earlier version and publish it, with every check publish runs: for the
@@ -566,10 +561,8 @@ class Console:
         context = manage_context(live, "history")
         context.update(shown)
         context.update({"notice": notice[:300], "failed": failed})
-        response = await self.site.console(request, person, "manage_change.html", context)
-        if failed:
-            response.status_code = 409
-        return response
+        page, status = "manage_change.html", 409 if failed else 200
+        return await self.site.console(request, person, page, context, status=status)
 
     async def undo(self, request: Request) -> Response:
         """Undo one change, as `cliquet.revert` does in a program: through the app's rules,
@@ -848,10 +841,8 @@ class Console:
             "url": url,
             "rows": [_webhook_row(hook) for hook in hooks],
         }
-        page = await self.site.console(request, person, "manage_webhooks.html", context)
-        if refused:
-            page.status_code = 400
-        return page
+        page, status = "manage_webhooks.html", 400 if refused else 200
+        return await self.site.console(request, person, page, context, status=status)
 
     async def share(self, request: Request) -> Response:
         """Share the app with an email address, as one role."""
@@ -962,9 +953,8 @@ class Console:
         context["sharing"]["refused"] = code is None
         if partial:
             return render(request, "sharing.html", context)
-        page = await self.site.console(request, person, "manage_sharing.html", context)
-        page.status_code = 400
-        return page
+        page = "manage_sharing.html"
+        return await self.site.console(request, person, page, context, status=400)
 
 
 # What a page that its own redirect sends a notice to says: a fixed sentence for each code,

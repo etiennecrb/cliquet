@@ -315,9 +315,7 @@ class Upload:
             "message": message,
             "done": done,
         }
-        response = await self.site.console(request, person, "build_upload.html", context)
-        response.status_code = status
-        return response
+        return await self.site.console(request, person, "build_upload.html", context, status=status)
 
 
 @asynccontextmanager

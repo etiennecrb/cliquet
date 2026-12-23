@@ -287,9 +287,7 @@ class AppPages:
 
         async def refused(said: str, status: int, form: InboxForm | None = None) -> Response:
             given = replace(form or InboxForm(), said=said, failed=True)
-            response = await self._inbox(request, opened, given)
-            response.status_code = status
-            return response
+            return await self._inbox(request, opened, given, status)
 
         if request.scope.get(TOO_LARGE):
             return await refused(_TOO_MUCH, 413)
@@ -332,7 +330,9 @@ class AppPages:
         here = f"/apps/{login}/{name}/{role}/inbox?{urlencode({'added': answer['key']})}"
         return RedirectResponse(here, status_code=303)
 
-    async def _inbox(self, request: Request, opened: Opened, form: InboxForm) -> Response:
+    async def _inbox(
+        self, request: Request, opened: Opened, form: InboxForm, status: int = 200
+    ) -> Response:
         """The inbox page of the role the app was opened as: the items it sees, newest first,
         then the form to add one, holding `form`, for a role that may."""
         login, name = request.path_params["login"], request.path_params["app"]
@@ -356,7 +356,7 @@ class AppPages:
             "inbox": _inbox_context(server.adds, f"{page}/inbox", form),
             "csrf": self.auth.csrf_token(request) or "",
         }
-        return render(request, "inbox.html", context)
+        return render(request, "inbox.html", context, status)
 
     async def _page(self, request: Request, person: PersonInfo, opened: Opened) -> Response:
         """The app's page for the role it was opened as."""

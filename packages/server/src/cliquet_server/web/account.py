@@ -102,9 +102,7 @@ class AccountPage:
         locked_out = self.auth.locked_out(person, lost_email=False)
         context.update({"here": "/account", "refusal": refusal, "locked_out": locked_out})
         context["sandbox_time"] = self._sandbox_time(person)
-        response = await self.site.console(request, person, "account.html", context)
-        response.status_code = status
-        return response
+        return await self.site.console(request, person, "account.html", context, status=status)
 
     def _sandbox_time(self, person: PersonInfo) -> dict[str, Any] | None:
         """The sandbox time the person's apps and programs used this month, in whole minutes,

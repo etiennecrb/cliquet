@@ -32,9 +32,9 @@ TEMPLATES = Jinja2Templates(
 cast(dict[str, Any], TEMPLATES.env.globals)["icon"] = icon_svg
 
 
-def render(request: Request, name: str, context: dict[str, Any]) -> Response:
+def render(request: Request, name: str, context: dict[str, Any], status: int = 200) -> Response:
     """Render one of the server's templates."""
-    return TEMPLATES.TemplateResponse(request, name, context)
+    return TEMPLATES.TemplateResponse(request, name, context, status_code=status)
 
 
 def problem(

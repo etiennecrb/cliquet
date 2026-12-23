@@ -144,6 +144,4 @@ class FileUploads:
             "message": message,
             "done": done,
         }
-        response = await self.site.console(request, person, "upload_file.html", context)
-        response.status_code = status
-        return response
+        return await self.site.console(request, person, "upload_file.html", context, status=status)

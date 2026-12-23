@@ -232,10 +232,8 @@ class GroupPages:
             ],
             "makes_groups": may(person, Right.BUILD),
         }
-        response = await self.site.console(request, person, "groups.html", context)
-        if refusal:
-            response.status_code = 400
-        return response
+        status = 400 if refusal else 200
+        return await self.site.console(request, person, "groups.html", context, status=status)
 
     async def _group_page(
         self,
@@ -259,9 +257,7 @@ class GroupPages:
             "refusal": refusal[:300],
             "email": email[:320],
         }
-        response = await self.site.console(request, person, "group.html", context)
-        response.status_code = status
-        return response
+        return await self.site.console(request, person, "group.html", context, status=status)
 
 
 def _group_context(
