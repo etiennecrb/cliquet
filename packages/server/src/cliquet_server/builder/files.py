@@ -3,19 +3,18 @@
 import io
 import itertools
 import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
-from cliquet.errors import shortened
 from cliquet.files import Kind
 from cliquet.limits import MAX_DATA_FILE, MAX_QUERY_ANSWER, amount_text
 from cliquet.worker import json_length
 from cliquet_server.db import AppInfo
 
 from .drafts import MAX_FILE, check_path
+from .edits import Edit
 from .errors import BuilderError, LiveData
 from .workshop import Workshop
 
@@ -24,19 +23,9 @@ TOO_BIG = (
     f"A data file is at most {amount_text(MAX_DATA_FILE)} ({MAX_DATA_FILE:,} bytes). "
     "This one is bigger, and nothing was written."
 )
-
-
-class LineRange(NamedTuple):
-    """Lines `first` to `last` of a file, counted from 1, with the text read on those two.
-
-    The text guards the edit: a range read before another edit moved the lines no longer
-    reads the same, so it is refused rather than applied to the wrong lines.
-    """
-
-    first: int
-    last: int
-    first_text: str
-    last_text: str
+# What a program's read_file answers at most: its text as JSON, within a call's cap, with room
+# for the rest of its answer.
+_PROGRAM_TEXT = MAX_QUERY_ANSWER - 4_096
 
 
 class DraftFiles:
@@ -182,27 +171,18 @@ class DraftFiles:
         with self.drafts.locked(login, app):
             info = self.workshop.ensure_draft(login, app)
             folder = self.drafts.folder(login, app)
-            texts: dict[str, str] = {}
+            written: dict[str, str] = {}
             done: list[dict[str, Any]] = []
-            written: dict[str, bytes] = {}
             for number, one in enumerate(changes, 1):
                 try:
-                    if isinstance(one, Edit):
-                        path, text, did = _edited(info, folder, texts, one)
-                        how = "edited"
-                    else:
-                        (path, text), did, how = one, {}, "written"
-                    kind = check_path(path)
-                    _may_write(info, path, kind)
-                    data = text.encode()
-                    _typed(how, path, kind, len(data))
+                    done.append(_changed(info, folder, written, one))
                 except BuilderError as error:
                     if len(changes) == 1:
                         raise
                     raise BuilderError(_refused_change(number, one, error)) from None
-                texts[path], written[path] = text, data
-                done.append({"path": path, "size": len(data), **did})
-            self.drafts.write_all(login, app, written)
+            self.drafts.write_all(
+                login, app, {path: text.encode() for path, text in written.items()}
+            )
             return done
 
     def delete_file(self, login: str, app: str, path: str) -> dict[str, Any]:
@@ -217,105 +197,58 @@ class DraftFiles:
             return {"path": path, "next": "Call builder.list_files() to see what is left."}
 
 
-# Why an edit without `new` is refused.
-NO_NEW = (
-    "`new` wasn't given. Give the text that replaces `old` or the lines, or an empty `new` to "
-    "remove them."
-)
+def _changed(
+    info: AppInfo, folder: Path, written: dict[str, str], change: Edit | tuple[str, str]
+) -> dict[str, Any]:
+    """Make one change of several, in memory: put the text it leaves in `written`, which holds
+    that of each file the changes before it wrote, and answer what it did."""
+    if isinstance(change, Edit):
+        lines = change.lines()  # its form, refused before anything is read
+        path, how = change.path, "edited"
+        text, did = change.made(_text_to_edit(info, folder, written, change), lines)
+    else:
+        (path, text), how, did = change, "written", {}
+    kind = check_path(path)
+    _may_write(info, path, kind)
+    size = len(text.encode())
+    _typed(how, path, kind, size)
+    written[path] = text
+    return {"path": path, "size": size, **did}
 
 
-@dataclass(frozen=True)
-class Edit:
-    """One edit of a draft's file, as `builder.edit_file` takes it: the exact text `old`, every
-    one with `replace_all`, or lines `first_line` to `last_line`, given with their whole text,
-    replaced by `new`, refused when left out, before anything is read or written. With `size`,
-    the file's size as it was read, an edit of a file changed since is refused."""
-
-    path: str
-    old: str = ""
-    new: str | None = None
-    replace_all: bool = False
-    first_line: int | None = None
-    last_line: int | None = None
-    first_text: str | None = None
-    last_text: str | None = None
-    size: int | None = None
-
-    def __post_init__(self) -> None:
-        if self.new is None:
-            raise BuilderError(NO_NEW)
-
-    def lines(self) -> LineRange | None:
-        """The range of lines it replaces, or None when it replaces `old`: refused when only
-        some of the range's four are given, or both are."""
-        given = (self.first_line, self.last_line, self.first_text, self.last_text)
-        if all(one is None for one in given):
-            if not self.old:
-                raise BuilderError(
-                    "`old` can't be empty: give the text to replace, or a range of lines."
-                )
-            return None
-        if any(one is None for one in given):
-            raise BuilderError(
-                "A range of lines takes first_line, last_line, first_text and last_text: the "
-                "whole text of its first and last lines, as builder.read_file returned them."
-            )
-        if self.old or self.replace_all:
-            raise BuilderError(
-                "Give either `old` or a range of lines, not both. replace_all is for `old` only."
-            )
-        first, last, first_text, last_text = given
-        assert isinstance(first, int) and isinstance(last, int)
-        assert isinstance(first_text, str) and isinstance(last_text, str)
-        return LineRange(first, last, first_text, last_text)
-
-
-def _edited(
-    info: AppInfo, folder: Path, texts: dict[str, str], edit: Edit
-) -> tuple[str, str, dict[str, Any]]:
-    """The edit's path, its file's text once edited, and what it did: on the text the changes
-    before it left, or else on the draft's file."""
-    new = edit.new
-    assert new is not None  # refused when the edit was made
-    lines = edit.lines()
+def _text_to_edit(info: AppInfo, folder: Path, written: dict[str, str], edit: Edit) -> str:
+    """The text of the file an edit names: as the changes before it left it, or else the
+    draft's."""
     path = edit.path
     kind = check_path(path)
     _may_write(info, path, kind)
+    if path in written:
+        if edit.size is not None:
+            raise BuilderError(
+                f"{path} is changed earlier in this call, so a size read before can't say "
+                "whether it changed since: leave size out for a file this call already changes."
+            )
+        return written[path]
     target = folder / path
-    if path not in texts and not target.is_file():
+    if not target.is_file():
         raise BuilderError(
             f"{path} isn't in the draft. Call builder.list_files() to see the draft's files."
         )
-    if edit.size is not None and path in texts:
+    size = target.stat().st_size
+    if edit.size is not None and edit.size != size:
         raise BuilderError(
-            f"{path} is changed earlier in this call, so a size read before can't say "
-            "whether it changed since: leave size out for a file this call already changes."
+            f"{path} is {size:,} bytes now, not {edit.size:,}: it changed since you read "
+            "it. Read it again with builder.read_file(path)."
         )
-    if edit.size is not None:
-        # Against the file as it was read: the draft's, before this call.
-        found = target.stat().st_size if target.is_file() else 0
-        if edit.size != found:
-            raise BuilderError(
-                f"{path} is {found:,} bytes now, not {edit.size:,}: it changed since you read "
-                "it. Read it again with builder.read_file(path)."
-            )
-    if path in texts:
-        text = texts[path]
-    else:
-        _typed("edited", path, kind, target.stat().st_size)
-        # As builder.read_file reads it: UTF-8, with each line's own ending kept.
-        try:
-            text = target.read_bytes().decode()
-        except UnicodeDecodeError:
-            raise BuilderError(
-                f"{path} isn't UTF-8 text, so it can't be edited. Write it whole instead, or "
-                "have the person upload a data file with ask_for_data_file."
-            ) from None
-    if lines is None:
-        changed, done = _replace_text(text, path, edit.old, new, edit.replace_all)
-    else:
-        changed, done = _replace_lines(text, path, lines, new)
-    return path, changed, done
+    _typed("edited", path, kind, size)
+    # As builder.read_file reads it: UTF-8, with each line's own ending kept.
+    try:
+        return target.read_bytes().decode()
+    except UnicodeDecodeError:
+        raise BuilderError(
+            f"{path} isn't UTF-8 text, so it can't be edited. Write it whole instead, or "
+            "have the person upload a data file with ask_for_data_file."
+        ) from None
 
 
 def _refused_change(number: int, change: Edit | tuple[str, str], error: BuilderError) -> str:
@@ -323,60 +256,6 @@ def _refused_change(number: int, change: Edit | tuple[str, str], error: BuilderE
     written."""
     which = f"The edit of {change.path}" if isinstance(change, Edit) else f"The file {change[0]}"
     return f"{which}, change {number}, was refused, so nothing was written: {error}"
-
-
-def _replace_text(
-    text: str, path: str, old: str, new: str, replace_all: bool
-) -> tuple[str, dict[str, Any]]:
-    """The text with `old` replaced by `new`, once or everywhere, and how many were replaced."""
-    count = text.count(old)
-    if count == 0:
-        raise BuilderError(
-            f"{old!r} was not found in {path}. Read the file again with builder.read_file(path)."
-        )
-    if count > 1 and not replace_all:
-        raise BuilderError(
-            f"{old!r} appears {count} times in {path}. Give more of the text around it, "
-            "or pass replace_all."
-        )
-    changed = text.replace(old, new) if replace_all else text.replace(old, new, 1)
-    return changed, {"replaced": count if replace_all else 1}
-
-
-def _replace_lines(text: str, path: str, lines: LineRange, new: str) -> tuple[str, dict[str, Any]]:
-    """The text with the range of lines replaced by `new`, and how many lines it has now.
-
-    Lines end at "\\n" only, and keep it, as `builder.read_file` counts them. When the range's
-    last line ends with "\\n", so does `new`, so that it doesn't run into the line after it.
-    """
-    if not 1 <= lines.first <= lines.last:
-        raise BuilderError("first_line is counted from 1, and last_line is at least first_line.")
-    rows = _split_lines(text)
-    if lines.last > len(rows):
-        raise BuilderError(
-            f"{path} has {len(rows):,} lines, so it has no line {lines.last:,}. "
-            "Read the lines again with builder.read_file(path)."
-        )
-    for number, given in ((lines.first, lines.first_text), (lines.last, lines.last_text)):
-        found = rows[number - 1].removesuffix("\n")
-        if given.removesuffix("\n") != found:
-            raise BuilderError(
-                f"Line {number:,} of {path} reads {shortened(found, 200)!r}, not "
-                f"{shortened(given, 200)!r}. Read the lines again with builder.read_file(path), "
-                "then give "
-                "each line's whole text."
-            )
-    if new and rows[lines.last - 1].endswith("\n") and not new.endswith("\n"):
-        new += "\n"
-    rows[lines.first - 1 : lines.last] = [new]
-    changed = "".join(rows)
-    return changed, {"removed": lines.last - lines.first + 1, "lines": len(_split_lines(changed))}
-
-
-def _split_lines(text: str) -> list[str]:
-    """The text's lines, each with its "\\n" but the last, which may have none."""
-    rows = text.split("\n")
-    return [row + "\n" for row in rows[:-1]] + ([rows[-1]] if rows[-1] else [])
 
 
 def _may_write(info: AppInfo, path: str, kind: Kind) -> None:
@@ -415,21 +294,33 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int | None) -> dict[
     Lines end at "\\n" only, and keep it, so that the parts put together give the file back.
     The lines are counted on the bytes, and only those returned are decoded.
     """
+    count = _line_count(stream)
+    if offset > max(count, 1):
+        raise BuilderError(f"The file has {count:,} lines; offset {offset:,} is past its end.")
+    stream.seek(0)
+    end = None if limit is None else offset - 1 + limit
+    text, taken = _fitting(itertools.islice(stream, offset - 1, end), path)
+    last = offset - 1 + taken
+    answer: dict[str, Any] = {"from": offset, "to": last, "lines": count, "text": text}
+    if last < count:
+        answer["next"] = _unread(offset, last, count)
+    return answer
+
+
+def _line_count(stream: BinaryIO) -> int:
+    """How many lines a file has, its last one with no line break included."""
     count, last = 0, b""
     while chunk := stream.read(1024 * 1024):
         count += chunk.count(b"\n")
         last = chunk[-1:]
-    if last not in (b"", b"\n"):
-        count += 1
-    if offset > max(count, 1):
-        raise BuilderError(f"The file has {count:,} lines; offset {offset:,} is past its end.")
-    stream.seek(0)
-    # A program's answer is JSON, where a line break or a quote takes two bytes: what is left
-    # of its cap once the rest of the answer is in.
+    return count if last in (b"", b"\n") else count + 1
+
+
+def _fitting(rows: Iterable[bytes], path: str) -> tuple[str, int]:
+    """The text of the first `rows`, as many as fit a program's answer, and how many they are."""
     taken: list[str] = []
     used = 0
-    end = None if limit is None else offset - 1 + limit
-    for raw in itertools.islice(stream, offset - 1, end):
+    for raw in rows:
         try:
             line = raw.decode()
         except UnicodeDecodeError:
@@ -437,37 +328,23 @@ def _lines(stream: BinaryIO, path: str, offset: int, limit: int | None) -> dict[
                 f"{path} isn't UTF-8 text, so it can't be read as text. Ask the app's queries "
                 "about it on the preview instead, with app.<query>()."
             ) from None
-        length = _json_size(line)
-        if used + length > _PROGRAM_TEXT:
+        # In the answer's JSON, a line break or a quote takes two bytes.
+        used += json_length(line) - 2
+        if used > _PROGRAM_TEXT:
             break
         taken.append(line)
-        used += length
-    last_read = offset - 1 + len(taken)
-    answer: dict[str, Any] = {
-        "from": offset,
-        "to": last_read,
-        "lines": count,
-        "text": "".join(taken),
-    }
-    if not taken and last_read < count:
-        answer["next"] = (
+    return "".join(taken), len(taken)
+
+
+def _unread(offset: int, last: int, count: int) -> str:
+    """What to do about the lines after `last`, of `count`, that a read from `offset` left."""
+    if last < offset:
+        return (
             f"Line {offset:,} is longer than a program's answer may be, so it wasn't read. Ask "
             "the app's queries about it on the preview instead, with app.<query>()."
         )
-    elif last_read < count:
-        answer["next"] = (
-            f"Lines {last_read + 1:,} to {count:,} weren't read. Read more with "
-            f"offset={last_read + 1}, or ask the app's queries on the preview, with "
-            "app.<query>()."
-        )
-    return answer
-
-
-# What a program's read_file answers at most: its text as JSON, within a call's cap, with room
-# for the rest of its answer.
-_PROGRAM_TEXT = MAX_QUERY_ANSWER - 4_096
-
-
-def _json_size(text: str) -> int:
-    """How many bytes `text` takes inside a JSON string, as compact UTF-8 JSON."""
-    return json_length(text) - 2
+    return (
+        f"Lines {last + 1:,} to {count:,} weren't read. Read more with "
+        f"offset={last + 1}, or ask the app's queries on the preview, with "
+        "app.<query>()."
+    )

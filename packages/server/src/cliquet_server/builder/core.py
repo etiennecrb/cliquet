@@ -25,8 +25,9 @@ from cliquet_server.settings import Settings
 
 from . import docs
 from .drafts import Drafts
+from .edits import Edit, LineRange
 from .errors import BuilderError, not_shared_yet
-from .files import DraftFiles, Edit, LineRange
+from .files import DraftFiles
 from .previews import Previews, PreviewSession
 from .publishing import Publishing
 from .restoring import Restoring

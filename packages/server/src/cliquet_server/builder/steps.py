@@ -25,8 +25,8 @@ from cliquet_server.arguments import Role
 from cliquet_server.limiter import Limited, Limits, logged, why_runs
 
 from .core import Builder
+from .edits import Edit
 from .errors import BuilderError
-from .files import Edit
 
 # The arguments several steps share. A path is one `check_path` takes.
 DraftPath = Annotated[

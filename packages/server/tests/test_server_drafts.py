@@ -9,7 +9,7 @@ from cliquet.limits import MAX_DATA
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError
 from cliquet_server.builder.drafts import MAX_DATA_FILE, MAX_DRAFT, MAX_FILE, Drafts, check_path
-from cliquet_server.builder.files import Edit, LineRange
+from cliquet_server.builder.edits import Edit, LineRange
 
 from .server_helpers import APPS, draft_files
 
