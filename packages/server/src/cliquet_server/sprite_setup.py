@@ -8,6 +8,7 @@ the SDK and the browser are root's, for every owner's user to read.
 
 import contextlib
 import logging
+import shlex
 import threading
 import time
 from collections.abc import Callable
@@ -159,6 +160,12 @@ rm -f "$sent/sandbox-token" "$sent/cliquet-sdk.tar.gz" "$sent/cliquet-launcher" 
 \t"$sent/cliquet-start-sandbox" "$sent/cliquet-sudoers" "$sent/cliquet-setup.sh"
 """
 
+# What makes the sandbox the Sprite's service, started whenever the Sprite wakes.
+CREATE_SERVICE = shlex.split(
+    f"sprite-env services create cliquet-sandbox --cmd /bin/bash --args {START_PATH} "
+    "--http-port 8080 --no-stream"
+)
+
 # The Sprite's policies. Measured on 2026-11-13: these are the
 # hosts setup and builds ask for. A denied name gets `REFUSED` from the Sprite's own resolver.
 SETUP_HOSTS = (
@@ -243,33 +250,10 @@ class SpriteMaker:
             self._wait_for_exec(name)
             step("policies set")
             self._write_files(name, self._sdk.archive(), token)
-            setup = self._api.exec(name, ["sudo", "-n", "bash", f"{SENT}/cliquet-setup.sh", name])
+            setup = ["sudo", "-n", "bash", f"{SENT}/cliquet-setup.sh", name]
+            self._run(name, setup, "setting up the sandbox")
             step("set up")
-            if setup.code != 0:
-                raise SandboxError(
-                    f"setting up the sandbox failed: {(setup.stdout + setup.stderr)[-2000:]}"
-                )
-            created = self._api.exec(
-                name,
-                [
-                    "sprite-env",
-                    "services",
-                    "create",
-                    "cliquet-sandbox",
-                    "--cmd",
-                    "/bin/bash",
-                    "--args",
-                    START_PATH,
-                    "--http-port",
-                    "8080",
-                    "--no-stream",
-                ],
-            )
-            if created.code != 0:
-                raise SandboxError(
-                    f"creating the sandbox service failed: "
-                    f"{(created.stdout + created.stderr)[-2000:]}"
-                )
+            self._run(name, CREATE_SERVICE, "creating the sandbox service")
             step("service created")
             with self._probe(url, token, name) as probe:
                 wait_until_healthy(probe)
@@ -282,6 +266,13 @@ class SpriteMaker:
                 lambda: self._database.shard_set_up(shard.id, url, wanted, self._clock()),
                 lambda: self._api.destroy(name),
             )
+
+    def _run(self, name: str, command: list[str], doing: str) -> None:
+        """Run a command of the setup in the Sprite. Raises `SandboxError`, with the end of what
+        it printed, when it fails."""
+        done = self._api.exec(name, command)
+        if done.code != 0:
+            raise SandboxError(f"{doing} failed: {(done.stdout + done.stderr)[-2000:]}")
 
     def _check_walls(self, name: str, health: Any) -> None:
         """Refuse a Sprite whose sandbox doesn't say it is this shard, running each owner's
