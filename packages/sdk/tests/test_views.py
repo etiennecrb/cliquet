@@ -7,9 +7,11 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -1025,6 +1027,17 @@ def grid_html(value: object) -> str:
     return f'<div data-grid="{html.escape(json.dumps(value))}"></div>'
 
 
+def on_a_small_stack[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """Do the work on a thread whose stack is 1 MB. How deep Python follows JSON depends on the
+    stack, and a machine's own may hold all that a test nests."""
+    before = threading.stack_size(1 << 20)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            return pool.submit(work, *args, **kwargs).result()
+    finally:
+        threading.stack_size(before)
+
+
 def test_a_value_of_another_type_is_told_as_any_other_mistake() -> None:
     def chart(**changes: Any) -> str:
         bar = {"kind": "bar", "labels": ["a"], "series": [{"name": "Food", "values": [1]}]}
@@ -1047,9 +1060,10 @@ def test_a_value_of_another_type_is_told_as_any_other_mistake() -> None:
     # JSON nested deeper than Python follows it, in each attribute that holds some.
     deep = '{"a":' * 100_000 + "1" + "}" * 100_000
     for name in ("data-chart", "data-grid"):
-        assert f"{name} isn't JSON. Write it with tojson" in found(f"<div {name}='{deep}'></div>")
+        said = on_a_small_stack(found, f"<div {name}='{deep}'></div>")
+        assert f"{name} isn't JSON. Write it with tojson" in said
     link = f"<a data-view data-args='{deep}'>Again</a>"
-    assert "data-args isn't JSON. Write it with tojson" in found(link)
+    assert "data-args isn't JSON. Write it with tojson" in on_a_small_stack(found, link)
 
 
 # Number formats signed with a + before their digits, and digits the check can't read.
