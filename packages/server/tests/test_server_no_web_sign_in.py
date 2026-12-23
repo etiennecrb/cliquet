@@ -30,9 +30,9 @@ from cliquet_server import cli
 from cliquet_server.app import create_app
 from cliquet_server.app_auth import has_web_sign_in, how_used, token_giver
 from cliquet_server.builder.core import Builder
+from cliquet_server.builder.describing import SHOW_MCP_ADDRESSES
 from cliquet_server.builder.docs import GUIDES
 from cliquet_server.builder.panel import NOWHERE_TO_UPLOAD, file_panel_html
-from cliquet_server.builder.publishing import SHOW_MCP_ADDRESSES
 from cliquet_server.db import Database, TokenLimit
 from cliquet_server.embed import WRONG_SECRET
 from cliquet_server.executor import LocalExecutor

@@ -2,8 +2,9 @@
 
 `Builder` is the one object the MCP server and the web pages call. It keeps the apps and the
 guides itself, and hands the rest to one collaborator per job: the draft's files
-(`DraftFiles`), trying things on the preview (`Trying`), and checking and publishing
-(`Publishing`). They share one `Workshop`.
+(`DraftFiles`), trying things on the preview (`Trying`), checking and publishing
+(`Publishing`), restoring an earlier version (`Restoring`), and describing the live one
+(`Describing`). They share one `Workshop`.
 """
 
 import tempfile
@@ -24,6 +25,7 @@ from cliquet_server.executor import Picture
 from cliquet_server.settings import Settings
 
 from . import docs
+from .describing import Describing
 from .drafts import Drafts
 from .edits import Edit, LineRange
 from .errors import BuilderError, not_shared_yet
@@ -48,7 +50,8 @@ class Builder:
         self.draft_files = DraftFiles(self.workshop)
         self.uploads = Uploads(settings.data_dir / "uploads", self.draft_files)
         self.trying = Trying(self.workshop)
-        self.publishing = Publishing(self.workshop)
+        self.describing = Describing(self.workshop)
+        self.publishing = Publishing(self.workshop, self.describing)
         self.restoring = Restoring(self.workshop, self.publishing)
 
     # The apps
@@ -60,7 +63,7 @@ class Builder:
         errors, and, for a token limited to `group`, whether the group has it yet. The whole
         group reads what such a token gets, so it names none of the people who hold the app,
         never a member's login or a waiting share's email, and of its groups only that one."""
-        overview = self.publishing.read_app_overview(login, app)
+        overview = self.describing.read_app_overview(login, app)
         if group is None:
             return overview
         overview.pop("members", None)
@@ -75,7 +78,7 @@ class Builder:
 
     def read_change(self, login: str, app: str, commit: str) -> dict[str, Any]:
         """What one change did to the published app's data, for its owner: its diff."""
-        return self.publishing.read_change(login, app, commit)
+        return self.describing.read_change(login, app, commit)
 
     def read_error(self, login: str, app: str, error: str) -> dict[str, Any]:
         """One error of the published app's code, in a call or in its start, kept for its
