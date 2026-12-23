@@ -35,6 +35,7 @@ from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
 
 from .errors import BuilderError
+from .pictures import next_picture
 from .previews import (
     DATA_CHANGED,
     MIGRATION_CHANGED,
@@ -174,7 +175,7 @@ class Trying:
                     login, app, build.version, chosen, data, [view] if view else None, theme
                 )
         except CaptureFailed as error:
-            then = _next_picture(chosen, view, theme)
+            then = next_picture(chosen, view, theme)
             raise BuilderError(f"The screenshots can't be taken: {error}. {then}") from error
         except SandboxError as error:
             raise BuilderError(f"The screenshots can't be taken: {error}") from error
@@ -495,7 +496,6 @@ def is_screen(result: Any) -> bool:
 
 def _result_text(result: Any) -> str:
     """The text of an MCP tool result."""
-
     return "\n".join(part.text for part in result.content if isinstance(part, TextContent))
 
 
@@ -558,55 +558,3 @@ def _not_a_function(manifest: dict[str, Any], call: Call) -> str | None:
             f"{listed(functions) if functions else 'none yet'}: write it in app.py first."
         )
     return None
-
-
-def _next_picture(role: str | None, view: str | None, theme: Theme) -> str:
-    """What to call when a view's picture can't be taken."""
-    tried = click_call(view or "<view>", role, 390, theme)
-    if view is None:
-        as_role = f', role="{role}"' if role else ""
-        alone = f'builder.screenshot(view="<view>"{as_role}{_as_theme(theme)})'
-        return f"Take that view alone with {alone}, or look at it as wide as a phone with {tried}."
-    return f"Look at it as wide as a phone with {tried}."
-
-
-def click_call(view: str, role: str | None, width: int, theme: Theme, steps: str = "[]") -> str:
-    """The `builder.click` call that draws this view for this role at this width, in this
-    theme."""
-    as_role = f', role="{role}"' if role else ""
-    return f'builder.click(view="{view}", steps={steps}{as_role}, width={width}{_as_theme(theme)})'
-
-
-def _as_theme(theme: Theme) -> str:
-    """A call's theme argument, left out for the light theme, which is the default."""
-    return "" if theme == "light" else f', theme="{theme}"'
-
-
-def in_theme(theme: Theme) -> str:
-    """How an answer names a picture's theme: only the dark one, as light is the default."""
-    return ", in the dark theme" if theme == "dark" else ""
-
-
-def picture_name(picture: Picture, theme: Theme) -> str:
-    """What names one of a view's screenshots: the view, its width and its theme."""
-    kind = "as wide as a conversation" if picture.width >= 500 else "as wide as a phone"
-    return f"{picture.view}, {kind} ({picture.width} pixels){in_theme(theme)}"
-
-
-def cut_note(
-    view: str,
-    role: str | None,
-    width: int,
-    theme: Theme,
-    height: int | None,
-    shown: int,
-) -> str:
-    """What to say of a picture that shows only the top of its screen, or nothing."""
-    if height is None or not 0 < shown < height:
-        return ""
-    tried = click_call(view, role, width, theme, "[...]")
-    return (
-        f"The picture is cut: it shows the top {shown:,} of the screen's {height:,} pixels. "
-        f"To see the rest, call {tried} with steps that click a tab or a link to the part you "
-        "want. A screen this long is hard to use: split it into tabs, steps or views."
-    )
