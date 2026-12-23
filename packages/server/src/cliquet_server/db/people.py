@@ -68,22 +68,12 @@ class PersonRecords(Records):
         aware(now)
         email = checked_email(email) if email is not None else None
         login = login.strip().lower()
-        taken = LoginTaken(f"Someone already has the login {login!r}. Choose another one.")
         try:
             with self._sessions.begin() as session:
                 person = _known_person(session, issuer, subject, email, now)
                 if person is not None:
                     return person_info(person)
-                refusal = login_problem(login)
-                if refusal is not None:
-                    raise LoginRefused(refusal)
-                holder = session.scalar(select(Person).where(Person.login == login))
-                if holder is not None and holder.deleted_at is not None:
-                    raise AccountDeleted(str(taken))
-                if holder is not None:
-                    raise taken
-                if name_taken(session, login):
-                    raise _taken_by_group(login)
+                _check_free(session, login)
                 # The first person a server ever has is the one who set it up: they may build,
                 # with no command to run. A deleted account's row counts, so it happens once.
                 first = not exists(session, select(Person.id))
@@ -103,7 +93,7 @@ class PersonRecords(Records):
             # Another request made this person, or took this login, meanwhile.
             known = self.known_person(issuer, subject, email, now)
             if known is None:
-                raise taken from None
+                raise _taken(login) from None
             return known
 
     def known_person(
@@ -450,6 +440,25 @@ def _close(session: Session, person: Person, now: datetime) -> Forgotten:
     person.rights = "[]"
     person.apps_last_used_at = None
     return forgotten
+
+
+def _check_free(session: Session, login: str) -> None:
+    """Raise, as `person_for` says, for a login that a new person may not have."""
+    refusal = login_problem(login)
+    if refusal is not None:
+        raise LoginRefused(refusal)
+    holder = session.scalar(select(Person).where(Person.login == login))
+    if holder is not None and holder.deleted_at is not None:
+        raise AccountDeleted(str(_taken(login)))
+    if holder is not None:
+        raise _taken(login)
+    if name_taken(session, login):
+        raise _taken_by_group(login)
+
+
+def _taken(login: str) -> LoginTaken:
+    """What a person reads of a login that someone has, or had."""
+    return LoginTaken(f"Someone already has the login {login!r}. Choose another one.")
 
 
 def _taken_by_group(login: str) -> LoginTaken:
