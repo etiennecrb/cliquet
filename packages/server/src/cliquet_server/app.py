@@ -5,10 +5,12 @@ import functools
 import logging
 import threading
 from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass
 from datetime import datetime
 
 import anyio
 import httpx
+from fastmcp.server.http import StarletteWithLifespan
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -25,7 +27,7 @@ from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.callers import EndpointAuth, RefuseTokens
 from cliquet_server.clock import utc_now
-from cliquet_server.db import open_database
+from cliquet_server.db import Database, open_database
 from cliquet_server.embed import PATH as EMBED_PATH
 from cliquet_server.embed import EmbedApi
 from cliquet_server.endpoints import AppEndpoint, builder_gone, moved
@@ -82,6 +84,57 @@ def _finish_retired(accounts: Accounts, login: str) -> None:
         _log.exception("unexpected: the closed account %s wasn't finished", login)
 
 
+@dataclass(frozen=True)
+class _Running:
+    """What starts with the server and stops with it."""
+
+    database: Database
+    made_executor: Executor | None
+    """The executor made for this server: None when it was given one, which its maker closes."""
+    meter: SandboxTime | None
+    apps: Apps
+    builder: Builder | None
+    registry: Registry
+    me_app: StarletteWithLifespan
+    webhook_calls: WebhookCalls
+    provider: Provider | None
+    accounts: Accounts
+
+    @contextlib.asynccontextmanager
+    async def lifespan(self, app: Starlette) -> AsyncGenerator[None]:
+        """Start each part, in order, and stop them all once the server stops."""
+        async with contextlib.AsyncExitStack() as stack:
+            # Each is closed whatever the others raise, the last one here first, once all that
+            # is started below has stopped.
+            if self.made_executor is not None:
+                stack.callback(self.made_executor.close)
+            stack.callback(self.database.close)
+            if self.meter is not None:
+                # What the last minute counted, before the database closes.
+                stack.callback(self.meter.close)
+            stack.callback(self.apps.close)
+            if self.builder is not None:
+                stack.callback(self.builder.previews.close)
+            await stack.enter_async_context(self.registry.running())
+            if self.meter is not None:
+                self.meter.start()
+            await stack.enter_async_context(self.me_app.lifespan(self.me_app))
+            # Stopped before the database closes, its calls in flight with it.
+            await stack.enter_async_context(self.webhook_calls.running())
+            if self.provider is not None:
+                # Never in the way of the start: the provider may be slow or down.
+                group = await stack.enter_async_context(anyio.create_task_group())
+                stack.callback(group.cancel_scope.cancel)
+                group.start_soon(self.provider.check)
+            # In the background: the server answers meanwhile, and says what is starting.
+            await anyio.to_thread.run_sync(self.apps.warm_up)
+            # Deletions a stop cut off are finished meanwhile too, in a thread of their own.
+            threading.Thread(
+                target=_finish_deletions, args=(self.accounts,), name="deletions", daemon=True
+            ).start()
+            yield
+
+
 def create_app(
     settings: Settings,
     *,
@@ -99,7 +152,6 @@ def create_app(
     resolver by default, reach the runners webhooks call, and `first_try` says that
     `cliquet-server start` serves it, which `cliquet-server mcp` reaches and starts."""
     database = open_database(settings.data_dir, settings.database_url)
-    made_executor = executor is None
     used = make_executor(settings, database) if executor is None else executor
     # Each owner's sandbox time this month, read back from the database, while a budget holds it.
     meter = SandboxTime.of(settings, database, clock or utc_now)
@@ -146,39 +198,18 @@ def create_app(
     if said is not None:
         _log.warning("%s", said)
 
-    @contextlib.asynccontextmanager
-    async def lifespan(app: Starlette) -> AsyncGenerator[None]:
-        async with contextlib.AsyncExitStack() as stack:
-            # Each is closed whatever the others raise, the last one here first, once all that
-            # is started below has stopped.
-            if made_executor:
-                stack.callback(used.close)
-            stack.callback(database.close)
-            if meter is not None:
-                # What the last minute counted, before the database closes.
-                stack.callback(meter.close)
-            stack.callback(apps.close)
-            if builder is not None:
-                stack.callback(builder.previews.close)
-            await stack.enter_async_context(registry.running())
-            if meter is not None:
-                meter.start()
-            await stack.enter_async_context(me_app.lifespan(me_app))
-            # Stopped before the database closes, its calls in flight with it.
-            await stack.enter_async_context(webhook_calls.running())
-            if provider is not None:
-                # Never in the way of the start: the provider may be slow or down.
-                group = await stack.enter_async_context(anyio.create_task_group())
-                stack.callback(group.cancel_scope.cancel)
-                group.start_soon(provider.check)
-            # In the background: the server answers meanwhile, and says what is starting.
-            await anyio.to_thread.run_sync(apps.warm_up)
-            # Deletions a stop cut off are finished meanwhile too, in a thread of their own.
-            threading.Thread(
-                target=_finish_deletions, args=(accounts,), name="deletions", daemon=True
-            ).start()
-            yield
-
+    running = _Running(
+        database=database,
+        made_executor=used if executor is None else None,
+        meter=meter,
+        apps=apps,
+        builder=builder,
+        registry=registry,
+        me_app=me_app,
+        webhook_calls=webhook_calls,
+        provider=provider,
+        accounts=accounts,
+    )
     routes: list[BaseRoute] = [
         Route("/healthz", _healthz),
         *me_auth.get_well_known_routes(mcp_path="/mcp"),
@@ -209,7 +240,7 @@ def create_app(
         # Wherever a request waited for an app, or its owner's sandbox, that is still starting.
         # Wherever a person whose time to verify their email is over asked for a page.
         exception_handlers={404: not_found, AppStarting: starting, LockedOut: verify_email},
-        lifespan=lifespan,
+        lifespan=running.lifespan,
     )
     app.state.settings = settings
     app.state.database = database
