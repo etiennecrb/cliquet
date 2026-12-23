@@ -71,7 +71,8 @@ _WIDTHS = {"390": "Phone", "768": "Conversation", "full": "Full width"}
 
 
 class Console:
-    """The console's pages."""
+    """The home page, the settings' Assistants tab, and the pages that show an app to its owner
+    and delete it."""
 
     def __init__(self, site: Site, builder_core: Builder | None) -> None:
         self.site = site
