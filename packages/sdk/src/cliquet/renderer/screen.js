@@ -2616,9 +2616,46 @@
       .filter((column) => isObject(column) && typeof column.field === "string")
       .map((column, index) => gridColumn(column, index, context.screen));
     if (!columns.length) return;
+    const { rows, groups } = gridRows(spec, columns);
+    for (const column of columns) column.filter = gridFilter(column, rows);
+    const actions = gridActions(spec.actions, context.screen);
+    const bulk = actions.filter((action) => action.list !== null);
+    keyRows(rows, bulk);
+    const grid = {
+      key: `${context.grids.length}:${columns.map((c) => c.field).join(",")}`,
+      id: `s-grid-${++grids}`,
+      columns,
+      actions: actions.filter((action) => action.list === null), // each row's own
+      bulk, // those of the rows the person selects, in the bar above the table
+      selected: new Set(), // the keys of the rows selected
+      matching: [], // the rows that pass its search and filters, as last drawn
+      rows,
+      groups,
+      tools: gridTools(spec.tools, rows.length),
+      compact: spec.density === "compact",
+      icons: context.icons, // the drawings of the icons its bar and its chips show
+      sort: null, // {column, direction}, direction "ascending" or "descending"
+      search: "",
+      filters: new Map(), // a column's index -> a Set of values, {from, to}, or a text
+      page: 0,
+      open: false,
+      parts: {},
+      showing: "", // the rows drawn now, by their place in the view's rows
+      top: 0, // how far its box is scrolled, down and sideways, to give back once drawn
+      left: 0,
+      watch: null, // the ResizeObserver of its scrolling box, stopped when the screen goes
+    };
+    restoreGrid(grid, context.kept.get(grid.key));
+    element.append(buildGrid(grid, element.getAttribute("aria-label")));
+    context.grids.push(grid);
+    renderGrid(grid, context.scrolled === grid.key);
+  }
+
+  // A grid's rows, in the view's order, and its groups, by their value of the field it groups
+  // by, in the order each first appears: one group of every row, with no title, when it groups
+  // none.
+  function gridRows(spec, columns) {
     const grouped = typeof spec.group_by === "string";
-    // A grid's groups, by their value of the field it groups by, in the order each first
-    // appears: one group of every row, with no title, when it groups none.
     const groups = new Map();
     const rows = spec.rows.filter(isObject).map((row, index) => {
       const field = (name) => (name !== null && has(row, name) ? row[name] : null);
@@ -2648,13 +2685,15 @@
       group.rows.push(made);
       return made;
     });
-    for (const column of columns) column.filter = gridFilter(column, rows);
-    const actions = gridActions(spec.actions, context.screen);
-    const bulk = actions.filter((action) => action.list !== null);
-    // A row is selected only where a bulk action takes it: where its `when` allows it and the
-    // row has the value. It is known by the values the bulk actions take of it, and its place
-    // among the rows that share them, so that it stays selected as the rows move and once the
-    // view is laid out again, and two rows that share them are still two. Any other has none.
+    return { rows, groups: [...groups.values()] };
+  }
+
+  // Give a key to each row a bulk action takes, which is selected by it: where the action's
+  // `when` allows it and the row has the value. Any other row has none. The key is the values
+  // the bulk actions take of the row, and its place among the rows that share them, so that it
+  // stays selected as the rows move and once the view is laid out again, and two rows that
+  // share them are still two.
+  function keyRows(rows, bulk) {
     const keyed = [...new Set(bulk.map((action) => action.args[action.list]))];
     const valueOf = (record, field) => (has(record, field) ? record[field] : null);
     const shared = new Map();
@@ -2666,34 +2705,6 @@
       if (taken) shared.set(values, place + 1);
       row.key = taken ? `${values}#${place}` : null;
     }
-    const grid = {
-      key: `${context.grids.length}:${columns.map((c) => c.field).join(",")}`,
-      id: `s-grid-${++grids}`,
-      columns,
-      actions: actions.filter((action) => action.list === null), // each row's own
-      bulk, // those of the rows the person selects, in the bar above the table
-      selected: new Set(), // the keys of the rows selected
-      matching: [], // the rows that pass its search and filters, as last drawn
-      rows,
-      groups: [...groups.values()],
-      tools: gridTools(spec.tools, rows.length),
-      compact: spec.density === "compact",
-      icons: context.icons, // the drawings of the icons its bar and its chips show
-      sort: null, // {column, direction}, direction "ascending" or "descending"
-      search: "",
-      filters: new Map(), // a column's index -> a Set of values, {from, to}, or a text
-      page: 0,
-      open: false,
-      parts: {},
-      showing: "", // the rows drawn now, by their place in the view's rows
-      top: 0, // how far its box is scrolled, down and sideways, to give back once drawn
-      left: 0,
-      watch: null, // the ResizeObserver of its scrolling box, stopped when the screen goes
-    };
-    restoreGrid(grid, context.kept.get(grid.key));
-    element.append(buildGrid(grid, element.getAttribute("aria-label")));
-    context.grids.push(grid);
-    renderGrid(grid, context.scrolled === grid.key);
   }
 
   // The actions of a grid's rows that the screen lists among its tools, each with its kind,
@@ -2739,7 +2750,7 @@
 
   // A column of a grid as the script uses it: its kind (number, date or text), how it
   // writes a cell, and how its cells change their value, if they do. A custom: column is text
-  // that shows another field: see prepareGrid.
+  // that shows another field: see gridRows.
   function gridColumn(spec, index, screen) {
     const format = typeof spec.format === "string" ? spec.format : "text";
     const custom = format.startsWith(CUSTOM) ? format.slice(CUSTOM.length) || null : null;
@@ -3914,10 +3925,8 @@
   }
 
   // Draw a grid's rows as its sort, search, filters and page say, with its totals and its
-  // place among the pages. Each group is a body of its own: its title, its rows on this page,
-  // and its subtotal where it ends, over all of its rows that pass. A grid `laidOut` again
-  // after its own call, such as one of its actions, keeps its scroll, whatever rows it shows
-  // now.
+  // place among the pages. A grid `laidOut` again after its own call, such as one of its
+  // actions, keeps its scroll, whatever rows it shows now.
   function renderGrid(grid, laidOut = false) {
     const parts = grid.parts;
     const groups = grid.groups
@@ -3930,24 +3939,7 @@
     grid.page = Math.max(0, Math.min(grid.page, pages - 1));
     const first = paged ? grid.page * GRID_PAGE : 0;
     const shown = paged ? matching.slice(first, first + GRID_PAGE) : matching;
-    const bodies = [];
-    let start = 0; // where the group starts among the matching rows
-    for (const { group, rows } of groups) {
-      const from = Math.max(first - start, 0);
-      const to = Math.min(first + shown.length - start, rows.length);
-      start += rows.length;
-      if (from >= to) continue;
-      const body = make("tbody");
-      // A group cut by a page titles the next one too.
-      if (group.title !== null) body.append(titleRow(grid, group.title));
-      body.append(...rows.slice(from, to).map((row) => gridRow(grid, row)));
-      if (group.title !== null && parts.totals && to === rows.length) {
-        const subtotal = make("tr", "s-grid-subtotal");
-        subtotal.append(...totalCells(grid, rows, `${words.total} ${group.title}`));
-        body.append(subtotal);
-      }
-      bodies.push(body);
-    }
+    const bodies = groupBodies(grid, groups, first, first + shown.length);
     const on = parts.toggle ? filtersOn(grid) : [];
     const active = on.length + (grid.search.trim() ? 1 : 0);
     if (!bodies.length) bodies.push(make("tbody", "", emptyRow(grid, active)));
@@ -3974,19 +3966,7 @@
       parts.totals.hidden = !matching.length;
     }
     if (parts.unsearch) parts.unsearch.hidden = grid.search === "";
-    if (parts.toggle) {
-      parts.toggle.setAttribute("aria-expanded", String(grid.open));
-      parts.panel.hidden = !grid.open;
-      // cliquet.css writes the number, so the button reads as its word alone to a script's click.
-      // The badge counts the panel's own filters: the search shows what it holds itself.
-      parts.count.setAttribute("data-count", String(on.length));
-      parts.count.hidden = on.length === 0;
-      const named = on.length ? words.filtersOn(on.length) : words.filters;
-      parts.toggle.setAttribute("aria-label", named);
-      parts.chips.replaceChildren(...on.map((filter, place) => filterChip(grid, filter, place)));
-      parts.chips.hidden = on.length === 0;
-      parts.clear.disabled = active === 0;
-    }
+    if (parts.toggle) renderFilters(grid, on, active);
     if (parts.shown) {
       // The count of a grid without pages stays, to say aloud that no row matches.
       if (parts.pager) parts.pager.hidden = !matching.length;
@@ -3996,23 +3976,69 @@
         parts.shown.textContent = grid.rows.length ? words.noMatch.trim() : words.none;
       }
     }
-    if (paged) {
-      const focused = document.activeElement;
-      const back = [parts.first, parts.previous].filter(Boolean);
-      const ahead = [parts.next, parts.last].filter(Boolean);
-      for (const button of back) button.disabled = grid.page === 0;
-      for (const button of ahead) button.disabled = grid.page >= pages - 1;
-      // Rows that fit on one page need no page buttons, and the ends only past two pages.
-      parts.pages.hidden = pages < 2;
-      for (const button of [parts.first, parts.last].filter(Boolean)) button.hidden = pages < 3;
-      // A page button that turns off hands the focus to one of the other side.
-      if (ahead.includes(focused) && focused.disabled && !parts.previous.disabled) {
-        parts.previous.focus();
-      } else if (back.includes(focused) && focused.disabled && !parts.next.disabled) {
-        parts.next.focus();
-      }
-    }
+    if (paged) renderPages(grid, pages);
     renderSelection(grid);
+  }
+
+  // The bodies of a page of a grid, for its matching rows from `first` to before `last`. Each
+  // group is one of its own: its title, its rows on this page, and its subtotal where it ends,
+  // over all of its rows that pass.
+  function groupBodies(grid, groups, first, last) {
+    const bodies = [];
+    let start = 0; // where the group starts among the matching rows
+    for (const { group, rows } of groups) {
+      const from = Math.max(first - start, 0);
+      const to = Math.min(last - start, rows.length);
+      start += rows.length;
+      if (from >= to) continue;
+      const body = make("tbody");
+      // A group cut by a page titles the next one too.
+      if (group.title !== null) body.append(titleRow(grid, group.title));
+      body.append(...rows.slice(from, to).map((row) => gridRow(grid, row)));
+      if (group.title !== null && grid.parts.totals && to === rows.length) {
+        const subtotal = make("tr", "s-grid-subtotal");
+        subtotal.append(...totalCells(grid, rows, `${words.total} ${group.title}`));
+        body.append(subtotal);
+      }
+      bodies.push(body);
+    }
+    return bodies;
+  }
+
+  // Show which of a grid's filters are `on`, on its Filters button and as chips, and the panel
+  // when it is open. `active` counts its search too, which the panel's button clears as well.
+  function renderFilters(grid, on, active) {
+    const { parts } = grid;
+    parts.toggle.setAttribute("aria-expanded", String(grid.open));
+    parts.panel.hidden = !grid.open;
+    // cliquet.css writes the number, so the button reads as its word alone to a script's click.
+    // The badge counts the panel's own filters: the search shows what it holds itself.
+    parts.count.setAttribute("data-count", String(on.length));
+    parts.count.hidden = on.length === 0;
+    const named = on.length ? words.filtersOn(on.length) : words.filters;
+    parts.toggle.setAttribute("aria-label", named);
+    parts.chips.replaceChildren(...on.map((filter, place) => filterChip(grid, filter, place)));
+    parts.chips.hidden = on.length === 0;
+    parts.clear.disabled = active === 0;
+  }
+
+  // Turn a grid's page buttons on and off for its place among so many pages.
+  function renderPages(grid, pages) {
+    const { parts } = grid;
+    const focused = document.activeElement;
+    const back = [parts.first, parts.previous].filter(Boolean);
+    const ahead = [parts.next, parts.last].filter(Boolean);
+    for (const button of back) button.disabled = grid.page === 0;
+    for (const button of ahead) button.disabled = grid.page >= pages - 1;
+    // Rows that fit on one page need no page buttons, and the ends only past two pages.
+    parts.pages.hidden = pages < 2;
+    for (const button of [parts.first, parts.last].filter(Boolean)) button.hidden = pages < 3;
+    // A page button that turns off hands the focus to one of the other side.
+    if (ahead.includes(focused) && focused.disabled && !parts.previous.disabled) {
+      parts.previous.focus();
+    } else if (back.includes(focused) && focused.disabled && !parts.next.disabled) {
+      parts.next.focus();
+    }
   }
 
   // How many cells a row of the grid holds: its columns', and its actions'.
