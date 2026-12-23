@@ -21,6 +21,7 @@ from conftest import (
     encoded,
     needs_browser,
     put_version,
+    query,
     stock_data,
     stock_files,
     wait_until,
@@ -188,6 +189,35 @@ def test_a_wrong_version_or_path_is_refused(tmp_path: Path) -> None:
         bad = put(client, extra, version=actual)
         assert bad.status_code == 422
         assert "../evil.py" in bad.json()["error"]
+
+
+def test_an_app_s_words_that_aren_t_utf_8_still_reach_who_called(tmp_path: Path) -> None:
+    source = (
+        HEADER
+        + '''\
+"""A folder of files."""
+
+import os
+
+from cliquet import App, QueryContext, Refused
+
+folder = App("folder", files=["notes.txt"])
+
+
+@folder.query()
+def read(ctx: QueryContext) -> str:
+    """Read a file whose name was written in Latin-1."""
+    raise Refused(f"there is no {os.fsdecode(bytes([99, 97, 102, 233]))}")
+'''
+    )
+    files = {"app.py": source.encode()}
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        assert put(client, files).status_code == 200
+        refused = run(client, version_id(files), query("read"))
+    assert (refused.status_code, refused.json()) == (
+        200,
+        {"error": {"kind": "refused", "message": "there is no caf?"}},
+    )
 
 
 def test_the_sandbox_reads_gzipped_json_and_gzips_its_answers(tmp_path: Path) -> None:

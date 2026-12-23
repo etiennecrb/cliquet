@@ -421,7 +421,7 @@ class WorkerPool:
                     return self._stopped(warm)
                 try:
                     answer = json.loads(answer_line)
-                except json.JSONDecodeError, UnicodeDecodeError:
+                except ValueError, RecursionError:
                     self._stop(warm)
                     return _failed("the worker stopped")
                 if not isinstance(answer, dict):
@@ -1226,10 +1226,10 @@ def create_sandbox(
         known = owners.known(owner_id, login)
         return known or await anyio.to_thread.run_sync(owners.of, owner_id, login)
 
-    def on_version(work: _VersionWork) -> Callable[[Request], Awaitable[JSONResponse]]:
+    def on_version(work: _VersionWork) -> Callable[[Request], Awaitable[_Answer]]:
         """The handler of a route about one version of an app: `work` does it, in a thread."""
 
-        async def handle(request: Request) -> JSONResponse:
+        async def handle(request: Request) -> _Answer:
             login, app_name, version = _route(request)
             if not _known(login, app_name) or not _VERSION.fullmatch(version):
                 raise _Refusal(404, "not found")
@@ -1239,13 +1239,13 @@ def create_sandbox(
                 raise _Refusal(422, "not JSON")
             folder = owner.folder / app_name / version
             answer, status = await anyio.to_thread.run_sync(work, owner, folder, body)
-            return JSONResponse(answer, status_code=status)
+            return _Answer(answer, status_code=status)
 
         return handle
 
     python, platform = sandbox_platform()
 
-    async def health(request: Request) -> JSONResponse:
+    async def health(request: Request) -> _Answer:
         answer = {
             "ok": True,
             "sdk": cliquet.__version__,
@@ -1257,34 +1257,34 @@ def create_sandbox(
             answer["shard"] = shard
         if owners is not None:
             answer["launcher"] = True
-        return JSONResponse(answer)
+        return _Answer(answer)
 
-    async def put_wheel(request: Request) -> JSONResponse:
+    async def put_wheel(request: Request) -> _Answer:
         name = request.path_params["name"]
         digest = request.query_params.get("sha256", "")
         problem = wheel_name_problem(name) or sha256_problem(digest)
         if problem is not None:
-            return JSONResponse({"error": problem}, status_code=422)
+            return _Answer({"error": problem}, status_code=422)
         size = request.headers.get("content-length", "")
         if not size.isdigit() or int(size) > MAX_WHEEL:
-            return JSONResponse(
+            return _Answer(
                 {"error": f"a wheel is at most {MAX_WHEEL >> 20} MB, with its length"},
                 status_code=422,
             )
         content = await read_body(request, MAX_WHEEL)
         error = await anyio.to_thread.run_sync(partial(building.wheels.put, name, digest, content))
         if error is not None:
-            return JSONResponse({"error": error}, status_code=422)
-        return JSONResponse({})
+            return _Answer({"error": error}, status_code=422)
+        return _Answer({})
 
-    async def delete_app(request: Request) -> JSONResponse:
+    async def delete_app(request: Request) -> _Answer:
         login, app_name, _ = _route(request)
         if not _known(login, app_name):
             raise _Refusal(404, "not found")
         owner = await owner_of(request)
-        return JSONResponse(await anyio.to_thread.run_sync(_delete, pool, owner.folder / app_name))
+        return _Answer(await anyio.to_thread.run_sync(_delete, pool, owner.folder / app_name))
 
-    async def delete_owner(request: Request) -> JSONResponse:
+    async def delete_owner(request: Request) -> _Answer:
         login = request.path_params["login"]
         if not _NAME.fullmatch(login):
             raise _Refusal(404, "not found")
@@ -1295,7 +1295,7 @@ def create_sandbox(
             owners.remove(request.headers.get(OWNER_ID_HEADER), login, pool)
             return {}
 
-        return JSONResponse(await anyio.to_thread.run_sync(delete))
+        return _Answer(await anyio.to_thread.run_sync(delete))
 
     def program_key(owner: _Owner, request: Request) -> Path:
         """Where the program a request names is kept in the pool, refused as unknown when its
@@ -1305,7 +1305,7 @@ def create_sandbox(
             raise _Refusal(404, _UNKNOWN_PROGRAM)
         return _program_key(owner, execution)
 
-    async def start_program(request: Request) -> JSONResponse:
+    async def start_program(request: Request) -> _Answer:
         owner = await person_of(request)
         body = await _body(request)
         sent = None if body is None else body.get("program")
@@ -1318,7 +1318,7 @@ def create_sandbox(
         said = await anyio.to_thread.run_sync(pool.start_program, key, owner.starter, sent, seconds)
         return _program_said(execution, said)
 
-    async def answer_program(request: Request) -> JSONResponse:
+    async def answer_program(request: Request) -> _Answer:
         owner = await person_of(request)
         key = program_key(owner, request)
         body = await _body(request) or {}
@@ -1334,12 +1334,12 @@ def create_sandbox(
             raise _Refusal(404, _UNKNOWN_PROGRAM)
         return _program_said(key.name, said)
 
-    async def stop_program(request: Request) -> JSONResponse:
+    async def stop_program(request: Request) -> _Answer:
         owner = await person_of(request)
         key = program_key(owner, request)
         if not await anyio.to_thread.run_sync(pool.stop_program, key):
             raise _Refusal(404, _UNKNOWN_PROGRAM)
-        return JSONResponse({})
+        return _Answer({})
 
     async def person_of(request: Request) -> _Owner:
         """The person a request about programs names: an owner, as the sandbox keeps them."""
@@ -1347,9 +1347,9 @@ def create_sandbox(
             raise _Refusal(404, "not found")
         return await owner_of(request)
 
-    async def refused(request: Request, refusal: Exception) -> JSONResponse:
+    async def refused(request: Request, refusal: Exception) -> _Answer:
         assert isinstance(refusal, _Refusal)
-        return JSONResponse({"error": refusal.error}, status_code=refusal.status)
+        return _Answer({"error": refusal.error}, status_code=refusal.status)
 
     version = "/apps/{login}/{app}/versions/{version}"
     routes = [
@@ -1409,7 +1409,7 @@ class _Shard:
             f"this sandbox is shard {self.shard}, and the request {said}: nothing was done. "
             "Send each owner's requests to the sandbox of the shard the owner was given."
         )
-        await JSONResponse({"error": error}, status_code=421)(scope, receive, send)
+        await _Answer({"error": error}, status_code=421)(scope, receive, send)
 
 
 class _Token:
@@ -1425,8 +1425,18 @@ class _Token:
         ):
             await self.app(scope, receive, send)
             return
-        response = JSONResponse({"error": "wrong or missing token"}, status_code=401)
+        response = _Answer({"error": "wrong or missing token"}, status_code=401)
         await response(scope, receive, send)
+
+
+class _Answer(JSONResponse):
+    """An answer in JSON. It may hold an app's own words, and in them a character that UTF-8
+    can't write, such as one of a file name in another encoding: it becomes `?`."""
+
+    def render(self, content: Any) -> bytes:
+        """The answer's bytes."""
+        text = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return text.encode("utf-8", "replace")
 
 
 def _route(request: Request) -> tuple[str, str, str]:
@@ -1986,16 +1996,16 @@ def _program_key(owner: _Owner, execution: str) -> Path:
     return owner.folder / _PROGRAMS / execution
 
 
-def _program_said(execution: str, said: dict[str, Any]) -> JSONResponse:
+def _program_said(execution: str, said: dict[str, Any]) -> _Answer:
     """What a route about a program answers, from what its process said: its next call, how
     it ended, or, with a 500, why its process failed."""
     if "call" in said:
-        return JSONResponse({"id": execution, "call": said["call"], "step": said["step"]})
+        return _Answer({"id": execution, "call": said["call"], "step": said["step"]})
     if "ended" in said:
-        return JSONResponse({"id": execution, "ended": said["ended"]})
+        return _Answer({"id": execution, "ended": said["ended"]})
     error = said.get("error")
     message = error.get("message") if isinstance(error, dict) else None
-    return JSONResponse(
+    return _Answer(
         {"error": f"the program's process failed: {message or 'it said nothing'}"}, status_code=500
     )
 
