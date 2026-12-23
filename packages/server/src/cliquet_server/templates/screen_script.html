@@ -19,17 +19,6 @@
     const views = JSON.parse(screen.dataset.views || "[]");
     // The view an address names: a plain address opens the first view.
     const named = (address) => address.searchParams.get("view") || views[0].name;
-    // A view's arguments, as a step in the history keeps them: a plain JSON object of at most
-    // 10 KB, or null.
-    function plainArguments(value) {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-      try {
-        const text = JSON.stringify(value);
-        return text.length <= 10240 ? JSON.parse(text) : null;
-      } catch {
-        return null;
-      }
-    }
     // What the screen shows, once it is drawn: its view and arguments, in JSON.
     let current = null;
     // While Back or Forward wait for the screen: the view they asked for last, and the views
@@ -40,14 +29,15 @@
     // The view shown, in the address and the title, and with its arguments in the history's
     // step. Another view is a step of its own; the first one drawn, or the same view laid out
     // again, with other arguments too, as Back shows it, takes the step's place. The address
-    // names only the view: a reload opens it with none.
+    // names only the view: a reload opens it with none. The arguments come as plain JSON of at
+    // most 10 KB, or as none.
     function showing(view, given) {
       const shown = views.find((one) => one.name === view);
       if (!shown) return;
       const address = new URL(location.href);
       address.searchParams.delete("added");
       if (view !== named(address)) address.searchParams.set("view", view);
-      const state = { view, arguments: plainArguments(given) || {} };
+      const state = { view, arguments: given ?? {} };
       if (asked !== null && view !== asked && stale.has(view)) return;
       if (asked !== null && view === asked) {
         asked = null;
@@ -66,7 +56,7 @@
     window.addEventListener("popstate", (event) => {
       if (current === null) return;
       const view = event.state?.view ?? named(new URL(location.href));
-      const state = { view, arguments: plainArguments(event.state?.arguments) || {} };
+      const state = { view, arguments: event.state?.arguments ?? {} };
       if (JSON.stringify(state) !== current && views.some((one) => one.name === view)) {
         stale.add(asked ?? JSON.parse(current).view);
         current = JSON.stringify(state);

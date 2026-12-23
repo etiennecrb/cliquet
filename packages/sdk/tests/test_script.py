@@ -565,6 +565,14 @@ def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
         wait_for(browser, f"{views}.length === 3")
         made = browser.evaluate(f"{calls}.slice({before}).map((one) => one.arguments)")
         assert made == [day, {}]
+        # The page around is told arguments its history can keep: over 10 KB, none.
+        for note, kept in [("Bins", {"note": "Bins"}), ("x" * 10240, {})]:
+            drawn = {"structuredContent": {"view": "due", "arguments": {"note": note}}}
+            browser.evaluate(
+                f"{screen}.contentWindow.CliquetBridge.request("
+                f"'ui/update-model-context', {json.dumps(drawn)})"
+            )
+            assert browser.evaluate(views)[-1]["arguments"] == kept
 
 
 @needs_browser
