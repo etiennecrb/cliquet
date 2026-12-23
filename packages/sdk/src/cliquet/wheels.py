@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from cliquet.files import LOCK
 from cliquet.manifest import SDK_DISTRIBUTION, sdk_source_problem, uv_environment
@@ -176,18 +177,7 @@ class Wheels:
         os.close(handle)
         temporary = Path(name)
         try:
-            for delay in (*self.retry_delays, None):
-                try:
-                    self._download(wheel, temporary)
-                    break
-                except (OSError, http.client.HTTPException) as error:
-                    if delay is None or not _transient(error):
-                        raise WheelUnavailable(
-                            f"{wheel.name} can't be downloaded: {error}"
-                        ) from error
-                    if isinstance(error, urllib.error.HTTPError):
-                        error.close()  # it holds the answer's connection
-                    time.sleep(delay)
+            self._fetch(wheel, temporary)
             try:
                 os.replace(temporary, target)
             except OSError as error:
@@ -196,6 +186,20 @@ class Wheels:
             temporary.unlink(missing_ok=True)
         self._prune(keep=target)
         return target
+
+    def _fetch(self, wheel: Wheel, temporary: Path) -> None:
+        """Download the wheel into `temporary`, again after each delay while a failure may pass.
+        Raises `WheelUnavailable` when it can't be had, and `WheelError` for one refused."""
+        for delay in (*self.retry_delays, None):
+            try:
+                self._download(wheel, temporary)
+                return
+            except (OSError, http.client.HTTPException) as error:
+                if delay is None or not _transient(error):
+                    raise WheelUnavailable(f"{wheel.name} can't be downloaded: {error}") from error
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()  # it holds the answer's connection
+                time.sleep(delay)
 
     def _download(self, wheel: Wheel, temporary: Path) -> None:
         """Download the wheel into `temporary`, and check it against its hash."""
@@ -220,6 +224,7 @@ class Wheels:
     def _lock_now(
         self, files: Mapping[str, bytes], python: str, platform_: str, sdk: Path
     ) -> Locked:
+        """Lock the app as `lock` says, with uv, in a folder of its own."""
         with tempfile.TemporaryDirectory(prefix="cliquet-lock-") as scratch:
             folder = Path(scratch)
             try:
@@ -258,26 +263,7 @@ class Wheels:
                 "--format", "pylock.toml", "--output-file", "pylock.toml",
             )  # fmt: skip
             found = tomllib.loads((folder / "pylock.toml").read_text())
-        wheels = []
-        for package in found.get("packages", []):
-            listed = package.get("wheels") or []
-            if not listed:
-                raise WheelError(
-                    f"{package.get('name')} {package.get('version')} has no wheel for "
-                    f"{platform_}. Cliquet installs libraries from wheels only."
-                )
-            first = listed[0]
-            url = str(first["url"])
-            wheel = Wheel(
-                str(first.get("name") or url.rsplit("/", 1)[-1]),
-                url,
-                str(first["hashes"]["sha256"]),
-                int(first.get("size") or 0),
-            )
-            problem = wheel_name_problem(wheel.name) or sha256_problem(wheel.sha256)
-            if problem is not None or not url.startswith(WHEEL_HOST):
-                raise WheelError(f"{package.get('name')}: {problem or 'not from PyPI'}")
-            wheels.append(wheel)
+        wheels = [_wheel_of(package, platform_) for package in found.get("packages", [])]
         return Locked(lock, tuple(wheels))
 
     def _prune(self, keep: Path) -> None:
@@ -299,6 +285,29 @@ class Wheels:
             with suppress(OSError):
                 path.parent.rmdir()  # once its folder is empty
             total -= size
+
+
+def _wheel_of(package: Mapping[str, Any], platform_: str) -> Wheel:
+    """The wheel uv chose for a package, as `pylock.toml` lists it. Raises `WheelError` when it
+    has none for the platform, or one that a sandbox can't be sent."""
+    listed = package.get("wheels") or []
+    if not listed:
+        raise WheelError(
+            f"{package.get('name')} {package.get('version')} has no wheel for "
+            f"{platform_}. Cliquet installs libraries from wheels only."
+        )
+    first = listed[0]
+    url = str(first["url"])
+    wheel = Wheel(
+        str(first.get("name") or url.rsplit("/", 1)[-1]),
+        url,
+        str(first["hashes"]["sha256"]),
+        int(first.get("size") or 0),
+    )
+    problem = wheel_name_problem(wheel.name) or sha256_problem(wheel.sha256)
+    if problem is not None or not url.startswith(WHEEL_HOST):
+        raise WheelError(f"{package.get('name')}: {problem or 'not from PyPI'}")
+    return wheel
 
 
 _INDEX_VARIABLES = ("UV_INDEX", "UV_EXTRA_INDEX", "UV_DEFAULT_INDEX", "UV_FIND_LINKS")
