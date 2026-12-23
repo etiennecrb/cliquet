@@ -134,6 +134,24 @@ def test_an_answer_tried_again_is_closed_first(
     assert busy.fp is None or busy.fp.closed
 
 
+def test_a_wheel_dropped_from_the_cache_just_then_is_downloaded_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"a wheel"
+    asked = _flaky_index(monkeypatch, [], content)
+    wheels = Wheels(tmp_path / "cache")
+    kept, mark_used = wheels.path(_wheel_of(content)), wheels_module.os.utime
+
+    def dropped_first(path: Path) -> None:
+        # As another thread does, which makes room for its own wheel.
+        kept.unlink()
+        mark_used(path)
+
+    monkeypatch.setattr(wheels_module.os, "utime", dropped_first)
+    assert wheels.path(_wheel_of(content)).read_bytes() == content
+    assert len(asked) == 2
+
+
 def test_a_wheel_the_cache_can_t_keep_is_said_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

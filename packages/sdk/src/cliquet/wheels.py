@@ -165,7 +165,8 @@ class Wheels:
         if not wheel.url.startswith(WHEEL_HOST):
             raise WheelError(f"{wheel.name} comes from {wheel.url}, not from {WHEEL_HOST}")
         target = self.cache / wheel.sha256 / wheel.name
-        if target.is_file():
+        # Marked as used now, if it is there: another thread may drop it to make room.
+        with suppress(FileNotFoundError):
             os.utime(target)
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
