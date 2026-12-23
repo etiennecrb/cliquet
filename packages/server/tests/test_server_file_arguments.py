@@ -23,7 +23,6 @@ from cliquet.functions import NAME as APP
 from cliquet.inputs import Asked, Input
 from cliquet.limits import MAX_FILE_ARGUMENT
 from cliquet.tools import ASK_FOR_FILE
-from cliquet_server import me as me_module
 from cliquet_server.builder.panel import file_panel_html
 from cliquet_server.builder.trying import _not_a_function
 from cliquet_server.endpoints import Registry
@@ -34,10 +33,10 @@ from cliquet_server.me import (
     RUN,
     SHOW,
     UPLOAD_FILE,
-    Me,
-    answered,
     make_me,
 )
+from cliquet_server.me import server as me_server_module
+from cliquet_server.me.server import answered
 from cliquet_server.parts import PART, PartRefused, Received
 from cliquet_server.web.uploads import MAX_FILE_UPLOAD
 
@@ -49,6 +48,7 @@ from .server_helpers import (
     member,
     needs_browser,
     panel_host,
+    person_tool,
     signed_in,
     wait_for,
 )
@@ -283,10 +283,8 @@ def rows(server: Starlette, tmp_path: Path) -> Starlette:
 
 def me(server: Starlette, login: str, tool: str, /, **arguments: Any) -> types.CallToolResult:
     """Call one of the person's tools as `login`."""
-    state = server.state
-    core = Me(state.apps, state.registry, state.settings.base_url, state.builder)
-    person = state.apps.database.person_by_login(login)
-    method = getattr(core, tool)
+    person = server.state.apps.database.person_by_login(login)
+    method = person_tool(server, tool)
 
     async def run() -> types.CallToolResult:
         async def called() -> types.CallToolResult:
@@ -506,7 +504,7 @@ def test_a_published_app_says_its_file_argument_in_its_tools(rows: Starlette) ->
 def file_host(rows: Starlette, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, Registry]]:
     """The host page and the file panel, served on this machine, with the person's endpoint
     behind them, and the registry that keeps the references."""
-    monkeypatch.setattr(me_module, "draws_screens", lambda: True)
+    monkeypatch.setattr(me_server_module, "draws_screens", lambda: True)
     state = rows.state
     registry = Registry(state.apps)
     mcp = make_me(state.apps, registry, state.settings)

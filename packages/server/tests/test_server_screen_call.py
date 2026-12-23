@@ -14,9 +14,9 @@ from starlette.applications import Starlette
 
 from cliquet import screenshot, views
 from cliquet.views import renderer_html
-from cliquet_server import me as me_module
 from cliquet_server.endpoints import Registry
 from cliquet_server.me import RUN, SHOW, make_me
+from cliquet_server.me import server as me_server_module
 
 from .server_helpers import (
     app_client,
@@ -48,7 +48,7 @@ def browser() -> Iterator[screenshot.Browser]:
 @pytest.fixture
 def person_s(server: Starlette, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """The host, with the person's endpoint behind the screen, as etienne, who owns the shop."""
-    monkeypatch.setattr(me_module, "draws_screens", lambda: True)
+    monkeypatch.setattr(me_server_module, "draws_screens", lambda: True)
     state = server.state
     with panel_host(make_me(state.apps, Registry(state.apps), state.settings), PAGES) as url:
         yield url

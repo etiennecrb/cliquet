@@ -11,9 +11,9 @@ from starlette.applications import Starlette
 
 from cliquet.icons import drawings
 from cliquet.vocabulary import renderer_file
-from cliquet_server import me as me_module
 from cliquet_server.app_bar import BAR, MENU_ICONS, app_bar
 from cliquet_server.me import SCREEN, SHOW
+from cliquet_server.me import server as me_server_module
 
 from .server_helpers import a_shop_member, app_client, app_token, call, text, tools
 from .test_server_inbox_page import DESK as DESK_CODE
@@ -148,7 +148,7 @@ def test_the_bar_sends_the_drawings_of_the_icons_the_renderer_draws() -> None:
 def test_the_bar_reaches_a_client_in_the_result_s_meta(
     server: Starlette, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(me_module, "draws_screens", lambda: True)
+    monkeypatch.setattr(me_server_module, "draws_screens", lambda: True)
     (answer,) = tools(server, (SHOW, {"app": "etienne/shop", "role": "owner"}))
     assert bar_of(answer)["host"] == "assistant"
 

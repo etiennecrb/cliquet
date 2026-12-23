@@ -14,7 +14,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,7 +64,11 @@ from cliquet_server.executor import (
     SdkArchive,
 )
 from cliquet_server.limiter import Limits
-from cliquet_server.me import LIST, RUN, SCREEN, SHOW, Me, answered, make_me
+from cliquet_server.me import LIST, RUN, SCREEN, SHOW, make_me
+from cliquet_server.me.listing import Listing
+from cliquet_server.me.server import answered
+from cliquet_server.me.shares import Shares
+from cliquet_server.me.using import Using
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
 from cliquet_server.sprites import SpritesExecutor
@@ -451,15 +455,26 @@ def texts(answer: types.CallToolResult) -> list[str]:
     return [content.text for content in answer.content if isinstance(content, types.TextContent)]
 
 
+def person_tool(server: Starlette, name: str) -> Callable[..., Awaitable[types.CallToolResult]]:
+    """What answers one of the person's tools on /me, by its name, for the person it is given."""
+    state = server.state
+    base_url = state.settings.base_url
+    parts = (
+        Listing(state.apps, base_url, state.builder),
+        Using(state.apps, state.registry, base_url),
+        Shares(state.apps),
+    )
+    return next(getattr(part, name) for part in parts if hasattr(part, name))
+
+
 def call(
     server: Starlette, login: str, name: str, arguments: dict[str, Any], draws: bool = False
 ) -> types.CallToolResult:
     """Call one of the person's tools on /me as `login`, as the endpoint's thin tool does."""
-    state = server.state
-    me = Me(state.apps, state.registry, state.settings.base_url, state.builder)
-    person = state.apps.database.person_by_login(login)
+    person = server.state.apps.database.person_by_login(login)
     extra = {"draws_screens": draws} if name in (LIST, SHOW, SCREEN) else {}
-    return anyio.run(lambda: answered(name, getattr(me, name)(person, **arguments, **extra)))
+    tool = person_tool(server, name)
+    return anyio.run(lambda: answered(name, tool(person, **arguments, **extra)))
 
 
 def program(
