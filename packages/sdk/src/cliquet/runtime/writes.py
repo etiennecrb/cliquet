@@ -22,7 +22,7 @@ from cliquet.commits import (
     TRANSACTION,
     UNDO,
     Marks,
-    commit_message,
+    change_message,
     trailer_value,
 )
 from cliquet.context import Caller
@@ -356,7 +356,7 @@ class Writes:
         # An undo is stored as `revert`, and its trailer makes it read as `REVERT` again.
         stored = write.label if write.reverts is None else UNDO
         trailers = with_claims(write.trailers, list(reliance.relied))
-        message = commit_message(stored, caller, {CODE: self.app.code, **trailers}, marks)
+        message = change_message(stored, caller, {CODE: self.app.code, **trailers}, marks)
         commit = self.app.store.commit(base, result.files, message, caller.id, now, ref=ref)
         effects = None
         if ref == "HEAD":

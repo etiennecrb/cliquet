@@ -1,7 +1,7 @@
 """What a commit of an app's data says: who made the change, with which action, and all else
 the app's history tells of it, each a trailer of the commit's message.
 
-`commit_message` writes the message of a change, and `read_log` reads git's log back as the
+`change_message` writes the message of a change, and `read_log` reads git's log back as the
 history's entries. Trailers are a stored format: those of every repository must still read.
 """
 
@@ -129,15 +129,16 @@ class Marks:
     freed: dict[str, str] = field(default_factory=dict)
 
 
-def commit_message(label: str, caller: Caller, trailers: dict[str, str], marks: Marks) -> str:
-    """A commit's message: its label, then its trailers, with an `App-Completed` for each key
-    it completes, an `App-Effect` for each effect it asks for, and an `App-Effect-Freed` for
-    each key it frees."""
+def change_message(label: str, caller: Caller, trailers: dict[str, str], marks: Marks) -> str:
+    """The message of a change's commit: its label, then its trailers, with an `App-Completed`
+    for each key it completes, an `App-Effect` for each effect it asks for, and an
+    `App-Effect-Freed` for each key it frees."""
     lines = {ACTION: label, CALLER: caller.id}
     if caller.role is not None:
         lines[ROLE] = caller.role
     lines.update(trailers)
-    pairs = [
+    return commit_message(
+        label,
         *lines.items(),
         *((COMPLETED, key) for key in marks.completed),
         *(
@@ -145,9 +146,13 @@ def commit_message(label: str, caller: Caller, trailers: dict[str, str], marks: 
             for one in marks.asked
         ),
         *((EFFECT_FREED, freed_value(key)) for key in marks.freed),
-    ]
-    body = "\n".join(f"{k}: {trailer_value(v)}" for k, v in pairs)
-    return f"{label}\n\n{body}\n"
+    )
+
+
+def commit_message(subject: str, *trailers: tuple[str, str]) -> str:
+    """A commit's message: its subject, then its trailers, each on a line."""
+    lines = "\n".join(f"{key}: {trailer_value(value)}" for key, value in trailers)
+    return f"{subject}\n\n{lines}\n"
 
 
 def trailer_value(value: str) -> str:

@@ -11,7 +11,7 @@ from functools import partial
 from typing import Any
 
 from cliquet import transactions as tx
-from cliquet.commits import CALLS, CODE, calls_value, commit_message
+from cliquet.commits import CALLS, CODE, calls_value, change_message
 from cliquet.context import Caller
 from cliquet.execution import Answer, Call, Ended, Failed, Finished, Interpreter, Lost, Program
 from cliquet.inputs import Inputs
@@ -287,7 +287,7 @@ class Programs:
             self.app.store.check_clean()
             trailers = with_claims(execution.trailers, list(run.relied))
             lines = {CODE: self.app.code, **trailers, CALLS: calls_value(calls)}
-            message = commit_message(EXECUTE_ACTION, caller, lines, run.marks)
+            message = change_message(EXECUTE_ACTION, caller, lines, run.marks)
             commit = self.app.store.squash(run.base, tip, message, caller.id, now)
             self.app.store.advance(commit, run.base)
             asked = self.parts.writes.settle(

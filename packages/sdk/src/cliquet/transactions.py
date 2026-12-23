@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeIs
 
-from cliquet.commits import ACTION, CALLER, TRANSACTION, trailer_value
+from cliquet.commits import ACTION, CALLER, TRANSACTION, commit_message
 from cliquet.outcomes import Committed, InvalidArguments, Outcome, Refusal
 from cliquet.records import read_record, read_records, write_json
 from cliquet.store import GitStore, Moved, StoreError, Tip
@@ -342,9 +342,11 @@ class Transactions:
                 self.store.check_clean()
                 # Kept as one commit of the live history, dated now: a check made since its
                 # calls ran, before now, would otherwise never see them.
-                message = (
-                    f"Commit transaction {record.id}\n\n{ACTION}: {COMMIT_ACTION}\n"
-                    f"{CALLER}: {trailer_value(caller)}\n{TRANSACTION}: {record.id}\n"
+                message = commit_message(
+                    f"Commit transaction {record.id}",
+                    (ACTION, COMMIT_ACTION),
+                    (CALLER, caller),
+                    (TRANSACTION, record.id),
                 )
                 merged = self.store.merge(record.base, tip.commit, message, caller, now)
                 try:
