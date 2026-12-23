@@ -9,9 +9,8 @@ from conftest import APPS, EXAMPLES, HEADER, WriteApp, module_name
 
 from cliquet.errors import AppError
 from cliquet.files import data_name_problem
-from cliquet.manifest import (
-    build_manifest,
-    load_app,
+from cliquet.manifest import build_manifest, load_app
+from cliquet.pep723 import (
     lock_source_problem,
     read_script_metadata,
     sdk_pin,

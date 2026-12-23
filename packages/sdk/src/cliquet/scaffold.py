@@ -12,7 +12,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from cliquet.manifest import SDK_DISTRIBUTION, sdk_pin, uv_environment
+from cliquet.pep723 import SDK_DISTRIBUTION, sdk_pin, uv_environment
 from cliquet.store import OBJECT_FORMAT
 from cliquet.tools import MAX_APP_NAME
 

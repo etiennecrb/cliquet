@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from cliquet.errors import AppError, AppFailed
 from cliquet.files import LOCK, declares
 from cliquet.logs import answers_apart, log_to_stderr
-from cliquet.manifest import (
+from cliquet.pep723 import (
     lock_source_problem,
     sdk_source_problem,
     uv_environment,

@@ -23,7 +23,7 @@ from typing import Any
 from cliquet import scaffold
 from cliquet.files import LOCK, MIGRATION, VERSION_KINDS, kind_of, versioned
 from cliquet.limited import limit
-from cliquet.manifest import sdk_source_problem
+from cliquet.pep723 import sdk_source_problem
 from cliquet.scaffold import ScaffoldError, set_sdk_source
 from cliquet.store import write_atomically
 from cliquet.wheels import UV_SECONDS, sha256_problem, wheel_name_problem

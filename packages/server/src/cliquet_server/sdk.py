@@ -15,7 +15,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 
 import cliquet
-from cliquet.manifest import SDK_DISTRIBUTION
+from cliquet.pep723 import SDK_DISTRIBUTION
 from cliquet.scaffold import sdk_files, sdk_folder
 
 # What packages/sdk/pyproject.toml builds with: a wheel doesn't say. A test keeps them equal.

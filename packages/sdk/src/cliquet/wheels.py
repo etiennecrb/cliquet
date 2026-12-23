@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from cliquet.files import LOCK
-from cliquet.manifest import SDK_DISTRIBUTION, sdk_source_problem, uv_environment
+from cliquet.pep723 import SDK_DISTRIBUTION, sdk_source_problem, uv_environment
 from cliquet.scaffold import ScaffoldError, local_sdk, set_sdk_source
 
 INDEX = "https://pypi.org/simple"
