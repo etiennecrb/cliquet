@@ -270,6 +270,11 @@ def _check(app_dir: Path, argv: list[str]) -> int:
     try:
         dirty = runtime.store.dirty()
         if dirty:
+            # Perhaps a write that `cliquet serve` is at: read again once it is done. Where the
+            # lock can't be made, nobody writes.
+            with contextlib.suppress(OSError), runtime.store.write_lock():
+                dirty = runtime.store.dirty()
+        if dirty:
             print(
                 f"cliquet: data/ has changes not committed: {', '.join(dirty)}. "
                 "Commit or discard them.",
@@ -336,7 +341,8 @@ def _serve(
     # One person serves their own copy of the app: they are its owner.
     runtime = Runtime(_app_py(app_dir), owner=EVERYONE)
     caller = runtime.caller(caller_id or _default_id(app_dir), _serve_role(runtime.manifest, role))
-    dirty = runtime.store.repair()
+    with runtime.store.write_lock():
+        dirty = runtime.store.repair()
     if dirty:
         raise StoreError(
             f"data/ has changes not made by Cliquet: {', '.join(dirty)}. Commit or discard them."
