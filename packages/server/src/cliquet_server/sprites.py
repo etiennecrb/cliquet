@@ -47,7 +47,7 @@ from cliquet_server.executor import (
 from cliquet_server.identity import MAX_LOGIN
 from cliquet_server.limiter import Once
 from cliquet_server.settings import DEFAULT_OWNERS_PER_SPRITE, DEFAULT_PREFIX
-from cliquet_server.threads import KeyedLocks
+from cliquet_server.threads import KeyedLocks, Repeated
 
 _log = logging.getLogger(__name__)
 
@@ -468,7 +468,7 @@ class SpritesExecutor:
         self._setups = threading.Semaphore(SETUPS_AT_ONCE)
         # What keeps the Sprites as the settings and the operator ask, once the server started.
         self._stopping = threading.Event()
-        self._keeper: threading.Thread | None = None
+        self._keeper: Repeated | None = None
 
     def sandbox(self, owner: str) -> SandboxClient:
         """The owner's client, which speaks to the Sprite they are assigned to: assigned if
@@ -490,7 +490,13 @@ class SpritesExecutor:
         is ever destroyed, so `owners` is not read."""
         if self._keeper is not None:
             return
-        self._keeper = threading.Thread(target=self._keep, name="sprites-keeper", daemon=True)
+        self._keeper = Repeated(
+            "sprites-keeper",
+            self.rebuild_forgotten,
+            first=self.bring_in_line,
+            every=FORGOTTEN_READ_EVERY,
+            failed="unexpected: the Sprites weren't kept in line",
+        )
         self._keeper.start()
 
     def destroy(self, owner: str) -> None:
@@ -518,7 +524,7 @@ class SpritesExecutor:
         self._stopping.set()
         if self._keeper is not None:
             # One it is setting up goes on in its thread: the server never waits for it.
-            self._keeper.join(timeout=5)
+            self._keeper.close()
         with self._guard:
             clients = [held.client for held in self._owners.values()]
             self._owners.clear()
@@ -584,21 +590,6 @@ class SpritesExecutor:
                 _log.warning("sandbox %s: not set up again yet: %s", asked.name, error)
             except Exception:
                 self._log_unexpected("unexpected: sandbox %s wasn't set up again", asked.name)
-
-    def _keep(self) -> None:
-        """What the keeper's thread runs, until the executor closes."""
-        self._keep_once(self.bring_in_line)
-        self._keep_once(self.rebuild_forgotten)
-        while not self._stopping.wait(FORGOTTEN_READ_EVERY):
-            self._keep_once(self.rebuild_forgotten)
-
-    def _keep_once(self, turn: Callable[[], None]) -> None:
-        """Run one of the keeper's turns: the next one runs even when this one fails, as when
-        the database can't be read."""
-        try:
-            turn()
-        except Exception:
-            self._log_unexpected("unexpected: the Sprites weren't kept in line")
 
     def _log_unexpected(self, message: str, *args: object) -> None:
         """Log the exception being handled, unless the executor is closed: a close, as at a

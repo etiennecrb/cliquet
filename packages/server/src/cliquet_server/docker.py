@@ -38,7 +38,7 @@ from cliquet_server.settings import (
     DEFAULT_SANDBOX_IMAGE,
     DEFAULT_SANDBOX_MEMORY_MB,
 )
-from cliquet_server.threads import KeyedLocks
+from cliquet_server.threads import KeyedLocks, Repeated
 
 _log = logging.getLogger(__name__)
 
@@ -360,8 +360,15 @@ class DockerExecutor:
         self._monotonic = monotonic or time.monotonic
         self._traffic: dict[str, Traffic] = {}
         self._used: dict[str, float] = {}
-        self._stopping = threading.Event()
-        self._sweeper = self._start_sweeper()
+        # Once a minute, or once per idle time when that is shorter.
+        self._sweeper = Repeated(
+            "sandbox-idle",
+            self.stop_idle,
+            every=min(float(idle_seconds), 60.0),
+            failed="unexpected: the idle sandboxes weren't stopped",
+        )
+        if self._idle > 0:
+            self._sweeper.start()
 
     def sandbox(self, owner: str) -> SandboxClient:
         """The client for this owner's container, started or set up again if it isn't there."""
@@ -370,9 +377,7 @@ class DockerExecutor:
 
     def close(self) -> None:
         """Close the clients and stop the sweeper. Never removes a container."""
-        self._stopping.set()
-        if self._sweeper is not None:
-            self._sweeper.join(timeout=5)
+        self._sweeper.close()
         with self._guard:
             clients = list(self._clients.values())
             self._clients.clear()
@@ -417,22 +422,6 @@ class DockerExecutor:
                 self._remove(owner)
             except SandboxError as error:
                 _log.warning("sandbox %s: not swept at boot: %s", name, error)
-
-    def _start_sweeper(self) -> threading.Thread | None:
-        """Start the thread that stops idle containers, unless they are never stopped."""
-        if self._idle <= 0:
-            return None
-        thread = threading.Thread(target=self._sweep_loop, name="sandbox-idle", daemon=True)
-        thread.start()
-        return thread
-
-    def _sweep_loop(self) -> None:
-        """Stop idle containers, once a minute or once per idle period, whichever is shorter."""
-        while not self._stopping.wait(min(float(self._idle), 60.0)):
-            try:
-                self.stop_idle()
-            except BaseException:
-                _log.exception("unexpected: the idle sandboxes weren't stopped")
 
     def _set_up(self, owner: str) -> SandboxClient:
         """The owner's client, from its container ready for this SDK or made anew. Expects the
