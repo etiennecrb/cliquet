@@ -21,6 +21,7 @@ from cliquet.errors import (
     report_unexpected,
     with_article,
 )
+from cliquet.json_schema import properties_of
 from cliquet.limits import MAX_INBOX_ADD, amount_text
 from cliquet.outcomes import Changes, InvalidArguments, Refusal
 from cliquet.tools import INBOX_ADD
@@ -170,7 +171,7 @@ class Arrivals:
             self.app.authorize(caller, spec["roles"], f"the action {handler!r}")
         except Denied as error:
             return self._refused(item, f"Denied: {error}.", now)
-        argument = next(iter(spec["input_schema"].get("properties", {})))
+        argument = next(iter(properties_of(spec["input_schema"])))
         arguments = {argument: self._handed(item)}
 
         def run(files: dict[str, bytes], at: datetime) -> Changes | Refusal:

@@ -36,6 +36,7 @@ from pydantic import Field
 
 from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
+from cliquet.json_schema import properties_of, required_of
 from cliquet.mcp_server import REFERENCE_WORKS, compact, from_the_author, relayed
 from cliquet.tools import (
     EXECUTE,
@@ -1186,10 +1187,10 @@ def _advice(opened: Opened) -> Callable[[str, str], str]:
         if text.startswith(f"{name} doesn't take "):
             # The app's answer named every argument the tool takes, Cliquet's too.
             return again
-        required = set(schema.get("required", []))
+        required = required_of(schema)
         parts = [
             f"{key} ({spec.get('type', 'any')}{', required' if key in required else ''})"
-            for key, spec in (schema.get("properties") or {}).items()
+            for key, spec in properties_of(schema).items()
             if isinstance(spec, dict)
         ]
         return f"{name} takes {listed(parts) if parts else 'no arguments'}. {again}"

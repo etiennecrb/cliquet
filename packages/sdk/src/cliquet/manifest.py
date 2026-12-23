@@ -47,6 +47,7 @@ from cliquet.claim_rules import (
 from cliquet.context import SHOWN, ActionContext, InboxItem, InvariantContext, QueryContext
 from cliquet.errors import AppError, Problem
 from cliquet.files import holds_file, is_file_schema
+from cliquet.json_schema import properties_of
 from cliquet.screens import Screen
 from cliquet.tools import (
     MAX_FULL_NAME,
@@ -212,7 +213,7 @@ def _label(name: str) -> str:
 
 def _wording(holder: dict[str, Any], key: str) -> str:
     """The words a client may show for a property of `holder`: its title, or its key's label."""
-    prop = holder.get("properties", {}).get(key)
+    prop = properties_of(holder).get(key)
     title = prop.get("title") if isinstance(prop, dict) else None
     return title if isinstance(title, str) else _label(key)
 
@@ -1256,7 +1257,7 @@ def _text_argument(
     text has the problem `not_text`."""
     if schema is None:
         return None  # its arguments' own problem, said once
-    properties = schema.get("properties", {})
+    properties = properties_of(schema)
     key = None
     if isinstance(argument, str):
         key = ({name: name for name in properties} | names).get(argument)
@@ -1303,7 +1304,7 @@ def _file_argument(
     """The name of the action's argument that is a file, by its schema, or None. Its
     description says how to pass it. A file anywhere else in the arguments, or a second one,
     is refused."""
-    properties = (schema or {}).get("properties", {})
+    properties = properties_of(schema)
     files = [name for name, one in properties.items() if is_file_schema(one)]
     others = {name: one for name, one in properties.items() if name not in files}
     if holds_file(others) or holds_file((schema or {}).get("$defs", {})):
@@ -1355,7 +1356,7 @@ def _input_schema(
     _field_names(schema, twin, file, problems, arguments=True)
     # A function's arguments are the top's properties, in the same order in both, unless two
     # share an alias.
-    properties, twins = schema.get("properties", {}), twin.get("properties", {})
+    properties, twins = properties_of(schema), properties_of(twin)
     same = len(twins) == len(properties)
     return schema, dict(zip(twins, properties, strict=True)) if same else {}
 
@@ -1371,7 +1372,7 @@ def _argument_names(
     it."""
     if sig is None:
         return
-    properties = (schema or {}).get("properties", {})
+    properties = properties_of(schema)
     used = set(list(sig.parameters)[1:]) | set(properties)
     for name in sorted(filter(reserved, used)):
         message = f"`{name}` starts with {PREFIX}, {KEPT}. Rename the argument."
