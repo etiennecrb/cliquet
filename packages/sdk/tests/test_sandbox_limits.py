@@ -359,6 +359,31 @@ def test_an_answer_of_too_many_values_is_refused_before_it_is_read(app_folder: P
     assert grown < 60 * 1024 * 1024
 
 
+def test_answers_to_no_request_are_not_kept(app_folder: Path, tmp_path: Path) -> None:
+    # A worker that answers its first request, then writes 100 lines of 1 MB that nobody reads.
+    worker = tmp_path / "worker"
+    worker.write_text(
+        f"#!{sys.executable} -IS\nimport json, sys\n"
+        'print(json.dumps({"id": json.loads(input())["id"], "result": "done"}), flush=True)\n'
+        "for _ in range(100):\n    print('x' * (1 << 20))\n"
+    )
+    worker.chmod(0o755)
+    pool = WorkerPool()
+    try:
+
+        def asked() -> Any:
+            answer = pool.request(app_folder, query("size"), python=str(worker))
+            (warm,) = pool._workers.values()
+            wait_until(lambda: not warm.started.alive(), "the worker still writes")
+            return answer
+
+        answer, grown = held_while(asked)
+    finally:
+        pool.close()
+    assert answer == {"result": "done"}
+    assert grown < 16 * 1024 * 1024
+
+
 def test_a_worker_s_prints_are_bounded(app_folder: Path, capfd: pytest.CaptureFixture[str]) -> None:
     pool = WorkerPool()
     try:
