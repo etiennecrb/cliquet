@@ -112,6 +112,7 @@ from cliquet_server.tooling import (
     WHEN_ASKED,
     WRITES,
     answer,
+    fault,
     idempotent,
 )
 from cliquet_server.webhook_calls import WebhookCalls
@@ -779,10 +780,7 @@ async def answered(name: str, call: Awaitable[types.CallToolResult]) -> types.Ca
         return _error(str(refusal))
     except Exception as error:  # a fault of Cliquet or of the server
         error_id = report_unexpected(error, f"the person's endpoint failed on {name}")
-        return _error(
-            "Cliquet failed on this call, not the app. Try again in a moment. If it fails again, "
-            f"give the person error {error_id} for the server's operator."
-        )
+        return _error(fault(error_id))
 
 
 def make_me(
