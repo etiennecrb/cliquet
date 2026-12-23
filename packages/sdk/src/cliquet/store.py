@@ -371,11 +371,12 @@ class GitStore:
         return self._commit_tree(tip, [] if base is None else [base], message, author, when)
 
     def _commit_tree(
-        self, tip: str, parents: list[str], message: str, author: str, when: datetime
+        self, tree: str, parents: list[str], message: str, author: str, when: datetime
     ) -> str:
-        """A commit of `tip`'s tree with these parents, dated `when`. It moves no ref."""
+        """A commit of `tree`, or of the tree of the commit it names, with these parents, dated
+        `when`. It moves no ref."""
         listed = [arg for parent in parents for arg in ("-p", parent)]
-        args = [*_DURABLE, "commit-tree", f"{tip}^{{tree}}", *listed, "-m", message]
+        args = [*_DURABLE, "commit-tree", f"{tree}^{{tree}}", *listed, "-m", message]
         return self._git(*args, env=_commit_env(author, when)).strip()
 
     def kept_by(self, base: str, tip: str) -> str | None:
@@ -485,18 +486,17 @@ class GitStore:
         if ref == "HEAD":
             # Finish a write cut off after its commit before HEAD moves past its files.
             self.repair()
-        env = _commit_env(author, when)
         entries = self._index_entries(changes)
         with tempfile.TemporaryDirectory(prefix="cliquet-index-") as tmp:
-            index = {**env, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
             if base is not None:
                 self._git("read-tree", base, env=index)
             listed = self._run("update-index", "--index-info", input=entries, env=index)
             if listed.returncode != 0 or listed.stderr.strip():
                 raise GitFailed(f"git refused the changes: {listed.stderr.decode().strip()}")
             tree = self._git(*_DURABLE, "write-tree", env=index).strip()
-        parents = ["-p", base] if base is not None else []
-        commit = self._git(*_DURABLE, "commit-tree", tree, *parents, "-m", message, env=env).strip()
+        parents = [] if base is None else [base]
+        commit = self._commit_tree(tree, parents, message, author, when)
         self._move_ref(ref, commit, base, message.splitlines()[0])
         if ref == "HEAD":
             self._follow(commit, changes, entries)
