@@ -56,17 +56,6 @@ def module_name(path: Path) -> str:
     return f"cliquet_test_{path.stem}"
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Keep the heavy, timing-sensitive tests on one worker.
-
-    Browsers and real sandboxes compete for CPU and make scripted screens flaky when
-    every worker starts one at once. Light tests still use all workers.
-    """
-    for item in items:
-        if item.get_closest_marker("browser") or item.get_closest_marker("slow"):
-            item.add_marker(pytest.mark.xdist_group("heavy"))
-
-
 # Putting a version as the server does: lock it, list its wheels, send the missing ones.
 _WHEELS: list[Any] = []
 
