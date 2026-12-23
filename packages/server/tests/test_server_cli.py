@@ -422,7 +422,7 @@ def test_a_failed_migration_is_logged_as_unexpected(
             raise DatabaseRefused("the database can't be migrated") from error
 
     monkeypatch.setenv("CLIQUET_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(db, "migrate", fail)
+    monkeypatch.setattr(db.database, "migrate", fail)
     monkeypatch.setattr(cli.uvicorn, "run", lambda app, **options: pytest.fail("it served"))
     assert main(["run"]) == 1
     error = capsys.readouterr().err

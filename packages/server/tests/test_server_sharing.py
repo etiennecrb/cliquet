@@ -11,7 +11,8 @@ from cliquet_server import sharing
 from cliquet_server.arguments import Refusal, not_held
 from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.server import APP_STARTING
-from cliquet_server.db import PersonInfo, _Invitation
+from cliquet_server.db import PersonInfo
+from cliquet_server.db.tables import Invitation
 
 from .server_helpers import (
     NOW,
@@ -299,7 +300,7 @@ def test_only_a_published_app_is_shared_as_one_of_its_roles(server) -> None:
     )
     # Shared at the server's own time.
     with apps.database._sessions.begin() as session:
-        assert session.scalars(select(_Invitation.created_at)).all() == [apps.now()]
+        assert session.scalars(select(Invitation.created_at)).all() == [apps.now()]
 
 
 def test_csrf_is_required(server) -> None:

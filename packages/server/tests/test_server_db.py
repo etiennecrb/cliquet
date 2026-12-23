@@ -203,12 +203,12 @@ def test_owners_assigned_at_once_by_two_processes_fill_one_sandbox(
 def test_a_seat_taken_meanwhile_by_another_process_is_looked_for_again(
     database: Database, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cliquet_server.db as db
+    from cliquet_server.db import sandboxes
 
     _people(database, "ann", "bob", "cyd")
     shard = database.assign_shard("ann", "shard-1", "t1", shared_by=3)
     beside = Database(settings.database_url)
-    real = db._free_seat
+    real = sandboxes._free_seat
     given: list[int | None] = []
 
     def taken_meanwhile(session: Any, sandbox_id: int, shared_by: int) -> int | None:
@@ -219,7 +219,7 @@ def test_a_seat_taken_meanwhile_by_another_process_is_looked_for_again(
             assert beside.assign_shard("cyd", "unused", "unused", shared_by=3).id == shard.id
         return seat
 
-    monkeypatch.setattr(db, "_free_seat", taken_meanwhile)
+    monkeypatch.setattr(sandboxes, "_free_seat", taken_meanwhile)
     try:
         bob = database.assign_shard("bob", "unused", "unused", shared_by=3)
     finally:
@@ -588,20 +588,20 @@ def test_two_sign_ins_at_once_claim_an_invitation_once(database: Database) -> No
 def test_an_invitation_withdrawn_while_a_sign_in_waits_gives_nothing(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cliquet_server.db as db
+    from cliquet_server.db import sharing
 
     database.create_app("etienne", "shop", NOW)
     database.mark_published("etienne", "shop", NOW)
     database.share("etienne", "shop", "sam@example.com", "reader", NOW)
     sam = make_person(database)
-    real = db._hold
+    real = sharing.hold
 
     def withdrawn_meanwhile(session: Any, table: Any, row_id: int) -> None:
         # The owner withdraws it after the sign-in read it, while it waits for the app.
         database.remove_invitation("etienne", "shop", "sam@example.com", "reader")
         real(session, table, row_id)
 
-    monkeypatch.setattr(db, "_hold", withdrawn_meanwhile)
+    monkeypatch.setattr(sharing, "hold", withdrawn_meanwhile)
     assert database.claim_invitations(sam, NOW) == []
     assert database.pending_shares(sam.id) == []
 
