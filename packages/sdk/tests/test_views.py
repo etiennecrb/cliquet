@@ -30,7 +30,7 @@ from starlette.testclient import TestClient
 from test_runtime import LOG_APP, git, make_app, skip_as_root
 
 import cliquet
-from cliquet import Caller, Screen, icons, screens, views, vocabulary
+from cliquet import Caller, Screen, icons, views, vocabulary
 from cliquet.errors import AppError, Denied
 from cliquet.host import host_page
 from cliquet.json_schema import fits, result_fields
@@ -43,6 +43,7 @@ from cliquet.screens import (
     MAX_NODES,
     check,
     finish,
+    format_problem,
     lay_out,
     parse,
     text,
@@ -1132,9 +1133,9 @@ def test_the_renderer_reads_the_number_formats_the_check_accepts() -> None:
     )
     for form in accepted:
         assert reads.fullmatch(form), form
-        assert screens._format_problem(form, "the axis") is None, form
+        assert format_problem(form, "the axis") is None, form
     for form in (*UNREADABLE_DIGITS, *NO_DIGITS, "euros", "currency:eur", "durations"):
-        assert screens._format_problem(form, "the axis") is not None, form
+        assert format_problem(form, "the axis") is not None, form
         # Only the check sees that the fewest decimals pass the most.
         assert not reads.fullmatch(form) or form == "percent:1.3-2", form
 
