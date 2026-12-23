@@ -27,7 +27,7 @@ The history is never rewritten. An undo, a publish and a restore each add an ent
 
 A [program](agents.md#programs)'s change is one entry, whose action is `app_execute`: the **History** tab and `cliquet.history` list each action it called, in order, and one undo reverses them all.
 
-The owner reads every change on the app's **History** tab, and opens one to see what it did to the data. If the owner builds apps, their assistant can show that too, such as "What did this morning's booking change?". Everyone else sees their own changes, through their assistant.
+The owner reads everyone's changes on the app's **History** tab, the latest 50, and opens one to see what it did to the data. The app's [download](guides/account.md#download-an-app) holds them all. If the owner builds apps, their assistant can show that too, such as "What did this morning's booking change?". Everyone else sees their own changes, through their assistant.
 
 ![The History tab of the meeting rooms app: each change with when, who, the token, the action and its remark](assets/screens/console-history-light.webp#only-light){ .cq-shot }
 ![The History tab of the meeting rooms app: each change with when, who, the token, the action and its remark](assets/screens/console-history-dark.webp#only-dark){ .cq-shot }
@@ -84,7 +84,7 @@ Restoring publishes the earlier version again, as a new publish, with every chec
 === "In the console"
 
     1. Open the app's **History** tab.
-    2. Under **Versions**, find the version, by its date, who published it, and its note.
+    2. Under **Versions**, which lists the latest 20, find the version, by its date, who published it, and its note.
     3. Click **Restore this version**, and confirm.
 
     The version is published at once, with the same checks.

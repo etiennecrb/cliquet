@@ -155,7 +155,7 @@ In the console, click your app on the **Apps** page, or under **Your apps** in t
 | **Sharing** | Who may use the app, and the form to share it: see [Roles and sharing](sharing.md) |
 | **Webhooks** | The addresses Cliquet calls when a role has work, each with how its last call went, and the form to add one: see [Webhooks](run-agents.md#webhooks) |
 | **Tools and rules** | The app's actions, queries, screens and rules, for each role |
-| **History** | Every change to the data, and every version: see [History and undo](history.md) |
+| **History** | The latest changes to the data, and the latest versions: see [History and undo](history.md) |
 | **Errors** | The calls that failed, which only you can read: see [Errors](guides/architecture.md#errors) |
 
 The **Overview** tab opens with four numbers: **Changes, last 7 days**, **Errors**, **Waiting on you** and **Rules**. **Waiting on you** counts the work that [needs you](run-agents.md#what-needs-you), in an app that lists any. Below them, **Recent changes** shows the latest five changes, each change to the data with **Undo**. **Who uses it** lists the people and the tokens with a role, and **Rules** the app's rules.
