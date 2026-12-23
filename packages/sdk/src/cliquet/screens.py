@@ -2281,25 +2281,13 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
         )
         return
     given = _given(attributes, checking)
-    names: set[str] = set()
-    buttons: list[list[Any]] = []
-    filled = 0
-    fields: list[str] = []
-    for node, inside in _elements(form[2:]):
-        if node[0] == "button" and not _opens(node):
-            buttons.append(node)
-            filled += _filled(node, [*around, form, *inside])
-        if node[0] in _FIELDS:
-            kind = f"input:{node[1].get('type', 'text')}" if node[0] == "input" else node[0]
-            fields.append(kind if node[1].get("name") else "")
-        if node[0] in (*_FIELDS, "button") and node[1].get("name"):
-            names.add(node[1]["name"])
+    names, fields, buttons, filled = _form_parts(form, around)
     where = _describe(form)
     # A data-view form whose every field is a named picker is sent as one changes, a typed date
     # once it is still. Not a text field: it changes when it loses focus, too late or too soon.
     # Not month or week: Firefox and Safari show them as plain text.
     picker = opens and bool(fields) and all(kind in _PICKERS for kind in fields)
-    if not picker and not any(b[1].get("type", "submit") == "submit" for b in buttons):
+    if not picker and "submit" not in buttons:
         checking.tell(
             f"{where} has no submit button, so it can never be sent. Add one, or, in a "
             'data-view form, make every field a named <select> or <input type="date">: the '
@@ -2310,15 +2298,47 @@ def _form_problems(form: list[Any], around: list[list[Any]], checking: _Checking
             f"{where} has {filled} main buttons, each filled in its colour: a form has one. Give "
             'the others class="outline" or class="ghost".'
         )
-    if opens:
-        for then in ("data-then", "data-then-result"):
-            if then in attributes:
-                checking.tell(
-                    f"{then} is for a form with data-call: data-view lays the view out "
-                    "with the form's own fields."
-                )
-        _lay_out_problems(attributes["data-view"], given, names, checking)
+    if calls:
+        _call_problems(attributes, given, names, checking)
         return
+    for then in ("data-then", "data-then-result"):
+        if then in attributes:
+            checking.tell(
+                f"{then} is for a form with data-call: data-view lays the view out with the "
+                "form's own fields."
+            )
+    _lay_out_problems(attributes["data-view"], given, names, checking)
+
+
+def _form_parts(
+    form: list[Any], around: list[list[Any]]
+) -> tuple[set[str], list[str], list[str], int]:
+    """What a form, inside the elements `around` it, is made of: the names its fields and its
+    buttons give, the kind of each field, such as select or input:date, or "" for one without
+    a name, the type of each button that isn't there to open something, and how many of those
+    are filled in their colour."""
+    names: set[str] = set()
+    fields: list[str] = []
+    buttons: list[str] = []
+    filled = 0
+    for node, inside in _elements(form[2:]):
+        tag, name = node[0], node[1].get("name")
+        if tag == "button" and not _opens(node):
+            buttons.append(node[1].get("type", "submit"))
+            filled += _filled(node, [*around, form, *inside])
+        if tag in _FIELDS:
+            kind = f"input:{node[1].get('type', 'text')}" if tag == "input" else tag
+            fields.append(kind if name else "")
+        if name and tag in (*_FIELDS, "button"):
+            names.add(name)
+    return names, fields, buttons, filled
+
+
+def _call_problems(
+    attributes: dict[str, str], given: dict[str, Any], names: set[str], checking: _Checking
+) -> None:
+    """What is wrong with the action a form's `data-call` calls, with these fixed arguments and
+    fields, and with what the form sets on this view after the call."""
     tool = attributes["data-call"]
     entry = checking.action(tool)
     if "data-then" in attributes:
