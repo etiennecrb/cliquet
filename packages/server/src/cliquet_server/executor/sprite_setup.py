@@ -18,15 +18,12 @@ from typing import Any
 
 from cliquet.launcher import SERVICE, launcher_script, sudoers_rule
 from cliquet_server.db import Database, Shard
-from cliquet_server.executor import (
-    SandboxClient,
-    SandboxError,
-    SandboxFault,
-    SdkArchive,
-    save_or_destroy,
-    wait_until_healthy,
-)
-from cliquet_server.sprites_api import SpritesApi
+
+from .archive import SdkArchive
+from .client import SandboxClient, wait_until_healthy
+from .common import save_or_destroy
+from .errors import SandboxError, SandboxFault
+from .sprites_api import SpritesApi
 
 _log = logging.getLogger(__name__)
 

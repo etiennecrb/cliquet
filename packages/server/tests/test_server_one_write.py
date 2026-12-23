@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from cliquet_server.executor import SandboxClient, SandboxConnection
-from cliquet_server.one_write import GATHERED, in_one_write
+from cliquet_server.executor.one_write import GATHERED, in_one_write
 
 ANSWER = (
     b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\n"

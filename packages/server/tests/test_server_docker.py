@@ -21,21 +21,20 @@ import pytest
 from cliquet.execution import Answer, Call, Finished, Limits, Namespace, Program, Returned
 from cliquet.sandbox import version_id
 from cliquet.scaffold import sdk_code_hash
-from cliquet_server import docker
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, SandboxInfo, Shard
-from cliquet_server.docker import SETUP, SETUP_DONE, DockerExecutor, wait_for_socket
-from cliquet_server.docker_api import SUBPATH_API, DockerApi, parse_stdcopy, stdcopy_text
 from cliquet_server.executor import (
-    ExecResult,
     SandboxAway,
     SandboxClient,
     SandboxError,
     SandboxFault,
+    docker,
     encoded,
-    sdk_archive,
-    tar_of,
 )
+from cliquet_server.executor.archive import sdk_archive, tar_of
+from cliquet_server.executor.common import ExecResult
+from cliquet_server.executor.docker import SETUP, SETUP_DONE, DockerExecutor, wait_for_socket
+from cliquet_server.executor.docker_api import SUBPATH_API, DockerApi, parse_stdcopy, stdcopy_text
 from cliquet_server.interpreter import SandboxInterpreter
 from cliquet_server.settings import Settings
 
@@ -304,8 +303,6 @@ class FakeWaits:
 @pytest.fixture(autouse=True)
 def fake_waits(monkeypatch: pytest.MonkeyPatch) -> FakeWaits:
     """Fake the waits for a container's socket and its first answer: none of them in a test."""
-    import cliquet_server.docker as docker
-
     fake = FakeWaits(docker.wait_for_socket, docker.wait_until_healthy)
     monkeypatch.setattr(docker, "wait_for_socket", fake.wait_for_socket)
     monkeypatch.setattr(docker, "wait_until_healthy", fake.wait_until_healthy)

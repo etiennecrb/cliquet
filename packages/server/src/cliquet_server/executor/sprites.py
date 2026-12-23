@@ -23,25 +23,18 @@ import httpx
 from cliquet.wheels import Wheels, default_cache
 from cliquet_server.clock import utc_now
 from cliquet_server.db import AccountDeleted, Database, Shard
-from cliquet_server.executor import (
-    DELETED,
-    OwnerGone,
-    SandboxAway,
-    SandboxClient,
-    SandboxConnection,
-    SandboxError,
-    SandboxFault,
-    SdkArchive,
-    Traffic,
-    new_sandbox_token,
-    owned,
-)
 from cliquet_server.identity import MAX_LOGIN
 from cliquet_server.limiter import Once
 from cliquet_server.settings import DEFAULT_OWNERS_PER_SPRITE, DEFAULT_PREFIX
-from cliquet_server.sprite_setup import SpriteMaker, is_shard
-from cliquet_server.sprites_api import SpritesApi
 from cliquet_server.threads import KeyedLocks, Repeated
+
+from .archive import SdkArchive
+from .client import SandboxClient, SandboxConnection
+from .common import DELETED, new_sandbox_token, owned
+from .errors import OwnerGone, SandboxAway, SandboxError, SandboxFault
+from .sprite_setup import SpriteMaker, is_shard
+from .sprites_api import SpritesApi
+from .traffic import Traffic
 
 _log = logging.getLogger(__name__)
 

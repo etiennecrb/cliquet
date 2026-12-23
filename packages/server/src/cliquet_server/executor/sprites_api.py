@@ -10,7 +10,9 @@ from typing import Any
 import httpx
 
 from cliquet.errors import report
-from cliquet_server.executor import ExecResult, SandboxAway, SandboxError, call_of
+
+from .common import ExecResult, call_of
+from .errors import SandboxAway, SandboxError
 
 POLICY_KINDS = ("network", "resources")
 

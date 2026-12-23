@@ -22,21 +22,16 @@ from cliquet.scaffold import sdk_code_hash
 from cliquet_server.apps import Apps, StartFault
 from cliquet_server.db import LOGIN, Database, SandboxInfo, Shard
 from cliquet_server.executor import (
-    ExecResult,
     SandboxAway,
     SandboxClient,
     SandboxError,
     SandboxFault,
-    SdkArchive,
     WrongShard,
     encoded,
-    sdk_archive,
 )
-from cliquet_server.identity import login_problem
-from cliquet_server.interpreter import SandboxInterpreter
-from cliquet_server.limiter import Once
-from cliquet_server.settings import Settings, SettingsError
-from cliquet_server.sprite_setup import (
+from cliquet_server.executor.archive import SdkArchive, sdk_archive
+from cliquet_server.executor.common import ExecResult
+from cliquet_server.executor.sprite_setup import (
     BUILD_POLICY,
     LAUNCHER,
     LAUNCHER_PATH,
@@ -49,8 +44,12 @@ from cliquet_server.sprite_setup import (
     START_SANDBOX,
     SUDOERS,
 )
-from cliquet_server.sprites import COLD_AFTER, WAKE_TIMEOUT, SpritesExecutor, shared_name
-from cliquet_server.sprites_api import SpritesApi, parse_exec
+from cliquet_server.executor.sprites import COLD_AFTER, WAKE_TIMEOUT, SpritesExecutor, shared_name
+from cliquet_server.executor.sprites_api import SpritesApi, parse_exec
+from cliquet_server.identity import login_problem
+from cliquet_server.interpreter import SandboxInterpreter
+from cliquet_server.limiter import Once
+from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (
     PROBE_APP,
@@ -404,7 +403,7 @@ def test_a_health_answer_that_is_not_one_does_not_fail_the_call(
     api = FakeSprites()
     sandboxes.answer = answer
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
@@ -428,7 +427,7 @@ def test_a_sprite_that_may_be_cold_says_its_state_and_its_wake(
     api.state = "cold"
     sandboxes.answer = {"ok": True, "worker": worker}
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
@@ -447,7 +446,7 @@ def test_a_probe_follows_the_last_use_of_the_sandbox(
     api.state = "cold"
     now = time.monotonic()
     executor = sprites_executor(api, database, wakes=Once(COLD_AFTER, clock=lambda: now))
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.sandbox("etienne")
         # A call just after asks nothing: the Sprite is known warm.
         executor.sandbox("etienne")
@@ -455,7 +454,7 @@ def test_a_probe_follows_the_last_use_of_the_sandbox(
     assert sandboxes.timeouts == [WAKE_TIMEOUT]
     # Past the window, the next call looks again.
     now += COLD_AFTER + 1
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.sandbox("etienne")
     assert len(api.calls) == 2
     assert sandboxes.timeouts == [WAKE_TIMEOUT, WAKE_TIMEOUT]
@@ -468,7 +467,7 @@ def test_a_new_sprite_logs_no_wake_line(
 ) -> None:
     api = FakeSprites()
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.sandbox("etienne")
         executor.sandbox("etienne")
     # A Sprite just set up was just used, so nothing reads its state or probes its wake: the
@@ -490,7 +489,7 @@ def test_an_unknown_sprite_state_is_said_and_the_call_goes_on(
     api.get_fails = True
     api.get_answers = state_read != "unreadable"
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
@@ -507,7 +506,7 @@ def test_a_sprite_that_sprites_no_longer_has_is_set_up_again(
     api = FakeSprites()
     api.missing = True
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         client = executor.sandbox("etienne")
     # The probe finds it gone, then the Sprite's lock asks again, so that it is set up once.
     assert api.calls[:4] == [
@@ -617,7 +616,7 @@ def test_a_sprite_that_answers_as_another_sandbox_is_set_up_again(
         return found
 
     assert client._lost is not None
-    with caplog.at_level(logging.WARNING, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.WARNING, logger="cliquet_server.executor.sprites"):
         client._lost()
         checked("cliquet-etienne")
     assert [record.getMessage() for record in caplog.records] == [
@@ -653,7 +652,7 @@ def test_a_probe_that_gets_no_answer_does_not_fail_the_call(
     api = FakeSprites()
     sandboxes.error = SandboxAway("the sandbox took more than 10 seconds")
     executor = sprites_executor(api, database)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         client = executor.sandbox("etienne")
     lines = [record.getMessage() for record in caplog.records]
     assert len(lines) == 1
@@ -734,7 +733,7 @@ def test_an_old_sprite_named_with_another_prefix_is_removed(database: Database) 
 def test_the_archive_is_built_once_for_every_owner(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cliquet_server.executor as executor_module
+    from cliquet_server.executor import archive
 
     built: list[Path] = []
 
@@ -742,7 +741,7 @@ def test_the_archive_is_built_once_for_every_owner(
         built.append(root)
         return sdk_archive(root)
 
-    monkeypatch.setattr(executor_module, "sdk_archive", counted)
+    monkeypatch.setattr(archive, "sdk_archive", counted)
     ready = ready_sandbox("ready")
     database.save_sandbox(ready)
     api = FakeSprites()
@@ -760,12 +759,12 @@ def test_the_archive_is_built_once_for_every_owner(
 def test_a_ready_sprite_builds_no_archive(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cliquet_server.executor as executor_module
+    from cliquet_server.executor import archive
 
     def refused(root: Path) -> bytes:
         pytest.fail("the archive was built for a Sprite that was ready")
 
-    monkeypatch.setattr(executor_module, "sdk_archive", refused)
+    monkeypatch.setattr(archive, "sdk_archive", refused)
     database.save_sandbox(ready_sandbox())
     executor = sprites_executor(FakeSprites(), database, sdk=SdkArchive(SDK))
     executor.sandbox("etienne")

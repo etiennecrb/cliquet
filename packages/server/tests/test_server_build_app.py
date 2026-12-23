@@ -18,7 +18,6 @@ from cliquet.errors import AppFailed
 from cliquet.execution import WRONG_ARGUMENTS, Call, Namespace, Raised, signatures
 from cliquet.limits import MAX_QUERY_ANSWER
 from cliquet.screens import FORMAT
-from cliquet_server import executor as executor_module
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
 from cliquet_server.builder.edits import NO_NEW
@@ -34,7 +33,7 @@ from cliquet_server.builder.programs import (
 )
 from cliquet_server.builder.server import BUILD_APP
 from cliquet_server.builder.steps import STEPS
-from cliquet_server.executor import SandboxError
+from cliquet_server.executor import SandboxError, core
 from cliquet_server.limiter import Limited, Limits
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.settings import Settings
@@ -203,7 +202,7 @@ def test_a_program_that_made_no_call_says_why_it_may_have_done_nothing(shop, app
 def test_a_program_that_checks_says_check_s_warnings_once(
     shop, apps: Apps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(executor_module, "no_browser", lambda: screenshot.NO_BROWSER)
+    monkeypatch.setattr(core, "no_browser", lambda: screenshot.NO_BROWSER)
     said = (
         f"Screenshots and clicks can't be taken on this server: {screenshot.NO_BROWSER} Until "
         "then, you can't see the app's views. Tell the person."

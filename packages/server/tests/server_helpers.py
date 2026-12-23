@@ -57,13 +57,11 @@ from cliquet_server.cli import _port_taken
 from cliquet_server.db import Database, PersonInfo, SandboxInfo, TokenLimit
 from cliquet_server.endpoints import Registry
 from cliquet_server.engine import SandboxEngine
-from cliquet_server.executor import (
-    ExecResult,
-    Executor,
-    SandboxClient,
-    SandboxError,
-    SdkArchive,
-)
+from cliquet_server.executor import Executor, SandboxClient, SandboxError
+from cliquet_server.executor.archive import SdkArchive
+from cliquet_server.executor.common import ExecResult
+from cliquet_server.executor.sprites import SpritesExecutor
+from cliquet_server.executor.sprites_api import SpritesApi
 from cliquet_server.limiter import Limits
 from cliquet_server.me import LIST, RUN, SCREEN, SHOW, make_me
 from cliquet_server.me.listing import Listing
@@ -72,8 +70,6 @@ from cliquet_server.me.shares import Shares
 from cliquet_server.me.using import Using
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
-from cliquet_server.sprites import SpritesExecutor
-from cliquet_server.sprites_api import SpritesApi
 from cliquet_server.webhook_calls import WebhookCalls
 
 # What would load something from the network into a page: an address in src or href, an
@@ -1575,7 +1571,7 @@ class FakeSandboxes:
 def fake_sandboxes(monkeypatch: pytest.MonkeyPatch) -> FakeSandboxes:
     """Fake every Sprite's sandbox: its `/health`, its removals, and the wait for it to
     start."""
-    import cliquet_server.sprite_setup as sprite_setup
+    from cliquet_server.executor import sprite_setup
 
     fake = FakeSandboxes()
     real_health, real_removal = SandboxClient.health, SandboxClient.remove_owner

@@ -22,6 +22,7 @@ Cliquet gives people and their agents an app: a tracker, a dashboard or a whole 
 | `packages/server/src/cliquet_server/builder/` | The builder: drafts, previews, checks and publishes, and its tools on the person's endpoint |
 | `packages/server/src/cliquet_server/web/` | The console, and each app's own pages |
 | `packages/server/src/cliquet_server/db/` | The database's tables, and all that reads and writes them. `migrations/`, beside it, holds Alembic's revisions |
+| `packages/server/src/cliquet_server/executor/` | Where the sandboxes come from, this machine, Docker or Fly Sprites, and the client that speaks to one |
 | `packages/sdk/tests/apps/` | Whole apps the tests run, such as a tea shop's `stock`: test fixtures, not examples |
 | `packages/server/src/cliquet_server/builder/guides/` | The builder's guides: the only guide to writing an app |
 | `packages/server/src/cliquet_server/builder/examples/` | The example apps, which the builder's `docs` tool serves, each with `app.py`, `instructions.md`, `data/` and `tests/`: `meeting-rooms`, `environments` and `ledger` |

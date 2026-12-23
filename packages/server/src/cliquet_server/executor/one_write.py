@@ -23,8 +23,8 @@ first part of its body in one write, then the rest as it is: never its headers a
 
 MOVED = (
     "in_one_write found no network backend where httpx 0.28 keeps it: either the client has a "
-    "transport httpx did not build, or this httpx keeps it elsewhere, and cliquet_server.one_write "
-    "needs updating for it"
+    "transport httpx did not build, or this httpx keeps it elsewhere, and "
+    "cliquet_server.executor.one_write needs updating for it"
 )
 
 

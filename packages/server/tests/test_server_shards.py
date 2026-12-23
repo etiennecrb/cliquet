@@ -16,10 +16,10 @@ from cliquet_server.accounts import Accounts
 from cliquet_server.apps import Apps
 from cliquet_server.db import Database, Shard
 from cliquet_server.executor import SandboxAway, SandboxError, SandboxFault, WrongShard
+from cliquet_server.executor.sprites import COLD_AFTER, REBUILDING
 from cliquet_server.limiter import Once
 from cliquet_server.sandbox_time import SandboxTime
 from cliquet_server.settings import Settings
-from cliquet_server.sprites import COLD_AFTER, REBUILDING
 
 from .server_helpers import (
     SDK,
@@ -474,7 +474,7 @@ def test_sharing_turned_on_destroys_each_owner_s_own_sprite_at_boot(
         own_sprite(database, owner)
     api = FakeSprites()
     executor = sprites_executor(api, database, owners_per_sprite=2)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.bring_in_line()
     # Only what the database names is destroyed, and nobody is assigned yet.
     assert api.calls == [("destroy", f"cliquet-{owner}") for owner in ("ann", "bob", "cyd")]
@@ -530,7 +530,7 @@ def test_a_lower_setting_sheds_the_owners_beyond_it(
     shard = shared_sprite(database, "cliquet-shard-one", "ann", "bob", "cyd", "dee")
     api = FakeSprites()
     executor = sprites_executor(api, database, owners_per_sprite=2)
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         executor.bring_in_line()
     # The first two stay. The Sprite removes the others, and nothing is destroyed.
     assert [removal[3] for removal in sandboxes.removals] == ["cyd", "dee"]
@@ -588,7 +588,7 @@ def test_an_owner_a_sprite_can_t_remove_stays_on_it_until_the_next_start(
     sandboxes.removal_error = SandboxAway(
         "the sandbox can't be reached. Error e-1 has the details."
     )
-    with caplog.at_level(logging.WARNING, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.WARNING, logger="cliquet_server.executor.sprites"):
         executor.bring_in_line()
     assert [record.getMessage() for record in caplog.records] == [
         "sandbox cliquet-shard-one: not brought in line at boot: the sandbox can't be reached. "
@@ -669,7 +669,7 @@ def test_a_forgotten_sprite_is_set_up_again_once_its_calls_have_ended(
     assert api.calls == []
 
     # One of ann's calls runs when the operator asks, through bob's login.
-    with caplog.at_level(logging.INFO, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.INFO, logger="cliquet_server.executor.sprites"):
         with ann._calls():
             marked = database.forget_shard("bob", NOW + timedelta(minutes=1))
             assert marked is not None and marked.logins == ("ann", "bob")
@@ -741,7 +741,7 @@ def test_a_sprite_whose_calls_never_end_is_set_up_again_all_the_same(
     ann = executor.sandbox("ann")
     with ann._calls():
         database.forget_shard("ann", NOW)
-        with caplog.at_level(logging.WARNING, logger="cliquet_server.sprites"):
+        with caplog.at_level(logging.WARNING, logger="cliquet_server.executor.sprites"):
             executor.rebuild_forgotten()
     assert api.made() == ["cliquet-shard-one"]
     assert [record.getMessage() for record in caplog.records] == [
@@ -753,7 +753,7 @@ def test_a_sprite_whose_calls_never_end_is_set_up_again_all_the_same(
 def test_a_running_server_reads_what_was_forgotten_each_minute(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cliquet_server.sprites as sprites
+    from cliquet_server.executor import sprites
 
     monkeypatch.setattr(sprites, "FORGOTTEN_READ_EVERY", 0.01)
     shared_sprite(database, "cliquet-shard-one", "ann")
@@ -779,7 +779,7 @@ def test_a_running_server_reads_what_was_forgotten_each_minute(
 def test_a_read_of_the_database_that_fails_stops_no_later_turn(
     database: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read: str
 ) -> None:
-    import cliquet_server.sprites as sprites
+    from cliquet_server.executor import sprites
 
     monkeypatch.setattr(sprites, "FORGOTTEN_READ_EVERY", 0.01)
     shared_sprite(database, "cliquet-shard-one", "ann")
@@ -871,7 +871,7 @@ def test_a_forgotten_sprite_whose_setup_fails_is_tried_again_by_its_next_call(
     ann = executor.sandbox("ann")
     database.forget_shard("ann", NOW)
     api.setup_code, api.setup_output = 1, "it went boom"
-    with caplog.at_level(logging.ERROR, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.ERROR, logger="cliquet_server.executor.sprites"):
         executor.rebuild_forgotten()
     assert caplog.records[0].getMessage() == (
         "unexpected: sandbox cliquet-shard-one wasn't set up again"
@@ -908,7 +908,7 @@ def test_a_forgotten_sprite_stays_asked_for_while_sprites_is_away(
     api.destroy = destroy  # type: ignore[method-assign]
     executor = sprites_executor(api, database, owners_per_sprite=2)
     database.forget_shard("ann", NOW)
-    with caplog.at_level(logging.WARNING, logger="cliquet_server.sprites"):
+    with caplog.at_level(logging.WARNING, logger="cliquet_server.executor.sprites"):
         executor.rebuild_forgotten()
     assert [record.getMessage() for record in caplog.records] == [
         "sandbox cliquet-shard-one: not set up again yet: can't reach Sprites. Error e-1 has "
