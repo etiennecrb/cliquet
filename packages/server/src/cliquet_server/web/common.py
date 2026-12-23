@@ -431,11 +431,22 @@ def no_such_app(request: Request, login: str, name: str) -> Response:
 
 
 def to_login(request: Request) -> Response:
-    """Send the person to sign in, then back to this page."""
-    target = request.url.path
-    if request.url.query:
-        target = f"{target}?{request.url.query}"
+    """Send the person to sign in, then back to this page, or to the one whose form they sent:
+    many a form's own address answers no visit."""
+    address = str(request.url) if request.method != "POST" else _sent_from(request)
+    page = urlsplit(address)
+    target = f"{page.path}?{page.query}" if page.query else page.path
     return RedirectResponse(f"/login?{urlencode({'next': target})}", status_code=303)
+
+
+def _sent_from(request: Request) -> str:
+    """The page of this site the form was sent from, as the browser says it, else home."""
+    page = request.headers.get("referer", "")
+    try:
+        return page if urlsplit(page).netloc == request.url.netloc else "/"
+    except ValueError:
+        # Not an address.
+        return "/"
 
 
 def form_value(value: Any) -> str:

@@ -71,6 +71,36 @@ def test_an_anonymous_visitor_is_sent_to_sign_in(server) -> None:
     assert "Stock for a small tea shop" not in page.text
 
 
+@pytest.mark.parametrize(
+    ("form", "sent_from", "back_to"),
+    [
+        ("/tokens/3/revoke", "http://testserver/tokens", "/tokens"),
+        # The page with its query, as the person saw it.
+        (
+            "/manage/etienne/shop/share",
+            "http://testserver/manage/etienne/shop/history?notice=undone",
+            "/manage/etienne/shop/history?notice=undone",
+        ),
+        # Another site's page, one no browser names so, and none.
+        ("/tokens/3/revoke", "https://elsewhere.example/tokens", "/"),
+        ("/tokens/3/revoke", "http://[testserver/tokens", "/"),
+        ("/tokens/3/revoke", None, "/"),
+    ],
+)
+def test_a_form_sent_signed_out_comes_back_to_its_page(
+    server, form: str, sent_from: str | None, back_to: str
+) -> None:
+    headers = {} if sent_from is None else {"referer": sent_from}
+    with TestClient(server) as client:
+        sent = client.post(form, headers=headers, follow_redirects=False)
+        # The form's own address answers no visit: signed in, the person would get an error.
+        landed = client.get(sent.headers["location"])
+
+    assert sent.status_code == 303 and sent.headers["location"].startswith("/login?next=")
+    assert landed.status_code == 200
+    assert str(landed.url) == f"http://testserver{back_to}"
+
+
 def test_a_signed_in_owner_sees_their_apps(server) -> None:
     with signed_in(server) as client:
         home = client.get("/")
