@@ -642,6 +642,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """What the worker does for a request, by its op, as the answer's JSON. Raises what the
+    app's code raises, and `_UnknownOp`."""
     op = request["op"]  # a string: `handle` checked it
     if op == "manifest":
         return {"result": worker.manifest}
@@ -669,8 +671,9 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _caller(request), PUBLISH, _decode(request["files"]), _migration(folder)
         )
         return _change(result)
-    if op == "query":
-        result = worker.query_json(
+    if op in ("query", "view"):
+        read = worker.query_json if op == "query" else worker.view
+        result = read(
             _caller(request),
             _now(request),
             request["name"],
@@ -683,20 +686,6 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             _unbuilt(request),
         )
         return {"result": result}
-    if op == "view":
-        screen = worker.view(
-            _caller(request),
-            _now(request),
-            request["name"],
-            request["arguments"],
-            _decode(request["files"]),
-            request.get("state"),
-            claims_of(request.get("claims")),
-            needs_you_of(request.get("needs_you")),
-            effects_of(request.get("effects")),
-            _unbuilt(request),
-        )
-        return {"result": screen}
     if op == "check":
         checked = worker.check(_now(request), _decode(request["files"]))
         refusal = None if checked.refusal is None else _refusal(checked.refusal)
