@@ -949,18 +949,22 @@ def _retire(warm: _Warm) -> None:
 
 
 def _read_lines(stream: Any, lines: queue.Queue[bytes | None]) -> None:
-    """Hand on each line of a worker's answers, and stop at one larger than the limit. Closes
+    """Hand on each line of a worker's answers, and stop at one larger than the limit, or that
+    comes while another still waits: a worker is asked one thing at a time and answers it with
+    one line, so nobody asked for this one, nor may the next ones fill the memory. Closes
     `stream` at its end, as nothing else does."""
     buffer = bytearray()
     with stream:
         while chunk := stream.read1(1 << 16):
+            unread = len(buffer)  # no line ends before it
             buffer += chunk
-            while (end := buffer.find(b"\n")) >= 0:
-                if end > MAX_ANSWER:
+            while (end := buffer.find(b"\n", unread)) >= 0:
+                if end > MAX_ANSWER or not lines.empty():
                     lines.put(_TOO_LARGE)
                     return
                 lines.put(bytes(buffer[: end + 1]))
                 del buffer[: end + 1]
+                unread = 0
             if len(buffer) > MAX_ANSWER:
                 lines.put(_TOO_LARGE)
                 return
