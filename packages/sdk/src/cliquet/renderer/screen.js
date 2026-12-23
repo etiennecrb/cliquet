@@ -96,14 +96,13 @@
   };
   // The slim bar along the top of the screen while a click works: a progress with no value,
   // which cliquet.css runs. Outside the screen's body, which no call rewrites: see `working`.
-  const bar = document.createElement("progress");
-  bar.className = "s-working";
+  const bar = make("progress", "s-working");
   bar.hidden = true;
   bar.setAttribute("aria-hidden", "true");
   // The app's bar, over the screen's body: see `takeBar`. `given` is the bar the server sent
   // last, `drawn` the one built, and `tabs` each tab's view.
   const appBar = {
-    element: document.createElement("header"),
+    element: make("header", "s-appbar"),
     given: null,
     drawn: "",
     tabs: new Map(),
@@ -112,7 +111,6 @@
     tucked: false,
     lastY: 0,
   };
-  appBar.element.className = "s-appbar";
   appBar.element.hidden = true;
   // Its words are Cliquet's, whatever the app's language.
   appBar.element.lang = "en";
@@ -910,16 +908,13 @@
       element.textContent = whole;
       return;
     }
-    const part = (name, written) => {
-      const span = document.createElement("span");
-      span.className = name;
-      span.textContent = written;
-      return span;
-    };
     // Below a thousand, compact shortens nothing and would only round otherwise: -€4, not -€3.6.
     const short =
       Math.abs(number) < 1000 ? whole : numberFormat(format, { compact: true })(number);
-    element.replaceChildren(part("layout-only-wide", whole), part("layout-only-narrow", short));
+    element.replaceChildren(
+      make("span", "layout-only-wide", whole),
+      make("span", "layout-only-narrow", short),
+    );
   }
 
   // An icon, built from the drawing the server sent beside the tree: Lucide's line, 1em high
