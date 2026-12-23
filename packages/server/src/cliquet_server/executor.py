@@ -600,7 +600,8 @@ class SandboxClient:
         params: Mapping[str, str] | None = None,
         content: bytes | None = None,
     ) -> tuple[int, bytes]:
-        """Send one request, and read its answer up to `MAX_ANSWER` bytes."""
+        """Send one request, and read its answer up to `MAX_ANSWER` bytes, for `timeout` seconds
+        at most once it began."""
         if self._closed:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
         headers = dict(self._headers)
@@ -615,12 +616,16 @@ class SandboxClient:
             method, path, params=params, content=content, headers=headers, timeout=timeout
         )
         response = client.send(request, stream=True)
+        # httpx bounds each read, and an answer may come in any number of them.
+        deadline = time.monotonic() + timeout
         try:
             body = bytearray()
             for chunk in response.iter_bytes():
                 body += chunk
                 if len(body) > MAX_ANSWER:
                     raise SandboxFault(f"the sandbox answered more than {MAX_ANSWER // 2**20} MB")
+                if time.monotonic() > deadline:
+                    raise httpx.ReadTimeout("the answer didn't end in time", request=request)
             return response.status_code, bytes(body)
         finally:
             response.close()
