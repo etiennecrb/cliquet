@@ -14,6 +14,7 @@ from cliquet.claim_rules import (
     lengths_problem,
 )
 from cliquet.context import SHOWN, InboxItem
+from cliquet.json_schema import defined, properties_of
 from cliquet.manifest import title_problem
 from cliquet.vocabulary import LANGUAGES
 from cliquet_server import icons
@@ -281,16 +282,9 @@ def _handler_problem(kind: dict[str, Any], actions: list[Any]) -> str | None:
     )
     if action is None or _is_effect(action):
         return f"the manifest's kind of item {name!r} is handled by something not an action"
-    schema = action.get("input_schema")
-    schema = schema if isinstance(schema, dict) else {}
-    properties = schema.get("properties")
-    defs = schema.get("$defs")
-    if not (
-        isinstance(properties, dict)
-        and list(properties.values()) == [{"$ref": "#/$defs/InboxItem"}]
-        and isinstance(defs, dict)
-        and defs.get("InboxItem") == InboxItem.model_json_schema()
-    ):
+    schema, item = action.get("input_schema"), "#/$defs/InboxItem"
+    alone = list(properties_of(schema).values()) == [{"$ref": item}]
+    if not alone or defined(item, schema) != InboxItem.model_json_schema():
         return f"the manifest's kind of item {name!r} has a handler that doesn't take the item"
     may = action.get("roles")
     if not isinstance(may, list) or not all(role in may for role in kind["add"]):
@@ -361,12 +355,8 @@ def _completes_problem(action: Any, kinds: set[str]) -> str | None:
 def _is_text_argument(action: dict[str, Any], argument: object) -> bool:
     """Whether an action from a manifest has `argument`, of plain text."""
     schema = action.get("input_schema")
-    schema = schema if isinstance(schema, dict) else {}
-    properties = schema.get("properties")
-    properties = properties if isinstance(properties, dict) else {}
-    return isinstance(argument, str) and is_text_schema(
-        properties.get(argument), schema.get("$defs")
-    )
+    defs = schema.get("$defs") if isinstance(schema, dict) else None
+    return isinstance(argument, str) and is_text_schema(properties_of(schema).get(argument), defs)
 
 
 def _is_effect(action: Any) -> bool:
