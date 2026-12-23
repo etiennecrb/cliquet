@@ -463,8 +463,6 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
             if spec["roles"] is None or role in spec["roles"]
         }
 
-    kinds = usable("claimables")
-    claims = bool(manifest.get("claimables"))
     # Of every action, not only the role's: a role that only reads may act on what was dropped.
     completes = any(spec.get("completes") for spec in manifest.get("actions", []))
     effects = any(isinstance(spec.get("effect"), dict) for spec in manifest.get("actions", []))
@@ -477,17 +475,17 @@ def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -
         return {kind["name"]: kind for kind in inbox if owner or role in kind[word]}
 
     return Access(
-        actions,
-        usable("queries"),
-        usable("views"),
-        kinds,
-        claims,
-        owner,
-        completes,
-        effects,
-        bool(inbox),
-        inbox_kinds("add"),
-        inbox_kinds("roles"),
+        actions=actions,
+        queries=usable("queries"),
+        views=usable("views"),
+        kinds=usable("claimables"),
+        claims=bool(manifest.get("claimables")),
+        owner=owner,
+        completes=completes,
+        effects=effects,
+        inbox=bool(inbox),
+        adds=inbox_kinds("add"),
+        handles=inbox_kinds("roles"),
     )
 
 
