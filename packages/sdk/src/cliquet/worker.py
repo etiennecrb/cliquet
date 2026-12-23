@@ -775,29 +775,29 @@ def handle(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, A
     """Run one request and return its answer, without the `id`."""
     op = request.get("op") if isinstance(request, dict) else None
     if not isinstance(op, str):
-        return _error("unknown", "the request names no op")
+        return error_json("unknown", "the request names no op")
     named = NAMED_OPS.get(op)
     if named is not None:
         noun, kind = named
         name = request.get("name")
         if not isinstance(name, str) or name not in worker.names[kind]:
-            return _error("unknown", f"there is no {noun} named {name}")
+            return error_json("unknown", f"there is no {noun} named {name}")
     try:
         return _answer(worker, folder, request)
     except InvalidArguments as e:
-        return _error("invalid_arguments", str(e))
+        return error_json("invalid_arguments", str(e))
     except Refused as e:
-        return _error("refused", e.message)
+        return error_json("refused", e.message)
     except Denied as e:
-        return _error("denied", str(e))
+        return error_json("denied", str(e))
     except _MissingMigration:
-        return _error("failed", _MIGRATE_ERROR)
+        return error_json("failed", _MIGRATE_ERROR)
     except AppFailed as e:
         return _failed(str(e), e.kind, e.__cause__)
     except AppError as e:
         return _app_error(e, folder)
     except _UnknownOp as e:
-        return _error("unknown", f"unknown op {e.op}")
+        return error_json("unknown", f"unknown op {e.op}")
     except Exception as e:
         return _failed(f"{type(e).__name__}: {e}", type(e).__name__, e)
 
@@ -836,7 +836,7 @@ def serve(folder: Path, lines: Iterable[str], out: TextIO, cpu_seconds: int | No
             try:
                 request = json.loads(line)
             except json.JSONDecodeError:
-                _write(out, {"id": None, "error": {"kind": "failed", "message": "not JSON"}})
+                _write(out, {"id": None, **error_json("failed", "not JSON")})
                 continue
             answer = handle(worker, folder, request)
             _write(out, {"id": request.get("id") if isinstance(request, dict) else None, **answer})
@@ -894,7 +894,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request["arguments"],
             _decode(request["files"]),
             request.get("state"),
-            _claims(request),
+            claims_of(request.get("claims")),
             needs_you_of(request.get("needs_you")),
             effects_of(request.get("effects")),
             _unbuilt(request),
@@ -908,7 +908,7 @@ def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, 
             request["arguments"],
             _decode(request["files"]),
             request.get("state"),
-            _claims(request),
+            claims_of(request.get("claims")),
             needs_you_of(request.get("needs_you")),
             effects_of(request.get("effects")),
             _unbuilt(request),
@@ -933,9 +933,9 @@ def _now(request: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(request["now"])
 
 
-def _claims(request: dict[str, Any]) -> dict[str, Claim]:
-    """The live claims a query or a view sees, as the request carries them: none when it
-    carries none, as for an app that declares no kind of claim."""
+def claims_of(sent: Sequence[Mapping[str, Any]] | None) -> dict[str, Claim]:
+    """The live claims a query or a view sees, from what a request to the worker carries: none
+    for None, as for an app that declares no kind of claim."""
     return {
         one["key"]: Claim(
             one["key"],
@@ -944,7 +944,7 @@ def _claims(request: dict[str, Any]) -> dict[str, Claim]:
             datetime.fromisoformat(one["until"]),
             bool(one["mine"]),
         )
-        for one in request.get("claims") or []
+        for one in sent or []
     }
 
 
@@ -1100,7 +1100,8 @@ def _migration(folder: Path) -> Callable[[], None]:
     return migrate
 
 
-def _error(kind: str, message: str) -> dict[str, Any]:
+def error_json(kind: str, message: str) -> dict[str, Any]:
+    """The answer of a call that failed: `kind` says how, `message` what to tell the caller."""
     return {"error": {"kind": kind, "message": message}}
 
 
@@ -1121,7 +1122,7 @@ def _app_error(error: AppError, folder: Path) -> dict[str, Any]:
     """An app's problems, each with where it is in the app's folder, so the builder and the
     engine name the line, and as one text."""
     inside = f"{folder.resolve()}/"
-    answer = _error("app_error", "\n".join(f"- {p.message}" for p in error.problems))
+    answer = error_json("app_error", "\n".join(f"- {p.message}" for p in error.problems))
     answer["error"]["problems"] = [
         {"where": p.where.removeprefix(inside), "message": p.message} for p in error.problems
     ]
