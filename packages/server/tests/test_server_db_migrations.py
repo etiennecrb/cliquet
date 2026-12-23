@@ -12,7 +12,7 @@ import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
+from alembic.script import Script, ScriptDirectory
 from sqlalchemy import create_engine
 
 from cliquet_server.db import Base, Database, Right, SandboxInfo, TokenLimit
@@ -148,6 +148,26 @@ def test_the_revisions_make_exactly_the_models_tables(url: str) -> None:
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
     finally:
         engine.dispose()
+
+
+def test_a_width_changed_since_an_old_database_is_no_change_to_write(
+    url: str, tmp_path: Path
+) -> None:
+    # SQLite ignores a column's width, and says for ever the one it was made with.
+    scripts = _revisions(tmp_path)
+    (baseline,) = scripts.glob("versions/*_baseline.py")
+    baseline.write_text(baseline.read_text().replace("sa.String(45)", "sa.String(40)"))
+    migrate(url, scripts)
+    ((made,),) = _sql(url, "select sql from sqlite_master where name = 'apps'")
+    assert "name VARCHAR(40)" in made
+    engine = migration_engine(url)
+    try:
+        with engine.begin() as connection:
+            written = command.revision(_config(scripts, connection), "nothing", autogenerate=True)
+    finally:
+        engine.dispose()
+    assert isinstance(written, Script)
+    assert "op." not in Path(written.path).read_text()
 
 
 def test_a_database_from_before_the_migrations_keeps_its_rows(url: str) -> None:

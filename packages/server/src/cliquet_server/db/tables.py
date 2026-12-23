@@ -20,6 +20,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from cliquet.manifest import MAX_TITLE
+from cliquet.tools import MAX_APP_NAME
 from cliquet_server import tokens as api_tokens
 
 # The longest address a webhook may call.
@@ -83,7 +84,7 @@ class App(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
-    name: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(MAX_APP_NAME))
     description: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     published_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
@@ -157,7 +158,7 @@ class Membership(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"))
-    role: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
@@ -171,7 +172,7 @@ class Share(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"))
-    role: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     # The email the owner shared it with, which the person's own may no longer be.
     email: Mapped[str] = mapped_column(String(320))
@@ -213,7 +214,7 @@ class TokenApp(Base):
 
     token_id: Mapped[int] = mapped_column(ForeignKey("tokens.id"), primary_key=True)
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"), primary_key=True)
-    role: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str]
 
 
 class AppRoles(Base):
@@ -245,7 +246,7 @@ class Invitation(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id"))
     email: Mapped[str] = mapped_column(String(320))
-    role: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
@@ -326,7 +327,7 @@ class GroupShare(Base):
         ForeignKey("groups.id", name="group_shares_group_id_fkey")
     )
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id", name="group_shares_app_id_fkey"))
-    role: Mapped[str] = mapped_column(String(40))
+    role: Mapped[str]
     shared_by_id: Mapped[int] = mapped_column(
         ForeignKey("people.id", name="group_shares_shared_by_id_fkey")
     )
@@ -346,7 +347,7 @@ class AppError(Base):
     error_id: Mapped[str] = mapped_column(String(40))
     at: Mapped[datetime] = mapped_column(UtcDateTime)
     caller: Mapped[str | None] = mapped_column(String(39), nullable=True)
-    role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    role: Mapped[str | None]
     tool: Mapped[str | None] = mapped_column(String(100), nullable=True)
     text: Mapped[str] = mapped_column(Text)
 
@@ -397,7 +398,7 @@ class Webhook(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     public_id: Mapped[str] = mapped_column(String(20), unique=True)
     app_id: Mapped[int] = mapped_column(ForeignKey("apps.id", name="webhooks_app_id_fkey"))
-    role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    role: Mapped[str | None]
     url: Mapped[str] = mapped_column(String(MAX_WEBHOOK_URL))
     # Which secret it has: a new generation would give it a new one.
     generation: Mapped[int] = mapped_column(Integer, default=1)

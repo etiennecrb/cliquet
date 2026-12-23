@@ -6,6 +6,10 @@ Revises:
 Written out in full, never from the models, so it stays what it was when they change. A
 database made before the migrations has some or all of these tables already: each table
 it lacks is made, as `create_all` did at each start then.
+
+Only the widths of `apps.name` and of the roles were changed since, here and in the later
+revisions, to hold every name an app may have: SQLite ignores a width, and no server could
+start on PostgreSQL before.
 """
 
 import sqlalchemy as sa
@@ -35,7 +39,7 @@ def upgrade() -> None:
         "apps",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("owner_id", sa.Integer(), nullable=False),
-        sa.Column("name", sa.String(40), nullable=False),
+        sa.Column("name", sa.String(45), nullable=False),
         sa.Column("description", sa.String(500), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
@@ -79,7 +83,7 @@ def upgrade() -> None:
         sa.Column("error_id", sa.String(40), nullable=False),
         sa.Column("at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("caller", sa.String(39), nullable=True),
-        sa.Column("role", sa.String(40), nullable=True),
+        sa.Column("role", sa.String(), nullable=True),
         sa.Column("tool", sa.String(100), nullable=True),
         sa.Column("text", sa.Text(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
@@ -117,7 +121,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("app_id", sa.Integer(), nullable=False),
         sa.Column("email", sa.String(320), nullable=False),
-        sa.Column("role", sa.String(40), nullable=False),
+        sa.Column("role", sa.String(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("app_id", "email", "role"),
@@ -130,7 +134,7 @@ def upgrade() -> None:
             sa.Column("id", sa.Integer(), nullable=False),
             sa.Column("person_id", sa.Integer(), nullable=False),
             sa.Column("app_id", sa.Integer(), nullable=False),
-            sa.Column("role", sa.String(40), nullable=False),
+            sa.Column("role", sa.String(), nullable=False),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("person_id", "app_id", "role"),
@@ -142,7 +146,7 @@ def upgrade() -> None:
         "token_limits",
         sa.Column("token_id", sa.Integer(), nullable=False),
         sa.Column("app_id", sa.Integer(), nullable=False),
-        sa.Column("role", sa.String(40), nullable=False),
+        sa.Column("role", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("token_id"),
         sa.ForeignKeyConstraint(["token_id"], ["tokens.id"]),
         sa.ForeignKeyConstraint(["app_id"], ["apps.id"]),
