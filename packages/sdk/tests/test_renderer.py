@@ -298,6 +298,29 @@ def test_a_call_carries_its_transaction_relay_and_a_fresh_request_id(
     assert after["arguments"] == {"note": "added"}
 
 
+def test_a_later_result_outlives_the_refresh_of_the_first(browser: Browser, host: str) -> None:
+    link = ["a", {"id": "away", "data-view": "three"}, "Three"]
+    screens = {
+        name: screen(name, [["p", {"id": "name"}, name], link]) for name in ("one", "two", "three")
+    }
+    show(browser, host, screens, "one", setup="window.holding = true")
+    # The host hands on a second result while the first one's view is refreshed.
+    hand_on = (
+        "send({jsonrpc: '2.0', method: 'ui/notifications/tool-result', "
+        "params: {content: [], structuredContent: window.screens.two}})"
+    )
+    browser.evaluate(f"{hand_on}; {release(0)}")
+    wait_handled(browser)
+    name = f"{DOC}.getElementById('name').textContent"
+    assert browser.evaluate(name) == "two"
+    # A view the person asked for is still drawn.
+    browser.evaluate(f"{DOC}.getElementById('away').click()")
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(f"{hand_on}; {release(1)}")
+    wait_handled(browser)
+    assert browser.evaluate(name) == "three"
+
+
 def test_a_screen_of_the_app_s_own_server_calls_its_screen_call(
     browser: Browser, host: str
 ) -> None:

@@ -314,6 +314,8 @@
       showScreenProblem("This result has no screen this page can draw. Open the view again.");
       return;
     }
+    // The first one's refresh, still running, would draw its screen over this later one.
+    if (state.next?.options.quiet) dropLayout();
     takeBar(result);
     draw(screen);
     if (first) layOut(screen.view, screen.arguments, { quiet: true });
