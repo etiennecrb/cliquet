@@ -721,16 +721,20 @@ class Direct(Starter):
     ) -> Started:
         """Start `command` as this process's user, in a new session."""
         tmp = _scratch()
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if merged else subprocess.PIPE,
-            env=sandbox_environment(tmp),
-            preexec_fn=partial(limit, memory, cpu, FILE_SIZE_LIMIT),
-            start_new_session=True,
-        )
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT if merged else subprocess.PIPE,
+                env=sandbox_environment(tmp),
+                preexec_fn=partial(limit, memory, cpu, FILE_SIZE_LIMIT),
+                start_new_session=True,
+            )
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         return Started(process, tmp)
 
 

@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tracemalloc
@@ -251,6 +252,15 @@ class ReadLate(Direct):
         started.process.stderr = Late(cast(Any, started.process.stderr).detach())
         cast(Any, started).stop = stop_then_read
         return started
+
+
+def test_a_process_that_can_t_start_leaves_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    with pytest.raises(ValueError, match="null"):
+        Direct().start([sys.executable, "a view\0"], memory=None, cpu=None)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_end_of_what_a_process_wrote_is_kept_however_late_it_is_read(tmp_path: Path) -> None:
