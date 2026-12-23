@@ -412,7 +412,6 @@ def test_an_item_not_yet_due_is_only_scheduled(inbox: ib.Inbox) -> None:
     assert keys(ib.WAITING, NOW) == ["ticket:i-1"]
     assert keys(ib.SCHEDULED, NOW) == ["ticket:i-3", "ticket:i-2"]
     assert [item.key for item in inbox.waiting(["ticket"], NOW)] == ["ticket:i-1"]
-    assert inbox.count_waiting(["ticket"], NOW, NOW) == 1
     assert keys(ib.WAITING, NOW + timedelta(minutes=29)) == ["ticket:i-1"]
 
     # Each falls due at its time, and waits from then, the longest waiting first.
@@ -420,25 +419,9 @@ def test_an_item_not_yet_due_is_only_scheduled(inbox: ib.Inbox) -> None:
     assert keys(ib.SCHEDULED, NOW + timedelta(minutes=30)) == ["ticket:i-2"]
     assert keys(ib.WAITING, thursday) == ["ticket:i-1", "ticket:i-3", "ticket:i-2"]
     assert keys(ib.SCHEDULED, thursday) == []
-    assert [item.key for item in inbox.waiting(["ticket"], thursday)] == keys(ib.WAITING, thursday)
-    assert inbox.count_waiting(["ticket"], thursday, thursday) == 3
-    assert inbox.count_waiting(["ticket"], thursday - timedelta(minutes=1), thursday) == 2
-    assert inbox.count_waiting(["ticket"], NOW + timedelta(minutes=29), thursday) == 1
-
-
-def test_count_waiting_counts_those_waiting_since_a_time(inbox: ib.Inbox) -> None:
-    add(inbox, "T-1")
-    add(inbox, "T-2", now=NOW + timedelta(hours=1))
-    add(inbox, "N-1", kind="note")
-    tomorrow = NOW + timedelta(days=1)
-    assert inbox.count_waiting(["ticket"], NOW, tomorrow) == 1
-    # A wait of 0 counts an item at once.
-    assert inbox.count_waiting(["ticket"], NOW, NOW) == 1
-    assert inbox.count_waiting(["ticket"], NOW - timedelta(seconds=1), NOW) == 0
-    assert inbox.count_waiting(["ticket", "note"], tomorrow, tomorrow) == 3
-    assert inbox.count_waiting(["ticket", "note"], tomorrow, tomorrow, held={"ticket:i-1"}) == 2
-    inbox.complete("ticket:i-1", None, NOW)
-    assert inbox.count_waiting(["ticket"], tomorrow, tomorrow) == 1
+    due = inbox.waiting(["ticket"], thursday)
+    assert [item.key for item in due] == keys(ib.WAITING, thursday)
+    assert [item.since for item in due] == [NOW, NOW + timedelta(minutes=30), thursday]
 
 
 def test_an_item_cliquet_adds_has_no_caller(inbox: ib.Inbox) -> None:
@@ -454,7 +437,6 @@ def test_reads_write_nothing(inbox: ib.Inbox) -> None:
     def read() -> None:
         for kinds in (["ticket"], ["ticket", "note"], ["nothing"]):
             inbox.waiting(kinds, NOW)
-            inbox.count_waiting(kinds, NOW, NOW)
             for status in ib.LISTED:
                 inbox.listed(kinds, status, None, 100, NOW)
         for key in ("ticket:i-1", "ticket:i-2", "ticket:i-9"):

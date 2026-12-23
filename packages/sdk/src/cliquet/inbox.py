@@ -243,21 +243,6 @@ class Inbox:
         found = [item for item in self._waiting(kinds) if item.is_due(now)]
         return sorted(found, key=_waited)
 
-    def count_waiting(
-        self,
-        kinds: Collection[str],
-        older_than: datetime,
-        now: datetime,
-        held: Collection[str] = (),
-    ) -> int:
-        """How many items of `kinds`, due at `now` and not in `held`, have waited since
-        `older_than` or before: a kind whose wait is 0 counts an item at once."""
-        return sum(
-            1
-            for item in self._waiting(kinds)
-            if item.is_due(now) and item.since <= older_than and item.key not in held
-        )
-
     def listed(
         self,
         kinds: Collection[str],

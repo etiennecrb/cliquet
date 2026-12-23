@@ -32,8 +32,6 @@ from cliquet.worker import InvalidArguments, Refusal
 
 # An ended claim is kept this long, with how it ended, then forgotten.
 KEPT = timedelta(days=1)
-# The longest value of a key, after its kind and the colon.
-MAX_VALUE = claim_rules.MAX_VALUE
 
 RELEASED = "released"
 EXPIRED = "expired"
