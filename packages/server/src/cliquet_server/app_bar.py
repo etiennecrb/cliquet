@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from cliquet import tools
+from cliquet.host import BAR_KEY
 from cliquet.icons import drawings
 from cliquet.mcp_server import AppServer
 from cliquet_server.db import AppInfo, PersonInfo, Right, may
@@ -17,7 +18,7 @@ from cliquet_server.manifest import accent, icon, label, letter, title, view_lab
 from cliquet_server.roles import role_of
 
 # The key of a tool result's `_meta` that holds the bar.
-BAR = "cliquet/bar"
+BAR = BAR_KEY
 # The icons the bar draws of its own, beside the app's: its menu's button and items.
 MENU_ICONS = ("ellipsis", "check", "settings", "external-link", "inbox", "plug")
 
