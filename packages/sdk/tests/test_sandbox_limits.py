@@ -34,13 +34,15 @@ from conftest import (
 from starlette.testclient import TestClient
 
 from cliquet import sandbox
+from cliquet.limited import CAN_LIMIT_MEMORY
 from cliquet.limits import MAX_DATA
 from cliquet.sandbox import Direct, Started, WorkerPool, create_sandbox, version_id
+from cliquet.sandbox.processes import run_limited
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.slow]
 
 needs_memory_limit = pytest.mark.skipif(
-    not sandbox.CAN_LIMIT_MEMORY, reason="this platform can't lower a process's memory"
+    not CAN_LIMIT_MEMORY, reason="this platform can't lower a process's memory"
 )
 """macOS refuses every memory limit: `setrlimit` raises ValueError for each of them."""
 
@@ -222,7 +224,7 @@ def test_a_command_that_doesn_t_read_what_it_is_given_is_stopped_in_time(tmp_pat
     command, given = [sys.executable, "-c", code], b"x" * 200_000
     with ThreadPoolExecutor() as threads:
         running = threads.submit(
-            sandbox.run_limited, command, tmp_path, 1, None, 100, starter=OnceLeft(), given=given
+            run_limited, command, tmp_path, 1, None, 100, starter=OnceLeft(), given=given
         )
         try:
             ended, _, _ = running.result(timeout=40)
@@ -265,7 +267,7 @@ def test_a_process_that_can_t_start_leaves_no_folder(
 
 def test_the_end_of_what_a_process_wrote_is_kept_however_late_it_is_read(tmp_path: Path) -> None:
     command = ["/bin/sh", "-c", "head -c 60000 /dev/zero >&2"]
-    code, _, err = sandbox.run_limited(command, tmp_path, 30, None, 1 << 20, starter=ReadLate())
+    code, _, err = run_limited(command, tmp_path, 30, None, 1 << 20, starter=ReadLate())
     assert (code, len(err)) == (0, 60000)
 
 
@@ -515,7 +517,7 @@ def test_a_worker_without_prlimit_has_no_cpu_limit(
     app_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Without prlimit, the limit couldn't be raised before each call: the worker gets none.
-    monkeypatch.delattr(sandbox.resource, "prlimit", raising=False)
+    monkeypatch.delattr(resource, "prlimit", raising=False)
     pool = WorkerPool()
     try:
         free = pool.request(app_folder, query("cpu_limit"), python=sys.executable)
@@ -538,10 +540,10 @@ def test_a_worker_that_crashes_is_not_asked_again(app_folder: Path, tmp_path: Pa
 
 def test_a_process_is_reaped_only_after_its_group_is_killed() -> None:
     process = subprocess.Popen(["true"], start_new_session=True)
-    assert sandbox._wait_unreaped(process, 10) == 0
+    assert sandbox.processes._wait_unreaped(process, 10) == 0
     # Still a zombie: its id, and so its group's, can't be given to another process yet.
     assert state_of(process.pid) == "Z"
-    sandbox._terminate(process)
+    sandbox.processes._terminate(process)
     assert process.returncode == 0
     assert is_gone(process.pid)
 

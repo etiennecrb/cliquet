@@ -17,10 +17,11 @@ from conftest import APPS, EXAMPLES, needs_browser
 from test_runtime import make_app
 from test_views import BOARD, OWNER, READER, board, broken
 
-from cliquet import sandbox, screenshot
+from cliquet import screenshot
 from cliquet.mcp_server import AppServer
 from cliquet.preview import screenshot_preview
 from cliquet.runtime import EVERYONE
+from cliquet.sandbox import runs
 from cliquet.scaffold import local_sdk, set_sdk_source
 from cliquet.store import StoreError
 
@@ -205,14 +206,14 @@ def test_a_preview_is_told_to_run_the_browser_without_its_sandbox(
         seen.append(command)
         return 0, b"", b""
 
-    monkeypatch.setattr(sandbox, "find_browser", lambda: "/usr/bin/chromium")
-    monkeypatch.setattr(sandbox, "run_limited", run)
-    monkeypatch.setattr(sandbox, "no_sandbox_asked", lambda: True)
-    sandbox._run_preview(sys.executable, ["--view", "till"], tmp_path, 10)
+    monkeypatch.setattr(runs, "find_browser", lambda: "/usr/bin/chromium")
+    monkeypatch.setattr(runs, "run_limited", run)
+    monkeypatch.setattr(runs, "no_sandbox_asked", lambda: True)
+    runs._run_preview(sys.executable, ["--view", "till"], tmp_path, 10)
     assert seen[0][-3:] == ["--browser", "/usr/bin/chromium", "--browser-no-sandbox"]
 
-    monkeypatch.setattr(sandbox, "no_sandbox_asked", lambda: False)
-    sandbox._run_preview(sys.executable, ["--view", "till"], tmp_path, 10)
+    monkeypatch.setattr(runs, "no_sandbox_asked", lambda: False)
+    runs._run_preview(sys.executable, ["--view", "till"], tmp_path, 10)
     assert "--browser-no-sandbox" not in seen[1]
 
 

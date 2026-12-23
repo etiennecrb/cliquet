@@ -20,6 +20,7 @@ from conftest import LIMITS_APP, needs_prlimit, query, wait_until
 from starlette.testclient import TestClient
 
 from cliquet import sandbox, scaffold
+from cliquet.limited import CAN_LIMIT_MEMORY
 from cliquet.sandbox import (
     OWNER_ID_HEADER,
     SHARD_HEADER,
@@ -28,7 +29,11 @@ from cliquet.sandbox import (
     Starter,
     WorkerPool,
     create_sandbox,
+    runs,
 )
+from cliquet.sandbox.owners import Owners
+from cliquet.sandbox.processes import DIRECT, FILE_SIZE_LIMIT, STOP_SECONDS, Refusal, run_limited
+from cliquet.sandbox.versions import sdk_id
 
 VERSION = "a" * 16
 RUN = f"/versions/{VERSION}/run"
@@ -181,19 +186,19 @@ def test_removing_an_owner_goes_through_the_launcher(tmp_path: Path) -> None:
 def test_a_request_that_found_an_owner_before_their_removal_starts_nothing(
     tmp_path: Path,
 ) -> None:
-    owners = sandbox.Owners(stand_in(tmp_path), "sdk")
+    owners = Owners(stand_in(tmp_path), "sdk")
     found = owners.of("7", "sam")
     pool = WorkerPool()
     owners.remove("7", "sam", pool)
     # Its start would have the launcher make their user and folder again.
-    with pytest.raises(sandbox.Refusal) as refused:
+    with pytest.raises(Refusal) as refused:
         found.starter.start([sys.executable, "-c", "pass"], memory=None, cpu=None)
     assert refused.value.status == 409
     assert refused.value.error == (
         "owner 7 was removed from this sandbox while the request waited, and nothing was "
         "started. Make the call again if the owner is still meant to be here."
     )
-    with pytest.raises(sandbox.Refusal):
+    with pytest.raises(Refusal):
         pool.request(tmp_path, {"op": "manifest"}, sys.executable, found.starter)
     assert asked(tmp_path) == ["open 7", "remove 7"]
     # A request that comes after the removal opens them again, and starts.
@@ -212,7 +217,7 @@ def test_writing_a_version_leaves_the_owner_s_folder_to_the_launcher(tmp_path: P
     owner.chmod(0o750)
     version = owner / "stock" / VERSION
     for name in ("app.py", "tests/test_stock.py"):
-        sandbox._replace(version / name, b"pass\n", owner)
+        sandbox.versions._replace(version / name, b"pass\n", owner)
     assert stat.S_IMODE(owner.stat().st_mode) == 0o750
     for folder in (owner / "stock", version, version / "tests"):
         assert stat.S_IMODE(folder.stat().st_mode) == 0o755, folder
@@ -282,11 +287,11 @@ def pool_of_recorded_workers(monkeypatch: pytest.MonkeyPatch, **limits: int) -> 
 
     def start(folder: Path, python: str, starter: Starter, cpu_seconds: int) -> Any:
         unused: Any = None  # nothing reads a recorded worker's pipes
-        return sandbox._Warm(
+        return sandbox.pool._Warm(
             folder, python, starter.owner, Recorded(), unused, unused, threading.Lock(), next(clock)
         )
 
-    monkeypatch.setattr(sandbox, "_start", start)
+    monkeypatch.setattr(sandbox.pool, "_start", start)
     return WorkerPool(**limits)
 
 
@@ -322,7 +327,7 @@ def test_calls_that_start_one_version_at_once_leave_no_worker_behind(
     # Two calls want the version's worker, and a third wants another build of the version as
     # soon as the first call has started its own.
     pool, folder, sam = pool_of_recorded_workers(monkeypatch), Path("/sam/a"), Of("7")
-    start, came, beginning, made = sandbox._start, [], [], []
+    start, came, beginning, made = sandbox.pool._start, [], [], []
 
     class Gate:
         """The version's gate, which says who came to it. The first to pass lets go of it only
@@ -349,7 +354,7 @@ def test_calls_that_start_one_version_at_once_leave_no_worker_behind(
         made.append(start(folder, python, starter, cpu_seconds))
         return made[-1]
 
-    monkeypatch.setattr(sandbox, "_start", slowly)
+    monkeypatch.setattr(sandbox.pool, "_start", slowly)
     monkeypatch.setitem(cast(Any, pool)._starting, folder, Gate())
     with ThreadPoolExecutor() as threads:
         calls = [threads.submit(pool._worker, folder, "old", sam) for _ in range(2)]
@@ -386,7 +391,7 @@ def test_a_sandbox_without_a_launcher_caps_its_workers_as_it_always_did(
     pool = pool_of_recorded_workers(monkeypatch)
     assert (pool.limit, pool.total) == (6, 40)
     for number in range(8):
-        pool._worker(Path(f"/owner-{number}/app"), "python", sandbox.DIRECT)
+        pool._worker(Path(f"/owner-{number}/app"), "python", DIRECT)
     # Six in all, whoever they belong to: one sandbox, one owner.
     assert warm(pool) == [f"/owner-{number}/app" for number in range(2, 8)]
 
@@ -420,8 +425,8 @@ def test_a_start_gets_its_limits_and_its_folder(tmp_path: Path, launched: bool) 
         "soft = [resource.getrlimit(getattr(resource, 'RLIMIT_' + one))[0] for one in limits]\n"
         "print(json.dumps([os.getcwd(), *soft, sys.stdin.read()]))"
     )
-    starter = Launched(stand_in(tmp_path), "7") if launched else sandbox.DIRECT
-    ended, out, _ = sandbox.run_limited(
+    starter = Launched(stand_in(tmp_path), "7") if launched else DIRECT
+    ended, out, _ = run_limited(
         [sys.executable, "-c", code],
         tmp_path,
         30,
@@ -435,11 +440,11 @@ def test_a_start_gets_its_limits_and_its_folder(tmp_path: Path, launched: bool) 
     assert (cwd, cpu, file_size, core, given) == (
         str(tmp_path),
         30,
-        sandbox.FILE_SIZE_LIMIT,
+        FILE_SIZE_LIMIT,
         0,
         "given",
     )
-    assert memory == sandbox.MEMORY_LIMIT or not sandbox.CAN_LIMIT_MEMORY
+    assert memory == sandbox.MEMORY_LIMIT or not CAN_LIMIT_MEMORY
     if launched:
         assert starter.owner == "7"
         assert asked(tmp_path) == ["enter 7"]
@@ -465,7 +470,7 @@ def test_a_start_through_a_launcher_is_stopped_whatever_it_does(tmp_path: Path) 
     child = int(subprocess.check_output(["pgrep", "-P", str(started.process.pid)]).split()[0])
     asked_at = time.monotonic()
     started.stop()
-    assert time.monotonic() - asked_at < sandbox.STOP_SECONDS
+    assert time.monotonic() - asked_at < STOP_SECONDS
     assert started.process.returncode is not None
     with pytest.raises(ProcessLookupError):
         os.kill(child, 0)
@@ -482,7 +487,7 @@ def test_a_worker_behind_a_launcher_that_spins_is_reported_as_ever(tmp_path: Pat
     pool = WorkerPool(timeout=20, cpu_seconds=1)
     try:
         memory = pool.request(folder, query("memory_limit"), sys.executable, asking)["result"]
-        assert memory == sandbox.MEMORY_LIMIT or not sandbox.CAN_LIMIT_MEMORY
+        assert memory == sandbox.MEMORY_LIMIT or not CAN_LIMIT_MEMORY
         started = time.monotonic()
         answer = pool.request(folder, query("spin"), sys.executable, asking)
         assert time.monotonic() - started < 10
@@ -508,7 +513,7 @@ def test_the_sandbox_opens_no_file_a_preview_names(
     ready = {
         "manifest": {},
         "python": sys.executable,
-        "sdk": sandbox.sdk_id(scaffold.sdk_folder()),
+        "sdk": sdk_id(scaffold.sdk_folder()),
     }
     (folder / ".ready.json").write_text(json.dumps(ready))
     secret = tmp_path / "till-768.png"
@@ -518,8 +523,8 @@ def test_the_sandbox_opens_no_file_a_preview_names(
     def run(command: list[str], *rest: Any) -> tuple[int, bytes, bytes]:
         return 0, said[0], b""
 
-    monkeypatch.setattr(sandbox, "find_browser", lambda: None)
-    monkeypatch.setattr(sandbox, "run_limited", run)
+    monkeypatch.setattr(runs, "find_browser", lambda: None)
+    monkeypatch.setattr(runs, "run_limited", run)
     with TestClient(create_sandbox(root)) as client:
         named = client.post(f"/apps/sam/stock/versions/{VERSION}/pictures", json={"files": {}})
         assert (named.status_code, named.json()) == (200, {"pictures": []})
@@ -542,7 +547,7 @@ def a_built_version(root: Path) -> Path:
     """The folder of a version of sam's that the sandbox takes as built, though nothing was."""
     folder = root / "apps" / "sam" / "stock" / VERSION
     folder.mkdir(parents=True)
-    ready = {"python": sys.executable, "sdk": sandbox.sdk_id(scaffold.sdk_folder())}
+    ready = {"python": sys.executable, "sdk": sdk_id(scaffold.sdk_folder())}
     (folder / ".ready.json").write_text(json.dumps(ready))
     return folder
 
@@ -593,7 +598,7 @@ def test_a_preview_is_told_what_the_request_asks_for(
         asked.append(given)
         return 1, "", "no picture"
 
-    monkeypatch.setattr(sandbox, "_run_preview", preview)
+    monkeypatch.setattr(runs, "_run_preview", preview)
     folder = a_built_version(tmp_path / "root")
     version = f"/apps/sam/stock/versions/{VERSION}"
     files = {"stock.csv": "", "days/a.json": "e30="}
@@ -624,7 +629,7 @@ def test_a_preview_is_told_what_the_request_asks_for(
             {"files": files, "script": {"view": "till", "width": 768, "steps": []}},
         ),
     ]
-    assert {(given[0], given[5]) for given in asked} == {(sys.executable, sandbox.DIRECT)}
+    assert {(given[0], given[5]) for given in asked} == {(sys.executable, DIRECT)}
 
 
 def with_threads(client: TestClient, count: int) -> None:
@@ -646,7 +651,7 @@ def test_previews_hold_up_no_other_request(tmp_path: Path, monkeypatch: pytest.M
         return 0, '{"pictures": []}', ""
 
     a_built_version(tmp_path / "root")
-    monkeypatch.setattr(sandbox, "_run_preview", preview)
+    monkeypatch.setattr(runs, "_run_preview", preview)
     pictures = f"/apps/sam/stock/versions/{VERSION}/pictures"
     app = create_sandbox(tmp_path / "root")
     with TestClient(app) as client, ThreadPoolExecutor(4) as threads:
@@ -697,10 +702,10 @@ def test_pictures_too_large_to_answer_are_said_to_be(
     answer = json.dumps({"pictures": pictures})
     preview.write_text(f"#!{sys.executable} -IS\nimport sys\nsys.stdout.write({answer!r})\n")
     preview.chmod(0o755)
-    ready = {"manifest": {}, "python": str(preview), "sdk": sandbox.sdk_id(scaffold.sdk_folder())}
+    ready = {"manifest": {}, "python": str(preview), "sdk": sdk_id(scaffold.sdk_folder())}
     (folder / ".ready.json").write_text(json.dumps(ready))
-    monkeypatch.setattr(sandbox, "find_browser", lambda: None)
-    monkeypatch.setattr(sandbox, "_PREVIEW_ANSWER", 1000)
+    monkeypatch.setattr(runs, "find_browser", lambda: None)
+    monkeypatch.setattr(runs, "_PREVIEW_ANSWER", 1000)
     with TestClient(create_sandbox(root)) as client:
         for route, body in (
             ("pictures", {"files": {}}),
@@ -715,7 +720,7 @@ def test_pictures_too_large_to_answer_are_said_to_be(
                     "none was kept. Take pictures of fewer views at once, or of a shorter view."
                 },
             )
-        monkeypatch.setattr(sandbox, "_PREVIEW_ANSWER", 10_000)
+        monkeypatch.setattr(runs, "_PREVIEW_ANSWER", 10_000)
         taken = client.post(f"/apps/sam/stock/versions/{VERSION}/pictures", json={"files": {}})
         assert taken.status_code == 200 and taken.json()["pictures"] == pictures
         # Nor is an answer read that would take far more memory than its text.
