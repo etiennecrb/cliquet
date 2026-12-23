@@ -22,8 +22,7 @@ login yet, also gets `choose_login`, as `cliquet_server.newcomers` says.
 over it, with the builder's over `Builder`.
 """
 
-import contextlib
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cached_property, partial
 from typing import Annotated, Any, Literal
@@ -101,7 +100,7 @@ from cliquet_server.endpoints import (
 )
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import Pending
-from cliquet_server.limiter import Limits, admitted, logged, why
+from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
@@ -702,7 +701,10 @@ class Me:
             except SandboxStarting:
                 raise Refusal(SETTING_UP_TOLD) from None
         # Counted for the app too, as on its address, so its sharers share its limit.
-        with self._admitted(app_key(info.login, info.name), opened.app, person.login):
+        key = app_key(info.login, info.name)
+        with counted(self.registry.limits, key, person.login) as refusal:
+            if refusal is not None:
+                raise Refusal(why(refusal, opened.app))
             result = await anyio.to_thread.run_sync(
                 lambda: opened.server.call(name, given, draws_screens, advice=_advice(opened)),
                 limiter=self.apps.calls,
@@ -751,21 +753,6 @@ class Me:
             rest = [first, *rest]
             first = types.TextContent(type="text", text=said)
         return result.model_copy(update={"content": [first, *rest]})
-
-    @contextlib.contextmanager
-    def _admitted(self, key: str, app: str, who: str) -> Generator[None]:
-        """Run the block as one call of `app`, counted for `key`, or raise the `Refusal`
-        that says it got too many calls."""
-        limits = self.registry.limits
-        if limits is None:
-            yield
-            return
-        with admitted(limits.calls, key) as refusal:
-            if refusal is None:
-                yield
-                return
-        logged(refusal, limits.logged, who)
-        raise Refusal(why(refusal, app))
 
     async def _opened(
         self, person: PersonInfo, app: str, role: str | None, agent: ApiToken | None = None

@@ -51,7 +51,7 @@ from cliquet_server.callers import bearer, challenge
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenExpired
 from cliquet_server.executor import SandboxError
 from cliquet_server.inputs import References
-from cliquet_server.limiter import Limits, admitted, logged, why
+from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.programs import CallerSandbox
 from cliquet_server.sandbox_time import (
     GRACE_TOLD,
@@ -721,16 +721,12 @@ def _admit(
             except SandboxStarting:
                 yield SETTING_UP_TOLD
                 return
-        if limits is None:
-            yield None
-            return
-        with admitted(limits.calls, key) as refusal:
+        with counted(limits, key, who) as refusal:
             if refusal is None:
                 yield None
                 return
-        logged(refusal, limits.logged, who)
         refused = why(refusal, f"{login}/{name}")
-        if limits.told.first(key):
+        if limits is not None and limits.told.first(key):
             told = (
                 f"{who} hit a limit at the app's address, and calls over it are refused: "
                 f"{refused} If an agent is stuck in a loop, stop it, or revoke its token."

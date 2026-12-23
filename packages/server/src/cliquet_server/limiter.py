@@ -131,15 +131,30 @@ class Once:
 def admitted(limiter: Limiter, key: str) -> Generator[Limited | None]:
     """Run the block as one call counted for `key`, yielding None, or yield why it is
     refused, and count nothing."""
+    refusal = None
     try:
         limiter.take(key, run=True)
-    except Limited as refusal:
-        yield refusal
-        return
+    except Limited as error:
+        refusal = error
     try:
-        yield None
+        yield refusal
     finally:
-        limiter.release(key)
+        if refusal is None:
+            limiter.release(key)
+
+
+@contextlib.contextmanager
+def counted(limits: Limits | None, key: str, who: str | None = None) -> Generator[Limited | None]:
+    """Run the block as one call counted for `key` in the server's `limits`, yielding None, or
+    yield why it is refused, once it is logged with `who` was, as `logged` does: `why` says it.
+    Without `limits`, every call runs."""
+    if limits is None:
+        yield None
+        return
+    with admitted(limits.calls, key) as refusal:
+        if refusal is not None:
+            logged(refusal, limits.logged, who)
+        yield refusal
 
 
 def why(refusal: Limited, what: str) -> str:
