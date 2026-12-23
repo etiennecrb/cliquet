@@ -3,67 +3,74 @@
 import inspect
 import weakref
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, create_model
 
-from cliquet.errors import AppError, Problem
+from cliquet.errors import AppError
 from cliquet.files import holds_file, is_file_schema
 from cliquet.json_schema import properties_of
 from cliquet.tools import MAX_KEY, PREFIX, reserved
 
 from .names import KEPT, keep_wording, label, name_problem
-from .parts import name_of, where_is
+from .parts import Place, name_of
 
 _ARGUMENTS = ConfigDict(validate_by_name=True, validate_by_alias=True, extra="forbid")
 
 
-def signature_of(
-    fn: Callable[..., Any], context: type, where: str, problems: list[Problem]
-) -> inspect.Signature | None:
+@dataclass(frozen=True)
+class Arguments:
+    """What one of the app's functions takes after its context, once checked."""
+
+    # The JSON schema of its arguments, by alias, or None when they have a problem.
+    schema: dict[str, Any] | None = None
+    # Each argument's name in the schema, by its Python name.
+    names: dict[str, str] = field(default_factory=dict)
+
+
+def signature_of(fn: Callable[..., Any], context: type, place: Place) -> inspect.Signature | None:
     """A function's signature, whose first argument is its `context`, or None with a problem."""
     try:
         sig = inspect.signature(fn, eval_str=True)
     except Exception as e:
-        problems.append(Problem(where, f"its signature can't be read: {e}"))
+        place.tell(f"its signature can't be read: {e}")
         return None
     params = list(sig.parameters.values())
     positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
     if not params or params[0].kind not in positional:
-        problems.append(Problem(where, f"take `ctx: {context.__name__}` as the first argument"))
+        place.tell(f"take `ctx: {context.__name__}` as the first argument")
         return None
     if params[0].annotation is not context:
-        message = f"annotate the first argument as `{params[0].name}: {context.__name__}`"
-        problems.append(Problem(where, message))
+        place.tell(f"annotate the first argument as `{params[0].name}: {context.__name__}`")
     return sig
 
 
 def arguments_model(fn: Callable[..., Any], context: type) -> type[BaseModel]:
     """The pydantic model of a function's arguments, after `ctx`. Raises `AppError`."""
-    problems: list[Problem] = []
-    where = where_is(fn, "app.py")
-    sig = signature_of(fn, context, where, problems)
-    model = _arguments(fn, sig, where, problems) if sig else None
-    if problems or model is None:
-        raise AppError(problems)
+    place = Place("app.py").function(fn)
+    sig = signature_of(fn, context, place)
+    model = _model_of(fn, sig, place) if sig else None
+    if place.problems or model is None:
+        raise AppError(place.problems)
     return model
 
 
-def _arguments(
-    fn: Callable[..., Any], sig: inspect.Signature, where: str, problems: list[Problem]
+def _model_of(
+    fn: Callable[..., Any], sig: inspect.Signature, place: Place
 ) -> type[BaseModel] | None:
     """The pydantic model of a function's arguments, after its first, or None with a problem."""
     fields: dict[str, Any] = {}
     ok = True
     for p in list(sig.parameters.values())[1:]:
         if p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
-            problems.append(Problem(where, f"`{p}`: name each argument instead"))
+            place.tell(f"`{p}`: name each argument instead")
             ok = False
         elif p.kind is inspect.Parameter.POSITIONAL_ONLY:
-            problems.append(Problem(where, f"`{p.name}` must not be positional-only"))
+            place.tell(f"`{p.name}` must not be positional-only")
             ok = False
         elif p.annotation is p.empty:
-            problems.append(Problem(where, f"annotate `{p.name}` with its type"))
+            place.tell(f"annotate `{p.name}` with its type")
             ok = False
         else:
             fields[p.name] = (p.annotation, ... if p.default is p.empty else p.default)
@@ -74,41 +81,31 @@ def _arguments(
         model.model_json_schema()
         model.model_json_schema(by_alias=False)  # the check of names reads it
     except Exception as e:
-        problems.append(Problem(where, f"its arguments can't be described as JSON: {e}"))
+        place.tell(f"its arguments can't be described as JSON: {e}")
         return None
     return model
 
 
-def input_schema_of(
-    fn: Callable[..., Any],
-    sig: inspect.Signature | None,
-    where: str,
-    file: str,
-    problems: list[Problem],
-) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """The JSON schema of what a function takes, by alias, once its arguments' names and its
-    models' fields are checked, or None with a problem; and each argument's name in the schema,
-    by its Python name."""
-    model = _arguments(fn, sig, where, problems) if sig else None
+def arguments_of(fn: Callable[..., Any], sig: inspect.Signature | None, place: Place) -> Arguments:
+    """What a function with this signature takes, once its arguments' names and its models'
+    fields are checked."""
+    model = _model_of(fn, sig, place) if sig else None
     if model is None:
-        _argument_names(sig, None, where, problems)
-        return None, {}
+        _argument_names(sig, None, place)
+        return Arguments()
     schema = model.model_json_schema()
-    _argument_names(sig, schema, where, problems)
+    _argument_names(sig, schema, place)
     twin = model.model_json_schema(by_alias=False)
-    _field_names(schema, twin, file, problems, arguments=True)
+    _field_names(schema, twin, place, arguments=True)
     # A function's arguments are the top's properties, in the same order in both, unless two
     # share an alias.
     properties, twins = properties_of(schema), properties_of(twin)
     same = len(twins) == len(properties)
-    return schema, dict(zip(twins, properties, strict=True)) if same else {}
+    return Arguments(schema, dict(zip(twins, properties, strict=True)) if same else {})
 
 
 def _argument_names(
-    sig: inspect.Signature | None,
-    schema: dict[str, Any] | None,
-    where: str,
-    problems: list[Problem],
+    sig: inspect.Signature | None, schema: dict[str, Any] | None, place: Place
 ) -> None:
     """Refuse an argument named, in Python or by its alias in `schema`, with Cliquet's prefix,
     or by a name some MCP clients refuse. Its Python name counts too, since an agent may send
@@ -118,15 +115,14 @@ def _argument_names(
     properties = properties_of(schema)
     used = set(list(sig.parameters)[1:]) | set(properties)
     for name in sorted(filter(reserved, used)):
-        message = f"`{name}` starts with {PREFIX}, {KEPT}. Rename the argument."
-        problems.append(Problem(where, message))
+        place.tell(f"`{name}` starts with {PREFIX}, {KEPT}. Rename the argument.")
     for name in sorted(used):
         named = "the argument" if name in sig.parameters else "the argument's alias"
         # An aliased argument's wording comes from its alias, which renaming it keeps.
         keep = keep_wording(_wording(schema or {}, name)) if name in properties else ""
         problem = name_problem(name, named, keep, longest=MAX_KEY)
         if problem is not None:
-            problems.append(Problem(where, problem))
+            place.tell(problem)
 
 
 _RETURN_ADAPTERS: weakref.WeakKeyDictionary[Callable[..., Any], TypeAdapter[Any]] = (
@@ -155,9 +151,7 @@ def _make_return_adapter(fn: Callable[..., Any]) -> TypeAdapter[Any]:
     return TypeAdapter(annotation)
 
 
-def output_schema_of(
-    fn: Callable[..., Any], where: str, file: str, problems: list[Problem]
-) -> dict[str, Any] | None:
+def output_schema_of(fn: Callable[..., Any], place: Place) -> dict[str, Any] | None:
     """The JSON schema of what an action or a query returns, by alias, once its models' fields
     are checked, or None with a problem. A field of the result itself may not start with
     `app_`, which is kept for Cliquet's own names."""
@@ -166,10 +160,10 @@ def output_schema_of(
         schema = adapter.json_schema(mode="serialization")
         twin = adapter.json_schema(mode="serialization", by_alias=False)
     except Exception as e:
-        problems.append(Problem(where, f"its result can't be described as JSON: {e}"))
+        place.tell(f"its result can't be described as JSON: {e}")
         return None
-    _field_names(schema, twin, file, problems, result=True)
-    refuse_files(schema, where, problems)
+    _field_names(schema, twin, place, result=True)
+    refuse_files(schema, place)
     return schema
 
 
@@ -180,8 +174,6 @@ _SUBSCHEMAS = frozenset(
     | {"additionalProperties", "unevaluatedProperties", "propertyNames"}
     | {"allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"}
 )
-
-
 _SCHEMA_MAPS = frozenset({"$defs", "definitions", "patternProperties", "dependentSchemas"})
 
 
@@ -217,8 +209,8 @@ def _properties(schema: Any, twin: Any) -> Iterator[tuple[dict[str, Any], str, s
 def _field_names(
     schema: dict[str, Any],
     twin: dict[str, Any],
-    file: str,
-    problems: list[Problem],
+    place: Place,
+    *,
     arguments: bool = False,
     result: bool = False,
 ) -> None:
@@ -230,6 +222,7 @@ def _field_names(
 
     The problem names the model and the field, wherever the model is used, so it is said
     once for the file."""
+    file = place.whole()
     for holder, key, name in _properties(schema, twin):
         if arguments and holder is schema:
             continue
@@ -239,16 +232,11 @@ def _field_names(
         if key != name:
             what = f"the alias of the field `{name}` of {model}"
         if result and holder is schema and reserved(key):
-            problems.append(
-                Problem(
-                    file,
-                    f"`{key}` starts with {PREFIX}, {KEPT}. Rename {what}.",
-                )
-            )
+            file.tell(f"`{key}` starts with {PREFIX}, {KEPT}. Rename {what}.")
         keep = keep_wording(_wording(holder, key))
         problem = name_problem(key, what, keep, longest=MAX_KEY, nested=True)
         if problem is not None:
-            problems.append(Problem(file, problem))
+            file.tell(problem)
 
 
 def _wording(holder: dict[str, Any], key: str) -> str:
@@ -265,8 +253,6 @@ FILE_TOLD = (
     "A file the person uploads: pass the reference ask_for_file gave for it, so you never "
     "copy the file's contents."
 )
-
-
 # Why a file may be no part of a value, nor what a query or a view takes, nor any result.
 _NESTED_FILE = (
     "a File is an action's own argument, such as `statement: File`, never part of a model, a "
@@ -275,9 +261,7 @@ _NESTED_FILE = (
 )
 
 
-def file_argument_of(
-    schema: dict[str, Any] | None, where: str, problems: list[Problem]
-) -> str | None:
+def file_argument_of(schema: dict[str, Any] | None, place: Place) -> str | None:
     """The name of the action's argument that is a file, by its schema, or None. Its
     description says how to pass it. A file anywhere else in the arguments, or a second one,
     is refused."""
@@ -285,13 +269,12 @@ def file_argument_of(
     files = [name for name, one in properties.items() if is_file_schema(one)]
     others = {name: one for name, one in properties.items() if name not in files}
     if holds_file(others) or holds_file((schema or {}).get("$defs", {})):
-        problems.append(Problem(where, _NESTED_FILE))
+        place.tell(_NESTED_FILE)
     if len(files) > 1:
-        message = (
+        place.tell(
             f"it takes {len(files)} files ({', '.join(files)}), and an action takes one at most: "
             "split it into several actions, or let the person upload one file that holds them all"
         )
-        problems.append(Problem(where, message))
     if len(files) != 1:
         return None
     told = properties[files[0]]
@@ -299,7 +282,7 @@ def file_argument_of(
     return files[0]
 
 
-def refuse_files(schema: dict[str, Any] | None, where: str, problems: list[Problem]) -> None:
+def refuse_files(schema: dict[str, Any] | None, place: Place) -> None:
     """Refuse a file in what a query or a view takes, or in what a function returns."""
     if holds_file(schema):
-        problems.append(Problem(where, _NESTED_FILE))
+        place.tell(_NESTED_FILE)
