@@ -21,11 +21,11 @@ from cliquet_server.builder.server import NOT_A_BUILDER
 from cliquet_server.callers import EndpointAuth
 from cliquet_server.db import PersonInfo, Right
 from cliquet_server.executor import SandboxError
-from cliquet_server.me import DESCRIBE, GROUP_TOOLS, LIST, RUN, Me
+from cliquet_server.me import DESCRIBE, GROUP_TOOLS, LIST, RUN, SHOW
 from cliquet_server.token_words import group_elsewhere, group_refuses
 from cliquet_server.tokens import ApiToken
 
-from .server_helpers import APPS, NOW, app_client, member, rpc_refusal, text, texts
+from .server_helpers import APPS, NOW, app_client, member, person_tool, rpc_refusal, text, texts
 from .test_server_caller_owner import READ, REFUSED, WRITE
 from .test_server_caller_owner import _publish as publish_owner_queries
 from .test_server_groups import an_app, family, joined, person, share
@@ -221,15 +221,12 @@ def test_a_group_token_holds_the_group_s_role_and_is_never_the_owner(
 
 def test_a_group_token_s_screens_offer_no_manage(server: Starlette) -> None:
     etienne, _ = chat(server)
-    state = server.state
-    me = Me(state.apps, state.registry, state.settings.base_url, state.builder)
+    show = person_tool(server, SHOW)
     agent = ApiToken("family chat", "t-1", True, "family")
 
     async def shown(agent: ApiToken | None) -> dict[str, Any]:
         role = "staff" if agent else "owner"
-        answer = await me.show_app(
-            etienne, "etienne/shop", role=role, draws_screens=True, agent=agent
-        )
+        answer = await show(etienne, "etienne/shop", role=role, draws_screens=True, agent=agent)
         assert not answer.is_error, text(answer)
         assert answer.meta is not None
         return answer.meta[BAR]

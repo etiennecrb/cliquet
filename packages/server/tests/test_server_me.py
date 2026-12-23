@@ -33,9 +33,8 @@ from cliquet_server.me import (
     SCREEN,
     SHOW,
     UPLOAD_FILE,
-    _untitled,
-    _view,
 )
+from cliquet_server.me.using import _untitled, _view
 from cliquet_server.tooling import OPEN_PAGE, WHEN_ASKED
 
 from .server_helpers import (
