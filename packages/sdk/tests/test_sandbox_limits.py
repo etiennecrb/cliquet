@@ -273,6 +273,27 @@ def test_a_worker_that_stopped_says_its_last_prints_however_late_they_are_read(
     assert message.endswith("RuntimeError: no such luck\n")
 
 
+@pytest.mark.parametrize(
+    ("source", "why"),
+    [('raise RuntimeError("no such luck")\n', "no such luck"), ("", "define exactly one App")],
+    ids=["it crashes", "it has no app"],
+)
+def test_why_an_app_can_t_load_is_told_however_large_its_data_is(
+    app_folder: Path, source: str, why: str
+) -> None:
+    (app_folder / "app.py").write_text(HEADER + source)
+    pool, told = WorkerPool(), []
+    try:
+        # A pipe holds 64 KB: the worker ends before it reads the whole of a larger request.
+        for size in (10, 200_000):
+            request = {**query("environment"), "files": encoded({"notes.txt": b"x" * size})}
+            told.append(pool.request(app_folder, request, python=sys.executable)["error"])
+    finally:
+        pool.close()
+    assert why in str(told[0])
+    assert told[1] == told[0]
+
+
 def test_a_large_answer_is_refused(app_folder: Path) -> None:
     pool = WorkerPool()
     try:
