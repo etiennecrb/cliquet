@@ -85,16 +85,7 @@ class TokenRecords(Records):
         """Make a token, as `create_token` says, or with `embedded`, the embedding app's, as
         `replace_embedded_token` says."""
         aware(now)
-        if group is not None and limits is not None:
-            raise ValueError(
-                "A token is limited to apps or to a group, never both: choose one of them."
-            )
-        if limits is None and group is None and made_by is not None:
-            raise ValueError(
-                "A token made with a token works only for the apps you choose: limit it to them."
-            )
-        if days is not None and days not in api_tokens.LIFETIMES:
-            raise ValueError(f"A token works for {api_tokens.lifetimes()}: choose one.")
+        _check_wanted(limits, group, made_by, days)
         token = api_tokens.new_token()
         with self._sessions.begin() as session:
             # So that the tokens counted are all there are.
@@ -103,13 +94,7 @@ class TokenRecords(Records):
             # never outlives it.
             parent = _maker(session, person_id, made_by, now) if made_by is not None else None
             expires_at = _expires_at(now, days, parent)
-            replaced: list[tuple[str, str]] = []
-            if embedded:
-                named = api_tokens.token_name(name, embedded=True)
-                same = session.scalar(
-                    select(Token).where(Token.person_id == person_id, Token.name == named)
-                )
-                replaced = revoke(session, same) if same is not None else []
+            replaced = _revoke_embedded(session, person_id, name) if embedded else []
             name, limits, apps = _new_token(session, person_id, name, limits, now, embedded)
             group_id = None if group is None else _token_group(session, person_id, group)
             row = Token(
@@ -348,6 +333,30 @@ def _by_app(limit: TokenLimit) -> tuple[str, str]:
     """A limit's place among a token's: by its app's owner then name, the same in Python
     whatever the database's collation."""
     return limit.login, limit.name
+
+
+def _check_wanted(
+    limits: Sequence[TokenLimit] | None, group: str | None, made_by: str | None, days: int | None
+) -> None:
+    """Raise `ValueError` for a token nobody may make, as `create_token` says, whoever asks."""
+    if group is not None and limits is not None:
+        raise ValueError(
+            "A token is limited to apps or to a group, never both: choose one of them."
+        )
+    if limits is None and group is None and made_by is not None:
+        raise ValueError(
+            "A token made with a token works only for the apps you choose: limit it to them."
+        )
+    if days is not None and days not in api_tokens.LIFETIMES:
+        raise ValueError(f"A token works for {api_tokens.lifetimes()}: choose one.")
+
+
+def _revoke_embedded(session: Session, person_id: int, name: str) -> list[tuple[str, str]]:
+    """Revoke the person's token of this name that the embedding app made, if any, as `revoke`
+    does, and give what it revoked."""
+    named = api_tokens.token_name(name, embedded=True)
+    same = session.scalar(select(Token).where(Token.person_id == person_id, Token.name == named))
+    return revoke(session, same) if same is not None else []
 
 
 def _new_token(
