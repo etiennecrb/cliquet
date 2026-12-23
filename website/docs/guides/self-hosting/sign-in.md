@@ -446,7 +446,7 @@ To move, clear every person's identity, and keep their email. Only an email clai
     python -c "import sqlite3; db = sqlite3.connect('/data/server.db'); db.execute('UPDATE people SET issuer = NULL, subject = NULL WHERE deleted_at IS NULL AND issuer IS NOT NULL AND issuer != ?', ('<new issuer>',)); db.commit()"
     ```
 
-    It also clears the identities of the accounts an [embedding app](embed.md) made, whose issuer is `cliquet://embed`: those people claim their accounts the same way. The tokens the embedding app minted, named `embed: …`, keep working after the move. Once each person signs in, they revoke them on the console's **Tokens** page.
+    It also clears the identities of the accounts an [embedding app](embed.md) made, whose issuer is `cliquet://embed`: those people claim their accounts the same way. The tokens the embedding app minted, named `embed: …`, keep working after the move. Once each person signs in, they revoke them on the console's **API tokens** tab, in **Settings**.
 
 6. **Tell people to sign in once in a browser, or connect their assistant again.** Each person's first sign-in with their verified email claims their account, with its login, apps and shares. Their assistants then connect again, and their API tokens keep working. A person whose email the new provider hasn't verified yet gets in with a new account, which becomes their old one once they verify it, as [Unverified emails](#unverified-emails) says.
 
