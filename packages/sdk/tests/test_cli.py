@@ -198,8 +198,9 @@ def test_a_new_app_s_name_is_one_an_app_may_have(tmp_path: Path) -> None:
     assert 'App("my-household-budget-and-shopping-tracker-and"' in (app / "app.py").read_text()
     result = cliquet("manifest", str(app))
     assert result.returncode == 0, result.stdout + result.stderr
-    with pytest.raises(ScaffoldError, match="use at most 45 lower case letters and digits"):
-        new_app(tmp_path / "long", name="n" * 46, lock=False)
+    for name in ("n" * 46, "shop\n"):
+        with pytest.raises(ScaffoldError, match="use at most 45 lower case letters and digits"):
+            new_app(tmp_path / "refused", name=name, lock=False)
 
 
 def test_a_name_that_shadows_a_builtin_still_works(tmp_path: Path) -> None:
