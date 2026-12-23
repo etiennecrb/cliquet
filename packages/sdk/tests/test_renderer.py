@@ -718,6 +718,21 @@ def test_a_form_is_sent_once_whatever_the_frame_allows(
     assert tools == ["board", "add", "board", "add", "board"]
 
 
+def test_a_long_whole_number_keeps_its_digits(browser: Browser, host: str) -> None:
+    field = ["input", {"name": "count", "aria-label": "Parcel"}]
+    post = {"data-call": "add", "data-args": '{"task": "Post"}'}
+    board = screen("board", [["form", post, field, ["button", {}, "Post"]]])
+    show(browser, host, {"board": board}, "board")
+    wait_for(browser, "window.calls.length === 1")
+    # Past 2 ** 53, JavaScript's numbers skip some: the text goes, which the action reads whole.
+    sent = {"42": 42, "-9007199254740991": 1 - 2**53, "123456789012345678": "123456789012345678"}
+    for typed in sent:
+        browser.evaluate(f"{FORM}.querySelector('input').value = '{typed}'")
+        submit(browser, "form")
+        wait_idle(browser)
+    assert [call["arguments"]["count"] for call in browser.evaluate(ADDS)] == [*sent.values()]
+
+
 def test_a_form_with_a_missing_field_is_not_sent(browser: Browser, host: str) -> None:
     show(browser, host, {"board": screen("board", [TASK_FORM])}, "board")
 

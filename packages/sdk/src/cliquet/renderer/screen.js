@@ -702,8 +702,11 @@
   function convert(schema, property, raw) {
     const types = typesOf(schema, property);
     if (types.has("string")) return raw;
-    if (types.has("integer") && /^-?\d+$/.test(raw)) return Number.parseInt(raw, 10);
     const number = raw.trim() === "" ? NaN : Number(raw);
+    // A whole number too long for JavaScript to hold keeps its digits as text.
+    if (types.has("integer") && /^-?\d+$/.test(raw)) {
+      return Number.isSafeInteger(number) ? number : raw;
+    }
     if (types.has("number") && Number.isFinite(number)) return number;
     if (types.has("boolean")) {
       if (["true", "on", "1"].includes(raw.toLowerCase())) return true;
