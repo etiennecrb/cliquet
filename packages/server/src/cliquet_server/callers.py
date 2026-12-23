@@ -45,7 +45,13 @@ from cliquet_server.db import PersonInfo
 from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.settings import has_web_sign_in
 from cliquet_server.sign_in import development_person
-from cliquet_server.token_words import group_refuses, limited_elsewhere, needs_token, token_giver
+from cliquet_server.token_words import (
+    group_refuses,
+    invalid_token,
+    limited_elsewhere,
+    needs_token,
+    token_giver,
+)
 
 # An address as it is written: an issuer is compared as a string, so a slash is never added.
 _EXACT_URL = TypeAdapter(AnyHttpUrl, config=ConfigDict(url_preserve_empty_path=True))
@@ -124,7 +130,7 @@ class RefuseTokens:
         if access is None and giver is not None:
             # No authorization server to send a client to: only Cliquet's tokens get in.
             needs = needs_token(giver)
-            message = needs if token is None else f"The token is invalid or was revoked. {needs}"
+            message = needs if token is None else invalid_token(needs)
             await unauthorized(scope, receive, send, message, token is not None)
             return
         await self.app(scope, receive, send)
@@ -135,8 +141,7 @@ def _limited(app_auth: AppAuth, access: PersonAccess | None) -> str | None:
     to a group works here."""
     if access is None or access.limits is None or access.group is not None:
         return None
-    settings = app_auth.settings
-    return limited_elsewhere(settings.base_url, access.limits, giver=token_giver(settings))
+    return limited_elsewhere(app_auth.settings, access.limits)
 
 
 async def unauthorized(

@@ -32,7 +32,7 @@ from cliquet_server.sign_in import (
     joined,
     locked_out,
 )
-from cliquet_server.token_words import expired_token, token_giver
+from cliquet_server.token_words import expired_token
 
 # The scopes an MCP client asks the sign-in provider for.
 SCOPES = ("openid", "email")
@@ -149,9 +149,7 @@ class AppAuth:
         try:
             found = await anyio.to_thread.run_sync(self.database.token_access, token, now)
         except TokenExpired as expired:
-            giver = token_giver(self.settings)
-            said = expired_token(self.settings.base_url, expired.at, giver=giver)
-            refused = AuthRefused(401, said)
+            refused = AuthRefused(401, expired_token(self.settings, expired.at))
             return PersonAccess(
                 token=token,
                 client_id="cliquet-token",
