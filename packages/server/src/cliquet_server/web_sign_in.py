@@ -23,7 +23,7 @@ import secrets
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
 import anyio
@@ -33,7 +33,7 @@ from starlette.responses import RedirectResponse, Response
 from cliquet_server.app_auth import AuthRefused, Newcomer, has_web_sign_in, person_from_claims
 from cliquet_server.db import Database, EmailTaken, LoginRefused, PersonInfo
 from cliquet_server.identity import MAX_LOGIN, login_problem
-from cliquet_server.oidc import NobodyNamed, Provider, ProviderError
+from cliquet_server.oidc import Discovery, NobodyNamed, Provider, ProviderError
 from cliquet_server.pages import problem, render
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import (
@@ -54,6 +54,37 @@ OAUTH_AGE = 10 * 60
 NEW_PERSON_COOKIE = "new_person"
 NEW_PERSON_AGE = 30 * 60
 CHOOSE_LOGIN_PATH = "/auth/choose-login"
+
+
+class _AnswerRefused(Exception):
+    """The provider's answer to a sign-in isn't one to go on with: what its page says, and with
+    which status."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class _Answer(NamedTuple):
+    """The provider's answer to a sign-in, and what the browser kept since it started."""
+
+    code: str
+    verifier: str
+    """The PKCE verifier, whose challenge the provider has."""
+    next: str
+    """The page to go on to."""
+
+
+class _NewPerson(NamedTuple):
+    """An identity that waits to choose its login, and what its cookie keeps of it."""
+
+    issuer: str
+    subject: str
+    email: str | None
+    """None when the provider verified none."""
+    next: str
+    """The page to go on to."""
 
 
 class WebAuth:
@@ -185,78 +216,17 @@ class WebAuth:
             return RedirectResponse("/login", status_code=303)
         try:
             found = await self.provider.discovery()
-        except ProviderError as error:
-            return problem(request, 502, "Sign-in failed", error.message)
-        # RFC 9207: an answer naming another issuer is refused. One without `iss` is taken,
-        # since Cliquet knows one provider only, so no other can mix its answers in.
-        answered = request.query_params.get("iss")
-        if found.names_issuer and answered is not None and answered != self.provider.issuer:
-            return problem(
-                request,
-                400,
-                "Sign-in failed",
-                "The sign-in answer came from another provider. Start again.",
+            answer = self._answer(request, found, self.provider.issuer)
+            profile = await self.provider.signed_in(
+                answer.code, answer.verifier, _back_at(self.settings)
             )
-        if request.query_params.get("error"):
-            return problem(
-                request,
-                401,
-                "Sign-in failed",
-                "The sign-in provider refused the sign-in. Try again.",
-            )
-        state = request.query_params.get("state")
-        code = request.query_params.get("code")
-        if not state or not code:
-            return problem(
-                request,
-                400,
-                "Sign-in failed",
-                "The sign-in answer was incomplete. Start again.",
-            )
-        oauth = self._cookies.read(request.cookies.get(OAUTH_COOKIE))
-        if oauth is None:
-            return problem(
-                request,
-                400,
-                "Sign-in failed",
-                "The sign-in took too long or came from another browser. Start again.",
-            )
-        expected = oauth.get("state")
-        verifier = oauth.get("verifier")
-        if (
-            not isinstance(expected, str)
-            or not isinstance(verifier, str)
-            or not hmac.compare_digest(expected.encode(), state.encode())
-        ):
-            return problem(
-                request,
-                400,
-                "Sign-in failed",
-                "The sign-in took too long or came from another browser. Start again.",
-            )
-        try:
-            profile = await self.provider.signed_in(code, verifier, _back_at(self.settings))
-        except NobodyNamed as error:
-            return problem(request, 403, "Sign-in refused", error.message)
-        except ProviderError as error:
-            return problem(request, 502, "Sign-in failed", error.message)
-        # The person's email, when the provider verified it, as at the person's endpoint: one
-        # that isn't verified yet, or none, signs them in with no email.
-        claims = {**profile, "iss": self.provider.issuer}
-        try:
-            person = await anyio.to_thread.run_sync(
-                person_from_claims,
-                self.database,
-                self.settings,
-                claims,
-                None,
-                self._clock(),
-                self.notices,
-                self.retire,
-            )
-        except AuthRefused as refused:
+            person = await self._person_of({**profile, "iss": self.provider.issuer})
+        except _AnswerRefused as refused:
+            return problem(request, refused.status, "Sign-in failed", refused.message)
+        except (NobodyNamed, AuthRefused) as refused:
             return problem(request, 403, "Sign-in refused", refused.message)
-        next_path = safe_next(oauth.get("next"))
+        except ProviderError as error:
+            return problem(request, 502, "Sign-in failed", error.message)
         if isinstance(person, Newcomer):
             response = RedirectResponse(CHOOSE_LOGIN_PATH, status_code=303)
             # Whoever was signed in on this browser before is signed out.
@@ -265,14 +235,51 @@ class WebAuth:
                 "iss": person.issuer,
                 "sub": person.subject,
                 "email": person.email,
-                "next": next_path,
+                "next": answer.next,
             }
             self._cookies.put(response, NEW_PERSON_COOKIE, new_person, NEW_PERSON_AGE)
         else:
-            response = RedirectResponse(next_path, status_code=303)
+            response = RedirectResponse(answer.next, status_code=303)
             self.sign_in(response, person)
         response.delete_cookie(OAUTH_COOKIE, path="/")
         return response
+
+    def _answer(self, request: Request, found: Discovery, issuer: str) -> _Answer:
+        """The answer in the provider's redirect, for the sign-in this browser started. Raises
+        `_AnswerRefused` when it brings no code, or isn't for it."""
+        params = request.query_params
+        # RFC 9207: an answer naming another issuer is refused. One without `iss` is taken,
+        # since Cliquet knows one provider only, so no other can mix its answers in.
+        if found.names_issuer and params.get("iss") not in {None, issuer}:
+            raise _AnswerRefused(400, "The sign-in answer came from another provider. Start again.")
+        if params.get("error"):
+            raise _AnswerRefused(401, "The sign-in provider refused the sign-in. Try again.")
+        state, code = params.get("state"), params.get("code")
+        if not state or not code:
+            raise _AnswerRefused(400, "The sign-in answer was incomplete. Start again.")
+        match self._cookies.read(request.cookies.get(OAUTH_COOKIE)):
+            case {"state": str(expected), "verifier": str(verifier), "next": next_path} if (
+                hmac.compare_digest(expected.encode(), state.encode())
+            ):
+                return _Answer(code, verifier, safe_next(next_path))
+        raise _AnswerRefused(
+            400, "The sign-in took too long or came from another browser. Start again."
+        )
+
+    async def _person_of(self, claims: dict[str, Any]) -> PersonInfo | Newcomer:
+        """The person the provider's `claims` name, as at the person's endpoint: with their
+        email once it verified it, and without one meanwhile. Raises `AuthRefused`."""
+        found = partial(
+            person_from_claims,
+            self.database,
+            self.settings,
+            claims,
+            None,
+            self._clock(),
+            self.notices,
+            self.retire,
+        )
+        return await anyio.to_thread.run_sync(found)
 
     async def choose_login(self, request: Request) -> Response:
         """The page where a new person chooses their login, filled with a free suggestion
@@ -300,9 +307,9 @@ class WebAuth:
         try:
             made = partial(
                 self.database.person_for,
-                new_person["iss"],
-                new_person["sub"],
-                new_person["email"] or None,
+                new_person.issuer,
+                new_person.subject,
+                new_person.email,
                 login,
                 self._clock(),
                 builds=self.settings.grant_build_on_sign_up,
@@ -317,27 +324,27 @@ class WebAuth:
         except ValueError as error:
             return problem(request, 403, "Sign-in refused", str(error))
         await anyio.to_thread.run_sync(self.database.claim_invitations, person, self._clock())
-        response = RedirectResponse(new_person["next"], status_code=303)
+        response = RedirectResponse(new_person.next, status_code=303)
         self.sign_in(response, person)
         return response
 
-    def _new_person(self, request: Request) -> dict[str, str] | None:
-        """The identity waiting to choose its login, from its cookie, if it is still valid:
-        its email is empty when the provider verified none."""
-        data = self._cookies.read(request.cookies.get(NEW_PERSON_COOKIE))
-        if data is None:
-            return None
-        fields = {key: data.get(key) for key in ("iss", "sub", "email", "next")}
-        fields["email"] = fields["email"] or ""
-        if not all(isinstance(value, str) for value in fields.values()):
-            return None
-        return {key: str(value) for key, value in fields.items()}
+    def _new_person(self, request: Request) -> _NewPerson | None:
+        """The identity waiting to choose its login, from its cookie, if it is still valid."""
+        match self._cookies.read(request.cookies.get(NEW_PERSON_COOKIE)):
+            case {
+                "iss": str(issuer),
+                "sub": str(subject),
+                "email": str() | None as email,
+                "next": str(next_path),
+            }:
+                return _NewPerson(issuer, subject, email or None, next_path)
+        return None
 
-    async def _suggestion(self, new_person: dict[str, str]) -> str:
+    async def _suggestion(self, new_person: _NewPerson) -> str:
         """A free login for the new person, from their verified email, if they have one: the
         same one their assistant is offered, while it stays free."""
-        seed = f"{new_person['iss']} {new_person['sub']}"
-        made = partial(free_login, self.database, new_person["email"], seed)
+        seed = f"{new_person.issuer} {new_person.subject}"
+        made = partial(free_login, self.database, new_person.email, seed)
         return await anyio.to_thread.run_sync(made)
 
     def _login_page(
