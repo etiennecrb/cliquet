@@ -14,6 +14,7 @@ from cliquet_server import app_errors, sharing
 from cliquet_server.app_auth import app_address, me_address, tokens_link
 from cliquet_server.apps import (
     AppStarting,
+    Live,
     Migrated,
     PublishRefused,
     UnknownApp,
@@ -71,21 +72,39 @@ class _ChangesUnknown(BuilderError):
 
 
 @dataclass(frozen=True)
+class _Tried:
+    """What the draft makes of the app's data, tried on a copy of it."""
+
+    # The problems of the migration, or of the data and the views it leaves.
+    problems: list[str]
+    # What a publish does to the data, in one sentence.
+    data: str
+    # What the draft's migration made of the live data, if it has one, which a publish takes.
+    migrated: Migrated | None = None
+
+
+@dataclass(frozen=True)
+class _Passed:
+    """What the checks read of a draft that passed them all, which the publish then goes by."""
+
+    build: Build
+    # What the version changes, in sentences.
+    changes: list[str]
+    # What the publish does to the data, in one sentence.
+    data: str
+    # What the draft's migration made of the live data, if it has one, which the publish takes.
+    migrated: Migrated | None
+    # The commit that published the version the draft restores, if it restores one.
+    restores: str | None
+
+
+@dataclass(frozen=True)
 class _Checked:
-    """Every check publish runs, and what the version changes when they all pass."""
+    """The checks a publish ran, up to the one that failed, and what they read when all
+    passed."""
 
     checks: list[dict[str, Any]]
-    build: Build | None
-    changes: list[str] | None = None
-    data: str | None = None
-    # What the draft's migration made of the live data, which the publish takes.
-    migrated: Migrated | None = None
-    # The publish whose version the draft restores, if it restores one.
-    restores: str | None = None
-
-    @property
-    def ok(self) -> bool:
-        return all(check["ok"] for check in self.checks) and self.changes is not None
+    passed: _Passed | None = None
 
 
 class Publishing:
@@ -218,7 +237,7 @@ class Publishing:
                 "rules": rule_texts(manifest),
             }
             restores = self.drafts.restoring(login, app)
-            problems, data, _ = self._version_problems(login, app, build, info, restores)
+            tried = self._try_data(login, app, build, info, restores)
         except BuildProblems as error:
             return {
                 "ok": False,
@@ -227,17 +246,15 @@ class Publishing:
                 "next": "Fix app.py, then call builder.check() again.",
             }
         except SandboxError as error:
-            raise BuilderError(
-                f"The sandbox can't be reached: {error}. Try again in a minute."
-            ) from error
-        ok = not problems
+            raise _unreachable(error) from error
+        ok = not tried.problems
         answer: dict[str, Any] = {
             "ok": ok,
-            "problems": problems,
+            "problems": tried.problems,
             "warnings": self._warnings(login, app),
             "definition": definition,
             "changes": None,
-            "data": data,
+            "data": tried.data,
             "next": "Run the tests with builder.test(). Before builder.publish(remark), tell the "
             "person what changes, data and warnings say, and publish only once they agree."
             if ok
@@ -249,7 +266,7 @@ class Publishing:
             # A live-side problem: the draft is not to blame.
             answer["changes_unknown"] = str(error)
         if build.migration is not None:
-            answer["migration"] = data
+            answer["migration"] = tried.data
         if restores is not None:
             answer["restores"] = restores
         return answer
@@ -286,9 +303,7 @@ class Publishing:
                 "next": "Call builder.check(), fix app.py, then run the tests again.",
             }
         except SandboxError as error:
-            raise BuilderError(
-                f"The sandbox can't be reached: {error}. Try again in a minute."
-            ) from error
+            raise _unreachable(error) from error
         return {
             "passed": result.passed,
             "output": result.output,
@@ -304,14 +319,38 @@ class Publishing:
             raise BuilderError("The remark is one line of 1 to 200 characters.")
         before = self.workshop.find(login, app).published_at
         checked = self._checks(login, app)
-        if not checked.ok:
+        passed = checked.passed
+        if passed is None:
             return {
                 "app": app,
                 "published": False,
                 "checks": checked.checks,
                 "next": "Fix this, then call builder.publish(remark) again. Nothing was published.",
             }
-        assert checked.build is not None
+        first_data, preview_ended = self._go_live(login, app, remark, passed, before)
+        live = self._started(login, app)
+        manifest = live.runtime.manifest
+        addresses = self._addresses(login, app, manifest["roles"])
+        restored = {} if passed.restores is None else {"restores": passed.restores}
+        return {
+            "app": app,
+            "published": True,
+            **restored,
+            "version": live.version,
+            **addresses,
+            "changes": passed.changes,
+            "data": passed.data if first_data is None else _first_data(first_data),
+            "next": self._show_and_connect(app, manifest, addresses)
+            + (f" {PREVIEW_ENDED}" if preview_ended else ""),
+        }
+
+    def _go_live(
+        self, login: str, app: str, remark: str, passed: _Passed, before: datetime | None
+    ) -> tuple[dict[str, bytes] | None, bool]:
+        """Make the draft live as the checks read it, then start the draft again from it. The
+        app was published at `before`, or not yet, when the checks began.
+
+        Returns the first data, for a first publish, and whether the app's preview ended."""
         # Held across the whole step, slow as it is: see `Drafts`.
         with self.drafts.locked(login, app):
             info = self.workshop.find(login, app)
@@ -321,50 +360,62 @@ class Publishing:
                     f"{app} was published by another call during this one's checks, so nothing "
                     "was published. Call builder.publish(remark) again."
                 )
-            if self.drafts.restoring(login, app) != checked.restores or self._draft_changed(
-                login, app, checked.build
+            if self.drafts.restoring(login, app) != passed.restores or self._draft_changed(
+                login, app, passed.build
             ):
                 # What the checks read isn't what the draft holds, and the draft is started
                 # again from what goes live: the edit would be lost.
                 raise BuilderError(DRAFT_CHANGED)
             data = self.drafts.data(login, app) if info.published_at is None else None
-            repo = self.apps.repo(login, app)
-            last = repo.published()
-            failed: SandboxError | None = None
-            try:
-                self.apps.publish(
-                    login,
-                    app,
-                    checked.build.code,
-                    note=remark,
-                    data=data,
-                    migration=checked.build.migration,
-                    migrated=checked.migrated,
-                    restores=checked.restores,
-                )
-            except PublishRefused as error:
-                raise BuilderError("Not published: " + str(error)) from error
-            except Moved as error:
-                raise BuilderError(
-                    "The app's data changed while publishing, so nothing was published. "
-                    "Call builder.publish(remark) again."
-                ) from error
-            except Exception as error:
-                if repo.published() == last or not self._registered(info):
-                    raise
-                # Live all the same. The draft starts again from it, as after any publish: left as
-                # it is, its migration would run a second time when it is published again.
-                if isinstance(error, SandboxError):
-                    failed = error
-                else:
-                    report_unexpected(error, f"{login}/{app} went live, but can't be started")
-                    failed = start_fault(error)
+            failed = self._publish(info, remark, passed, data)
             ended = self.previews.end_at_publish(login, app)
-            self.drafts.start(login, app, repo.code())
+            self.drafts.start(login, app, self.apps.repo(login, app).code())
         if failed is not None:
             raise _not_started(app, failed) from failed
+        return data, ended
+
+    def _publish(
+        self, info: AppInfo, remark: str, passed: _Passed, data: dict[str, bytes] | None
+    ) -> SandboxError | None:
+        """Publish the draft the checks `passed`, with its first `data`. Returns why the new
+        version can't be started, when it went live all the same."""
+        login, app = info.login, info.name
+        repo = self.apps.repo(login, app)
+        last = repo.published()
         try:
-            live = self.apps.live(login, app)
+            self.apps.publish(
+                login,
+                app,
+                passed.build.code,
+                note=remark,
+                data=data,
+                migration=passed.build.migration,
+                migrated=passed.migrated,
+                restores=passed.restores,
+            )
+        except PublishRefused as error:
+            raise BuilderError("Not published: " + str(error)) from error
+        except Moved as error:
+            raise BuilderError(
+                "The app's data changed while publishing, so nothing was published. "
+                "Call builder.publish(remark) again."
+            ) from error
+        except Exception as error:
+            if repo.published() == last or not self._registered(info):
+                raise
+            # Live all the same. The draft starts again from it, as after any publish: left as
+            # it is, its migration would run a second time when it is published again.
+            if isinstance(error, SandboxError):
+                return error
+            report_unexpected(error, f"{login}/{app} went live, but can't be started")
+            return start_fault(error)
+        return None
+
+    def _started(self, login: str, app: str) -> Live:
+        """The version that went live, once it is started. Raises `BuilderError`, which says
+        not to publish it again, when it isn't."""
+        try:
+            return self.apps.live(login, app)
         except UnknownApp as error:
             raise BuilderError(f"{app} went live, then was deleted.") from error
         except AppStarting as error:
@@ -374,9 +425,12 @@ class Publishing:
             ) from error
         except SandboxError as error:
             raise _not_started(app, error) from error
-        manifest = live.runtime.manifest
-        addresses = self._addresses(login, app, manifest["roles"])
-        restored = {} if checked.restores is None else {"restores": checked.restores}
+
+    def _show_and_connect(
+        self, app: str, manifest: dict[str, Any], addresses: dict[str, Any]
+    ) -> str:
+        """What to do once the app is live: show it to the person, and connect another
+        assistant, or an agent, only when they ask."""
         cant = no_screenshots(self.apps.executor)
         see = ": see the app's screens with builder.screenshot()." if cant is None else f". {cant}"
         if not manifest["views"]:
@@ -391,23 +445,15 @@ class Publishing:
         # Where an agent gets its token: the API tokens page, or, with no web sign-in, the
         # token the caller holds, which makes one with create_token.
         made = "made at tokens_url" if self.workshop.pages else "which create_token makes"
-        return {
-            "app": app,
-            "published": True,
-            **restored,
-            "version": live.version,
-            **addresses,
-            "changes": checked.changes,
-            "data": checked.data if data is None else _first_data(data),
-            "next": f"{_pages(app, manifest, addresses)} {shown}"
+        return (
+            f"{_pages(app, manifest, addresses)} {shown}"
             "Only when the person asks to use the app from another assistant: they connect it "
             f"once to assistant_url, then ask it to open {app}. Only when they ask for an agent "
             "that runs on its own, such as a routine: it connects to agent_url with a token "
-            f"limited to this app, {made}. Both are MCP endpoints, not browser "
-            "links. "
-            "An agent with a session at agent_url must connect again to see the new tools, "
-            "and an assistant opens the app again." + (f" {PREVIEW_ENDED}" if ended else ""),
-        }
+            f"limited to this app, {made}. Both are MCP endpoints, not browser links. An agent "
+            "with a session at agent_url must connect again to see the new tools, and an "
+            "assistant opens the app again."
+        )
 
     def _registered(self, info: AppInfo) -> bool:
         """Whether the registry has the app, `info` before a publish, as published now: without
@@ -454,46 +500,41 @@ class Publishing:
         problems += [str(problem) for problem in checked.views]
         return problems
 
-    def _version_problems(
-        self, login: str, app: str, build: Build, info: AppInfo, restores: str | None = None
-    ) -> tuple[list[str], str, Migrated | None]:
-        """The migration's, the data's and the views' problems, what publish does to the
-        data, in one sentence, and what the migration made of the live data, if there is
-        one. A draft that `restores` a version is checked on the data its publish puts
-        back."""
-        migrated = None
-        if build.migration is not None:
-            if info.published_at is None:
+    def _try_data(
+        self, login: str, app: str, build: Build, info: AppInfo, restores: str | None
+    ) -> _Tried:
+        """Try the draft on the app's data: the first data before the first publish, else the
+        live data, as the draft's migration leaves it, or as the publish of a draft that
+        `restores` a version puts it back."""
+        new = migrated = None
+        if info.published_at is None:
+            if build.migration is not None:
                 problem = (
                     "migrate.py is for an app that is live. Before the first publish, "
                     "write the first data under data/ instead."
                 )
-                return (
-                    [problem],
-                    "migrate.py is only for an app that is live: see the problems.",
-                    None,
+                return _Tried(
+                    [problem], "migrate.py is only for an app that is live: see the problems."
                 )
-            migrated, names, problem = self.workshop.try_migration(login, app, build)
-            if problem is not None:
-                return [problem], "The migration doesn't pass yet: see the problems.", None
-            data = migration_changes(names)
-        elif info.published_at is None:
             data = _first_data(self.drafts.data_names(login, app))
+        elif build.migration is not None:
+            try:
+                migrated, names = self.workshop.try_migration(login, app, build)
+            except PublishRefused as error:
+                return _Tried([str(error)], "The migration doesn't pass yet: see the problems.")
+            new, data = migrated.data, migration_changes(names)
         elif restores is not None:
             try:
-                current, restored = self.workshop.try_restore(login, app, build, restores)
+                current, new = self.workshop.try_restore(login, app, build, restores)
             except PublishRefused as error:
-                return error.reasons, "The data can't be restored: see the problems.", None
-            data = data_sentence(current, restored)
-            return self._data_problems(login, app, build, info, restored), data, None
+                return _Tried(error.reasons, "The data can't be restored: see the problems.")
+            data = data_sentence(current, new)
         else:
-            repo = self.apps.repo(login, app)
-            left = left_behind(repo.data_names(), build.manifest["files"])
+            left = left_behind(self.apps.repo(login, app).data_names(), build.manifest["files"])
             if left:
-                return left, "This version drops data files: see the problems.", None
+                return _Tried(left, "This version drops data files: see the problems.")
             data = "The live data is kept as it is."
-        new = None if migrated is None else migrated.data
-        return self._data_problems(login, app, build, info, new), data, migrated
+        return _Tried(self._data_problems(login, app, build, info, new), data, migrated)
 
     def _live_manifest(self, login: str, app: str, info: AppInfo) -> dict[str, Any] | None:
         """The live version's manifest, as `Apps.kept_manifest` gives it without starting the
@@ -515,43 +556,30 @@ class Publishing:
         try:
             build = self.workshop.build(login, app)
         except BuildProblems as error:
-            problems = "\n".join(error.problems)
-            failed = {"check": "The app is prepared", "ok": False, "detail": problems}
-            return _Checked([failed], None)
+            return _Checked([_check("The app is prepared", "\n".join(error.problems))])
         except SandboxError as error:
-            raise BuilderError(
-                f"The sandbox can't be reached: {error}. Try again in a minute."
-            ) from error
-        checks = [{"check": "The app is prepared", "ok": True, "detail": ""}]
+            raise _unreachable(error) from error
+        checks = [_check("The app is prepared")]
         try:
             with self.apps.sandbox(login) as client:
                 run = client.test(login, app, build.version)
             info = self.workshop.find(login, app)
-            problems, data, migrated = self._version_problems(login, app, build, info, restores)
+            tried = self._try_data(login, app, build, info, restores)
         except SandboxError as error:
-            raise BuilderError(
-                f"The sandbox can't be reached: {error}. Try again in a minute."
-            ) from error
+            raise _unreachable(error) from error
         if not run.passed:
-            checks.append({"check": "The tests pass", "ok": False, "detail": run.output[-3000:]})
-            return _Checked(checks, build)
-        checks.append({"check": "The tests pass", "ok": True, "detail": ""})
-        if problems:
-            checks.append(
-                {
-                    "check": "The data and the screens pass",
-                    "ok": False,
-                    "detail": "\n".join(problems),
-                }
-            )
-            return _Checked(checks, build)
-        checks.append({"check": "The data and the screens pass", "ok": True, "detail": ""})
+            return _Checked([*checks, _check("The tests pass", run.output[-3000:])])
+        checks.append(_check("The tests pass"))
+        if tried.problems:
+            problems = "\n".join(tried.problems)
+            return _Checked([*checks, _check("The data and the screens pass", problems)])
+        checks.append(_check("The data and the screens pass"))
         try:
             changes = manifest_changes(self._live_manifest(login, app, info), build.manifest)
         except _ChangesUnknown as error:
             # Publishing keeps the manifest, so the next version's changes are known.
             changes = [str(error)]
-        return _Checked(checks, build, changes, data, migrated, restores)
+        return _Checked(checks, _Passed(build, changes, tried.data, tried.migrated, restores))
 
     def _addresses(self, login: str, app: str, roles: list[str]) -> dict[str, Any]:
         """Where the live app is reached: its web pages, the person's own endpoint, where their
@@ -621,6 +649,16 @@ class Publishing:
                 for group, role in sharing.group_shares(database, login, app)
             ],
         }
+
+
+def _unreachable(error: SandboxError) -> BuilderError:
+    """What a check answers when `error` kept the sandbox from making it."""
+    return BuilderError(f"The sandbox can't be reached: {error}. Try again in a minute.")
+
+
+def _check(name: str, problem: str | None = None) -> dict[str, Any]:
+    """One of the checks publish_app lists: it passed, or failed for this `problem`."""
+    return {"check": name, "ok": problem is None, "detail": problem or ""}
 
 
 def _not_started(app: str, error: SandboxError) -> BuilderError:

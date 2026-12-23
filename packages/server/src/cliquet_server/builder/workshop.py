@@ -8,7 +8,7 @@ from cliquet.files import LOCK, MIGRATION
 from cliquet.sandbox import version_id
 from cliquet.tools import view_problems
 from cliquet_server.app_auth import has_web_sign_in
-from cliquet_server.apps import Apps, Migrated, PublishRefused, migrate, restore
+from cliquet_server.apps import Apps, Migrated, migrate, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, SandboxError
@@ -146,23 +146,16 @@ class Workshop:
             return self.apps.repo(login, app).data(manifest["files"])
         return self.drafts.data(login, app)
 
-    def try_migration(
-        self, login: str, app: str, build: Build
-    ) -> tuple[Migrated | None, list[str], str | None]:
-        """Run the draft's migration on a copy of all live data. Keeps nothing.
-
-        It returns what the migration made, which a publish takes while the data is the same,
-        the files it changed, and why it failed, if it did.
-        """
+    def try_migration(self, login: str, app: str, build: Build) -> tuple[Migrated, list[str]]:
+        """Run the draft's migration on a copy of all live data, and return what it made, which
+        a publish takes while the data is the same, and the files it changed. Raises
+        `PublishRefused` when it fails. Keeps nothing."""
         repo = self.apps.repo(login, app)
         base = repo.head()
         current = repo.data(repo.data_names(base), base)
-        try:
-            new = migrate(build.engine, login, current)
-        except PublishRefused as error:
-            return None, [], str(error)
+        new = migrate(build.engine, login, current)
         names = sorted(file for file in {*current, *new} if current.get(file) != new.get(file))
-        return Migrated(base, new), names, None
+        return Migrated(base, new), names
 
     def try_restore(
         self, login: str, app: str, build: Build, restores: str

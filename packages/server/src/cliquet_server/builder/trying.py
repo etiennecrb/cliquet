@@ -331,12 +331,12 @@ class Trying:
             except PublishRefused as error:
                 raise BuilderError(f"The preview can't be started: {error}") from error
             return restored, None
-        migrated, changed, problem = self.workshop.try_migration(login, app, build)
-        if problem is not None:
+        try:
+            migrated, changed = self.workshop.try_migration(login, app, build)
+        except PublishRefused as error:
             raise BuilderError(
-                f"The migration didn't pass. Call builder.check() to see why: {problem}"
-            )
-        assert migrated is not None
+                f"The migration didn't pass. Call builder.check() to see why: {error}"
+            ) from error
         return migrated.data, changed
 
     def _session(self, login: str, app: str) -> tuple[AppInfo, PreviewSession | None]:

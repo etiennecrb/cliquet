@@ -595,9 +595,9 @@ def test_a_publish_during_another_s_checks_is_refused(builder: Builder, monkeypa
 
     def checked(login: str, app: str):
         found = checks(login, app)
-        assert found.build is not None
+        assert found.passed is not None
         # Another call publishes the app first.
-        builder.apps.publish(login, app, found.build.code, note="Other", data={})
+        builder.apps.publish(login, app, found.passed.build.code, note="Other", data={})
         return found
 
     monkeypatch.setattr(builder.publishing, "_checks", checked)
