@@ -19,6 +19,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import uuid4
 
 import httpx
 
@@ -487,10 +488,19 @@ class SandboxClient:
     def start_program(self, login: str, program: dict[str, Any], timeout: float) -> dict[str, Any]:
         """Start a program, as `cliquet.interpreter.program_json` writes one, as the person
         `login`, and return what it said first: its id, then its first call and its step, or
-        how it ended. `timeout` covers the program's own time to that point."""
-        return self._call(
-            "POST", f"/people/{login}/executions", json={"program": program}, timeout=timeout
-        )
+        how it ended. `timeout` covers the program's own time to that point.
+
+        The server names it, so that a start sent again is the same program to the sandbox,
+        and so that one it gives up is stopped there: it may have started all the same, and
+        would hold one of the person's places."""
+        execution = uuid4().hex
+        body = {"id": execution, "program": program}
+        try:
+            return self._call("POST", f"/people/{login}/executions", json=body, timeout=timeout)
+        except SandboxError:
+            with contextlib.suppress(SandboxError):
+                self.stop_program(login, execution)
+            raise
 
     def answer_program(
         self, login: str, execution: str, step: int, answer: dict[str, Any], timeout: float
