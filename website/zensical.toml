@@ -39,7 +39,7 @@ nav = [
 
 [project.theme]
 language = "en"
-# The header and the home page, made to match the site: see docs-theme/.
+# The header and the footer, made to match the site: see docs-theme/.
 custom_dir = "docs-theme"
 # The site's own fonts, Inter and Inter Tight, from /vendor/fonts/fonts.css in extra_css:
 # none is fetched from Google.
