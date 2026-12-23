@@ -62,6 +62,8 @@ from .migrations import migrate
 
 # As long as the SDK lets an app be named: its tools' full names must fit an MCP client.
 APP_NAME = re.compile(rf"^[a-z][a-z0-9_-]{{0,{MAX_APP_NAME - 1}}}$")
+# What a kept login may be, some made before today's rules: a new one follows
+# `identity.login_problem`, which refuses more.
 LOGIN = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
 # The errors of an app's code kept for its owner: how many for each app, for how long, and
 # how many bytes of each one's text. So an app that fails every minute can't fill the volume.
@@ -882,7 +884,16 @@ class Database:
                     made_for_group_id=group,
                 )
             )
-        return AppInfo(login, name, "", now, None, None, None, None)
+        return AppInfo(
+            login=login,
+            name=name,
+            description="",
+            created_at=now,
+            published_at=None,
+            accent=None,
+            icon=None,
+            title=None,
+        )
 
     def app(self, login: str, name: str) -> AppInfo | None:
         """The app, or None when this owner has no such app."""
@@ -1547,10 +1558,10 @@ class Database:
             )
             found = [
                 PersonGroup(
-                    name,
-                    row.manager,
-                    row.accepted_at is not None,
-                    row.accepted_at or row.created_at,
+                    name=name,
+                    manager=row.manager,
+                    accepted=row.accepted_at is not None,
+                    since=row.accepted_at or row.created_at,
                 )
                 for row, name in rows
             ]
@@ -2268,7 +2279,14 @@ class Database:
         shard = self.shard(login)
         if shard is None:
             return None
-        return SandboxInfo(login, shard.name, shard.url, shard.token, shard.sdk, shard.ready_at)
+        return SandboxInfo(
+            login=login,
+            name=shard.name,
+            url=shard.url,
+            token=shard.token,
+            sdk=shard.sdk,
+            ready_at=shard.ready_at,
+        )
 
     def note_apps_used(self, login: str, now: datetime) -> None:
         """Keep `now` as when the owner's apps or the builder were last used, unless their
@@ -2538,6 +2556,7 @@ def _owners_of(session: Session, sandbox_id: int) -> tuple[tuple[int, str], ...]
 
 
 def _shard(session: Session, row: _Sandbox) -> Shard:
+    """A sandbox with the owners assigned to it."""
     return _as_shard(row, _owners_of(session, row.id))
 
 
@@ -2561,15 +2580,15 @@ def _shards(session: Session, *where: Any) -> list[Shard]:
 
 def _as_shard(row: _Sandbox, owners: tuple[tuple[int, str], ...]) -> Shard:
     return Shard(
-        row.id,
-        row.name,
-        row.url,
-        row.token,
-        row.sdk,
-        row.ready_at,
-        row.shared,
-        row.forgotten_at,
-        owners,
+        id=row.id,
+        name=row.name,
+        url=row.url,
+        token=row.token,
+        sdk=row.sdk,
+        ready_at=row.ready_at,
+        shared=row.shared,
+        forgotten_at=row.forgotten_at,
+        owners=owners,
     )
 
 
@@ -2631,6 +2650,7 @@ def _count(session: Session, table: type[Base], *where: Any) -> int:
 
 
 def _aware(value: datetime) -> None:
+    """Refuse a time without its offset, which no row may keep."""
     if value.tzinfo is None:
         raise ValueError("a time needs its offset")
 
@@ -2864,6 +2884,7 @@ def _drop_access(session: Session, apps: Select[int]) -> None:
 
 
 def _info(row: _App, login: str) -> AppInfo:
+    """What is told of an app, whose owner has this login."""
     return AppInfo(
         login=login,
         name=row.name,
@@ -2877,6 +2898,7 @@ def _info(row: _App, login: str) -> AppInfo:
 
 
 def _set_look(row: _App, accent: str | None, icon: str | None, title: str | None) -> None:
+    """Keep how the app's tile looks and its title, as `Database.set_look` says."""
     if accent is not None and not ACCENT.fullmatch(accent):
         raise ValueError(f"an accent is written #rrggbb: {accent!r} is not one")
     if title is not None and (problem := title_problem(title)) is not None:
@@ -2895,6 +2917,7 @@ def _set_look(row: _App, accent: str | None, icon: str | None, title: str | None
 
 
 def _email(value: str) -> str:
+    """An email as it is kept, in lower case. Raises `ValueError` for one that isn't one."""
     email = value.strip().lower()
     if not is_email(email):
         raise ValueError(f"{value!r} is not an email address")
@@ -2902,6 +2925,7 @@ def _email(value: str) -> str:
 
 
 def _role(value: str) -> str:
+    """A role as it is kept, trimmed. Raises `ValueError` for an empty one."""
     role = value.strip()
     if not role:
         raise ValueError("a membership needs a role")
@@ -2909,6 +2933,7 @@ def _role(value: str) -> str:
 
 
 def _person_info(row: _Person) -> PersonInfo:
+    """What is told of a person."""
     return PersonInfo(
         id=row.id,
         issuer=row.issuer,
@@ -2936,16 +2961,18 @@ def _token_info(
     made_by: str | None,
     group: str | None = None,
 ) -> TokenInfo:
+    """What is told of a token: `limits` are its own, `made_by` the name of the token that made
+    it, and `group` the one it is limited to."""
     return TokenInfo(
-        row.id,
-        row.name,
-        row.created_at,
-        row.last_used_at,
-        limits,
-        row.public_id,
-        made_by,
-        row.expires_at,
-        group,
+        id=row.id,
+        name=row.name,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        limits=limits,
+        public_id=row.public_id,
+        made_by=made_by,
+        expires_at=row.expires_at,
+        group=group,
     )
 
 
@@ -3100,6 +3127,7 @@ def _limit_app(session: Session, person: _Person, limit: TokenLimit) -> _App:
 
 
 def _app_row(session: Session, login: str, name: str) -> _App | None:
+    """The app of this owner and name, or None."""
     return session.scalar(
         select(_App).join(_Person).where(_Person.login == login, _App.name == name)
     )
@@ -3194,6 +3222,7 @@ def _new_group(session: Session, name: str, now: datetime, by: int | None) -> _G
 
 
 def _group_row(session: Session, name: str) -> _Group | None:
+    """The group with this name, or None."""
     return session.scalar(select(_Group).where(_Group.name == name))
 
 
@@ -3407,12 +3436,12 @@ def _group_info(session: Session, group: _Group) -> GroupInfo:
         )
     ]
     return GroupInfo(
-        group.name,
-        made_by,
-        group.created_at,
-        tuple(sorted(members, key=lambda one: one.login)),
-        tuple(sorted(waiting, key=lambda one: one.email)),
-        tuple(sorted(shares, key=lambda one: (one.login, one.name, one.role))),
+        name=group.name,
+        made_by=made_by,
+        created_at=group.created_at,
+        members=tuple(sorted(members, key=lambda one: one.login)),
+        waiting=tuple(sorted(waiting, key=lambda one: one.email)),
+        shares=tuple(sorted(shares, key=lambda one: (one.login, one.name, one.role))),
     )
 
 
@@ -3458,7 +3487,12 @@ def _roles(
         apps.setdefault(row.id, _info(row, login))
         sources.setdefault((row.id, role), set()).add(group)
     roles = [
-        HeldRole(apps[app_id], role, None in given, tuple(sorted(filter(None, given))))
+        HeldRole(
+            app=apps[app_id],
+            role=role,
+            own=None in given,
+            groups=tuple(sorted(filter(None, given))),
+        )
         for (app_id, role), given in sources.items()
     ]
     # In Python, the same whatever the database's collation.
@@ -3507,6 +3541,7 @@ def _add_share(
 
 
 def _add_invitation(session: Session, app: _App, email: str, role: str, now: datetime) -> None:
+    """An invitation to the app for an email no account has, unless it waits already."""
     found = session.scalar(
         select(_Invitation).where(
             _Invitation.app_id == app.id,
@@ -3524,6 +3559,7 @@ def new_webhook_id() -> str:
 
 
 def _webhook_row(session: Session, login: str, name: str, webhook_id: str) -> _Webhook | None:
+    """The owner's app's webhook with this public id, or None."""
     return session.scalar(
         select(_Webhook)
         .join(_App, _Webhook.app_id == _App.id)
@@ -3533,6 +3569,7 @@ def _webhook_row(session: Session, login: str, name: str, webhook_id: str) -> _W
 
 
 def _webhooks(session: Session, *where: Any) -> list[WebhookInfo]:
+    """The webhooks that match `where`, of open accounts, by app, then oldest first."""
     rows = session.execute(
         select(_Webhook, _Person.login, _App.name)
         .join(_App, _Webhook.app_id == _App.id)
@@ -3544,16 +3581,17 @@ def _webhooks(session: Session, *where: Any) -> list[WebhookInfo]:
 
 
 def _webhook_info(row: _Webhook, login: str, name: str) -> WebhookInfo:
+    """What is told of a webhook of the app `login`/`name`."""
     return WebhookInfo(
-        row.public_id,
-        login,
-        name,
-        row.role,
-        row.url,
-        row.generation,
-        row.made_by,
-        row.created_at,
-        row.last_called_at,
-        row.last_status,
-        row.failing_since,
+        id=row.public_id,
+        login=login,
+        app=name,
+        role=row.role,
+        url=row.url,
+        generation=row.generation,
+        made_by=row.made_by,
+        created_at=row.created_at,
+        last_called_at=row.last_called_at,
+        last_status=row.last_status,
+        failing_since=row.failing_since,
     )
