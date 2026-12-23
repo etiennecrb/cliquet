@@ -39,6 +39,7 @@ from .history import HistoryPages
 from .icon import AppIcon, send_validated
 from .tokens import TokenPages
 from .uploads import FILE_UPLOAD_PATH, MAX_FILE_UPLOAD, FileUploads
+from .webhooks import WebhookPages
 
 __all__ = [
     "FILE_UPLOAD_PATH",
@@ -254,15 +255,16 @@ def _manage_routes(
 ) -> list[Route]:
     """The pages where an app's owner manages it, and their forms."""
     history = HistoryPages(site, builder_core, registry)
+    webhooks = WebhookPages(site)
     download, data_files = Download(site), DataFiles(site)
     return [
         page(_MANAGE, console.overview),
         page(f"{_MANAGE}/views", console.views_tab),
         page(f"{_MANAGE}/preview", console.old_views_tab),
         page(f"{_MANAGE}/sharing", console.sharing),
-        page(f"{_MANAGE}/webhooks", console.webhooks_tab),
-        _form(f"{_MANAGE}/webhooks", console.add_webhook),
-        _form(f"{_MANAGE}/webhooks/{{webhook}}/delete", console.delete_webhook),
+        page(f"{_MANAGE}/webhooks", webhooks.webhooks_tab),
+        _form(f"{_MANAGE}/webhooks", webhooks.add_webhook),
+        _form(f"{_MANAGE}/webhooks/{{webhook}}/delete", webhooks.delete_webhook),
         page(f"{_MANAGE}/tools", console.tools),
         page(f"{_MANAGE}/history", history.history),
         page(f"{_MANAGE}/history/{{commit}}", history.change),
