@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
+import anyio.to_thread
 import pytest
 from conftest import LIMITS_APP, needs_prlimit, query, wait_until
 from starlette.testclient import TestClient
@@ -535,6 +536,66 @@ def test_the_sandbox_opens_no_file_a_preview_names(
             {"error": "the preview wrote no result"},
         )
     assert not (root / "tmp").exists()
+
+
+def with_threads(client: TestClient, count: int) -> None:
+    """Leave the sandbox this many of the 40 threads that do what its routes ask."""
+
+    def leave() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = count
+
+    assert client.portal is not None
+    client.portal.call(leave)
+
+
+def test_previews_hold_up_no_other_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    begun, go_on = [], threading.Event()
+
+    def preview(*asked: Any) -> tuple[int, str, str]:
+        begun.append(asked)
+        assert go_on.wait(30)
+        return 0, '{"pictures": []}', ""
+
+    root = tmp_path / "root"
+    folder = root / "apps" / "sam" / "stock" / VERSION
+    folder.mkdir(parents=True)
+    ready = {"python": sys.executable, "sdk": sandbox._sdk_id(scaffold.sdk_folder())}
+    (folder / ".ready.json").write_text(json.dumps(ready))
+    monkeypatch.setattr(sandbox, "_run_preview", preview)
+    pictures = f"/apps/sam/stock/versions/{VERSION}/pictures"
+    with TestClient(create_sandbox(root)) as client, ThreadPoolExecutor(4) as threads:
+        with_threads(client, 2)
+        try:
+            asked = [threads.submit(client.post, pictures, json={"files": {}}) for _ in range(3)]
+            wait_until(lambda: len(begun) == 2, "no two previews began")
+            assert threads.submit(client.delete, "/apps/sam/rooms").result(10).json() == {}
+            # The third waits for its turn: each is a browser.
+            assert len(begun) == 2
+        finally:
+            go_on.set()
+        assert [one.result().json() for one in asked] == [{"pictures": []}] * 3
+
+
+def test_health_answers_whatever_the_calls_take(tmp_path: Path) -> None:
+    begun, go_on = threading.Event(), threading.Event()
+
+    class Busy(WorkerPool):
+        """A pool whose workers take their time to stop."""
+
+        def stop_under(self, folder: Path) -> None:
+            begun.set()
+            assert go_on.wait(30)
+
+    app = create_sandbox(tmp_path / "root", pool=Busy())
+    with TestClient(app) as client, ThreadPoolExecutor(2) as threads:
+        with_threads(client, 1)
+        try:
+            deleted = threads.submit(client.delete, "/apps/sam/stock")
+            assert begun.wait(30)
+            assert threads.submit(client.get, "/health").result(10).json()["ok"] is True
+        finally:
+            go_on.set()
+        assert deleted.result().json() == {}
 
 
 def test_pictures_too_large_to_answer_are_said_to_be(
