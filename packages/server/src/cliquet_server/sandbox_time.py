@@ -54,6 +54,7 @@ from cliquet_server.db import Database, Right
 from cliquet_server.executor import SandboxFault
 from cliquet_server.limiter import Once
 from cliquet_server.settings import Settings
+from cliquet_server.threads import Repeated
 
 _log = logging.getLogger(__name__)
 
@@ -216,8 +217,7 @@ class SandboxTime:
         self._pending: dict[tuple[str, str], float] = {}
         self._plus = self._plus_owners()
         self._logged = Once(LOGGED_EVERY)
-        self._stopping = threading.Event()
-        self._writer: threading.Thread | None = None
+        self._writer: Repeated | None = None
 
     @classmethod
     def of(
@@ -360,23 +360,19 @@ class SandboxTime:
 
     def start(self) -> None:
         """Write the counts once a minute, in a thread of its own, until `close`."""
-        self._stopping.clear()
-        self._writer = threading.Thread(target=self._write_loop, name="sandbox-time", daemon=True)
+        self._writer = Repeated(
+            "sandbox-time",
+            self.write,
+            every=WRITTEN_EVERY,
+            failed="unexpected: the sandbox time wasn't written",
+        )
         self._writer.start()
 
     def close(self) -> None:
         """Stop writing once a minute, and write what is left."""
-        self._stopping.set()
         if self._writer is not None:
-            self._writer.join(timeout=5)
+            self._writer.close()
         self.write()
-
-    def _write_loop(self) -> None:
-        while not self._stopping.wait(WRITTEN_EVERY):
-            try:
-                self.write()
-            except Exception:
-                _log.exception("unexpected: the sandbox time wasn't written")
 
     def _plus_owners(self) -> frozenset[str]:
         """The owners with the Plus budget, from the database: none while it is unset."""
