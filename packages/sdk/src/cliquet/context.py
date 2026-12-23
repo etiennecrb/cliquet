@@ -152,9 +152,9 @@ class QueryContext:
     `claims` maps each live key of the app's claims to its `Claim`: empty in an app that
     declares no kind of claim. The app decides, by role, what to show of them. `needs_you` holds
     what needs the caller (`NeedsYou`): empty in an app whose actions complete nothing and that
-    has no effect. `effects` holds the effects the caller may see (`EffectItem`): the oldest 100
-    not done, oldest first, then the latest 100 done, newest first; empty in an app with no
-    effect.
+    has no effect and no inbox. `effects` holds the effects the caller may see (`EffectItem`): the
+    oldest 100 not done, oldest first, then the latest 100 done, newest first; empty in an app
+    with no effect.
 
     Cliquet builds each of them only for a function whose code reads it, or that calls a
     function of the app's module that does. Reading one it didn't build raises `NotRead`."""

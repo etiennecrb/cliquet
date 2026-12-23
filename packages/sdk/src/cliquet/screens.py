@@ -1992,8 +1992,9 @@ def check(
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """What breaks a screen's rules for a caller with `role`, and the tools it calls.
 
-    The tools are each action a form or a grid's row calls and each view a form or a link lays
-    out, the view itself included, each with its kind and its input schema.
+    The tools are each action a form or a grid calls, and each view a form, a link or a grid
+    opens, the view itself included, each with its kind, its input schema and, for an action,
+    what the renderer reads of its result.
     """
     checking = _checked(body, arguments, manifest, role, view)
     return list(checking.problems), checking.called
