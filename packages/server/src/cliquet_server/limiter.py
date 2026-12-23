@@ -56,15 +56,6 @@ class Limiter:
         # A key's window: when it began, and how many calls began in it.
         self._windows: dict[str, tuple[float, int]] = {}
 
-    @contextlib.contextmanager
-    def call(self, key: str) -> Generator[None]:
-        """Run one call counted for `key`, or raise `Limited` before it starts."""
-        self.take(key, run=True)
-        try:
-            yield
-        finally:
-            self.release(key)
-
     def take(self, key: str, *, run: bool = False) -> None:
         """Count one call for `key` in its window, or raise `Limited`. With `run`, the call
         also counts as running until `release` ends it."""

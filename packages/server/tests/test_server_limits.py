@@ -15,7 +15,16 @@ from cliquet_server.builder import Builder
 from cliquet_server.builder.errors import BuilderError
 from cliquet_server.db import TokenLimit
 from cliquet_server.executor import LocalExecutor
-from cliquet_server.limiter import Limit, Limited, Limiter, Limits, Once, why, why_runs
+from cliquet_server.limiter import (
+    Limit,
+    Limited,
+    Limiter,
+    Limits,
+    Once,
+    admitted,
+    why,
+    why_runs,
+)
 from cliquet_server.settings import Settings, SettingsError
 
 from .server_helpers import (
@@ -74,29 +83,32 @@ def test_a_window_refuses_past_its_limit_until_it_ends() -> None:
 
 def test_calls_at_once_are_refused_while_others_run() -> None:
     limiter = Limiter(Limit(per_window=100, window=60, at_once=2), clock=Clock())
-    with limiter.call("a"), limiter.call("a"):
-        with pytest.raises(Limited) as refused, limiter.call("a"):
-            pass
-        assert refused.value.at_once
-        with limiter.call("b"):
-            pass
-    with limiter.call("a"):
-        pass
+    limiter.take("a", run=True)
+    limiter.take("a", run=True)
+    with pytest.raises(Limited) as refused:
+        limiter.take("a", run=True)
+    assert refused.value.at_once
+    limiter.take("b", run=True)
+    limiter.release("a")
+    limiter.take("a", run=True)
 
 
 def test_a_call_that_fails_still_ends() -> None:
     limiter = Limiter(Limit(per_window=100, window=60, at_once=1), clock=Clock())
-    with pytest.raises(RuntimeError), limiter.call("a"):
+    with pytest.raises(RuntimeError), admitted(limiter, "a") as refused:
+        assert refused is None
         raise RuntimeError("the call failed")
-    with limiter.call("a"):
-        pass
+    with admitted(limiter, "a") as refused:
+        assert refused is None
 
 
 def test_a_refused_call_counts_nothing() -> None:
     clock = Clock()
     limiter = Limiter(Limit(per_window=2, window=60, at_once=1), clock=clock)
-    with limiter.call("a"), pytest.raises(Limited):
+    limiter.take("a", run=True)
+    with pytest.raises(Limited):
         limiter.take("a", run=True)
+    limiter.release("a")
     limiter.take("a")
 
 
@@ -282,7 +294,7 @@ def test_an_app_s_address_refuses_calls_at_once_over_its_limit(
 
     with running(server) as address:
         # Another call of the app is running.
-        with server.state.limits.calls.call("app etienne/shop"):
+        with admitted(server.state.limits.calls, "app etienne/shop"):
             refused = anyio.run(call)
             unread = anyio.run(read)
         done = anyio.run(call)
