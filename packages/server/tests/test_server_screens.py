@@ -203,12 +203,15 @@ def test_a_call_of_the_wrong_shape_is_refused_and_kept_nowhere(server) -> None:
 
 
 def test_a_call_that_isn_t_a_json_object_is_refused(server) -> None:
-    # A body that isn't JSON, or JSON that isn't an object, is refused in Cliquet's words.
+    # A body that isn't JSON, or JSON that isn't an object, is refused in Cliquet's words: also
+    # one nested so deep that it can't be read.
     headers = {"content-type": "application/json"}
     with signed_in(server) as client:
         broken = client.post("/apps/etienne/shop/staff/rpc", content=b"{", headers=headers)
         listed = client.post("/apps/etienne/shop/staff/rpc", json=["tools/list"])
-    for asked in (broken, listed):
+        deep = b"[" * 50_000
+        nested = client.post("/apps/etienne/shop/staff/rpc", content=deep, headers=headers)
+    for asked in (broken, listed, nested):
         assert asked.status_code == 400
         assert asked.json()["error"].startswith("a screen's call is a JSON object")
 
