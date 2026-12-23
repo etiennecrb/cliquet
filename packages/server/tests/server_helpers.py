@@ -67,7 +67,8 @@ from cliquet_server.limiter import Limits
 from cliquet_server.me import LIST, RUN, SCREEN, SHOW, Me, answered, make_me
 from cliquet_server.repos import AppRepo
 from cliquet_server.settings import Settings
-from cliquet_server.sprites import SpritesApi, SpritesExecutor
+from cliquet_server.sprites import SpritesExecutor
+from cliquet_server.sprites_api import SpritesApi
 from cliquet_server.webhook_calls import WebhookCalls
 
 # What would load something from the network into a page: an address in src or href, an

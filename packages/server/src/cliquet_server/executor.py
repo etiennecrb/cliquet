@@ -891,7 +891,8 @@ def make_executor(settings: Settings, database: Database) -> Executor:
         case "local":
             return LocalExecutor(settings.data_dir / "sandbox", wheels, sdk)
         case "sprites":
-            from cliquet_server.sprites import SpritesApi, SpritesExecutor
+            from cliquet_server.sprites import SpritesExecutor
+            from cliquet_server.sprites_api import SpritesApi
 
             assert settings.sprites_token is not None
             token = settings.sprites_token.get_secret_value()

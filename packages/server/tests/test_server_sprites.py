@@ -50,11 +50,10 @@ from cliquet_server.sprites import (
     START_SANDBOX,
     SUDOERS,
     WAKE_TIMEOUT,
-    SpritesApi,
     SpritesExecutor,
-    parse_exec,
     shared_name,
 )
+from cliquet_server.sprites_api import SpritesApi, parse_exec
 
 from .server_helpers import (
     PROBE_APP,
