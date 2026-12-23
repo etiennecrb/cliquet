@@ -2035,6 +2035,59 @@ def test_a_long_grid_goes_straight_to_its_first_and_last_pages(browser: Browser,
     assert browser.evaluate(pages) == 2
 
 
+def test_a_page_button_that_turns_off_hands_the_focus_to_the_other_side(
+    browser: Browser, host: str
+) -> None:
+    body = [["div", {"data-grid": json.dumps(expenses_grid(80))}]]
+    show(browser, host, {"board": screen("board", body)}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    # Four pages: each button, and the one with the focus once it is pressed.
+    turns = [
+        ("Next", "Next"),
+        ("Last page", "Previous"),
+        ("Previous", "Previous"),
+        ("Next", "Previous"),
+        ("First page", "Next"),
+        ("Next", "Next"),
+        ("Previous", "Next"),
+    ]
+    for name, focused in turns:
+        browser.evaluate(f"{GRID}.querySelector('.s-grid-page[aria-label=\"{name}\"]').focus()")
+        press(browser, name)
+        assert browser.evaluate(f"{DOC}.activeElement.ariaLabel") == focused, name
+
+
+def test_a_range_s_fields_say_its_column_s_least_and_most_values(
+    browser: Browser, host: str
+) -> None:
+    columns = [
+        {"field": "amount", "format": "currency:EUR"},
+        {"field": "share", "format": "percent"},
+        {"field": "day", "format": "date:short"},
+    ]
+    rows = [
+        {"amount": 4.5, "share": 0.255, "day": "2026-12-01"},
+        {"amount": 120, "share": 0.07, "day": "2026-11-03"},
+    ]
+    grid = {"columns": columns, "rows": rows, "tools": ["filters"]}
+    body = [["div", {"data-grid": json.dumps(grid)}]]
+    show(browser, host, {"board": screen("board", body)}, "board")
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    fields = (
+        f"[...{GRID}.querySelectorAll('.s-grid-panel input')]"
+        ".map((i) => [i.type, i.placeholder, i.min, i.max])"
+    )
+    # A percent as people write it, 7 and never 7.000000000000001, and a date as its limits.
+    assert browser.evaluate(fields) == [
+        ["number", "4.5", "", ""],
+        ["number", "120", "", ""],
+        ["number", "7", "", ""],
+        ["number", "25.5", "", ""],
+        ["date", "", "2026-11-03", "2026-12-01"],
+        ["date", "", "2026-11-03", "2026-12-01"],
+    ]
+
+
 def test_a_small_grid_only_sorts_and_writes_every_cell_as_text(browser: Browser, host: str) -> None:
     grid = expenses_grid(3)
     grid["rows"][1]["paid_to"] = "<b>Bold</b>"
