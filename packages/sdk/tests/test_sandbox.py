@@ -558,6 +558,23 @@ def test_pictures_are_taken_with_the_sandbox_s_browser(
     assert ran.read_text() == "ran\n"
 
 
+@pytest.mark.parametrize(
+    ("command", "what"),
+    [("venv", "make the app's environment"), ("pip", "install the app's libraries")],
+)
+def test_an_environment_that_takes_too_long_to_make_is_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, what: str
+) -> None:
+    def hangs(asked: list[str], **limits: Any) -> Any:
+        if asked[1] == command:
+            raise subprocess.TimeoutExpired(asked, limits["timeout"])
+        return subprocess.CompletedProcess(asked, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", hangs)
+    made = sandbox._environment(tmp_path / "env", tmp_path, tmp_path, [])
+    assert made == (None, f"uv can't {what}: it took more than 300 seconds")
+
+
 def test_a_missing_browser_in_the_sandbox_s_environment_is_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1,8 +1,10 @@
 """The server's side of sending the packages: it locks an app and keeps the wheels it needs."""
 
 import os
+import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import APPS, HEADER
@@ -148,6 +150,19 @@ def test_an_app_can_t_point_the_server_s_uv_elsewhere(
     monkeypatch.setattr(wheels_module.subprocess, "run", no_uv)
     with pytest.raises(WheelError, match="PyPI"):
         Wheels(tmp_path / "cache").lock({"app.py": app.encode()}, *SPRITE)
+
+
+def test_a_lock_that_takes_too_long_is_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def hangs(command: list[str], **limits: Any) -> None:
+        raise subprocess.TimeoutExpired(command, limits["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", hangs)
+    files = {"app.py": (HEADER + '"""An app whose index never answers."""\n').encode()}
+    with pytest.raises(WheelError) as refused:
+        Wheels(tmp_path / "cache").lock(files, *SPRITE)
+    assert str(refused.value) == "uv can't lock the app's libraries: it took more than 300 seconds"
 
 
 def test_the_server_remembers_only_its_last_locks(tmp_path: Path) -> None:
