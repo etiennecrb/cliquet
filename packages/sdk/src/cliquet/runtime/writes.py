@@ -284,6 +284,8 @@ class Writes:
         answered = self.answered(caller, write.label, write.request_id, write.version, base)
         if answered is not None:
             return answered
+        if ref == "HEAD":
+            self.app.check_base(base)
         if asking is not None:
             key = asking.sent_key(write.arguments)
             if key is not None and self.effects.is_asked(asking, key):

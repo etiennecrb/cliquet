@@ -318,7 +318,7 @@ A routine at an app's URL usually keeps a session open between its requests. Pub
 
 - Its next request doesn't run. Cliquet answers that the app was published again, and that the routine must connect again.
 - The routine connects again, and lists the new version's tools.
-- Nothing it sent is half-done. A call already running at the publish may lose its answer, but its change is kept whole or not at all. Send a change again with the same [`request_id`](guides/mcp-tools.md#added-arguments), so it isn't made twice.
+- Nothing it sent is half-done. A call already running at the publish may lose its answer, or read that the app was published again and nothing was changed, but its change is kept whole or not at all. Send a change again with the same [`request_id`](guides/mcp-tools.md#added-arguments), so it isn't made twice.
 
 A session also ends after 30 minutes without a request. The routine is then told that its session ended, and connects again the same way. A client on MCP's newest version, 2026-07-28, opens no session: its next request gets the new tools, with nothing to do.
 

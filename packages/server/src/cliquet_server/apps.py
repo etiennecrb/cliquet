@@ -12,6 +12,7 @@ from concurrent.futures import wait as wait_for
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -687,7 +688,8 @@ class Apps:
         if info is None or info.published_at is None:
             raise UnknownApp(f"{login} has no published app called {name}")
         repo = self.repo(login, name)
-        code = repo.code()
+        head = repo.head()
+        code = repo.code(head)
         version = version_id(code)
         # Already up: a failure now is logged by `_start_once`, as the start's.
         client = self.executor.sandbox(login)
@@ -706,12 +708,13 @@ class Apps:
                 name,
                 version,
                 built.manifest,
-                repo.code,
+                partial(repo.code, head),
                 used=lambda: self._in_use(login),
             ),
             clock=self._clock,
             # The app's login is its owner's caller id.
             owner=login,
+            code_at=head,
         )
         try:
             # A publish whose end of the old transactions failed left them open: end them now,

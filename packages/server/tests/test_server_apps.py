@@ -2,17 +2,22 @@ import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from cliquet.execution import Limits, Namespace, Program
+from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.mcp_server import AppServer
+from cliquet.runtime import Replaced
+from cliquet.sandbox import version_id
 from cliquet.store import GitStore
 from cliquet.worker import Committed
 from cliquet_server import apps as apps_module
 from cliquet_server.apps import Apps, PublishRefused, UnknownApp
 from cliquet_server.db import AppExists, Right, may
-from cliquet_server.executor import BuildProblems
+from cliquet_server.executor import BuildProblems, UnknownVersion
 
 from .server_helpers import (
     APPS,
@@ -280,6 +285,63 @@ def test_a_version_whose_files_don_t_reach_the_disk_is_served_all_the_same(
     kept = apps.repo("etienne", "shop").data(["products.csv"])["products.csv"]
     assert b"Rooibos tea 100 g" in kept and b"9.00" in kept
     assert (live.runtime.store.data_dir / "products.csv").read_bytes() == kept
+
+
+def test_the_version_before_writes_nothing_once_a_new_one_is_live(shop, apps) -> None:
+    repo = apps.repo("etienne", "shop")
+    price = {"sku": "TEA-SEN", "price": "9.00"}
+    runs = []
+
+    def raise_the_price(app: Any, cliquet: Any) -> None:
+        app.set_price(**price)
+        runs.append(repo.head())
+        # The app is published again while the program runs. As its data moved, it would run
+        # again, with the code of the version before.
+        code = repo.code()
+        code["app.py"] += b"\n# a comment\n"
+        apps.publish("etienne", "shop", code, note="A comment")
+
+    limits = Limits(seconds=10, memory=10**8, calls=10)
+    program = Program("the function", (Namespace("app", None), Namespace("cliquet", None)), limits)
+    with pytest.raises(Replaced):
+        shop.runtime.execute(OWNER, program, FunctionInterpreter(raise_the_price), person=OWNER.id)
+    # A call that waited for the publish to end is no different.
+    with pytest.raises(Replaced):
+        shop.runtime.call(OWNER, "set_price", price)
+    assert len(runs) == 1
+    (publish, before) = repo.publishes()
+    assert (publish.commit, before.commit) == (repo.head(), runs[0])
+
+    # Made again, it is the new version's.
+    assert isinstance(
+        apps.live("etienne", "shop").runtime.call(OWNER, "set_price", price), Committed
+    )
+
+
+def test_a_sandbox_is_sent_the_code_of_the_version_it_lost(
+    shop, apps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never that of the version published since, which would answer in its place."""
+    code = apps.repo("etienne", "shop").code()
+    code["app.py"] += b"\n# a comment\n"
+    live = apps.publish("etienne", "shop", code, note="A comment")
+    client = apps.executor.sandbox("etienne")
+    run, put = client.run, client.put_version
+    sent = []
+
+    def lost(*args: Any) -> Any:
+        monkeypatch.setattr(client, "run", run)
+        raise UnknownVersion("unknown version")
+
+    def put_version(login: str, app: str, version: str, files: dict[str, bytes]) -> Any:
+        sent.append((version, version_id(files)))
+        return put(login, app, version, files)
+
+    monkeypatch.setattr(client, "run", lost)
+    monkeypatch.setattr(client, "put_version", put_version)
+    assert len(shop.runtime.query_json(STAFF, "stock", {})) == 5
+    assert sent == [(shop.version, shop.version)]
+    assert live.version != shop.version
 
 
 def test_a_first_publish_the_registry_misses_is_made_again(
