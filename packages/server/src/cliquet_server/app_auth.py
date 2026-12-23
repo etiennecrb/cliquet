@@ -139,34 +139,50 @@ class AppAuth:
         """
         now = self._clock()
         if tokens.is_token(token):
-            try:
-                found = await anyio.to_thread.run_sync(self.database.token_access, token, now)
-            except TokenExpired as expired:
-                giver = token_giver(self.settings)
-                said = expired_token(self.settings.base_url, expired.at, giver=giver)
-                refused = AuthRefused(401, said)
-                return PersonAccess(
-                    token=token,
-                    client_id="cliquet-token",
-                    scopes=list(SCOPES),
-                    refused=refused,
-                    expired=expired,
-                )
-            if found is None:
-                return None
-            person, limits, api_token = found
-            return self._checked(_granted(token, "cliquet-token", person, limits, api_token), now)
+            return await self._own(token, now)
         if self.settings.auth == "dev":
-            try:
-                person = await anyio.to_thread.run_sync(self._dev_person)
-            except AuthRefused as refused:
-                return PersonAccess(
-                    token=token, client_id="cliquet-dev", scopes=list(SCOPES), refused=refused
-                )
-            return None if person is None else _granted(token, "cliquet-dev", person)
+            return await self._development(token)
         if self.provider is None or resource is None:
             return None
-        verified = await self.provider.verify(token)
+        return await self._signed_in(self.provider, token, now)
+
+    async def _own(self, token: str, now: datetime) -> PersonAccess | None:
+        """What one of Cliquet's own tokens gives, or None when there is no such token."""
+        try:
+            found = await anyio.to_thread.run_sync(self.database.token_access, token, now)
+        except TokenExpired as expired:
+            giver = token_giver(self.settings)
+            said = expired_token(self.settings.base_url, expired.at, giver=giver)
+            refused = AuthRefused(401, said)
+            return PersonAccess(
+                token=token,
+                client_id="cliquet-token",
+                scopes=list(SCOPES),
+                refused=refused,
+                expired=expired,
+            )
+        if found is None:
+            return None
+        person, limits, api_token = found
+        return self._checked(_granted(token, "cliquet-token", person, limits, api_token), now)
+
+    async def _development(self, token: str) -> PersonAccess | None:
+        """What any other token gives under the development login: its person's access."""
+        try:
+            person = await anyio.to_thread.run_sync(self._dev_person)
+        except AuthRefused as refused:
+            return PersonAccess(
+                token=token, client_id="cliquet-dev", scopes=list(SCOPES), refused=refused
+            )
+        return None if person is None else _granted(token, "cliquet-dev", person)
+
+    async def _signed_in(
+        self, provider: Provider, token: str, now: datetime
+    ) -> PersonAccess | None:
+        """What an access token of the sign-in provider gives, or None when it isn't valid. When
+        it says no verified email, and the provider's userinfo endpoint may say one, that is
+        asked too."""
+        verified = await provider.verify(token)
         if verified is None:
             return None
         fields = verified.model_dump()
@@ -181,8 +197,7 @@ class AppAuth:
             person = await anyio.to_thread.run_sync(found, claims)
             age = _ask_userinfo(person, claims)
             if age is not None:
-                # The token says no verified email: the provider's userinfo may say one.
-                said = await self._said(token, person, age, now)
+                said = await self._said(provider, token, person, age, now)
                 # Only a verified email can change whom the claims name.
                 if _verified_email(claims | said) is not None:
                     person = await anyio.to_thread.run_sync(found, claims | said)
@@ -200,7 +215,12 @@ class AppAuth:
         return access if refusal is None else access.model_copy(update={"locked_out": refusal})
 
     async def _said(
-        self, token: str, who: PersonInfo | Newcomer, age: int, now: datetime
+        self,
+        provider: Provider,
+        token: str,
+        who: PersonInfo | Newcomer,
+        age: int,
+        now: datetime,
     ) -> dict[str, Any]:
         """The email and whether it is verified, as the provider's userinfo endpoint says of
         the person or newcomer the token names, kept `age` seconds, or nothing, when it
@@ -210,8 +230,7 @@ class AppAuth:
         kept = self._userinfo.get(key)
         if kept is not None and kept[0] > at:
             return kept[1]
-        assert self.provider is not None
-        profile = await self.provider.userinfo(token) or {}
+        profile = await provider.userinfo(token) or {}
         said = {}
         if profile.get("sub") == who.subject:
             said = {name: profile[name] for name in ("email", "email_verified") if name in profile}
@@ -506,16 +525,8 @@ def person_from_claims(
                 raise AuthRefused(403, EMAIL_ELSEWHERE) from None
             except ValueError as error:
                 raise AuthRefused(403, str(error)) from error
-            if person is not None and known is not None and known.id != person.id:
-                # Their account held nothing, and the one waiting for this email is theirs.
-                notices.tell(known.id, joined(known.login, person.login))
-                if retire is not None:
-                    retire(person.login)
-            elif person is not None and not person.email_verified and known and not known.email:
-                # Verified just now, with an email another account has.
-                holder = database.person_by_email(email)
-                waiting = holder is not None and holder.subject is None
-                notices.tell(known.id, email_waiting(email) if waiting else email_taken(email))
+            if person is not None and known is not None:
+                _tell(database, notices, retire, person, known, email)
             person = known
         if person is not None:
             database.claim_invitations(person, now)
@@ -523,3 +534,26 @@ def person_from_claims(
         return person
     builds = settings.grant_build_on_sign_up or not database.had_people()
     return Newcomer(issuer, subject, email, builds)
+
+
+def _tell(
+    database: Database,
+    notices: Notices,
+    retire: Callable[[str], None] | None,
+    before: PersonInfo,
+    known: PersonInfo,
+    email: str,
+) -> None:
+    """Tell a person what became of their account when the provider said this email is theirs,
+    if it isn't simply the email they have now, as `person_from_claims` says. `before` is their
+    account until then, and `known` the one they have since."""
+    if known.id != before.id:
+        # Their account held nothing, and the one waiting for this email is theirs.
+        notices.tell(known.id, joined(known.login, before.login))
+        if retire is not None:
+            retire(before.login)
+    elif not before.email_verified and not known.email:
+        # Verified just now, with an email another account has.
+        holder = database.person_by_email(email)
+        waiting = holder is not None and holder.subject is None
+        notices.tell(known.id, email_waiting(email) if waiting else email_taken(email))
