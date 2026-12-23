@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from starlette.testclient import TestClient
 
 from cliquet_server.app import create_app
 from cliquet_server.build import this_build
+from cliquet_server.executor import LocalExecutor
 from cliquet_server.settings import Settings, SettingsError
 
 
@@ -238,6 +240,31 @@ def test_the_shared_executor_outlives_the_app(settings: Settings, executor) -> N
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
     assert executor.sandbox("etienne").health()["ok"] is True
+
+
+def test_a_part_that_fails_to_close_leaves_the_others_closed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = create_app(settings)
+    state = server.state
+    parts = {"previews": state.builder.previews, "apps": state.apps, "database": state.database}
+    closed: list[str] = []
+
+    def closing(name: str) -> Callable[..., None]:
+        def close(*args: object) -> None:
+            closed.append(name)
+            if name == "previews":
+                raise OSError("can't remove a preview's folder")
+
+        return close
+
+    for name, part in parts.items():
+        monkeypatch.setattr(part, "close", closing(name))
+    monkeypatch.setattr(LocalExecutor, "close", closing("executor"))
+    with pytest.raises(OSError, match="can't remove a preview's folder"), TestClient(server):
+        assert closed == []
+    # The executor last: a local sandbox left running would outlive the server.
+    assert closed == ["previews", "apps", "database", "executor"]
 
 
 def test_settings_read_the_os_environment(monkeypatch) -> None:
