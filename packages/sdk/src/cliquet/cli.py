@@ -819,6 +819,8 @@ def app_python(app_py: Path) -> str:
         problem = lock_source_problem(lock.read_text())
     if problem is not None:
         raise StoreError(problem)
+    if shutil.which("uv") is None:
+        raise StoreError("cliquet needs uv on the PATH to build the app's environment")
     script = _copy_for_uv(app_py.resolve(), source) if filled else app_py
     env = uv_environment()
     synced = subprocess.run(
@@ -827,12 +829,10 @@ def app_python(app_py: Path) -> str:
     if synced.returncode != 0:
         raise StoreError(f"uv can't build the app's environment: {synced.stderr.strip()}")
     found = subprocess.run(
-        ["uv", "python", "find", "--script", str(script)],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
+        ["uv", "python", "find", "--script", str(script)], capture_output=True, text=True, env=env
     )
+    if found.returncode != 0:
+        raise StoreError(f"uv can't find the app's Python: {found.stderr.strip()}")
     return found.stdout.strip()
 
 
