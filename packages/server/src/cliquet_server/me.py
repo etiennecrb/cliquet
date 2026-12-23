@@ -102,7 +102,7 @@ from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
 from cliquet_server.parts import PartRefused
-from cliquet_server.roles import held_roles, role_label
+from cliquet_server.roles import groups_through, held_roles, role_label
 from cliquet_server.sandbox_time import PROGRAM_GRACE, runs_app_code
 from cliquet_server.settings import Settings
 from cliquet_server.tokens import ApiToken
@@ -262,11 +262,7 @@ class Me:
             visible += [info for info in built if (info.login, info.name) not in shown]
             visible.sort(key=lambda info: (info.login, info.name))
         # A member's roles are read from the database: listing wakes no other owner's sandbox.
-        held = held_roles(roles)
-        through: dict[tuple[str, str], list[str]] = {}
-        for one in roles:
-            named = through.setdefault((one.app.login, one.app.name), [])
-            named.extend(name for name in one.groups if name not in named)
+        held, through = held_roles(roles), groups_through(roles)
         rows = []
         for info in visible:
             if info.published_at is None and info.login != person.login:

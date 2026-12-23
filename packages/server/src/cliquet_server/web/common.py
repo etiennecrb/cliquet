@@ -25,7 +25,7 @@ from cliquet_server.icons import icon_svg
 from cliquet_server.limiter import Limits, counted, why
 from cliquet_server.manifest import accent, icon, label, letter, title, view_label
 from cliquet_server.pages import problem, render
-from cliquet_server.roles import role_label, roles_by_app
+from cliquet_server.roles import groups_through, role_label, roles_by_app
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import days_left, reminder
 from cliquet_server.web_sign_in import WebAuth
@@ -295,10 +295,7 @@ def _nav(
         (held.app.login, held.app.name, role_label(held.role)) for held in read.roles
     )
     direct = {(held.app.login, held.app.name) for held in read.roles if held.own}
-    through: dict[tuple[str, str], list[str]] = {}
-    for held in read.roles:
-        named = through.setdefault((held.app.login, held.app.name), [])
-        named.extend(one for one in held.groups if one not in named)
+    through = groups_through(read.roles)
     own, shared, drafts = [], [], []
     manages = may(person, Right.BUILD)
     for info in read.visible:
