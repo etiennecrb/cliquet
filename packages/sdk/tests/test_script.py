@@ -474,6 +474,26 @@ def test_the_page_around_a_screen_is_told_while_a_click_works(tmp_path: Path) ->
         assert browser.evaluate("window.told") == [True, False]
 
 
+# The bar of the app of days, as its own page hands it to the host page.
+DAYS_BAR: dict[str, Any] = {
+    "host": "browser",
+    "title": "Days",
+    "letter": "D",
+    "accent": None,
+    "icon": None,
+    "drawings": {},
+    "role": "-",
+    "roles": [],
+    "views": [{"name": "due", "label": "Due"}],
+    "links": {
+        "page": "http://cliquet.example/apps/sam/days/-",
+        "manage": None,
+        "inbox": "http://cliquet.example/apps/sam/days/-/inbox",
+        "roles": {},
+    },
+}
+
+
 @needs_browser
 def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -481,20 +501,8 @@ def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
     # An app's own page hands the host page the app's bar: the screen fills the window, and the
     # page around hears which view is drawn, and which of the bar's pages to open, and asks for
     # a view the bar lists.
-    page = "http://cliquet.example/apps/sam/days/-"
-    bar = {
-        "host": "browser",
-        "title": "Days",
-        "letter": "D",
-        "accent": None,
-        "icon": None,
-        "drawings": {},
-        "role": "-",
-        "roles": [],
-        "views": [{"name": "due", "label": "Due"}],
-        "links": {"page": page, "manage": None, "inbox": f"{page}/inbox", "roles": {}},
-    }
-    monkeypatch.setattr(preview, "host_page", lambda driver: host_page(driver, bar=bar))
+    page = DAYS_BAR["links"]["page"]
+    monkeypatch.setattr(preview, "host_page", lambda driver: host_page(driver, bar=DAYS_BAR))
     path = find_browser()
     assert path is not None
     with (
@@ -557,6 +565,52 @@ def test_the_page_around_a_screen_with_a_bar_is_filled_and_told_what_it_opens(
         wait_for(browser, f"{views}.length === 3")
         made = browser.evaluate(f"{calls}.slice({before}).map((one) => one.arguments)")
         assert made == [day, {}]
+
+
+@needs_browser
+def test_a_failed_call_s_problem_leaves_the_screen_whole_and_goes_once_one_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(preview, "host_page", lambda driver: host_page(driver, bar=DAYS_BAR))
+    path = find_browser()
+    assert path is not None
+    # While a server restarts, the proxy in front of it answers with a page of its own.
+    restart = (
+        "window.answers = window.fetch; window.fetch = async () => "
+        "new Response('<html><h1>502 Bad Gateway</h1></html>', {status: 502})"
+    )
+    problem = "document.getElementById('error').textContent"
+    press = "document.getElementById('frame').contentDocument.querySelector('form button').click()"
+    # Where the screen's frame ends in the window, from its top and its bottom.
+    left = """(() => {
+      const { top, bottom } = document.getElementById('frame').getBoundingClientRect();
+      return [top, innerHeight - bottom];
+    })()"""
+    with (
+        closing(make_app(tmp_path / "days", DATES, {"day.txt": ""})) as runtime,
+        closing(Browser(path)) as browser,
+        preview_server(AppServer(runtime, OWNER), driver=True) as url,
+    ):
+        browser.open(f"{url}/?view=due&driver", 390)
+        assert browser.evaluate(left) == [0, 0]
+        browser.evaluate(f"{restart}; {press}")
+        assert wait_for(browser, problem) == (
+            "Error: Cliquet didn't answer (502). Try again in a moment."
+        )
+        # The problem takes its room from the screen, which ends where the window does.
+        top, under = browser.evaluate(left)
+        assert top > 20 and under == 0
+        browser.evaluate(f"window.fetch = window.answers; {press}")
+        wait_for(browser, f"{problem} === ''")
+        assert browser.evaluate(left) == [0, 0]
+
+        # A picture or a script reads the problem once it is done: it stays.
+        browser.open(f"{url}/?view=due&driver&shot", 390)
+        browser.evaluate(f"{restart}; {press}")
+        wait_for(browser, problem)
+        browser.evaluate(f"window.fetch = window.answers; window.cliquetCalls = []; {press}")
+        wait_for(browser, "window.cliquetCalls.length === 2")
+        assert browser.evaluate("window.cliquetError") == browser.evaluate(problem) != ""
 
 
 NOTES = (

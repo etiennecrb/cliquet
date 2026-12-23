@@ -160,10 +160,13 @@ _PAGE = """\
   body.embed #stage { margin: 0; padding: 0; }
   body.embed #frame { border: 0; border-radius: 0; background: transparent; }
   body.embed { background: transparent; }
-  /* With the app's bar: the screen fills the window and scrolls inside its frame. */
+  /* With the app's bar: the screen fills the window, or what a problem over it leaves, and
+     scrolls inside its frame. */
   body.fill { overflow: hidden; }
+  body.fill main { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
   body.fill #bar { display: none; }
-  body.fill #stage { max-width: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; }
+  body.fill #error { width: 100%; }
+  body.fill #stage { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0; }
   body.fill #frame { height: 100%; border: 0; border-radius: 0; }
 </style>
 </head>
@@ -244,8 +247,14 @@ async function rpc(method, params) {
     headers: {"content-type": "application/json"},
     body: JSON.stringify({method, params}),
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error);
+  // An answer that isn't Cliquet's, such as a proxy's page while it restarts, is no JSON.
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) {
+    throw new Error(body?.error ??
+                    `Cliquet didn't answer (${response.status}). Try again in a moment.`);
+  }
+  // It answers again: the problem shown is over. A picture or a script still reports it.
+  if (errorEl.textContent && !query.has("shot")) showError("");
   return body;
 }
 function textOf(result) {
