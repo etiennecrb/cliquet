@@ -58,6 +58,8 @@ class Publish:
 
 
 _FORMAT = f"%H%x1f%cI%x1f%an%x1f%s%x1f{trailer_format(VERSION)}%x1f{trailer_format(RESTORES)}%x1e"
+# What keeps, of a log, the commits that made a version live.
+_VERSIONS = ("--extended-regexp", f"--grep={trailer_line(VERSION)}")
 
 
 class AppRepo:
@@ -80,34 +82,15 @@ class AppRepo:
         """The commit that made the live version live: the last publish HEAD holds."""
         if self.head() is None:
             return None
-        found = subprocess.run(
-            [
-                *["git", *GIT_FLAGS, "log", "-1", "--format=%H"],
-                *["--extended-regexp", f"--grep={trailer_line(VERSION)}", "HEAD"],
-            ],
-            cwd=self.folder,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        return found.strip() or None
+        return self._read("log", "-1", "--format=%H", *_VERSIONS, "HEAD").strip() or None
 
     def publishes(self, at: str = "HEAD", limit: int | None = None) -> list[Publish]:
         """Every publish of the live history at HEAD, or at the commit `at`, newest first:
         the `limit` latest ones, if given."""
         if self.head() is None:
             return []
-        most = [] if limit is None else [f"-{limit}"]
-        found = subprocess.run(
-            [
-                *["git", *GIT_FLAGS, "log", "--first-parent", f"--format={_FORMAT}", *most],
-                *["--extended-regexp", f"--grep={trailer_line(VERSION)}", at],
-            ],
-            cwd=self.folder,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        most = () if limit is None else (f"-{limit}",)
+        found = self._read("log", "--first-parent", f"--format={_FORMAT}", *most, *_VERSIONS, at)
         publishes = []
         for record in found.split("\x1e"):
             if not record.strip():
@@ -190,15 +173,8 @@ class AppRepo:
         head = at or self.head()
         if head is None:
             return {}
-        listed = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", head],
-            cwd=self.folder,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        paths = [name for name in listed.splitlines() if kind_of(name) in _CODE]
-        return GitStore(self.folder).read(head, tuple(paths))
+        paths = tuple(path for path in self._paths(head) if kind_of(path) in _CODE)
+        return GitStore(self.folder).read(head, paths)
 
     def version(self) -> str:
         """The version the code at HEAD makes."""
@@ -206,38 +182,12 @@ class AppRepo:
 
     def migration_names(self) -> list[str]:
         """The files under `migrations/` at HEAD, without the `migrations/`, sorted."""
-        head = self.head()
-        if head is None:
-            return []
-        listed = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", head, "--", "migrations"],
-            cwd=self.folder,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        return sorted(
-            name[len("migrations/") :]
-            for name in listed.splitlines()
-            if name.startswith("migrations/")
-        )
+        return _inside("migrations/", self._paths(self.head()))
 
     def data_names(self, at: str | None = None) -> list[str]:
         """The files under `data/` at HEAD, or at the commit `at`, without the `data/`,
         sorted."""
-        head = at or self.head()
-        if head is None:
-            return []
-        listed = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", head, "--", "data"],
-            cwd=self.folder,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        return sorted(
-            name[len("data/") :] for name in listed.splitlines() if name.startswith("data/")
-        )
+        return _inside("data/", self._paths(at or self.head()))
 
     def data(self, files: Sequence[str], at: str | None = None) -> dict[str, bytes]:
         """The content at HEAD, or at the commit `at`, of the given data files, by their name
@@ -297,6 +247,24 @@ class AppRepo:
     def delete(self) -> None:
         """Remove the folder, if it exists."""
         shutil.rmtree(self.folder, ignore_errors=True)
+
+    def _paths(self, commit: str | None) -> list[str]:
+        """The path of every file of the commit: none without a commit."""
+        if commit is None:
+            return []
+        return self._read("ls-tree", "-r", "--name-only", commit).splitlines()
+
+    def _read(self, *args: str) -> str:
+        """What git prints when it runs with these arguments, to read the repository."""
+        command = ["git", *GIT_FLAGS, *args]
+        return subprocess.run(
+            command, cwd=self.folder, capture_output=True, text=True, check=True
+        ).stdout
+
+
+def _inside(folder: str, paths: list[str]) -> list[str]:
+    """The paths under `folder`, such as `data/`, without it, sorted."""
+    return sorted(path.removeprefix(folder) for path in paths if path.startswith(folder))
 
 
 def changed(old: dict[str, bytes], new: dict[str, bytes]) -> dict[str, bytes | None]:
