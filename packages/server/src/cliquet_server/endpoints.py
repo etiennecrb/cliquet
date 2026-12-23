@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from dataclasses import dataclass
-from functools import partial
+from functools import cached_property, partial
 from typing import Any
 
 import anyio
@@ -132,6 +132,17 @@ class Opened:
     def role(self) -> str | None:
         """The role the person acts with: None in an app without roles."""
         return role_of(self.address)
+
+    @property
+    def app(self) -> str:
+        """The app as the person's endpoint names it: owner/name."""
+        return f"{self.live.info.login}/{self.live.info.name}"
+
+    @cached_property
+    def tools(self) -> dict[str, types.Tool]:
+        """The role's tools, by name, as the app's own endpoint lists them: its views,
+        `execute`, `screen_call` and maybe `ask_for_file`."""
+        return {tool.name: tool for tool in self.server.tools}
 
 
 @contextlib.contextmanager
