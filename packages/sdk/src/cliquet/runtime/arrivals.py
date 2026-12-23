@@ -99,25 +99,19 @@ class Arrivals:
         only the inbox's: for the server's own page, whose files come in no message."""
         self.app.authorize(caller, None, "the inbox")
         spec = self.items.kind(caller, kind, "add")
-        for word, value in {"source": source, "id": id}.items():
-            if not isinstance(value, str):
-                raise InvalidArguments(f"{word} must be a string.")
-        assert isinstance(source, str) and isinstance(id, str)
+        source, id = _strings(source=source, id=id)
         with self.app.locked() as now:
             kept = self.app.inbox.find(spec["name"], source, id)
             if kept is not None:
                 status = self.items.status(kept.key, self.items.held(now))
                 return {"key": kept.key, "status": status, "new": False, "handler": None}
-            for word, value in {"subject": subject, "text": text}.items():
-                if not isinstance(value, str):
-                    raise InvalidArguments(f"{word} must be a string.")
+            subject, text = _strings(subject=subject, text=text)
             if fields is not None and not isinstance(fields, dict):
                 raise InvalidArguments('fields must be a JSON object, such as {"status": "open"}.')
             given = dict((files if isinstance(files, Mapping) else files()) if files else {})
             size = sum(len(content) for content in given.values())
             if capped and size > MAX_INBOX_ADD:
                 raise Refused(INBOX_ADD_TOO_BIG.format(size=size))
-            assert isinstance(subject, str) and isinstance(text, str)
             applied = spec.get("handler") in self.app.declared.handlers
             if applied:
                 # Before the item is kept: sent again, it is the new version's to apply.
@@ -127,13 +121,8 @@ class Arrivals:
             )
             handled = None
             if new and applied:
-                asked = None if handling is None else handling.held
-                why = None if asked is None else asked(item.key)
-                if why is not None:
-                    handled = self._refused(item, why, now)
-                else:
-                    failed = None if handling is None else handling.failed
-                    handled = self._handle(caller, item, spec["handler"], now, agent, failed)
+                told = handling or Handling()
+                handled = self._handle(caller, item, spec["handler"], now, agent, told)
             status = self.items.status(item.key, self.items.held(now))
             return {"key": item.key, "status": status, "new": new, "handler": handled}
 
@@ -166,13 +155,16 @@ class Arrivals:
         handler: str,
         now: datetime,
         agent: str | None,
-        failed: Callable[[str, str], object] | None = None,
+        handling: Handling,
     ) -> dict[str, Any]:
         """Apply a new item with its kind's `handler`, as the caller, under the write lock, and
         answer whether its change was kept, with its commit, or why it was refused, which the
-        item keeps. One that fails is refused so too, with `HANDLER_FAILED`: the item stays
-        waiting for an agent, the server's log has what failed, and `failed` keeps it for the
-        app's owner, as `Handling` says."""
+        item keeps. One that `handling` holds is refused so, without running. So is one that
+        fails, with `HANDLER_FAILED`: the item stays waiting for an agent, the server's log has
+        what failed, and `handling` keeps it for the app's owner."""
+        held = None if handling.held is None else handling.held(item.key)
+        if held is not None:
+            return self._refused(item, held, now)
         spec = self.app.declared.handlers[handler]
         try:
             self.app.authorize(caller, spec["roles"], f"the action {handler!r}")
@@ -196,7 +188,7 @@ class Arrivals:
         try:
             outcome = self.writes.attempt(write, "HEAD", now)
         except Exception as error:  # the app's code, the sandbox or Cliquet itself failed
-            told = _handler_failed(handler, item, error, failed)
+            told = _handler_failed(handler, item, error, handling.failed)
             return self._refused(item, told, now)
         if isinstance(outcome, Refusal):
             return self._refused(item, refusal_text(outcome), now)
@@ -233,6 +225,17 @@ def _handler_failed(
     if keep is not None:
         keep(error_id, f"{text}\n\n{''.join(traceback.format_exception(error))}")
     return HANDLER_FAILED.format(handler=handler, why=f"{what}, logged as error {error_id}")
+
+
+def _strings(**given: object) -> list[str]:
+    """The values given by name, in order, each of which must be a string. Raises
+    `InvalidArguments` naming the first that isn't."""
+    found: list[str] = []
+    for word, value in given.items():
+        if not isinstance(value, str):
+            raise InvalidArguments(f"{word} must be a string.")
+        found.append(value)
+    return found
 
 
 def inbox_files(files: object) -> dict[str, bytes]:
