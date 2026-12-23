@@ -18,7 +18,6 @@ from cliquet_server.apps import (
     PublishRefused,
     UnknownApp,
     left_behind,
-    restore,
     start_fault,
 )
 from cliquet_server.db import AppInfo
@@ -481,12 +480,8 @@ class Publishing:
         elif info.published_at is None:
             data = _first_data(self.drafts.data_names(login, app))
         elif restores is not None:
-            repo = self.apps.repo(login, app)
-            head = repo.head()
-            assert head is not None
-            current = repo.data(repo.data_names(head), head)
             try:
-                restored = restore(repo, restores, head, current, build.manifest["files"])
+                current, restored = self.workshop.try_restore(login, app, build, restores)
             except PublishRefused as error:
                 return error.reasons, "The data can't be restored: see the problems.", None
             data = data_sentence(current, restored)

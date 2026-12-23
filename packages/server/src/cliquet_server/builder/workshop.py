@@ -8,7 +8,7 @@ from cliquet.files import LOCK, MIGRATION
 from cliquet.sandbox import version_id
 from cliquet.tools import view_problems
 from cliquet_server.app_auth import has_web_sign_in
-from cliquet_server.apps import Apps, Migrated, PublishRefused, migrate
+from cliquet_server.apps import Apps, Migrated, PublishRefused, migrate, restore
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, SandboxError
@@ -163,6 +163,18 @@ class Workshop:
             return None, [], str(error)
         names = sorted(file for file in {*current, *new} if current.get(file) != new.get(file))
         return Migrated(base, new), names, None
+
+    def try_restore(
+        self, login: str, app: str, build: Build, restores: str
+    ) -> tuple[dict[str, bytes], dict[str, bytes]]:
+        """The live data, and what a publish of the draft leaves of it when the draft restores
+        the version that the commit `restores` published. Raises `PublishRefused` when that
+        data can't be put back. Keeps nothing."""
+        repo = self.apps.repo(login, app)
+        head = repo.head()
+        assert head is not None
+        current = repo.data(repo.data_names(head), head)
+        return current, restore(repo, restores, head, current, build.manifest["files"])
 
     def build_url(self, app: str, page: str) -> str:
         """The address of one of a draft's pages, under /build."""

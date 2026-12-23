@@ -29,7 +29,7 @@ from cliquet.tools import (
     listed,
     reserved,
 )
-from cliquet_server.apps import PublishRefused, SandboxStarting, restore
+from cliquet_server.apps import PublishRefused, SandboxStarting
 from cliquet_server.db import AppInfo
 from cliquet_server.executor import BuildProblems, CaptureFailed, Picture, SandboxError
 
@@ -326,12 +326,8 @@ class Trying:
             restores = self.drafts.restoring(login, app)
             if restores is None:
                 return self.workshop.current_data(login, app, build.manifest), None
-            repo = self.apps.repo(login, app)
-            head = repo.head()
-            assert head is not None
-            current = repo.data(repo.data_names(head), head)
             try:
-                restored = restore(repo, restores, head, current, build.manifest["files"])
+                _, restored = self.workshop.try_restore(login, app, build, restores)
             except PublishRefused as error:
                 raise BuilderError(f"The preview can't be started: {error}") from error
             return restored, None
