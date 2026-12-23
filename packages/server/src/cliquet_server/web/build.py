@@ -23,7 +23,7 @@ from cliquet_server.builder.previews import PreviewEnded, PreviewSession
 from cliquet_server.db import AppInfo, PersonInfo
 from cliquet_server.manifest import accent
 from cliquet_server.pages import problem, render
-from cliquet_server.roles import role_of
+from cliquet_server.roles import NO_ROLE, role_of
 
 from .common import (
     Site,
@@ -71,7 +71,7 @@ class DraftPages:
         shown = await self._following(info)
         if shown is None:
             return self._no_preview(request, info)
-        roles = shown[0].roles or ["-"]
+        roles = shown[0].roles or [NO_ROLE]
         return RedirectResponse(f"/build/{info.name}/preview/{roles[0]}", status_code=303)
 
     async def draft_role_page(self, request: Request) -> Response:
@@ -189,7 +189,7 @@ class DraftPages:
                 "published": published,
                 "roles": [],
                 "views": [],
-                "role": "-",
+                "role": NO_ROLE,
                 "view": None,
                 "label": "",
             },

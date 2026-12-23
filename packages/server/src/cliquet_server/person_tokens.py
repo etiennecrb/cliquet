@@ -23,7 +23,7 @@ from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
 from cliquet_server.endpoints import why_not_started
 from cliquet_server.executor import SandboxError
-from cliquet_server.roles import roles_by_app
+from cliquet_server.roles import NO_ROLE, roles_by_app
 from cliquet_server.sign_in import verify_first
 
 
@@ -98,7 +98,7 @@ async def _place(
     if login != person.login:
         roles = held.get((login, name), [])
     else:
-        roles = await apps.declared_roles(login, name) or ["-"]
+        roles = await apps.declared_roles(login, name) or [NO_ROLE]
     return Place(f"{login}/{name}", tuple(TokenLimit(login, name, role) for role in roles))
 
 
@@ -177,7 +177,7 @@ def limit_for(place: Place, role: str | None) -> TokenLimit:
     """The limit for one of the person's places, as `role`, which they may leave out when they
     hold one role there or the app has none. Raises `Refusal` with the sentence that says why
     not."""
-    held = [one.role for one in place.limits if one.role != "-"]
+    held = [one.role for one in place.limits if one.role != NO_ROLE]
     chosen = chosen_role(place.app, role, held)
     return next(one for one in place.limits if one.role == chosen)
 
