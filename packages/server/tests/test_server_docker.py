@@ -690,6 +690,8 @@ def test_a_container_set_up_for_a_deleted_account_is_removed(
         ("remove_volume", "cliquet-etienne-venv"),
     ]
     assert ("start", "cliquet-etienne" if stopped else "the-container-id") in engine.calls
+    # One that was woken is not made again, for nobody.
+    assert (("create", "cliquet-etienne") in engine.calls) is not stopped
     assert not (sockets / "etienne").exists()
     executor.close()
 

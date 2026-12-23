@@ -21,6 +21,7 @@ from cliquet.wheels import Wheels, default_cache
 from cliquet_server.db import Database, SandboxInfo
 from cliquet_server.executor import (
     ExecResult,
+    OwnerGone,
     SandboxAway,
     SandboxClient,
     SandboxError,
@@ -450,6 +451,8 @@ class DockerExecutor:
                 assert info is not None
                 try:
                     return self._wake(owner, info, socket)
+                except OwnerGone:
+                    raise
                 except SandboxError:
                     pass  # the container can't come back: it is made anew below
             token = info.token if info is not None and info.token else secrets.token_hex(24)
@@ -502,6 +505,8 @@ class DockerExecutor:
                 finally:
                     probe.close()
                 client = self._client(socket, token, owner)
+        except OwnerGone:
+            raise
         except SandboxError as error:
             failure = self._failure(container, error)
             if container is not None:

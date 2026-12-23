@@ -32,6 +32,7 @@ from cliquet_server.db import AccountDeleted, Database, Shard
 from cliquet_server.executor import (
     DELETED,
     ExecResult,
+    OwnerGone,
     SandboxAway,
     SandboxClient,
     SandboxConnection,
@@ -790,7 +791,7 @@ class SpritesExecutor:
             if owner is not None and made.owner_id(owner) is None:
                 # Their account was deleted meanwhile, and the others stay on it: the Sprite
                 # works, and that is theirs alone to hear.
-                raise SandboxFault(DELETED)
+                raise OwnerGone(DELETED)
             return made
 
     def _point_at(self, sprite: _Sprite, shard: Shard) -> SandboxConnection | None:
