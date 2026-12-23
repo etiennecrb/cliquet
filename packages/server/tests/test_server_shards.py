@@ -387,6 +387,38 @@ def test_a_sprite_that_was_never_set_up_keeps_nothing_of_its_owners(
     executor.close()
 
 
+@pytest.mark.parametrize("nobody_left", [False, True])
+def test_an_owner_assigned_to_a_sprite_as_it_is_destroyed_gets_it_anew(
+    database: Database, nobody_left: bool
+) -> None:
+    shared_sprite(database, "cliquet-shard-one", "ann")
+    if nobody_left:
+        database.unassign_shard("ann")
+    api = FakeSprites()
+    executor = sprites_executor(api, database, owners_per_sprite=2)
+    real = api.destroy
+
+    def destroy(name: str) -> None:
+        # A new owner's first call is assigned to it, then waits for its lock.
+        database.assign_shard("bob", "cliquet-shard-two", "a-token", shared_by=2)
+        real(name)
+
+    api.destroy = destroy  # type: ignore[method-assign]
+    if nobody_left:
+        executor.bring_in_line()
+    else:
+        executor.destroy("ann")
+    assert api.calls == [("destroy", "cliquet-shard-one")]
+    api.destroy = real  # type: ignore[method-assign]
+    bob = executor.sandbox("bob")
+    # It was destroyed for everyone, so it is made again before bob's first call.
+    assert api.made() == ["cliquet-shard-one"]
+    shard = shard_of(database, "bob")
+    assert (shard.name, shard.logins) == ("cliquet-shard-one", ("bob",))
+    assert sent(bob)["x-sandbox-token"] == shard.token != "token-cliquet-shard-one"
+    executor.close()
+
+
 def test_a_last_owner_s_sprite_that_can_t_be_destroyed_keeps_its_record(
     database: Database,
 ) -> None:
