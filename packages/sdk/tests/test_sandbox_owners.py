@@ -10,8 +10,9 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from conftest import LIMITS_APP, needs_prlimit, query, wait_until
@@ -312,6 +313,52 @@ def test_an_owner_s_warm_workers_are_capped_and_their_least_used_goes_first(
     # A worker already warm is given again, and nothing stops.
     assert pool._worker(Path("/sam/b"), "python", sam).started.alive()
     assert warm(pool) == ["/eve/a", "/sam/b", "/sam/c"]
+
+
+def test_calls_that_start_one_version_at_once_leave_no_worker_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two calls want the version's worker, and a third wants another build of the version as
+    # soon as the first call has started its own.
+    pool, folder, sam = pool_of_recorded_workers(monkeypatch), Path("/sam/a"), Of("7")
+    start, came, beginning, made = sandbox._start, [], [], []
+
+    class Gate:
+        """The version's gate, which says who came to it. The first to pass lets go of it only
+        once the third call has let go of the worker it started."""
+
+        def __init__(self) -> None:
+            self.lock = threading.Lock()
+
+        def __enter__(self) -> None:
+            came.append(threading.current_thread())
+            self.lock.acquire()
+
+        def __exit__(self, *raised: object) -> None:
+            wait_until(lambda: pool._workers.get(folder) is not made[0], "the third never came")
+            self.lock.release()
+
+    def slowly(folder: Path, python: str, starter: Starter, cpu_seconds: int) -> Any:
+        beginning.append(python)
+        if len(beginning) == 1:
+            wait_until(lambda: len(came) == 2, "the second call never came to the gate")
+        else:
+            both = "neither the last call came to the gate, nor another start began"
+            wait_until(lambda: len(came) > 2 or len(beginning) == 3, both)
+        made.append(start(folder, python, starter, cpu_seconds))
+        return made[-1]
+
+    monkeypatch.setattr(sandbox, "_start", slowly)
+    monkeypatch.setitem(cast(Any, pool)._starting, folder, Gate())
+    with ThreadPoolExecutor() as threads:
+        calls = [threads.submit(pool._worker, folder, "old", sam) for _ in range(2)]
+        wait_until(lambda: folder in pool._workers, "the first worker never started")
+        calls.append(threads.submit(pool._worker, folder, "new", sam))
+        for call in calls:
+            call.result(timeout=30)
+    pool.close()
+    for worker in made:
+        stopped(worker)
 
 
 def test_the_sandbox_s_warm_workers_are_capped_over_all_owners(
