@@ -169,7 +169,7 @@ The embed API is under `/embed/`, at Cliquet's own address, and only an `embed` 
 | `PUT /embed/people/{login}` | `{"email", "rights"}` | `201` with the account it made, or `200` with the one it found |
 | `GET /embed/people/{login}` | | `200` with the account |
 | `DELETE /embed/people/{login}` | | `204` |
-| `POST /embed/people/{login}/tokens` | `{"name", "apps", "days"}` | `201` with the token, its secret, and the tokens it replaced |
+| `POST /embed/people/{login}/tokens` | `{"name", "apps", "group", "days"}` | `201` with the token, its secret, and the tokens it replaced |
 | `GET /embed/people/{login}/tokens` | | `200` with `{"tokens": [...]}` |
 | `DELETE /embed/people/{login}/tokens/{id}` | | `204` |
 | `PUT /embed/groups/{name}` | `{"members"}` | `201` with the group it made, or `200` with the one it found, with those members |
@@ -246,7 +246,7 @@ The deletion's first step closes the account, so nobody reaches anything of it f
 | `409` | The login or the email is held otherwise, as [Accounts](#accounts) lists. Or a group's change is refused: its name is taken, a login is nobody's, a group or a person is full, the owner or the token's person isn't a member, the token's group isn't there, or the app isn't published or has no such role |
 | `429` | Too many calls |
 | `500` | The account couldn't be deleted, and nothing was. Or the server failed unexpectedly: its log says why |
-| `503` | An app of the token is starting |
+| `503` | An app of the token, or the app to share, is starting |
 
 Requests count against the server's [limits](operations.md#limits) of calls, `CLIQUET_CALLS_PER_MINUTE` and `CLIQUET_CALLS_AT_ONCE`, 300 a minute and 8 at once by default. Your app's requests, with the right secret, count together. Those with no secret or a wrong one count apart, under the address they come from, so guesses never use up your app's calls, even behind a proxy. Over a limit, a request answers `429`, with a `Retry-After` header in seconds. A secret of 32 characters or more can't be guessed anyway: this limit only adds to it.
 
