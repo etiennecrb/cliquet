@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, TypeIs
 
 from cliquet.outcomes import Committed, InvalidArguments, Outcome, Refusal
+from cliquet.records import read_record, read_records, write_json
 from cliquet.store import (
     ACTION,
     CALLER,
@@ -26,7 +27,6 @@ from cliquet.store import (
     StoreError,
     Tip,
     trailer_value,
-    write_atomically,
 )
 from cliquet.tools import COMMIT_ACTION, DATA_VERSION
 
@@ -38,6 +38,7 @@ KEPT = timedelta(days=1)
 SHOWN = 20_000
 
 _ID = re.compile(r"t-[0-9a-f]{16}")
+_FILE = re.compile(rf"{_ID.pattern}\.json")
 _BRANCHES = "refs/app/transactions/"
 
 COMMITTED = "committed"
@@ -179,24 +180,15 @@ class Records:
         """The record of a transaction, or None when there is none or the id isn't one."""
         if not is_id(transaction):
             return None
-        path = self.folder / f"{transaction}.json"
-        if path.is_symlink() or not path.is_file():
-            return None
-        try:
-            text = path.read_text()
-        except FileNotFoundError:
-            # Removed by a write since: a read takes no lock.
-            return None
-        return Record(**json.loads(text))
+        return read_record(Record, self.folder / f"{transaction}.json")
 
     def save(self, record: Record) -> None:
-        """Write a record in one step, so a crash leaves the old one or the new one."""
+        """Write a record."""
         saved = asdict(record)
         if not record.counted:
             # As before completions, so an older version reads it.
             del saved["counted"]
-        data = json.dumps(saved, ensure_ascii=False).encode()
-        write_atomically(self.folder / f"{record.id}.json", data)
+        write_json(self.folder / f"{record.id}.json", saved)
 
     def remove(self, record: Record) -> None:
         """Delete a record, if it is still there."""
@@ -204,10 +196,7 @@ class Records:
 
     def every(self) -> list[Record]:
         """Every record, open or ended."""
-        if not self.folder.is_dir():
-            return []
-        found = (self.load(path.stem) for path in sorted(self.folder.glob("t-*.json")))
-        return [record for record in found if record is not None]
+        return read_records(Record, self.folder, _FILE)
 
 
 def calls_text(record: Record) -> str:
