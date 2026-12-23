@@ -1727,94 +1727,151 @@
   // Draw one chart with Chart.js.
   function makeChart({ canvas, spec, axes, labels }) {
     if (typeof Chart !== "function" || !canvas.isConnected) return null;
-    const kind = spec.kind;
+    const { kind } = spec;
+    const donut = kind === "donut";
+    const scatter = kind === "scatter";
+    const colours = chartColours(spec);
+    const { content } = colours;
+    const plugins = [tooltipShadow];
+    if (donut) plugins.push(donutTotal(centreFormat(spec.format), content));
+    else if (!scatter) plugins.push(crosshair(rgb(content, 0.35), rgb(content, 0.05)));
+    return new Chart(canvas, {
+      type: scatter ? "scatter" : donut ? "doughnut" : LINES.has(kind) ? "line" : "bar",
+      data: { labels, datasets: chartDatasets(spec, colours) },
+      plugins,
+      options: {
+        animation: false,
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: donut ? "70%" : undefined,
+        // A scatter's tooltip shows the point nearest the pointer, and its label.
+        interaction: scatter
+          ? { mode: "nearest", axis: "xy", intersect: false }
+          : { mode: donut ? "nearest" : "index", intersect: donut },
+        layout: { padding: { top: 4 } },
+        plugins: {
+          legend: chartLegend(spec, colours),
+          tooltip: chartTooltip(spec, axes, colours),
+        },
+        scales: chartScales(spec, axes, colours),
+      },
+    });
+  }
+
+  // The kinds of chart that draw every series as a line.
+  const LINES = new Set(["line", "area"]);
+
+  // The colours of a chart in the theme now: the text's and the page's, each series' and, for a
+  // donut, each slice's.
+  function chartColours({ kind, labels, series }) {
     const palette = chartPalette();
     const content = cssColor("--cq-screen-ink");
-    const ink = rgb(content, 0.7);
-    const grid = rgb(content, 0.08);
-    const surface = rgb(cssColor("--cq-screen-bg"), 1);
-    const formats = seriesFormats(spec, axes);
-    const scatter = kind === "scatter";
-    const series = spec.series;
-    // A line on y2 is drawn against a second axis, on the right.
-    const right = series.some(onY2);
-    const stacked = kind === "stacked-bar" || (kind === "area" && series.length > 1);
-    // A series with a tone takes no slot, and the others take theirs by name.
+    // A series with a tone takes its colour and no slot, and the others take theirs by name.
     const slots = colourSlots(series.map((s) => (TONES.has(s.tone) ? null : String(s.name ?? ""))));
-    // A label's colour comes from the label the view gave, not the one the axis wrote.
-    const labelSlots = colourSlots(scatter ? [] : spec.labels.map(String));
-    const lineKind = kind === "line" || kind === "area";
-    // A series with a tone takes its colour, and the others keep theirs by name.
-    const colours = series.map((s, index) =>
-      slots[index] === null ? cssColor(toneColour(s.tone)) : palette[slots[index]],
-    );
-    // A point is ringed in the page's colour, so that it stands apart from the lines under it.
-    const points = { pointBorderColor: surface, pointBorderWidth: 2, pointHoverBorderWidth: 2 };
-    const datasets = series.map((s, index) => {
-      const colour = colours[index];
-      const label = String(s.name ?? "");
-      if (scatter) {
-        // A scatter's points are its data, so they are always shown.
-        return {
-          label,
-          data: s.points,
-          backgroundColor: rgb(colour, 1),
-          borderColor: surface,
-          ...points,
-          pointBorderWidth: 1.5,
-          pointRadius: s.points.length > 200 ? 3 : 5,
-          pointHoverRadius: 7,
-        };
+    return {
+      content,
+      ink: rgb(content, 0.7),
+      surface: rgb(cssColor("--cq-screen-bg"), 1),
+      series: series.map((s, index) =>
+        slots[index] === null ? cssColor(toneColour(s.tone)) : palette[slots[index]],
+      ),
+      // A slice's colour comes from the label the view gave, not the one the axis wrote.
+      slices: kind === "donut" ? colourSlots(labels.map(String)).map((slot) => palette[slot]) : [],
+    };
+  }
+
+  // A chart's series as Chart.js draws them.
+  function chartDatasets(spec, colours) {
+    return spec.series.map((series, index) => {
+      const label = String(series.name ?? "");
+      if (spec.kind === "scatter") {
+        return { label, data: series.points, ...pointsStyle(spec, colours, index) };
       }
-      const yAxisID = onY2(s) ? "y2" : "y";
-      const base = { label, data: s.values, yAxisID };
-      const line = lineKind || s.kind === "line";
-      if (kind === "donut") {
-        return {
-          ...base,
-          backgroundColor: labelSlots.map((slot) => rgb(palette[slot], 1)),
-          borderColor: surface,
-          borderWidth: 2,
-          hoverOffset: 6,
-        };
-      }
-      if (line) {
-        const area = kind === "area";
-        return {
-          ...base,
-          // A line over bars is drawn on top of them. Chart.js stacks a line apart from bars, and
-          // a stack of its own keeps it apart from the other lines too.
-          ...(s.kind === "line" ? { type: "line", order: -1, stack: `line ${index}` } : {}),
-          borderColor: rgb(colour, 1),
-          backgroundColor: area ? fading(colour) : rgb(colour, 1),
-          fill: area ? (stacked && index > 0 ? "-1" : "origin") : false,
-          borderWidth: 2.5,
-          // A monotone curve never overshoots a point, as a looser one would between two.
-          cubicInterpolationMode: "monotone",
-          // The points show where the pointer is, and only there, except a lone value, which has
-          // no line to show it.
-          ...points,
-          pointRadius: (context) => (isLonePoint(context) ? 3 : 0),
-          pointHoverRadius: 5,
-          pointBackgroundColor: rgb(colour, 1),
-        };
-      }
-      return {
-        ...base,
-        backgroundColor: rgb(colour, 1),
-        hoverBackgroundColor: rgb(colour, 0.85),
-        borderColor: surface,
-        borderWidth: stacked ? { top: 2 } : 0,
-        borderSkipped: "start",
-        // Only the end of a bar is rounded: the top one of a stack, or a bar alone.
-        borderRadius: stacked ? (context) => (isStackEnd(context) ? 4 : 0) : 4,
-        maxBarThickness: 40,
-      };
+      const base = { label, data: series.values, yAxisID: onY2(series) ? "y2" : "y" };
+      if (spec.kind === "donut") return { ...base, ...slicesStyle(colours) };
+      const line = LINES.has(spec.kind) || series.kind === "line";
+      return { ...base, ...(line ? lineStyle : barStyle)(spec, colours, index) };
     });
-    // A bar's length is its value, and an area fills from zero, so their axis starts at zero.
-    // A line's axis fits its values, and so do a scatter's and the second axis, which only lines
-    // use. A scatter's x is a value axis too. An axis's min and max are a span it covers at
-    // least: it grows to show the values beyond them.
+  }
+
+  // A point is ringed in the page's colour, so that it stands apart from the lines under it.
+  function pointRing(surface) {
+    return { pointBorderColor: surface, pointBorderWidth: 2, pointHoverBorderWidth: 2 };
+  }
+
+  // How a scatter draws a series: its points are its data, so they are always shown.
+  function pointsStyle({ series }, colours, index) {
+    const { surface } = colours;
+    return {
+      backgroundColor: rgb(colours.series[index], 1),
+      borderColor: surface,
+      ...pointRing(surface),
+      pointBorderWidth: 1.5,
+      pointRadius: series[index].points.length > 200 ? 3 : 5,
+      pointHoverRadius: 7,
+    };
+  }
+
+  // How a donut draws its one series: a slice for each value, each in its label's colour.
+  function slicesStyle({ slices, surface }) {
+    return {
+      backgroundColor: slices.map((colour) => rgb(colour, 1)),
+      borderColor: surface,
+      borderWidth: 2,
+      hoverOffset: 6,
+    };
+  }
+
+  // How a line is drawn: one of a chart of lines or of areas, or one over bars.
+  function lineStyle({ kind, series }, colours, index) {
+    const colour = colours.series[index];
+    const area = kind === "area";
+    return {
+      // A line over bars is drawn on top of them. Chart.js stacks a line apart from bars, and
+      // a stack of its own keeps it apart from the other lines too.
+      ...(series[index].kind === "line" ? { type: "line", order: -1, stack: `line ${index}` } : {}),
+      borderColor: rgb(colour, 1),
+      backgroundColor: area ? fading(colour) : rgb(colour, 1),
+      // An area fills down to the one under it, and the first to zero.
+      fill: area ? (index > 0 ? "-1" : "origin") : false,
+      borderWidth: 2.5,
+      // A monotone curve never overshoots a point, as a looser one would between two.
+      cubicInterpolationMode: "monotone",
+      // The points show where the pointer is, and only there, except a lone value, which has
+      // no line to show it.
+      ...pointRing(colours.surface),
+      pointRadius: (context) => (isLonePoint(context) ? 3 : 0),
+      pointHoverRadius: 5,
+      pointBackgroundColor: rgb(colour, 1),
+    };
+  }
+
+  // How a series of bars is drawn.
+  function barStyle({ kind }, colours, index) {
+    const colour = colours.series[index];
+    const stacked = kind === "stacked-bar";
+    return {
+      backgroundColor: rgb(colour, 1),
+      hoverBackgroundColor: rgb(colour, 0.85),
+      borderColor: colours.surface,
+      borderWidth: stacked ? { top: 2 } : 0,
+      borderSkipped: "start",
+      // Only the end of a bar is rounded: the top one of a stack, or a bar alone.
+      borderRadius: stacked ? (context) => (isStackEnd(context) ? 4 : 0) : 4,
+      maxBarThickness: 40,
+    };
+  }
+
+  // A chart's axes as Chart.js draws them; a donut has none. A bar's length is its value, and
+  // an area fills from zero, so their axis starts at zero. A line's axis fits its values, and
+  // so do a scatter's and the second axis, which only lines use. A scatter's x is a value axis
+  // too. An axis's min and max are a span it covers at least: it grows to show the values
+  // beyond them.
+  function chartScales({ kind, series }, axes, { content, ink }) {
+    if (kind === "donut") return {};
+    const scatter = kind === "scatter";
+    const stacked = kind === "stacked-bar" || (kind === "area" && series.length > 1);
+    const grid = rgb(content, 0.08);
     const axis = (id) => {
       const onRight = id === "y2";
       const isValue = id !== "x" || scatter;
@@ -1844,132 +1901,117 @@
         ...(isValue ? durationAxis(own.format, TICK_SPACES) : {}),
       };
     };
-    // The legend and the tooltip follow the series' order, though a line over bars is drawn
-    // last.
-    const bySeries = (a, b) => a.datasetIndex - b.datasetIndex;
-    // The solid colour of an item of the legend or the tooltip: its slice's, or its series'.
-    const solid = (datasetIndex, index) =>
-      rgb(kind === "donut" ? palette[labelSlots[index]] : colours[datasetIndex], 1);
+    // A line on y2 is drawn against a second axis, on the right.
+    const right = series.some(onY2);
+    return { x: axis("x"), y: axis("y"), ...(right ? { y2: axis("y2") } : {}) };
+  }
+
+  // A chart's legend, under it: a donut's items are its slices, and any other's its series.
+  function chartLegend({ kind, series }, colours) {
+    const donut = kind === "donut";
+    return {
+      display: donut || series.length > 1,
+      position: "bottom",
+      onClick: showOnly,
+      labels: {
+        // Slices are in order already.
+        sort: donut ? undefined : bySeries,
+        color: colours.ink,
+        usePointStyle: true,
+        pointStyle: "circle",
+        boxWidth: 8,
+        boxHeight: 8,
+        padding: 14,
+        // An area's own colour fades: its item takes the solid one.
+        ...(kind === "area"
+          ? {
+              generateLabels: (chart) =>
+                Chart.defaults.plugins.legend.labels.generateLabels(chart).map((item) => {
+                  const solid = rgb(colours.series[item.datasetIndex], 1);
+                  return { ...item, fillStyle: solid, strokeStyle: solid };
+                }),
+            }
+          : {}),
+      },
+    };
+  }
+
+  // The legend and the tooltip follow the series' order, though a line over bars is drawn last.
+  function bySeries(a, b) {
+    return a.datasetIndex - b.datasetIndex;
+  }
+
+  // A click on an item of the legend shows its series alone, or every series again when it
+  // was alone already. Cmd on a Mac, Ctrl elsewhere, with the click adds it to those shown, or
+  // takes it away; taking the last one away shows them all. A donut's items are its slices.
+  function showOnly(event, item, { chart }) {
+    const slices = chart.config.type === "doughnut";
+    const count = slices ? chart.data.labels.length : chart.data.datasets.length;
+    const at = slices ? item.index : item.datasetIndex;
+    const showing = Array.from({ length: count }, (_, i) =>
+      slices ? chart.getDataVisibility(i) : chart.isDatasetVisible(i),
+    );
+    const adding = event.native?.ctrlKey || event.native?.metaKey;
+    const alone = showing.every((on, i) => on === (i === at));
+    let next = showing.map((on, i) => (adding ? on !== (i === at) : alone || i === at));
+    if (!next.some(Boolean)) next = next.map(() => true);
+    next.forEach((on, i) => {
+      if (on === showing[i]) return;
+      if (slices) chart.toggleDataVisibility(i);
+      else chart.setDatasetVisibility(i, on);
+    });
+    chart.update();
+  }
+
+  // A chart's tooltip: a card in the theme's colours, with a round dot in each series' colour,
+  // or in each slice's.
+  function chartTooltip(spec, axes, colours) {
+    const { content, surface } = colours;
+    const donut = spec.kind === "donut";
+    const formats = seriesFormats(spec, axes);
     const dots = {
       labelColor: (item) => {
-        const colour = solid(item.datasetIndex, item.dataIndex);
+        const { series, slices } = colours;
+        const colour = rgb(donut ? slices[item.dataIndex] : series[item.datasetIndex], 1);
         return { borderColor: colour, backgroundColor: colour };
       },
       labelPointStyle: () => ({ pointStyle: "circle", rotation: 0 }),
     };
-    // A click on an item of the legend shows its series alone, or every series again when it
-    // was alone already. Cmd on a Mac, Ctrl elsewhere, with the click adds it to those shown, or
-    // takes it away; taking the last one away shows them all. A donut's items are its slices.
-    const showOnly = (event, item, legend) => {
-      const chart = legend.chart;
-      const slices = kind === "donut";
-      const count = slices ? chart.data.labels.length : chart.data.datasets.length;
-      const at = slices ? item.index : item.datasetIndex;
-      const showing = Array.from({ length: count }, (_, i) =>
-        slices ? chart.getDataVisibility(i) : chart.isDatasetVisible(i),
-      );
-      const adding = event.native?.ctrlKey || event.native?.metaKey;
-      const alone = showing.every((on, i) => on === (i === at));
-      let next = showing.map((on, i) => (adding ? on !== (i === at) : alone || i === at));
-      if (!next.some(Boolean)) next = next.map(() => true);
-      next.forEach((on, i) => {
-        if (on === showing[i]) return;
-        if (slices) chart.toggleDataVisibility(i);
-        else chart.setDatasetVisibility(i, on);
-      });
-      chart.update();
+    return {
+      backgroundColor: surface,
+      borderColor: rgb(content, 0.12),
+      borderWidth: 1,
+      titleColor: rgb(content, 1),
+      bodyColor: rgb(content, 0.85),
+      titleFont: { weight: "600" },
+      titleMarginBottom: 6,
+      bodySpacing: 5,
+      padding: { x: 12, y: 10 },
+      cornerRadius: 8,
+      caretSize: 0,
+      caretPadding: 10,
+      usePointStyle: true,
+      boxWidth: 8,
+      boxHeight: 8,
+      boxPadding: 6,
+      itemSort: bySeries,
+      callbacks: spec.kind === "scatter"
+        ? {
+            ...dots,
+            title: (items) => items.map((item) => item.raw.label).filter(isText),
+            label: (item) =>
+              ` ${item.dataset.label}: ${axes.x.write(item.raw.x)}, ` +
+              formats[item.datasetIndex](item.raw.y),
+          }
+        : {
+            ...dots,
+            // A slice's line names it already.
+            ...(donut ? { title: () => "" } : {}),
+            label: (item) =>
+              ` ${donut ? item.label : item.dataset.label}: ` +
+              formats[item.datasetIndex](item.raw),
+          },
     };
-    const plugins = [tooltipShadow];
-    if (kind === "donut") plugins.push(donutTotal(centreFormat(spec.format), content));
-    else if (!scatter) plugins.push(crosshair(rgb(content, 0.35), rgb(content, 0.05)));
-    return new Chart(canvas, {
-      type: scatter ? "scatter" : kind === "donut" ? "doughnut" : lineKind ? "line" : "bar",
-      data: { labels, datasets },
-      plugins,
-      options: {
-        animation: false,
-        responsive: true,
-        maintainAspectRatio: false,
-        cutout: kind === "donut" ? "70%" : undefined,
-        // A scatter's tooltip shows the point nearest the pointer, and its label.
-        interaction: scatter
-          ? { mode: "nearest", axis: "xy", intersect: false }
-          : { mode: kind === "donut" ? "nearest" : "index", intersect: kind === "donut" },
-        layout: { padding: { top: 4 } },
-        plugins: {
-          legend: {
-            display: kind === "donut" || series.length > 1,
-            position: "bottom",
-            onClick: showOnly,
-            labels: {
-              // A donut's items are its slices, already in order.
-              sort: kind === "donut" ? undefined : bySeries,
-              color: ink,
-              usePointStyle: true,
-              pointStyle: "circle",
-              boxWidth: 8,
-              boxHeight: 8,
-              padding: 14,
-              // An area's own colour fades: its item takes the solid one.
-              ...(kind === "area"
-                ? {
-                    generateLabels: (chart) =>
-                      Chart.defaults.plugins.legend.labels.generateLabels(chart).map((item) => ({
-                        ...item,
-                        fillStyle: solid(item.datasetIndex),
-                        strokeStyle: solid(item.datasetIndex),
-                      })),
-                  }
-                : {}),
-            },
-          },
-          // A card in the theme's colours, with a round dot in each series' colour.
-          tooltip: {
-            backgroundColor: surface,
-            borderColor: rgb(content, 0.12),
-            borderWidth: 1,
-            titleColor: rgb(content, 1),
-            bodyColor: rgb(content, 0.85),
-            titleFont: { weight: "600" },
-            titleMarginBottom: 6,
-            bodySpacing: 5,
-            padding: { x: 12, y: 10 },
-            cornerRadius: 8,
-            caretSize: 0,
-            caretPadding: 10,
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8,
-            boxPadding: 6,
-            itemSort: bySeries,
-            callbacks: scatter
-              ? {
-                  ...dots,
-                  title: (items) => items.map((item) => item.raw.label).filter(isText),
-                  label: (item) =>
-                    ` ${item.dataset.label}: ${axes.x.write(item.raw.x)}, ` +
-                    formats[item.datasetIndex](item.raw.y),
-                }
-              : {
-                  ...dots,
-                  // A slice's line names it already.
-                  ...(kind === "donut" ? { title: () => "" } : {}),
-                  label: (item) =>
-                    ` ${kind === "donut" ? item.label : item.dataset.label}: ` +
-                    formats[item.datasetIndex](item.raw),
-                },
-          },
-        },
-        scales:
-          kind === "donut"
-            ? {}
-            : {
-                x: axis("x"),
-                y: axis("y"),
-                ...(right ? { y2: axis("y2") } : {}),
-              },
-      },
-    });
   }
 
   // Whether a series is drawn against the second axis: the check lets only a line there.
