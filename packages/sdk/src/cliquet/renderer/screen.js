@@ -1415,18 +1415,26 @@
 
   // ---------------------------------------------------------------- Keeping state
 
+  // Makes each thing a key of its own, from one it may share with others: the key, then its
+  // place among the things that have it.
+  function keyMaker() {
+    const counts = new Map();
+    return (shared) => {
+      const place = counts.get(shared) || 0;
+      counts.set(shared, place + 1);
+      return `${shared}#${place}`;
+    };
+  }
+
   // Each form of the screen with a key that finds it again in the next layout: the action it
   // calls and the record it is for, or the view it lays out, then its place among forms with the
   // same key.
   function formEntries() {
-    const counts = new Map();
+    const keyOf = keyMaker();
     return Array.from(root.querySelectorAll("form"), (form) => {
       const info = forms.get(form) || {};
-      let base = info.view != null ? `view:${info.view}` : "form";
-      if (info.call) base = `call:${info.call} ${recordOf(form, info)}`;
-      const index = counts.get(base) || 0;
-      counts.set(base, index + 1);
-      return [`${base}#${index}`, form];
+      if (info.call) return [keyOf(`call:${info.call} ${recordOf(form, info)}`), form];
+      return [keyOf(info.view != null ? `view:${info.view}` : "form"), form];
     });
   }
 
@@ -1443,18 +1451,15 @@
   // name and, for a choice, its value, then its place among fields with the same key.
   function fieldEntries() {
     const formKeys = new Map(formEntries().map(([key, form]) => [form, key]));
+    const keyOf = keyMaker();
     const entries = [];
-    const counts = new Map();
     for (const field of root.querySelectorAll("input, select, textarea")) {
       // A grid keeps what the person did to it itself: see `gridState`.
       if (field.closest("[data-grid]")) continue;
       const form = field.closest("form");
       const choice = field.type === "radio" || field.type === "checkbox" ? field.value : "";
       const where = form ? formKeys.get(form) : "none";
-      const base = [where, field.name || field.id, choice].join("\u0001");
-      const index = counts.get(base) || 0;
-      counts.set(base, index + 1);
-      entries.push([`${base}\u0001${index}`, field]);
+      entries.push([keyOf([where, field.name || field.id, choice].join("\u0001")), field]);
     }
     return entries;
   }
@@ -1475,14 +1480,10 @@
 
   // Each details of the screen with its key: its id, else its name and place, else its place.
   function detailsEntries() {
-    const counts = new Map();
+    const keyOf = keyMaker();
     return Array.from(root.querySelectorAll("details"), (details) => {
       const id = details.getAttribute("id");
-      if (id) return [`id:${id}`, details];
-      const base = `name:${details.getAttribute("name") || ""}`;
-      const index = counts.get(base) || 0;
-      counts.set(base, index + 1);
-      return [`${base}#${index}`, details];
+      return [id ? `id:${id}` : keyOf(`name:${details.getAttribute("name") || ""}`), details];
     });
   }
 
@@ -2679,14 +2680,12 @@
   function keyRows(rows, bulk) {
     const keyed = [...new Set(bulk.map((action) => action.args[action.list]))];
     const valueOf = (record, field) => (has(record, field) ? record[field] : null);
-    const shared = new Map();
+    const keyOf = keyMaker();
     for (const row of rows) {
       const taken = bulk.some((action) =>
         shows(action, row) && has(rowArguments(action, row.record), action.list));
-      const values = JSON.stringify(keyed.map((field) => valueOf(row.record, field)));
-      const place = shared.get(values) || 0;
-      if (taken) shared.set(values, place + 1);
-      row.key = taken ? `${values}#${place}` : null;
+      const values = keyed.map((field) => valueOf(row.record, field));
+      row.key = taken ? keyOf(JSON.stringify(values)) : null;
     }
   }
 
