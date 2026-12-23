@@ -710,38 +710,33 @@ def _sandbox(
     def app() -> Starlette:
         return create_sandbox(root, token, launcher=command, shard=shard)
 
-    how = "" if command is None else ", each owner's apps as a user of their own"
-    if uds is not None:
-        if not token:
-            print(f"cliquet: set CLIQUET_SANDBOX_TOKEN to listen on {uds}", file=sys.stderr)
-            return 1
-        problem = clear_socket(uds)
-        if problem is not None:
-            print(f"cliquet: {problem}", file=sys.stderr)
-            return 1
-        print(
-            f"cliquet sandbox: listening on the socket {uds}, keeping versions in {root}{how}",
-            file=sys.stderr,
-        )
-        # The socket is bound here, not by uvicorn: uvicorn opens up its permissions, and a
-        # folder shared with the host, as Docker's is, can refuse that. The server's own token
-        # is what keeps the sandbox to itself.
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.bind(uds)
-        if command is None:
-            # Never with a launcher: an owner's user would reach the socket by its path.
-            with contextlib.suppress(OSError):
-                os.chmod(uds, 0o666)
-        uvicorn.Server(uvicorn.Config(app(), log_level="warning")).run(sockets=[sock])
-        return 0
-    if not token and host not in ("127.0.0.1", "localhost"):
-        print(f"cliquet: set CLIQUET_SANDBOX_TOKEN to listen on {host}", file=sys.stderr)
+    address = f"http://{host}:{port}" if uds is None else f"the socket {uds}"
+    if not token and (uds is not None or host not in ("127.0.0.1", "localhost")):
+        where = host if uds is None else uds
+        print(f"cliquet: set CLIQUET_SANDBOX_TOKEN to listen on {where}", file=sys.stderr)
         return 1
+    problem = None if uds is None else clear_socket(uds)
+    if problem is not None:
+        print(f"cliquet: {problem}", file=sys.stderr)
+        return 1
+    how = "" if command is None else ", each owner's apps as a user of their own"
     print(
-        f"cliquet sandbox: listening on http://{host}:{port}, keeping versions in {root}{how}",
+        f"cliquet sandbox: listening on {address}, keeping versions in {root}{how}",
         file=sys.stderr,
     )
-    uvicorn.run(app(), host=host, port=port, log_level="warning")
+    if uds is None:
+        uvicorn.run(app(), host=host, port=port, log_level="warning")
+        return 0
+    # The socket is bound here, not by uvicorn: uvicorn opens up its permissions, and a folder
+    # shared with the host, as Docker's is, can refuse that. The server's own token is what keeps
+    # the sandbox to itself.
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(uds)
+    if command is None:
+        # Never with a launcher: an owner's user would reach the socket by its path.
+        with contextlib.suppress(OSError):
+            os.chmod(uds, 0o666)
+    uvicorn.Server(uvicorn.Config(app(), log_level="warning")).run(sockets=[sock])
     return 0
 
 
