@@ -72,6 +72,11 @@ def expiry(at: datetime) -> str:
     return f"{at.day} {at:%b %Y, %H:%M} UTC"
 
 
+def expired(at: datetime | None, now: datetime) -> bool:
+    """Whether a token that expires `at`, None for never, no longer works, at `now`."""
+    return at is not None and at <= now
+
+
 def digest(token: str) -> str:
     """What the server keeps of a token: its SHA-256, in hexadecimal."""
     return hashlib.sha256(token.encode()).hexdigest()

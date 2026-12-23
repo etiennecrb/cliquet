@@ -22,6 +22,7 @@ from sqlalchemy import (
     Index,
     Integer,
     PrimaryKeyConstraint,
+    Select,
     String,
     Text,
     UniqueConstraint,
@@ -36,7 +37,7 @@ from sqlalchemy import (
     union_all,
     update,
 )
-from sqlalchemy.engine import Dialect
+from sqlalchemy.engine import Dialect, Result
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -368,7 +369,7 @@ class TokenInfo:
 
     def expired(self, now: datetime) -> bool:
         """Whether it no longer works, at `now`."""
-        return self.expires_at is not None and self.expires_at <= now
+        return api_tokens.expired(self.expires_at, now)
 
 
 class TokenExpired(Exception):
@@ -886,12 +887,8 @@ class Database:
     def app(self, login: str, name: str) -> AppInfo | None:
         """The app, or None when this owner has no such app."""
         with self._sessions.begin() as session:
-            found = session.execute(
-                select(_App, _Person.login)
-                .join(_Person)
-                .where(_Person.login == login, _App.name == name)
-            ).one_or_none()
-            return _info(*found) if found is not None else None
+            row = _app_row(session, login, name)
+            return None if row is None else _info(row, login)
 
     def apps(self, login: str | None = None, *, published: bool = False) -> list[AppInfo]:
         """Every app, sorted by login then name; only one owner's, or only published ones."""
@@ -982,25 +979,16 @@ class Database:
     def delete_app(self, login: str, name: str) -> None:
         """Remove the app, if there is one."""
         with self._sessions.begin() as session:
-            row = session.scalar(
-                select(_App).join(_Person).where(_Person.login == login, _App.name == name)
-            )
-            if row is not None:
-                # Before its shares and invitations, as a sign-in that claims one holds it, so
-                # that the two take turns.
-                _hold(session, _App, row.id)
-                session.execute(delete(_Membership).where(_Membership.app_id == row.id))
-                session.execute(delete(_Share).where(_Share.app_id == row.id))
-                session.execute(delete(_Invitation).where(_Invitation.app_id == row.id))
-                session.execute(delete(_GroupShare).where(_GroupShare.app_id == row.id))
-                # A token limited to the app loses that limit, so it never reaches an app made
-                # later with the same name. Limited still, it keeps its other apps, or none.
-                session.execute(delete(_TokenLimit).where(_TokenLimit.app_id == row.id))
-                session.execute(delete(_AppError).where(_AppError.app_id == row.id))
-                session.execute(delete(_AppRoles).where(_AppRoles.app_id == row.id))
-                session.execute(delete(_AppManifest).where(_AppManifest.app_id == row.id))
-                session.execute(delete(_Webhook).where(_Webhook.app_id == row.id))
-                session.delete(row)
+            row = _app_row(session, login, name)
+            if row is None:
+                return
+            # Before its shares and invitations, as a sign-in that claims one holds it, so that
+            # the two take turns.
+            _hold(session, _App, row.id)
+            _drop_access(session, select(_App.id).where(_App.id == row.id))
+            for table in (_AppError, _AppRoles, _AppManifest):
+                session.execute(delete(table).where(table.app_id == row.id))
+            session.delete(row)
 
     def person_for(
         self,
@@ -1045,7 +1033,7 @@ class Database:
                     raise _taken_by_group(login)
                 # The first person a server ever has is the one who set it up: they may build,
                 # with no command to run. A deleted account's row counts, so it happens once.
-                first = session.scalar(select(_Person.id).limit(1)) is None
+                first = not _exists(session, select(_Person.id))
                 person = _Person(
                     issuer=issuer,
                     subject=subject,
@@ -1139,19 +1127,21 @@ class Database:
         """Whether the server has ever had a person, a deleted account included: if not, the
         next one made may build."""
         with self._sessions.begin() as session:
-            return session.scalar(select(_Person.id).limit(1)) is not None
+            return _exists(session, select(_Person.id))
 
     def person_by_login(self, login: str) -> PersonInfo | None:
         """The person with this login, if any and their account wasn't deleted."""
-        with self._sessions.begin() as session:
-            person = session.scalar(select(_Person).where(_Person.login == login, _LIVE))
-            return _person_info(person) if person is not None else None
+        return self._person(_Person.login == login, _LIVE)
 
     def account(self, login: str) -> PersonInfo | None:
         """Whoever has or had this login, a deleted account too, or None when nobody did."""
+        return self._person(_Person.login == login)
+
+    def _person(self, *where: Any) -> PersonInfo | None:
+        """The one person `where` picks, or None."""
         with self._sessions.begin() as session:
-            person = session.scalar(select(_Person).where(_Person.login == login))
-            return _person_info(person) if person is not None else None
+            person = session.scalar(select(_Person).where(*where))
+            return None if person is None else _person_info(person)
 
     def deleted_logins(self) -> list[str]:
         """The logins of every deleted account, sorted."""
@@ -1210,7 +1200,7 @@ class Database:
                     "they have signed in and chosen it."
                 )
             if person.deleted_at is not None:
-                raise AccountDeleted(_deleted(login))
+                raise _account_deleted(login)
             if (right in _person_info(person).rights) is held:
                 return _person_info(person)
             # So that a right granted or withdrawn meanwhile is kept.
@@ -1221,27 +1211,16 @@ class Database:
             return _person_info(person)
 
     def person_by_email(self, email: str) -> PersonInfo | None:
-        """The person with this email, if any."""
-        with self._sessions.begin() as session:
-            wanted = _email(email)
-            person = session.scalar(select(_Person).where(_Person.email == wanted, _LIVE))
-            return _person_info(person) if person is not None else None
+        """The person with this email, if any and their account wasn't deleted."""
+        return self._person(_Person.email == _email(email), _LIVE)
 
     def person_by_id(self, person_id: int) -> PersonInfo | None:
         """The person with this id, if any and their account wasn't deleted."""
-        with self._sessions.begin() as session:
-            person = session.get(_Person, person_id)
-            if person is None or person.deleted_at is not None:
-                return None
-            return _person_info(person)
+        return self._person(_Person.id == person_id, _LIVE)
 
     def person_by_identity(self, issuer: str, subject: str) -> PersonInfo | None:
         """The person with this provider identity, if any and their account wasn't deleted."""
-        with self._sessions.begin() as session:
-            person = session.scalar(
-                select(_Person).where(_Person.issuer == issuer, _Person.subject == subject, _LIVE)
-            )
-            return _person_info(person) if person is not None else None
+        return self._person(_Person.issuer == issuer, _Person.subject == subject, _LIVE)
 
     def roles(
         self,
@@ -1291,36 +1270,31 @@ class Database:
         """True when the person owns the app, unless `only_group` is given, or holds `role` in
         it, or with None any role, as `roles` reads them."""
         with self._sessions.begin() as session:
-            app = session.execute(
-                select(_App, _Person)
-                .join(_Person)
-                .where(_Person.login == app_login, _App.name == app_name)
-            ).one_or_none()
+            app = _app_row(session, app_login, app_name)
             if app is None:
                 return False
-            row, owner = app
-            if owner.login == login and only_group is None:
+            if login == app_login and only_group is None:
                 return True
-            person = session.scalar(select(_Person).where(_Person.login == login))
-            return person is not None and _holds(session, person.id, row.id, role, only_group)
+            person_id = session.scalar(select(_Person.id).where(_Person.login == login))
+            return person_id is not None and _holds(session, person_id, app.id, role, only_group)
 
     def visible_apps(self, login: str, *, only_group: str | None = None) -> list[AppInfo]:
         """Apps the person owns or holds a role in, sorted by owner and name, or with
         `only_group`, those the group gives them a role in."""
         with self._sessions.begin() as session:
-            person = session.scalar(select(_Person).where(_Person.login == login))
-            if person is None:
+            person_id = session.scalar(select(_Person.id).where(_Person.login == login))
+            if person_id is None:
                 return []
-            reached = _App.id.in_(select(_held(person.id, only_group).c.app_id))
+            reached = _App.id.in_(select(_held(person_id, only_group).c.app_id))
             if only_group is None:
-                reached = or_(_App.owner_id == person.id, reached)
+                reached = or_(_App.owner_id == person_id, reached)
             rows = session.execute(
-                select(_App, _Person)
+                select(_App, _Person.login)
                 .join(_Person)
                 .where(reached)
                 .order_by(_Person.login, _App.name)
             )
-            return [_info(row, owner.login) for row, owner in rows]
+            return [_info(row, owner) for row, owner in rows]
 
     def built_for_group(self, login: str, group: str) -> list[AppInfo]:
         """The person's own apps a token of theirs limited to the group may build, sorted by
@@ -1339,9 +1313,7 @@ class Database:
     def members(self, app_login: str, app_name: str) -> list[MembershipInfo]:
         """The app's members, by login, one for each role they hold."""
         with self._sessions.begin() as session:
-            app = _app_row(session, app_login, app_name)
-            if app is None:
-                raise ValueError(f"there is no app {app_login}/{app_name}")
+            app = _found_app(session, app_login, app_name)
             rows = session.execute(
                 select(_Person, _Membership.role)
                 .join(_Membership, _Membership.person_id == _Person.id)
@@ -1415,10 +1387,8 @@ class Database:
             app = _app_row(session, app_login, app_name)
             if app is None:
                 return False
-            dropped = session.execute(
-                delete(_Share).where(_Share.person_id == person_id, _Share.app_id == app.id)
-            )
-            return bool(getattr(dropped, "rowcount", 0))
+            waiting = delete(_Share).where(_Share.person_id == person_id, _Share.app_id == app.id)
+            return _changed(session.execute(waiting))
 
     def pending_shares(self, person_id: int) -> list[PendingShare]:
         """The shares of published apps waiting for this person to accept them, by app."""
@@ -1436,9 +1406,7 @@ class Database:
     def waiting_shares(self, app_login: str, app_name: str) -> list[WaitingShare]:
         """The shares of an app that their people haven't accepted yet, by email and role."""
         with self._sessions.begin() as session:
-            app = _app_row(session, app_login, app_name)
-            if app is None:
-                raise ValueError(f"there is no app {app_login}/{app_name}")
+            app = _found_app(session, app_login, app_name)
             rows = session.execute(
                 select(_Share, _Person)
                 .join(_Person, _Share.person_id == _Person.id)
@@ -1453,9 +1421,7 @@ class Database:
     def pending_invitations(self, app_login: str, app_name: str) -> list[InvitationInfo]:
         """Invitations waiting for this app, sorted by email and role."""
         with self._sessions.begin() as session:
-            app = _app_row(session, app_login, app_name)
-            if app is None:
-                raise ValueError(f"there is no app {app_login}/{app_name}")
+            app = _found_app(session, app_login, app_name)
             rows = session.execute(
                 select(_Invitation.email, _Invitation.role)
                 .where(_Invitation.app_id == app.id)
@@ -1486,8 +1452,8 @@ class Database:
                 _hold(session, _App, app_row.id)
                 # The delete is the check: an invitation another sign-in claimed, or its owner
                 # withdrew, since it was read gives nothing.
-                taken = session.execute(delete(_Invitation).where(_Invitation.id == invitation.id))
-                if not getattr(taken, "rowcount", 0):
+                taken = delete(_Invitation).where(_Invitation.id == invitation.id)
+                if not _changed(session.execute(taken)):
                     continue
                 if owner.id != person.id:
                     _add_share(
@@ -1752,12 +1718,10 @@ class Database:
             group = _managed(session, name, by)
             invited = False
             if "@" in given:
-                gone = session.execute(
-                    delete(_GroupInvitation).where(
-                        _GroupInvitation.group_id == group.id, _GroupInvitation.email == given
-                    )
+                gone = delete(_GroupInvitation).where(
+                    _GroupInvitation.group_id == group.id, _GroupInvitation.email == given
                 )
-                invited = bool(getattr(gone, "rowcount", 0))
+                invited = _changed(session.execute(gone))
                 named = (_GroupMember.email == given) & _GroupMember.accepted_at.is_(None)
             else:
                 person = select(_Person.id).where(_Person.login == given).scalar_subquery()
@@ -1786,10 +1750,16 @@ class Database:
                 raise GroupRefused(
                     f"{login} isn't a member of {name}: only a member who accepted it manages it."
                 )
-            if not manager and member.manager and _manager_count(session, group.id) == 1:
-                raise GroupRefused(
-                    f"{login} is the only manager of {name}: make another member a manager first."
+            if member.manager and not manager:
+                # Every manager accepted the group.
+                managers = _count(
+                    session, _GroupMember, _GroupMember.group_id == group.id, _GroupMember.manager
                 )
+                if managers == 1:
+                    raise GroupRefused(
+                        f"{login} is the only manager of {name}: make another member a manager "
+                        "first."
+                    )
             member.manager = manager
 
     def delete_group(self, name: str, *, by: int | None = None) -> bool:
@@ -2078,7 +2048,7 @@ class Database:
             row, person, group = found
             limits = _limits_of(session, [row.id]).get(row.id, ()) if row.limited else None
             named = api_tokens.ApiToken(row.name, row.public_id, row.limited, group)
-            if _expired(row, now):
+            if api_tokens.expired(row.expires_at, now):
                 assert row.expires_at is not None
                 raise TokenExpired(_person_info(person), limits, named, row.expires_at)
             if limits == () and group is None:
@@ -2190,11 +2160,9 @@ class Database:
             if row is None or not _hold(session, _Webhook, row.id):
                 return None
             row.last_status = status[:MAX_WEBHOOK_STATUS]
-            if not called:
-                row.failing_since = None
-                return _webhook_info(row, login, name)
-            row.last_called_at = at
-            if ok:
+            if called:
+                row.last_called_at = at
+            if ok or not called:
                 row.failing_since = None
             elif row.failing_since is None:
                 row.failing_since = at
@@ -2512,7 +2480,7 @@ def _assigned(session: Session, login: str) -> _Sandbox | None:
     None. A deleted account's login is refused with `AccountDeleted`."""
     deleted = select(_Person.id).where(_Person.login == login, _Person.deleted_at.is_not(None))
     if session.scalar(deleted) is not None:
-        raise AccountDeleted(_deleted(login))
+        raise _account_deleted(login)
     return _sandbox_of(session, login)
 
 
@@ -2644,8 +2612,22 @@ def _hold(
     """Write the row `row_id` of `table` first in the session's transaction: it holds back any
     other transaction that does the same, in any process, until this one ends, so that what
     it counts next is all there is. False when the row is gone, deleted since it was read."""
-    held = session.execute(update(table).where(table.id == row_id).values(id=table.id))
-    return bool(getattr(held, "rowcount", 0))
+    return _changed(session.execute(update(table).where(table.id == row_id).values(id=table.id)))
+
+
+def _changed(result: Result[Any]) -> bool:
+    """Whether an update or a delete found a row."""
+    return bool(getattr(result, "rowcount", 0))
+
+
+def _exists(session: Session, query: Select[Any]) -> bool:
+    """Whether the query finds a row."""
+    return session.scalar(query.limit(1)) is not None
+
+
+def _count(session: Session, table: type[Base], *where: Any) -> int:
+    """How many rows of `table` match `where`."""
+    return session.scalar(select(func.count()).select_from(table).where(*where)) or 0
 
 
 def _aware(value: datetime) -> None:
@@ -2762,7 +2744,7 @@ def _embeddable(holder: _Person, email: str, subject: str) -> None:
     `AccountDeleted` and `LoginTaken`, with what to do."""
     login = holder.login
     if holder.deleted_at is not None:
-        raise AccountDeleted(_deleted(login))
+        raise _account_deleted(login)
     if (holder.issuer, holder.subject) not in ((EMBED_ISSUER, subject), (None, None)):
         raise LoginTaken(
             f"The account {login} wasn't made by the embedding app, and is not its to take: "
@@ -2790,7 +2772,7 @@ def _holds_nothing(session: Session, person_id: int) -> bool:
         select(_GroupMember.id).where(_GroupMember.person_id == person_id),
         select(_Token.id).where(_Token.person_id == person_id),
     )
-    return all(session.scalar(query.limit(1)) is None for query in held)
+    return not any(_exists(session, query) for query in held)
 
 
 def _join(session: Session, person: _Person, waiting: _Person, now: datetime) -> _Person:
@@ -2819,7 +2801,7 @@ def _person_for_login(
     """
     person = session.scalar(select(_Person).where(_Person.login == login))
     if person is not None and person.deleted_at is not None:
-        raise AccountDeleted(_deleted(login))
+        raise _account_deleted(login)
     if email is not None and (person is None or person.email != email):
         if person is not None and person.issuer is not None:
             raise ValueError(f"{login} has already signed in: leave out --email")
@@ -2860,18 +2842,25 @@ def _close(session: Session, person: _Person, now: datetime) -> Forgotten:
         group = session.get_one(_Group, member.group_id)
         _leave(session, member)
         _settle(session, group)
-    owned = select(_App.id).where(_App.owner_id == person.id)
-    session.execute(delete(_Membership).where(_Membership.app_id.in_(owned)))
-    session.execute(delete(_Share).where(_Share.app_id.in_(owned)))
-    session.execute(delete(_Invitation).where(_Invitation.app_id.in_(owned)))
-    session.execute(delete(_GroupShare).where(_GroupShare.app_id.in_(owned)))
-    session.execute(delete(_TokenLimit).where(_TokenLimit.app_id.in_(owned)))
-    # Nobody's runner is called about apps on their way out.
-    session.execute(delete(_Webhook).where(_Webhook.app_id.in_(owned)))
+    _drop_access(session, select(_App.id).where(_App.owner_id == person.id))
     person.issuer = person.subject = person.email = None
     person.rights = "[]"
     person.apps_last_used_at = None
     return forgotten
+
+
+# Who reaches an app, and whom it calls. A token limited to the app loses that limit, so that
+# it never reaches an app made later with the same name: limited still, it keeps its other
+# apps, or none.
+_ACCESS = (_Membership, _Share, _Invitation, _GroupShare, _TokenLimit, _Webhook)
+
+
+def _drop_access(session: Session, apps: Select[int]) -> None:
+    """Take away every access to the apps `apps` picks by id, and their webhooks: when one is
+    deleted, and at once when their owner's account is closed, so that nobody's runner is
+    called about apps on their way out."""
+    for table in _ACCESS:
+        session.execute(delete(table).where(table.app_id.in_(apps)))
 
 
 def _info(row: _App, login: str) -> AppInfo:
@@ -2933,9 +2922,9 @@ def _person_info(row: _Person) -> PersonInfo:
     )
 
 
-def _deleted(login: str) -> str:
+def _account_deleted(login: str) -> AccountDeleted:
     """Why a deleted account's login is refused, and what to do."""
-    return (
+    return AccountDeleted(
         f"The account {login} was deleted, and its login is kept so that nobody takes it: "
         "use another login."
     )
@@ -2980,7 +2969,7 @@ def _maker(session: Session, person_id: int, public_id: str, now: datetime) -> _
     )
     if row is None:
         raise ValueError("The token you are using was revoked: it makes no token any more.")
-    if _expired(row, now):
+    if api_tokens.expired(row.expires_at, now):
         raise ValueError("The token you are using expired: it makes no token any more.")
     if row.limited:
         raise ValueError(
@@ -3004,11 +2993,6 @@ def _revoke(session: Session, row: _Token) -> list[tuple[str, str]]:
     session.execute(delete(_TokenLimit).where(_TokenLimit.token_id.in_(ids)))
     session.execute(delete(_Token).where(_Token.id.in_(ids)))
     return gone
-
-
-def _expired(row: _Token, now: datetime) -> bool:
-    """Whether a token no longer works, at `now`."""
-    return row.expires_at is not None and row.expires_at <= now
 
 
 def _expires_at(now: datetime, days: int | None, maker: _Token | None) -> datetime | None:
@@ -3074,7 +3058,7 @@ def _new_token(
     apps = [(_limit_app(session, person, one), one) for one in ordered or ()]
     mine = session.scalars(select(_Token).where(_Token.person_id == person_id)).all()
     same = next((one for one in mine if one.name == name), None)
-    if same is not None and _expired(same, now):
+    if same is not None and api_tokens.expired(same.expires_at, now):
         raise ValueError(
             f"Your token named {name!r} expired: revoke it first to use its name again, or "
             "choose another name."
@@ -3121,11 +3105,21 @@ def _app_row(session: Session, login: str, name: str) -> _App | None:
     )
 
 
+def _found_app(session: Session, login: str, name: str) -> _App:
+    """The app of this owner and name. Raises `ValueError` when there is none."""
+    app = _app_row(session, login, name)
+    if app is None:
+        raise ValueError(f"there is no app {login}/{name}")
+    return app
+
+
 def _owned_app(session: Session, owner_login: str, app_name: str) -> _App:
+    """The app its owner acts on. Raises `ValueError` for one that is only someone else's, and
+    when there is none."""
     app = _app_row(session, owner_login, app_name)
     if app is not None:
         return app
-    if session.scalar(select(_App).where(_App.name == app_name)) is not None:
+    if _exists(session, select(_App.id).where(_App.name == app_name)):
         raise ValueError(f"{owner_login} is not the owner of {app_name}")
     raise ValueError(f"there is no app {owner_login}/{app_name}")
 
@@ -3149,7 +3143,7 @@ def _name_taken(session: Session, name: str) -> bool:
     a group has it as its name: logins and groups' names are one namespace."""
     person = select(_Person.id).where(_Person.login == name)
     group = select(_Group.id).where(_Group.name == name)
-    return any(session.scalar(query.limit(1)) is not None for query in (person, group))
+    return _exists(session, person) or _exists(session, group)
 
 
 def _taken_by_group(login: str) -> LoginTaken:
@@ -3221,13 +3215,6 @@ def _membership_of(session: Session, person_id: int, name: str) -> _GroupMember 
     )
 
 
-def _manager_count(session: Session, group_id: int) -> int:
-    """How many managers the group has, who all accepted it."""
-    count = select(func.count()).select_from(_GroupMember)
-    count = count.where(_GroupMember.group_id == group_id, _GroupMember.manager)
-    return session.scalar(count) or 0
-
-
 def _managed(session: Session, name: str, by: int | None) -> _Group:
     """The group with this name, for one of its managers, `by`, to change, or with None, for
     the embedding app. Raises `GroupRefused` for anyone else, and when there is no such
@@ -3256,13 +3243,9 @@ def _room_in(session: Session, group: _Group) -> None:
     and those invited by an email with no account included. It holds the group's row, so that
     two people added at once count each other."""
     _hold(session, _Group, group.id)
-    held = (
-        select(func.count()).select_from(_GroupMember).where(_GroupMember.group_id == group.id),
-        select(func.count())
-        .select_from(_GroupInvitation)
-        .where(_GroupInvitation.group_id == group.id),
-    )
-    if sum(session.scalar(query) or 0 for query in held) >= MAX_GROUP_MEMBERS:
+    members = _count(session, _GroupMember, _GroupMember.group_id == group.id)
+    invited = _count(session, _GroupInvitation, _GroupInvitation.group_id == group.id)
+    if members + invited >= MAX_GROUP_MEMBERS:
         raise GroupRefused(
             f"{group.name} has {MAX_GROUP_MEMBERS} members and invitations, the most a group "
             "may have: remove one first."
@@ -3273,9 +3256,7 @@ def _has_room(session: Session, person: _Person) -> bool:
     """Whether the person is in fewer than `MAX_GROUPS` groups, accepted or waiting. It holds
     the person's row, so that two groups added at once count each other."""
     _hold(session, _Person, person.id)
-    count = select(func.count()).select_from(_GroupMember)
-    count = count.where(_GroupMember.person_id == person.id)
-    return (session.scalar(count) or 0) < MAX_GROUPS
+    return _count(session, _GroupMember, _GroupMember.person_id == person.id) < MAX_GROUPS
 
 
 def _add_accepted(session: Session, group: _Group, login: str, now: datetime) -> None:
@@ -3329,10 +3310,8 @@ def _claim_groups(session: Session, person_id: int, email: str) -> None:
             continue
         # The delete is the check: an invitation another sign-in claimed, or a manager
         # withdrew, since it was read gives nothing.
-        taken = session.execute(
-            delete(_GroupInvitation).where(_GroupInvitation.id == invitation.id)
-        )
-        if not getattr(taken, "rowcount", 0):
+        taken = delete(_GroupInvitation).where(_GroupInvitation.id == invitation.id)
+        if not _changed(session.execute(taken)):
             continue
         if member is None:
             session.add(
@@ -3495,7 +3474,7 @@ def _holds(
     query = select(held.c.app_id).where(held.c.app_id == app_id)
     if role is not None:
         query = query.where(held.c.role == role)
-    return session.scalar(query.limit(1)) is not None
+    return _exists(session, query)
 
 
 def _membership(session: Session, person_id: int, app_id: int, role: str) -> _Membership | None:
