@@ -47,7 +47,7 @@ def test_a_row_never_names_one_that_is_gone(database: Database) -> None:
     # As when an app is deleted while another request shares it.
     gone = insert(Membership).values(person_id=sam.id, app_id=7, role="reader", created_at=NOW)
     with (
-        pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"),
+        pytest.raises(IntegrityError, match=r"(?i)foreign key constraint"),
         database._sessions.begin() as session,
     ):
         session.execute(gone)
