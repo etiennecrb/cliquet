@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("public_id", sa.String(20), nullable=False),
         sa.Column("app_id", sa.Integer(), nullable=False),
-        sa.Column("role", sa.String(40), nullable=True),
+        sa.Column("role", sa.String(), nullable=True),
         sa.Column("url", sa.String(2000), nullable=False),
         sa.Column("generation", sa.Integer(), nullable=False),
         sa.Column("made_by", sa.String(60), nullable=True),

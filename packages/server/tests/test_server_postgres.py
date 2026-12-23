@@ -20,6 +20,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, make_url, text
 
+from cliquet.tools import MAX_APP_NAME
 from cliquet_server.db import Base, Database, EmailTaken, Right, TokenLimit
 from cliquet_server.migrations import BASELINE, SCRIPTS, _config, migration_engine
 
@@ -114,6 +115,23 @@ def test_an_email_a_sign_in_verifies_meanwhile_is_taken(
             database.person_for("issuer", "kim", "one@example.com", "kim", NOW)
     assert [one.email for one in signed_in] == ["one@example.com"]
     assert database.person_by_login("kim") is None
+
+
+def test_the_longest_app_s_name_and_any_role_fit(database: Database) -> None:
+    # SQLite ignores a column's width. An app may name its roles with as many letters as it likes.
+    name, role = "a" * MAX_APP_NAME, "r" * 200
+    sam = database.person_for("issuer", "sam", "sam@example.com", "sam", NOW)
+    kim = database.person_for("issuer", "kim", "kim@example.com", "kim", NOW)
+    database.create_app("sam", name, NOW)
+    database.mark_published("sam", name, NOW)
+    database.make_group("family", NOW, by=sam.id)
+    database.share_with_group("sam", name, "family", role, NOW)
+    for email in ("kim@example.com", "new@example.com"):
+        database.share("sam", name, email, role, NOW)
+    assert database.accept_share(kim.id, "sam", name, NOW) == [role]
+    database.create_token(sam.id, "routine", NOW, [TokenLimit("sam", name, role)])
+    database.add_webhook("sam", name, role, "https://runner.example.com", NOW)
+    assert database.keep_error("sam", name, "err_1", NOW, "kim", role, "sell", "ValueError: no")
 
 
 def test_a_server_started_again_finds_what_it_kept(url: str, database: Database) -> None:

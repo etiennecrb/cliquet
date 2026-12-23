@@ -73,7 +73,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("group_id", sa.Integer(), nullable=False),
         sa.Column("app_id", sa.Integer(), nullable=False),
-        sa.Column("role", sa.String(40), nullable=False),
+        sa.Column("role", sa.String(), nullable=False),
         sa.Column("shared_by_id", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),

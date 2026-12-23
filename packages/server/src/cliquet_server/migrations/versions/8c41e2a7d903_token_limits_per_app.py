@@ -28,7 +28,7 @@ def upgrade() -> None:
         "token_limits",
         sa.Column("token_id", sa.Integer(), nullable=False),
         sa.Column("app_id", sa.Integer(), nullable=False),
-        sa.Column("role", sa.String(40), nullable=False),
+        sa.Column("role", sa.String(), nullable=False),
         # Named as a table made from the models names them.
         sa.PrimaryKeyConstraint("token_id", "app_id", name="token_limits_pkey"),
         sa.ForeignKeyConstraint(["token_id"], ["tokens.id"], name="token_limits_token_id_fkey"),
