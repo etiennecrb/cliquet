@@ -80,7 +80,7 @@ Both run each owner's apps in a Docker container of their own: see [Docker conta
         docker compose up -d
         ```
 
-        Open `http://127.0.0.1:8800/`. Only this machine can reach it. If the page says the server has no sign-in provider, `CLIQUET_DEV_LOGIN` is empty: set it, as [Change a setting](#change-a-setting) shows.
+        Open `http://127.0.0.1:8800/`. Only this machine can reach it. If the page says **No web pages here**, `CLIQUET_DEV_LOGIN` is empty: set it, as [Change a setting](#change-a-setting) shows.
 
     === "Public"
 
