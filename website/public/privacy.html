@@ -67,7 +67,7 @@
     <p>This notice is for the Cliquet service at <a href="https://app.cliquet.dev">app.cliquet.dev</a>,
       a free service that anyone may sign up for. The website, cliquet.dev, only counts its page views, with no cookies: see its
       <a href="/legal">legal notice</a>.</p>
-    <p>Last updated: 13 December 2026</p>
+    <p>Last updated: 23 December 2026</p>
 
     <h2>Who keeps your data</h2>
     <p>Étienne Corbillé keeps it, as the controller. He is a private person, acting in a personal
@@ -112,7 +112,10 @@
         when it was made, and when its last call went, how it went, and since when its calls
         fail. Its secret is never kept. A call carries none of the app's data: only the app's
         name, with its owner's login, the role, and how much work waits, never what it is.</li>
-      <li>The emails you invite to an app, so the person invited can accept.</li>
+      <li>The emails you invite to an app or a group, so the person invited can accept.</li>
+      <li>Your groups: each one's name, who made it, its members and which of them manage it,
+        with when each was invited and accepted, and the apps shared with it. This is so an app
+        shared with a group reaches each of its members.</li>
       <li>When you last used your apps, so your sandbox can start ahead of time.</li>
       <li>How long your apps' code ran each month, so that each account, and the whole
         service, stays within its monthly share of the sandboxes.</li>
@@ -160,6 +163,7 @@
       <li>An inbox item, with its files, for as long as the app exists, done or not, so the
         same item is never taken twice.</li>
       <li>A webhook, until its owner deletes it, or the app.</li>
+      <li>A group, until a manager deletes it or its last member leaves it.</li>
       <li>How long your apps' code ran, for the current month and the one before. It stays
         that long after your account is deleted, without your email or your identity.</li>
       <li>The daily snapshots of the server's disk, 5 days. So a deleted item can live on in a
@@ -176,8 +180,11 @@
         other's.</li>
       <li>An effect is seen by the app's owner and by the roles that may perform it.</li>
       <li>An inbox item is seen by the app's owner and by the roles that handle its kind. Whoever
-        adds one sees only its key and status after that.</li>
+        adds one sees its subject, its files' names and its status on the app's inbox page until
+        it is done, and only its key and status after that.</li>
       <li>An app's webhooks are seen by its owner only.</li>
+      <li>A group's members see its name, each other's logins, which of them manage it, and the
+        apps shared with it. Only its managers see the emails invited to it.</li>
       <li>A token limited to one app and one role reaches only that.</li>
     </ul>
     <p>The operator of the server can technically read every app on it. He looks only to fix a
@@ -192,7 +199,8 @@
         at any time.</li>
       <li>To delete your account, open the page your login opens at the bottom of the console's
         menu. It deletes your apps, with their data and history, your drafts, your tokens, your
-        shares and every access you hold. Only your login stays, reserved, and your name in the
+        shares, your place in your groups and every access you hold. Only your login stays,
+        reserved, and your name in the
         history of the apps of others you changed. Your identity at Clerk, which signs you in,
         stays until you ask: write to
         <a href="mailto:hello@cliquet.dev">hello@cliquet.dev</a> to have it deleted too.</li>
