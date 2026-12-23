@@ -12,6 +12,7 @@ from cliquet_server.diffs import LONG_LINE, FileDiff, change_entry, read_diff
 from cliquet_server.executor import SandboxError
 from cliquet_server.manifest import label, rule_texts, title, tool_rows
 from cliquet_server.repos import Publish, remark_of
+from cliquet_server.roles import NO_ROLE
 from cliquet_server.tooling import OPEN_PAGE
 
 from .errors import BuilderError
@@ -149,7 +150,7 @@ class Describing:
         page = self.workshop.web_url(login, app)
         return {
             "web_url": page,
-            "web_urls": {role: f"{page}/{role}" for role in roles} if roles else {"-": f"{page}/-"},
+            "web_urls": {role: f"{page}/{role}" for role in roles or [NO_ROLE]},
             **endpoints,
             "tokens_url": f"{base}{tokens_link(login, app)}",
             "download_url": self._download_url(login, app),

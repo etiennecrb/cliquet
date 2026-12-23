@@ -56,6 +56,7 @@ from cliquet_server.db import (
 )
 from cliquet_server.identity import login_problem
 from cliquet_server.limiter import Limited, Limits, admitted, logged, why
+from cliquet_server.roles import role_of
 
 _log = logging.getLogger(__name__)
 
@@ -479,7 +480,7 @@ def _group(group: GroupInfo) -> dict[str, Any]:
             {
                 "app": f"{one.login}/{one.name}",
                 "owner": one.login,
-                "role": None if one.role == "-" else one.role,
+                "role": role_of(one.role),
             }
             for one in group.shares
         ],
@@ -493,8 +494,7 @@ def _token(info: TokenInfo) -> dict[str, Any]:
     apps = None
     if info.limits is not None and info.group is None:
         apps = [
-            {"app": f"{one.login}/{one.name}", "role": None if one.role == "-" else one.role}
-            for one in info.limits
+            {"app": f"{one.login}/{one.name}", "role": role_of(one.role)} for one in info.limits
         ]
     return {
         "id": info.public_id,
