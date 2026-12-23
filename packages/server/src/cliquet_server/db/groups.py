@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from cliquet_server.identity import login_problem
+from cliquet_server.roles import roles_called
 
 from .infos import (
     GroupInfo,
@@ -350,11 +351,7 @@ class GroupRecords(Records):
         the roles taken back: none when nothing was shared. `role` is read as `share_with_group`
         keeps it, and member, as people read `-`, the one role of an app without roles, is
         that one too."""
-        roles = None
-        if role is not None:
-            # Kept stripped; an empty one matches nothing, as before.
-            role = role.strip()
-            roles = {role, "-"} if role == "member" else {role}
+        roles = None if role is None else roles_called(role)
         with self._sessions.begin() as session:
             app = owned_app(session, owner_login, app_name)
             row = _group_row(session, group)

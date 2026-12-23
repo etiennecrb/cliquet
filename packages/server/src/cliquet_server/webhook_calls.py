@@ -42,6 +42,7 @@ from cliquet_server.arguments import chosen_role
 from cliquet_server.db import AppInfo, WebhookInfo
 from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
+from cliquet_server.roles import role_of
 from cliquet_server.settings import Settings
 from cliquet_server.webhooks import (
     TIMEOUT,
@@ -538,9 +539,7 @@ async def make_webhook(
         raise Refused(checked.message)
     add = apps.database.add_webhook
     made = await anyio.to_thread.run_sync(
-        partial(
-            add, login, name, None if chosen == "-" else chosen, given, apps.now(), made_by=made_by
-        )
+        partial(add, login, name, role_of(chosen), given, apps.now(), made_by=made_by)
     )
     if calls is not None:
         calls.refresh(login, name)
