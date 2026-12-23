@@ -78,7 +78,7 @@ uv run pytest              # full suite (~2–3 min on 8 cores); definition of d
 uv run pytest -n 0         # one process, for debugging shared state
 ```
 
-`pytest-xdist` is configured with `-n auto --dist loadgroup`. Browser and `slow` tests share one worker because they compete for CPU; the other tests use all workers. The markers are declared in `pyproject.toml`: `browser` starts a browser or preview server, `sandbox` builds or runs app code in a real sandbox, and `slow` takes several seconds or more. Use `uv run pytest --durations=10` when adding a slow test.
+`pytest-xdist` is configured with `-n auto`: each worker takes tests of every kind, so several browsers and sandboxes may run at once, and no test may count on an idle machine. The markers are declared in `pyproject.toml`: `browser` starts a browser or preview server, `sandbox` builds or runs app code in a real sandbox, and `slow` takes several seconds or more. Use `uv run pytest --durations=10` when adding a slow test.
 
 ## Coding conventions
 
