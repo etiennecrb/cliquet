@@ -23,9 +23,9 @@ from cliquet_server.db import AppInfo, Database, HeldRole, PersonInfo, Right, ma
 from cliquet_server.executor import SandboxError
 from cliquet_server.icons import icon_svg
 from cliquet_server.limiter import Limits, counted, why
-from cliquet_server.manifest import accent, icon, label, letter, title, view_label
+from cliquet_server.manifest import accent, icon, label, letter, title, tool_rows, view_label
 from cliquet_server.pages import problem, render
-from cliquet_server.roles import groups_through, role_label, roles_by_app
+from cliquet_server.roles import NO_ROLE, groups_through, role_label, role_of, roles_by_app
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import days_left, reminder
 from cliquet_server.web_sign_in import WebAuth
@@ -42,6 +42,12 @@ _SETTINGS_TABS = (
     ("/groups", "Groups"),
     ("/account", "Account"),
 )
+# The kinds of tools an app has, in the order the console shows them.
+_TOOL_KINDS = [
+    ("action", "Actions", "Change the data. Each change is checked against the rules, then kept."),
+    ("query", "Queries", "Answer questions. They read the data and change nothing."),
+    ("view", "Screens", "What people see, on the app's pages and in a conversation."),
+]
 
 
 def content_length(headers: Mapping[str, str]) -> int | None:
@@ -486,6 +492,34 @@ def readable_size(size: int) -> str:
 def app_label(info: AppInfo) -> str:
     """An app's name as people read it: the title it gave, or its name as a page shows it."""
     return info.title or label(info.name)
+
+
+def tool_kinds(
+    tools: list[dict[str, Any]], roles: list[str], role: str | None
+) -> list[dict[str, Any]]:
+    """The app's tools grouped by kind. A screen links to its preview, as the chosen role or
+    the first role that sees it."""
+    kinds = []
+    for kind, heading, sentence in _TOOL_KINDS:
+        rows = [tool for tool in tools if tool["kind"] == kind]
+        for row in rows:
+            allowed = row["roles"] or roles or [NO_ROLE]
+            first = next((one for one in roles or [NO_ROLE] if one in allowed), None)
+            row["preview_role"] = role or first
+        kinds.append({"kind": kind, "title": heading, "sentence": sentence, "tools": rows})
+    return kinds
+
+
+def role_uses(live: Live, role: str) -> str:
+    """What a role may use, counted by kind: "3 actions, 4 queries, 3 screens"."""
+    manifest = live.runtime.manifest
+    tools = tool_rows(manifest, role_of(role))
+    uses = [
+        f"{len(kind['tools'])} {kind['title'].lower()}"
+        for kind in tool_kinds(tools, list(manifest["roles"]), None)
+        if kind["tools"]
+    ]
+    return ", ".join(uses) or "no tool"
 
 
 def view_labels(manifest: Mapping[str, Any]) -> dict[str, str]:
