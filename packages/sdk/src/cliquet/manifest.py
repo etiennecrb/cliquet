@@ -963,7 +963,7 @@ def _claimables(app: App, file: str, problems: list[Problem]) -> list[dict[str, 
             }
         )
     names = [kind.name for kind in app.claimables if isinstance(kind.name, str)]
-    for name in sorted({name for name in names if names.count(name) > 1}):
+    for name in _repeated(names):
         problems.append(Problem(file, f"two kinds of claim are named {name!r}. Rename one."))
     return kinds
 
@@ -1022,7 +1022,7 @@ def _inbox(
             }
         )
     names = [kind.name for kind in app.inbox_kinds if isinstance(kind.name, str)]
-    for name in sorted({name for name in names if names.count(name) > 1}):
+    for name in _repeated(names):
         problems.append(Problem(file, f"two kinds of item are named {name!r}. Rename one."))
     return kinds, claimables
 
@@ -1516,13 +1516,17 @@ def _check_names(app: App, file: str, problems: list[Problem]) -> None:
                 f"{room} characters."
             )
             problems.append(Problem(where, message))
-    for name in sorted({n for n in tools if tools.count(n) > 1}):
+    for name in _repeated(tools):
         message = f"two actions, queries or views are named {name!r}. Rename one."
         problems.append(Problem(file, message))
     for name in sorted(filter(reserved, set(tools))):
         message = f"{name!r} starts with {PREFIX}, {KEPT}. Rename the function."
         problems.append(Problem(file, message))
-    descriptions = [i.description for i in app.invariants]
-    for d in sorted({d for d in descriptions if descriptions.count(d) > 1}):
-        message = f"two invariants are described as {d!r}. Make each description unique."
+    for description in _repeated([rule.description for rule in app.invariants]):
+        message = f"two invariants are described as {description!r}. Make each description unique."
         problems.append(Problem(file, message))
+
+
+def _repeated(names: list[str]) -> list[str]:
+    """The names given more than once, each once, sorted."""
+    return sorted({name for name in names if names.count(name) > 1})
