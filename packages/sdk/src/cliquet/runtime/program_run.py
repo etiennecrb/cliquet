@@ -138,6 +138,8 @@ class ProgramRun:
     """The action calls that changed its data, in order, as its answer lists them."""
     commits: list[str] = field(default_factory=list, init=False)
     """The commit each of its `calls` made."""
+    files: set[str] = field(default_factory=set, init=False)
+    """The data files its `calls` changed."""
     taken: set[FileKey] = field(default_factory=set, init=False)
     """The files its `calls` took."""
     acted: list[str] = field(default_factory=list, init=False)
@@ -194,6 +196,7 @@ class ProgramRun:
         if outcome.commit is not None:
             self.calls.append({"action": write.label, "arguments": write.arguments})
             self.commits.append(outcome.commit)
+            self.files.update(outcome.files)
             self._rely(outcome.relied, outcome.unheld)
             if self.one_change:
                 self._change(write.reverts, outcome)

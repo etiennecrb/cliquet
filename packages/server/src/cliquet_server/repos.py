@@ -15,7 +15,7 @@ from cliquet.commits import ACTION, CALLER, RESTORES, VERSION, Entry, trailer_fo
 from cliquet.files import Kind, kind_of
 from cliquet.sandbox import version_id
 from cliquet.scaffold import IGNORE
-from cliquet.store import GIT_FLAGS, OBJECT_FORMAT, GitStore
+from cliquet.store import GIT_FLAGS, OBJECT_FORMAT, GitStore, Gone
 from cliquet.tools import PUBLISH
 from cliquet.undo import undo_files
 
@@ -66,7 +66,7 @@ class AppRepo:
         """The current commit, or None when there is no repository or no commit yet."""
         if not self.exists():
             return None
-        return GitStore(self.folder).head()
+        return GitStore(self.folder, make=False).head()
 
     def published(self) -> str | None:
         """The commit that made the live version live: the last publish HEAD holds."""
@@ -99,7 +99,10 @@ class AppRepo:
         return publishes
 
     def data_store(self) -> GitStore:
-        """The app's data, as git keeps it, with its history."""
+        """The app's data, as git keeps it, with its history. Raises `Gone` when there is no
+        repository, rather than make its folder, which an app may be moving back to."""
+        if not self.exists():
+            raise Gone
         return GitStore(self.folder / "data")
 
     def restored_data(self, commit: str, at: str) -> dict[str, bytes]:
@@ -164,7 +167,7 @@ class AppRepo:
         if head is None:
             return {}
         paths = tuple(path for path in self._paths(head) if kind_of(path) in _CODE)
-        return GitStore(self.folder).read(head, paths)
+        return GitStore(self.folder, make=False).read(head, paths)
 
     def version(self) -> str:
         """The version the code at HEAD makes."""
@@ -257,6 +260,15 @@ class AppRepo:
 def _inside(folder: str, paths: list[str]) -> list[str]:
     """The paths under `folder`, such as `data/`, without it, sorted."""
     return sorted(path.removeprefix(folder) for path in paths if path.startswith(folder))
+
+
+def sync_folder(folder: Path) -> None:
+    """Flush to the disk which names a folder holds, such as one just renamed into it."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def changed(old: dict[str, bytes], new: dict[str, bytes]) -> dict[str, bytes | None]:

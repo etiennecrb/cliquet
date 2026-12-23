@@ -667,7 +667,7 @@ class AppServer:
         """`run` a call of `name`, of `kind`, and turn what went wrong into an answer, as
         `_run` does: a fault it leaves to its caller."""
         try:
-            with self.runtime.app.until_deleted():
+            with self.runtime.app.until_gone():
                 result = run()
         except (NoSuchTransaction, TransactionEnded) as e:
             # About the transaction itself, which the answer already names.

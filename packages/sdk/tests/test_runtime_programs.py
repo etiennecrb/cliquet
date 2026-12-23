@@ -3,6 +3,7 @@ moved. The programs are Python functions, run by `FunctionInterpreter`."""
 
 import threading
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FunctionType
@@ -43,6 +44,7 @@ from cliquet.runtime import (
     Runtime,
     data_version,
 )
+from cliquet.store import GitFailed, GitStore, Gone
 from cliquet.tools import BUILT_IN
 
 # The code is the function's: the interpreter runs it whatever `code` says.
@@ -949,6 +951,119 @@ def test_a_program_that_acted_isn_t_run_again(rt: Runtime) -> None:
     assert lost.acted == ("begin_transaction",) and lost.calls == []
     assert interpreter.runs == 1 and branches(rt) == [] and rt.transactions.any_open()
     rt.close()
+
+
+# ---------------------------------------------------------------- The app moves meanwhile
+
+
+class Moves(FunctionInterpreter):
+    """An interpreter during whose run, once the program made its calls, the app's repository
+    goes to another address."""
+
+    def __init__(self, function: FunctionType, rt: Runtime) -> None:
+        super().__init__(function)
+        self.folder = rt.store.root
+
+    def run(self, person: str, program: Program, answer: Any) -> Ended:
+        ended = super().run(person, program, answer)
+        self.folder.rename(self.folder.with_name("moved"))
+        return ended
+
+
+def test_a_kept_program_is_answered_so_though_the_app_moves_before_its_cleanup(
+    rt: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    here, there = rt.store.root, rt.store.root.with_name("moved")
+    real = GitStore.drop
+
+    def drop(self: GitStore, ref: str) -> None:
+        # The write lock was let go: a move that waited for it comes first.
+        here.rename(there)
+        real(self, ref)
+
+    monkeypatch.setattr(GitStore, "drop", drop)
+    done = execute(rt, notes_two)
+    assert isinstance(done, Executed)
+    assert done.commit == git(there, "rev-parse", "HEAD").strip()
+    assert not here.exists()
+    assert ["could not drop refs/app/programs/" in one.getMessage() for one in caplog.records] == [
+        True
+    ]
+
+
+def test_a_cleanup_that_fails_never_replaces_a_kept_program_s_answer(
+    rt: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def drop(self: GitStore, ref: str) -> None:
+        raise GitFailed("git update-ref failed: the ref is locked")
+
+    monkeypatch.setattr(GitStore, "drop", drop)
+    done = execute(rt, notes_two)
+    assert isinstance(done, Executed) and done.commit == rt.store.head()
+    rt.close()
+
+
+def test_a_program_in_a_transaction_says_what_stays_when_the_app_moves(rt: Runtime) -> None:
+    transaction = rt.begin(OWNER)
+    there = rt.store.root.with_name("moved")
+    kept = rt.execute(OWNER, PROGRAM, Moves(notes_two, rt), person="sam", transaction=transaction)
+    assert isinstance(kept, Executed) and kept.transaction == transaction
+    assert kept.files == ["extra/notes.txt"] and len(kept.calls) == 2
+    there.rename(rt.store.root)
+
+    def stops(app: Any) -> None:
+        app.append(line="one")
+        app.append(line="")
+
+    stopped = rt.execute(OWNER, PROGRAM, Moves(stops, rt), person="sam", transaction=transaction)
+    assert isinstance(stopped, NotKept) and stopped.failed.kind == REFUSED and stopped.stayed
+    there.rename(rt.store.root)
+    assert len(called(rt, transaction)) == 3
+    rt.close()
+
+
+def test_a_program_that_acted_is_told_so_when_the_app_moves(rt: Runtime) -> None:
+    def begins(app: Any, cliquet: Any) -> Any:
+        return cliquet.begin_transaction()
+
+    told = rt.execute(OWNER, PROGRAM, Moves(begins, rt), person="sam")
+    assert isinstance(told, NotKept) and told.failed == runtime.GONE_RUN
+    assert told.acted == ("begin_transaction",)
+
+
+def test_a_program_stops_at_the_call_that_waited_while_the_app_moved(
+    rt: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, real = rt.store.root, GitStore.write_lock
+    caught: list[Exception] = []
+
+    def write_lock(self: GitStore) -> AbstractContextManager[None]:
+        # The move held it meanwhile.
+        here.rename(here.with_name("moved"))
+        return real(self)
+
+    def begins(app: Any, cliquet: Any) -> None:
+        monkeypatch.setattr(GitStore, "write_lock", write_lock)
+        try:
+            cliquet.begin_transaction()
+        except Exception as error:
+            caught.append(error)
+
+    with pytest.raises(Gone, match="moved to another address or deleted meanwhile"):
+        rt.execute(OWNER, PROGRAM, FunctionInterpreter(begins), person="sam")
+    assert caught == []
+
+
+def test_a_program_whose_app_moved_before_it_was_kept_is_told_it_changed_nothing(
+    rt: Runtime,
+) -> None:
+    there = rt.store.root.with_name("moved")
+    before = rt.store.head()
+    with pytest.raises(Gone, match="moved to another address or deleted meanwhile"):
+        rt.execute(OWNER, PROGRAM, Moves(notes_two, rt), person="sam")
+    assert git(there, "rev-parse", "HEAD").strip() == before
+    with pytest.raises(Gone, match="moved to another address or deleted meanwhile"):
+        rt.query_json(OWNER, "lines", {})
 
 
 # ---------------------------------------------------------------- File arguments

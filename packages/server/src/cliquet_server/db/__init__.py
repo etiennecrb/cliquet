@@ -45,6 +45,7 @@ from .refusals import (
     LoginRefused,
     LoginTaken,
     MakerExpiring,
+    MoveRefused,
     TokenExpired,
 )
 from .tables import MAX_WEBHOOK_STATUS, Base
@@ -77,6 +78,7 @@ __all__ = [
     "LoginRefused",
     "LoginTaken",
     "MakerExpiring",
+    "MoveRefused",
     "PendingShare",
     "PersonGroup",
     "PersonInfo",

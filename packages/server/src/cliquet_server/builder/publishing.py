@@ -297,7 +297,7 @@ class Publishing:
         try:
             return self.apps.live(login, app)
         except UnknownApp as error:
-            raise BuilderError(f"{app} went live, then was deleted.") from error
+            raise BuilderError(f"{app} went live, then was deleted or moved.") from error
         except AppStarting as error:
             raise BuilderError(
                 f"{app} went live, and is starting again. Don't publish again: call "

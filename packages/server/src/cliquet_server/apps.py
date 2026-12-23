@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -28,12 +29,13 @@ from cliquet.store import Moved
 from cliquet.tools import MAX_APP_NAME, view_problems
 from cliquet_server.candidate import Candidate, Migrated, PublishRefused, check_given
 from cliquet_server.clock import utc_now
-from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo, Right
+from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, MoveRefused, PersonInfo, Right
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, Executor, SandboxClient, SandboxError
 from cliquet_server.limiter import Once
 from cliquet_server.manifest import shown
-from cliquet_server.repos import AppRepo
+from cliquet_server.moves import Address, Moves, MoveUnsettled
+from cliquet_server.repos import AppRepo, sync_folder
 from cliquet_server.sandbox_time import OverBudget, SandboxTime
 from cliquet_server.settings import Settings
 from cliquet_server.sign_in import Notices
@@ -128,6 +130,8 @@ class Apps:
         self.executor = executor
         self._clock = clock or utc_now
         self.meter = meter
+        # The notes of the moves to other accounts under way.
+        self.moves = Moves(settings.data_dir / "moves", database, self.repo)
         # What every surface tells a person once, as they come next, such as a sign-in's news.
         self.notices = Notices()
         self._cache: dict[tuple[str, str], Live] = {}
@@ -670,6 +674,7 @@ class Apps:
         info = self.database.app(login, name)
         if info is None or info.published_at is None:
             raise UnknownApp(f"{login} has no published app called {name}")
+        self.settle(login, name)
         repo = self.repo(login, name)
         head = repo.head()
         code = repo.code(head)
@@ -785,6 +790,12 @@ class Apps:
         info = self.database.app(login, name)
         if info is None:
             raise UnknownApp(f"{login} has no app called {name}")
+        try:
+            # Else it would make a repository where the app's own, away, goes back.
+            with self.moves.settled((login, name)):
+                pass
+        except MoveUnsettled as unsettled:
+            raise PublishRefused([str(unsettled)]) from None
         repo = self.repo(login, name)
         # A first publish cut off before the registry kept it leaves a repository nobody could
         # use: the next one is the first again, on top of it. One whose data people changed is
@@ -883,12 +894,131 @@ class Apps:
                 client = found
         with self._locks[login, name]:
             self._stop_serving(login, name)
-            # Before the sandbox stops its workers: a call that fails for it is then told why.
-            self.repo(login, name).delete()
+            # With the folder of a move cut off back first, so that it goes too.
+            with self.moves.settled((login, name)):
+                # Before the sandbox stops its workers: a call that fails for it is then told why.
+                self.repo(login, name).delete()
             if client is not None:
                 with contextlib.suppress(SandboxError), self.busy(login):
                     client.delete_app(login, name)
             self.database.delete_app(login, name)
+
+    def create(
+        self,
+        login: str,
+        name: str,
+        now: datetime,
+        *,
+        email: str | None = None,
+        made_for_group: str | None = None,
+    ) -> None:
+        """Make the rows of a new app, as `Database.create_app` does: the one way to, since it
+        never takes the address of a move cut off, whose folder may wait there. Raises
+        `MoveUnsettled` when it can't settle that move first, or when files with no note wait
+        there: its first publish would go on from their history, and deleting it take them."""
+        with self.moves.settled((login, name)):
+            if self.database.app(login, name) is None and os.path.lexists(
+                self.repo(login, name).folder
+            ):
+                raise MoveUnsettled(
+                    f"Files are left where {login}/{name} would go: use another name."
+                )
+            self.database.create_app(login, name, now, email=email, made_for_group=made_for_group)
+
+    def move(self, login: str, name: str, to: str, new_name: str) -> AppInfo:
+        """Give a published app, with its data and history, to the account `to`, under
+        `new_name`, and say where it is now. It starts again there, for its new owner, at its
+        next call. The sandboxes are left alone: the old owner's keeps the versions it built.
+
+        A refusal or a failure changes nothing. A stop at any moment leaves the app whole once
+        the server starts again, at its old address or at its new one, by the note the move
+        leaves (`Moves`): the same move asked again does it, or raises `UnknownApp` once it was
+        done. Raises `UnknownApp` and `MoveRefused`.
+        """
+        old, new = (login, name), (to, new_name)
+        here = self.repo(*old)
+        with contextlib.ExitStack() as held:
+            # In one order, so that two moves never wait for each other.
+            for key in sorted({old, new}):
+                held.enter_context(self._locks[key])
+            with self.moves.settled(old, new):
+                # What an earlier move cut off took goes back first, before its lock is taken.
+                pass
+            if here.exists():
+                # A change under way lands first, and one that waits finds the app gone. Before
+                # the database's rows are held, since a change may write there.
+                held.enter_context(here.data_store().write_lock())
+            held.enter_context(self.moves.settled(old, new))
+            moved = self._moved(old, new)
+            self._stop_serving(*old)
+            # A start that failed there, before the app came.
+            self._stop_serving(*new)
+            _log.info("moved %s/%s to %s/%s", *old, *new)
+            with _logged("the note of a move that was done wasn't removed"):
+                self.moves.settle(old, new)
+            return moved
+
+    def _moved(self, old: Address, new: Address) -> AppInfo:
+        """Move the app's rows and its files, and say where it is now, as `move` does. Expects
+        both apps' locks and the notes'."""
+        noted = False
+
+        def move_files() -> None:
+            nonlocal noted
+            self._may_move(old, new)
+            # Before it is written: one that fails may be there all the same.
+            noted = True
+            self.moves.note(old, new)
+            self._move_folder(old, new)
+
+        try:
+            moved = self.database.move_app(*old, *new, move_files)
+        except Exception:
+            moved = self._cut_off(old, new) if noted else None
+            if moved is None:
+                raise
+        if moved is None:
+            raise UnknownApp(f"{old[0]} has no app called {old[1]}")
+        return moved
+
+    def _may_move(self, old: Address, new: Address) -> None:
+        """Raise `MoveRefused` unless the app's files are at its old address, and nothing is at
+        its new one."""
+        if not self.repo(*old).exists():
+            # Whatever is at the new address isn't this app's: a move cut off was settled.
+            raise MoveRefused(
+                f"The files of {'/'.join(old)} aren't on this server, so it can't move: "
+                "whoever runs this server can put them back from a backup."
+            )
+        if os.path.lexists(self.repo(*new).folder):
+            raise MoveRefused(f"Files are left where {'/'.join(new)} would go: give another name.")
+
+    def _move_folder(self, old: Address, new: Address) -> None:
+        """Rename the app's folder, on the disk before the rows are, so that a power cut never
+        leaves the rows ahead of it."""
+        here, there = self.repo(*old).folder, self.repo(*new).folder
+        there.parent.mkdir(parents=True, exist_ok=True)
+        here.rename(there)
+        for folder in {here.parent, there.parent, there.parent.parent}:
+            sync_folder(folder)
+
+    def _cut_off(self, old: Address, new: Address) -> AppInfo | None:
+        """Settle a move that failed after its note, whose rows may be kept all the same, as
+        when the database's answer was lost: the app where it moved, or None when it is back.
+        When the rows can't be read, the note stays, and whatever needs either address next
+        settles it. Expects both apps' locks and the notes'."""
+        # Never served on from files that may be elsewhere.
+        self._stop_serving(*old)
+        with _logged("a move that failed isn't settled yet"):
+            if self.moves.settle(old, new):
+                return self.database.app(*new)
+        return None
+
+    def settle(self, login: str, name: str) -> None:
+        """Settle a move of this app that was cut off, if one was, before it is read. One that
+        can't be is logged, and the app stays as it is."""
+        with _logged(f"a move of {login}/{name} isn't settled"), self.moves.settled((login, name)):
+            pass
 
     def import_folder(
         self, folder: Path, login: str, name: str | None = None, *, email: str | None = None
@@ -919,14 +1049,15 @@ class Apps:
                 if path.is_file() and "__pycache__" not in parts:
                     data[path.relative_to(data_folder).as_posix()] = path.read_bytes()
         new_owner = self.database.person_by_login(login) is None
-        self.database.create_app(login, name, self._clock(), email=email)
+        self.create(login, name, self._clock(), email=email)
         if new_owner:
             self.database.grant(login, Right.BUILD)
         try:
             return self.publish(login, name, code, note=f"Imported from {folder.name}", data=data)
         except BaseException:
-            self.database.delete_app(login, name)
+            # The row last: no app is made or moved at the address while it has one.
             self.repo(login, name).delete()
+            self.database.delete_app(login, name)
             if new_owner:
                 self.database.withdraw(login, Right.BUILD)
             raise
@@ -986,3 +1117,12 @@ def _outcome[T](start: Future[T]) -> T:
     if error is None:
         return start.result()
     raise error.with_traceback(None)
+
+
+@contextlib.contextmanager
+def _logged(what: str) -> Generator[None]:
+    """Log what the block raises as unexpected, and go on."""
+    try:
+        yield
+    except Exception:
+        _log.exception("unexpected: %s", what)

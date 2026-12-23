@@ -112,6 +112,11 @@ LOST = "Lost"
 LOST_RUN = Failed(
     LOST, "The sandbox lost the program while it ran, as when it restarts.", None, None
 )
+# What a program is answered whose app went to another address, or was deleted, while it ran,
+# once it did something that stays.
+GONE_RUN = Failed(
+    LOST, "The app was moved to another address or deleted while the program ran.", None, None
+)
 
 
 def history_entry(entry: Entry) -> dict[str, Any]:

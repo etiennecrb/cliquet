@@ -17,7 +17,7 @@ from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.candidate import PublishRefused
 from cliquet_server.clock import utc_now
-from cliquet_server.db import AppExists, Database, Forgotten, Right, open_database
+from cliquet_server.db import AppExists, Database, Forgotten, MoveRefused, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import Settings, SettingsError, has_web_sign_in
@@ -178,7 +178,14 @@ def _import(folder: Path, owner: str, name: str | None, email: str | None) -> in
         with _apps(settings, database) as apps:
             try:
                 live = apps.import_folder(folder, owner, name, email=email)
-            except (BuildProblems, PublishRefused, AppExists, ValueError, SandboxError) as error:
+            except (
+                BuildProblems,
+                PublishRefused,
+                AppExists,
+                MoveRefused,
+                ValueError,
+                SandboxError,
+            ) as error:
                 _fail_import(error)
                 return 1
     _print_imported(settings, live)

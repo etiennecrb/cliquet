@@ -26,7 +26,7 @@ from cliquet.execution import (
 )
 from cliquet.functions import app_functions
 from cliquet.outcomes import Changes, Committed, InvalidArguments, Refusal
-from cliquet.store import GitFailed, StoreError
+from cliquet.store import GitFailed, Gone, StoreError
 from cliquet.tools import (
     APP,
     ASK_FOR_FILE,
@@ -580,10 +580,10 @@ def _refused(refusal: Refusal) -> Refused:
 @contextmanager
 def _wrong_for_the_store() -> Generator[None]:
     """What the store says of a commit or a transaction it can't use is about the arguments. A
-    git command that failed isn't, and stops the program."""
+    git command that failed isn't, nor an app that went, and stops the program."""
     try:
         yield
-    except GitFailed:
+    except GitFailed, Gone:
         raise
     except StoreError as error:
         raise InvalidArguments(str(error)) from error

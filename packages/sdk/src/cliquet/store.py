@@ -108,6 +108,16 @@ class Moved(StoreError):
     """HEAD moved since the change was checked: someone else committed meanwhile."""
 
 
+class Gone(StoreError):
+    """The repository isn't where it was: its app was moved to another address, or deleted."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the app was moved to another address or deleted meanwhile, so this call changed "
+            "nothing. List your apps to find it."
+        )
+
+
 @dataclass(frozen=True)
 class Changed:
     """A data file one commit changed, with how many lines it added and removed: None for
@@ -127,9 +137,16 @@ class Tip:
 
 
 class GitStore:
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, *, make: bool = True) -> None:
+        """The data in `data_dir`, made when it is missing, or not without `make`. The folder it
+        is in is never made: an app that moves to another address meanwhile would leave one
+        behind. Raises `Gone` when either isn't there."""
         self.data_dir = data_dir.resolve()
-        self.data_dir.mkdir(parents=True, exist_ok=True)
+        if make:
+            try:
+                self.data_dir.mkdir(exist_ok=True)
+            except FileNotFoundError:
+                raise Gone from None
         self.root = Path(self._git("rev-parse", "--show-toplevel", cwd=self.data_dir).strip())
         self.git_dir = Path(self._git("rev-parse", "--absolute-git-dir").strip())
         self.prefix = self.data_dir.relative_to(self.root.resolve()).as_posix()
@@ -147,13 +164,19 @@ class GitStore:
         input: bytes | None = None,
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(
-            [*_GIT, *args],
-            cwd=cwd or self.root,
-            input=input,
-            capture_output=True,
-            env={**_environment(), **(env or {})},
-        )
+        folder = cwd or self.root
+        try:
+            return subprocess.run(
+                [*_GIT, *args],
+                cwd=folder,
+                input=input,
+                capture_output=True,
+                env={**_environment(), **(env or {})},
+            )
+        except FileNotFoundError:
+            if folder.is_dir():
+                raise
+            raise Gone from None
 
     def _git_bytes(
         self,
@@ -193,7 +216,8 @@ class GitStore:
     # Reading
 
     def exists(self) -> bool:
-        """Whether the repository is still there: that of an app deleted since is not."""
+        """Whether the repository is still there: that of an app moved to another address, or
+        deleted, since is not."""
         return self.git_dir.is_dir()
 
     def head(self, ref: str = "HEAD") -> str | None:
@@ -364,7 +388,8 @@ class GitStore:
     @contextmanager
     def write_lock(self) -> Generator[None]:
         """Hold the app's write lock, which a write that touches the working tree, the index
-        or a ref takes first. Not reentrant: it waits for itself."""
+        or a ref takes first. Not reentrant: it waits for itself. Raises `Gone` when the
+        repository was moved or deleted, even while this waited for the lock."""
         with _file_lock(self.git_dir / "app.lock"):
             yield
 
@@ -458,7 +483,7 @@ class GitStore:
         # write builds one, and the record refs keep the commits they name.
         try:
             packed = self._run("-c", "gc.autoDetach=false", "gc", "-q")
-        except OSError as error:
+        except (OSError, Gone) as error:
             _log.warning("could not run git gc in %s: %s", self.root, error)
             return False
         if packed.returncode == 0:
@@ -492,7 +517,10 @@ class GitStore:
 
     def _loose_objects(self) -> int:
         """How many loose objects the repository holds, or 0 when git can't say."""
-        counted = self._run("count-objects", "-v")
+        try:
+            counted = self._run("count-objects", "-v")
+        except Gone:
+            return 0
         for line in counted.stdout.decode().splitlines():
             name, _, value = line.partition(": ")
             if name == "count" and value.isdigit():
@@ -826,10 +854,19 @@ def scratch_repository(root: Path, files: dict[str, bytes], when: datetime | Non
 
 @contextmanager
 def _file_lock(path: Path) -> Generator[None]:
-    """Hold a lock on `path`, across this process's threads and every other process."""
-    with open(path, "a") as handle:
+    """Hold a lock on `path`, across this process's threads and every other process. Raises
+    `Gone` when the file's folder is gone, or the file at `path` is another one once the lock
+    is held: a writer that went on would make the folder again, and what it wrote there would
+    be lost."""
+    try:
+        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    except FileNotFoundError:
+        raise Gone from None
+    try:
+        # Closing it frees the lock.
         fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+        if not (path.exists() and os.path.samestat(os.fstat(handle), path.stat())):
+            raise Gone
+        yield
+    finally:
+        os.close(handle)
