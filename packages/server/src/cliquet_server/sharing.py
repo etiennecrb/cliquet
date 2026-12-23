@@ -15,8 +15,10 @@ from dataclasses import dataclass
 import anyio
 
 from cliquet_server.apps import Apps
-from cliquet_server.arguments import chosen_role
+from cliquet_server.arguments import Refusal, chosen_role
 from cliquet_server.db import AppInfo, Database, HeldRole, Shared
+from cliquet_server.endpoints import cant_start
+from cliquet_server.executor import SandboxError
 from cliquet_server.roles import role_label, roles_called
 from cliquet_server.sign_in import verify_first
 
@@ -81,8 +83,13 @@ async def _shared_role(apps: Apps, info: AppInfo, role: str | None) -> str:
         raise ValueError(verify_first(apps.settings, "share an app"))
     if info.published_at is None:
         raise ValueError(f"{login}/{name} isn't published yet: publish it before you share it.")
-    # The owner holds every role the app declares.
-    return chosen_role(f"{login}/{name}", role, await apps.declared_roles(login, name))
+    try:
+        # The owner holds every role the app declares.
+        declared = await apps.declared_roles(login, name)
+    except SandboxError as error:
+        # Its roles aren't kept yet, and it can't start to read them.
+        raise Refusal(cant_start(error, login, login, name, apps.settings)) from None
+    return chosen_role(f"{login}/{name}", role, declared)
 
 
 def people(database: Database, login: str, name: str) -> list[Held]:

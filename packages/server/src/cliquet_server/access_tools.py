@@ -45,8 +45,6 @@ from cliquet_server.builder.panel import token_panel_html, token_panel_uri
 from cliquet_server.builder.server import builder_tool, owned_app
 from cliquet_server.callers import api_token, caller, draws_screens, token_group
 from cliquet_server.db import AppInfo, HeldRole, PersonInfo, TokenInfo, TokenLimit
-from cliquet_server.endpoints import why_not_started
-from cliquet_server.executor import SandboxError
 from cliquet_server.roles import NO_ROLE, role_label
 from cliquet_server.tooling import DESTROYS, READS, WHEN_ASKED, WRITES, answer, idempotent
 from cliquet_server.webhook_calls import WebhookCalls, forget_webhook, how_to_give, make_webhook
@@ -171,16 +169,11 @@ def add_access_tools(
         info = await _owned(app)
         named = f"{info.login}/{info.name}"
         group = _audience("email", email, group, _not_a_member)
-        try:
-            if group is not None:
-                text = await sharing.share_with_group(served, info, group, role)
-                return answer(text, {"app": named, "group": group, "done": "shared"})
-            assert email is not None
-            done, text = await sharing.share(served, info, email, role)
-        except SandboxError as error:
-            # Its roles aren't kept yet, and it can't start to read them.
-            why = why_not_started(error, info.login, info.login, info.name, served.settings)
-            raise ToolError(f"{named} can't be started: {why}") from None
+        if group is not None:
+            text = await sharing.share_with_group(served, info, group, role)
+            return answer(text, {"app": named, "group": group, "done": "shared"})
+        assert email is not None
+        done, text = await sharing.share(served, info, email, role)
         return answer(text, {"app": named, "email": email, "done": done})
 
     @tool(
