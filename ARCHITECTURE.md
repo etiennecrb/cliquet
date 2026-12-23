@@ -67,7 +67,7 @@ The main architectural decisions behind Cliquet, each with its reason. How each 
 ## The server and this repository
 
 - **The hosted service is this open server.** What a server needs is built here, so a self-hoster gets it too. A deployment keeps its own configuration and secrets, and nothing private is committed.
-- **One server is simple to run.** It is one process, configured by `CLIQUET_` environment variables, with portable SQL tables migrated as it starts. Its pages need no build step, and its forms work without JavaScript.
+- **One server is simple to run.** It is one process, configured by `CLIQUET_` environment variables, with portable SQL tables migrated as it starts, whose references the database itself checks. Its pages need no build step, and its forms work without JavaScript.
 - **Limits protect the server and its owners.** Each person, app and owner can make the server do only so much, and a server can give each owner's sandbox time a monthly budget, since the provider caps no bill.
 - **Security and data guarantees are held by tests, not by documents.** A sandbox reaching no network, or a member reading only their own changes in the history, is each proved by a test that fails when it breaks.
 - **The docs are the only documentation for people,** in `website/docs/`. How the code works is in the code, its docstrings and its tests.
