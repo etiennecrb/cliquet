@@ -29,8 +29,8 @@ from cliquet_server.web_sign_in import CHOOSE_LOGIN_PATH, WebAuth
 
 from .account import AccountPage
 from .app_pages import INBOX_PATH, MAX_INBOX_UPLOAD, WEB_MANIFEST, AppPages
-from .build import TOO_LARGE, UPLOAD_PATH, DraftPages, Upload
-from .common import Site
+from .build import UPLOAD_PATH, DraftPages, Upload
+from .common import TOO_LARGE, Site
 from .console import Console
 from .data_files import DataFiles
 from .download import Download

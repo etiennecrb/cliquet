@@ -26,6 +26,7 @@ from cliquet_server.pages import problem, render
 from cliquet_server.roles import NO_ROLE, role_of
 
 from .common import (
+    TOO_LARGE,
     Site,
     app_identity,
     app_label,
@@ -41,9 +42,6 @@ from .common import (
 # The upload page: the one route whose body may pass `MAX_BODY`, up to `MAX_UPLOAD`, which the
 # server's `BodyLimit` checks.
 UPLOAD_PATH = "/build/{app}/upload"
-# Set in the scope of an upload whose stated size is over `MAX_UPLOAD`: `BodyLimit` hands it on
-# without its body, so that the page says the file is too big.
-TOO_LARGE = "cliquet.too_large"
 
 
 class DraftPages:

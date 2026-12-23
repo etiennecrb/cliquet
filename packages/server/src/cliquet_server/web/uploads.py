@@ -18,8 +18,8 @@ from cliquet_server.inputs import TOO_BIG, Pending, References, upload_path
 from cliquet_server.pages import problem
 from cliquet_server.parts import PartRefused
 
-from .build import TOO_LARGE
 from .common import (
+    TOO_LARGE,
     Site,
     form_expired,
     other_site,
