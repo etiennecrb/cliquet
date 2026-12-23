@@ -774,45 +774,70 @@ def _series_problem(chart: dict[str, Any], kind: str) -> str | None:
             return wrong
         if not {"name", "values"} <= set(one) <= _SERIES_KEYS:
             return _SERIES_SHAPE
-        name, values = one["name"], one["values"]
-        if not isinstance(values, list) or len(values) != len(labels):
-            return (
-                f"the series {name!r} has {len(values) if isinstance(values, list) else 'no'} "
-                f"values for {len(labels)} labels: give one value per label, 0 where there is "
-                "none."
-            )
-        if not all(v is None or _is_number(v) for v in values):
-            return f"the series {name!r} has a value that isn't a finite number."
-        line = one.get("kind")
-        if line is not None:
-            if line != "line":
-                return f"the series {name!r} has the kind {line!r}: a series' kind is line."
-            if kind == "line":
-                return (
-                    f"the series {name!r} is a line already, in a line chart: leave its kind out."
-                )
-            if kind not in _BARS:
-                return (
-                    f"the series {name!r} has a kind, which only a bar chart's series take: to "
-                    'draw bars with a line, make the chart a bar chart and give the line "kind": '
-                    '"line".'
-                )
-        # An axis of None is no axis, as a tone of None is no tone.
-        axis = "y" if one.get("axis") is None else one["axis"]
-        if axis not in ("y", "y1", "y2"):
-            return (
-                f'the series {name!r} has the axis {axis!r}: give "y2" to draw it against the '
-                "second axis, or leave its axis out."
-            )
-        if axis == "y2" and kind != "line" and line != "line":
-            fix = (
-                'give it "kind": "line", or leave its axis out'
-                if kind in _BARS
-                else "leave its axis out"
-            )
-            return f"the series {name!r} is on y2, a second axis that only a line takes: {fix}."
+        wrong = (
+            _values_problem(one, len(labels))
+            or _line_problem(one, kind)
+            or _series_axis_problem(one, kind)
+        )
+        if wrong:
+            return wrong
     if kind == "donut" and len(series) != 1:
         return "a donut has one series: its labels are the slices."
+    return _second_axis_problem(chart, series)
+
+
+def _values_problem(series: dict[str, Any], count: int) -> str | None:
+    """What is wrong with the values of a series, for a chart of `count` labels, or None."""
+    name, values = series["name"], series["values"]
+    if not isinstance(values, list) or len(values) != count:
+        has = len(values) if isinstance(values, list) else "no"
+        return (
+            f"the series {name!r} has {has} values for {count} labels: give one value per label, "
+            "0 where there is none."
+        )
+    if not all(value is None or _is_number(value) for value in values):
+        return f"the series {name!r} has a value that isn't a finite number."
+    return None
+
+
+def _line_problem(series: dict[str, Any], kind: str) -> str | None:
+    """What is wrong with a series' kind, which draws it as a line over the bars of a chart of
+    this `kind`, or None."""
+    name, own = series["name"], series.get("kind")
+    if own is None:
+        return None
+    if own != "line":
+        return f"the series {name!r} has the kind {own!r}: a series' kind is line."
+    if kind == "line":
+        return f"the series {name!r} is a line already, in a line chart: leave its kind out."
+    if kind not in _BARS:
+        return (
+            f"the series {name!r} has a kind, which only a bar chart's series take: to draw bars "
+            'with a line, make the chart a bar chart and give the line "kind": "line".'
+        )
+    return None
+
+
+def _series_axis_problem(series: dict[str, Any], kind: str) -> str | None:
+    """What is wrong with the axis a series is drawn against, in a chart of this `kind`, or
+    None: y, or y2 for a line."""
+    # An axis of None is no axis, as a tone of None is no tone.
+    name, axis = series["name"], "y" if series.get("axis") is None else series["axis"]
+    if axis not in ("y", "y1", "y2"):
+        return (
+            f'the series {name!r} has the axis {axis!r}: give "y2" to draw it against the second '
+            "axis, or leave its axis out."
+        )
+    if axis == "y2" and "line" not in (kind, series.get("kind")):
+        fix = "leave its axis out"
+        if kind in _BARS:
+            fix = f'give it "kind": "line", or {fix}'
+        return f"the series {name!r} is on y2, a second axis that only a line takes: {fix}."
+    return None
+
+
+def _second_axis_problem(chart: dict[str, Any], series: list[dict[str, Any]]) -> str | None:
+    """What is wrong with how the series of a chart share its two axes, or None."""
     on_y2 = sum(one.get("axis") == "y2" for one in series)
     if on_y2 == len(series):
         return "every series of the chart is on y2: leave their axis out to draw them on y."
