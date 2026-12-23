@@ -450,37 +450,42 @@ class Registry:
             if found is not None:
                 self._used[key] = self.monotonic()
                 return found
-            token_id = None if agent is None else agent.id
-            limited = agent is not None and agent.limited
-            role_used = caller_role(live.runtime.manifest, role)
-            caller = live.runtime.caller(who, role_used, token_id, limited=limited)
-            # The errors of the app's code are kept for its owner, whoever the caller is.
-            keep = keeper(self._apps, login, name)
-            admission = Admission(self._apps, self.limits, live.info, caller, agent, keep)
-            told = partial(admission.tell_over, tools.EXECUTE)
-            programs = OwnerBudget(self._programs, self._apps, login, told, admission.tell_held)
-            server = NudgingServer(
-                live.runtime,
-                caller,
-                live.instructions,
-                keep_error=keep,
-                agent=None if agent is None else agent.name,
-                admit=admission.admit,
-                limiter=self._apps.calls,
-                icons=app_icons(live.info, self._base_url),
-                website_url=self._website_url,
-                files=self.inputs.for_app(login, name),
-                upload_pages=self._pages,
-                interpreter=programs,
-                person=who,
-                handlers_held=programs.handlers_held,
-                nudge=partial(self._nudge, login, name),
-                # A token limited to a group is never the owner: its bar offers no Manage.
-                screen_meta=partial(self._bar, live.info, role, who, owner=as_owner(agent)),
-            )
+            server = self._make(live, key)
             self._servers[key] = server
             self._used[key] = self.monotonic()
             return server
+
+    def _make(self, live: Live, key: _Key) -> AppServer:
+        """The MCP server of the live app for the role, the caller and the token of `key`."""
+        login, name, role, who, agent = key
+        token_id = None if agent is None else agent.id
+        limited = agent is not None and agent.limited
+        role_used = caller_role(live.runtime.manifest, role)
+        caller = live.runtime.caller(who, role_used, token_id, limited=limited)
+        # The errors of the app's code are kept for its owner, whoever the caller is.
+        keep = keeper(self._apps, login, name)
+        admission = Admission(self._apps, self.limits, live.info, caller, agent, keep)
+        told = partial(admission.tell_over, tools.EXECUTE)
+        programs = OwnerBudget(self._programs, self._apps, login, told, admission.tell_held)
+        return NudgingServer(
+            live.runtime,
+            caller,
+            live.instructions,
+            keep_error=keep,
+            agent=None if agent is None else agent.name,
+            admit=admission.admit,
+            limiter=self._apps.calls,
+            icons=app_icons(live.info, self._base_url),
+            website_url=self._website_url,
+            files=self.inputs.for_app(login, name),
+            upload_pages=self._pages,
+            interpreter=programs,
+            person=who,
+            handlers_held=programs.handlers_held,
+            nudge=partial(self._nudge, login, name),
+            # A token limited to a group is never the owner: its bar offers no Manage.
+            screen_meta=partial(self._bar, live.info, role, who, owner=as_owner(agent)),
+        )
 
     def _bar(
         self, info: AppInfo, role: str, who: str, server: AppServer, *, owner: bool = True
