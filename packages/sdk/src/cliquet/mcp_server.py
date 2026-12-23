@@ -16,6 +16,7 @@ import logging
 import secrets
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -97,6 +98,45 @@ _DESTROY = types.ToolAnnotations(
 )
 
 
+@asynccontextmanager
+async def _admit_all(name: str) -> AsyncGenerator[str | None]:
+    """Let every call through: a server given no `admit`."""
+    yield None
+
+
+@dataclass(frozen=True)
+class Hosting:
+    """What a server that hosts many people's apps gives each app's server. A person who serves
+    their own copy of an app, with `cliquet serve`, needs none of it."""
+
+    keep_error: KeepError | None = None
+    """Keeps the errors of the app's code for the app's owner."""
+    admit: Admit = _admit_all
+    """Lets each call of an MCP client through, or refuses it: not those made with `call`."""
+    limiter: anyio.CapacityLimiter | None = None
+    """Lends the worker thread a call over MCP runs in, else one of anyio's default ones."""
+    icons: list[types.Icon] | None = None
+    """What a client shows for the app's server, in its `serverInfo`, with `website_url`."""
+    website_url: str | None = None
+    files: Inputs | None = None
+    """Keeps the references to the files a person uploads for an action: a server without it
+    takes no file."""
+    upload_pages: bool = True
+    """Whether the server has web pages, where a file is uploaded. Without them, an MCP client
+    is refused `ask_for_file`: only the upload panel of the person's own assistant, which
+    relays the call with `call`, takes the file."""
+    handlers_held: Callable[[str | None, str], str | None] | None = None
+    """Says why a kind's handler may not run now on an item added, given the person whose
+    program adds it, or None for the server's own page, and the item's key: the item keeps it
+    as its refusal (`Runtime.inbox_add`)."""
+    screen_meta: Callable[[AppServer], dict[str, Any]] | None = None
+    """Gives what the screens an MCP client is answered carry in their `_meta`, such as the
+    app's bar: not those `call` answers."""
+
+
+_NO_HOSTING = Hosting()
+
+
 class AppServer:
     """An MCP server for one app and one caller."""
 
@@ -106,48 +146,24 @@ class AppServer:
         caller: Caller,
         instructions: str = "",
         *,
-        keep_error: KeepError | None = None,
         agent: str | None = None,
-        admit: Admit | None = None,
-        limiter: anyio.CapacityLimiter | None = None,
-        icons: list[types.Icon] | None = None,
-        website_url: str | None = None,
-        files: Inputs | None = None,
-        upload_pages: bool = True,
-        interpreter: Interpreter | None = None,
         person: str | None = None,
-        handlers_held: Callable[[str | None, str], str | None] | None = None,
-        screen_meta: Callable[[AppServer], dict[str, Any]] | None = None,
+        interpreter: Interpreter | None = None,
+        hosting: Hosting = _NO_HOSTING,
     ) -> None:
-        """Serve `runtime` for `caller`. A server that keeps the errors of the app's code for
-        the app's owner gives `keep_error`. `interpreter` runs the programs `execute` takes,
-        in the sandbox of `person`, the caller's login, by default their id: a server without
-        it has no `execute`. `agent`, the name of the API token the caller
-        connected with, is kept with each change, for the history. `admit`, when given, lets
-        each call of its MCP clients through, or refuses it: not the calls made with `call`.
-        A call over MCP runs in a worker thread that `limiter` lends, else in anyio's default
-        ones. `icons` and `website_url` are what a client shows for the server, in its
-        `serverInfo`. `files` keeps the references to the files the person uploads for an
-        action: a server without it takes no file. Without `upload_pages`, as on a server
-        with no web pages, its MCP clients are refused `ask_for_file`: only the upload panel of
-        the person's own assistant, which relays the call with `call`, takes the file there.
-        `handlers_held` says why a kind's handler
-        may not run now on an item added, by a program `person` sent, or with None, by the
-        server's own page, and the item's key: the item keeps it as its refusal
-        (`Runtime.inbox_add`). `screen_meta` gives what the screens this server answers its MCP
-        clients carry in their `_meta`, such as the app's bar: not those `call` answers."""
+        """Serve `runtime` for `caller`, with the author's `instructions`. `agent`, the name of
+        the API token the caller connected with, is kept with each change, for the history.
+        `interpreter` runs the programs `execute` takes, in the sandbox of `person`, the
+        caller's login, by default their id: a server without it has no `execute`. `hosting` is
+        what a server of many people's apps gives it."""
         self.runtime = runtime
-        self.files = files
-        self._upload_pages = upload_pages
-        self.interpreter = interpreter
-        self.person = person or caller.id
-        self._handlers_held = handlers_held
-        self._screen_meta = screen_meta
-        self.limiter = limiter
         self.caller = caller
-        self._keep_error = keep_error
-        self._admit = admit or _admit_all
         self.agent = agent
+        self.person = person or caller.id
+        self.interpreter = interpreter
+        self._hosting = hosting
+        self.files = hosting.files
+        self.limiter = hosting.limiter
         # Only the app's owner reads the text of an error in the app's code.
         self._owner = runtime.is_owner(caller)
         manifest = runtime.manifest
@@ -171,7 +187,7 @@ class AppServer:
             caller,
             self._access,
             agent=agent,
-            files=files,
+            files=hosting.files,
             handling=self._handling(None),
         )
         # Every view is drawn by one page, Cliquet's renderer, served as an MCP App.
@@ -191,14 +207,14 @@ class AppServer:
             title=manifest.get("title"),
             description=summary(manifest),
             instructions=server_instructions(
-                manifest, caller, instructions, self._access, upload_pages=upload_pages
+                manifest, caller, instructions, self._access, upload_pages=hosting.upload_pages
             ),
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
             on_list_resources=self._list_resources if self._views else None,
             on_read_resource=self._read_resource if self._views else None,
-            icons=icons,
-            website_url=website_url,
+            icons=hosting.icons,
+            website_url=hosting.website_url,
         )
         if self._views:
             self.server.extensions[views.EXTENSION] = {}
@@ -333,7 +349,7 @@ class AppServer:
         self, ctx: Any, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
         uri = str(params.uri)
-        async with self._admit(uri) as refused:
+        async with self._hosting.admit(uri) as refused:
             if refused is not None:
                 # Its words reach the client: a ValueError would be an internal error.
                 raise MCPError(types.INVALID_REQUEST, refused)
@@ -360,7 +376,7 @@ class AppServer:
         unlisted = self.unlisted(params.name)
         if unlisted is not None:
             return unlisted
-        async with self._admit(params.name) as refused:
+        async with self._hosting.admit(params.name) as refused:
             if refused is not None:
                 return results.error(refused)
             call = partial(self._client_call, params.name, arguments, draws)
@@ -371,14 +387,15 @@ class AppServer:
     ) -> types.CallToolResult:
         """`call`, for an MCP client: a view's screen, by its tool or by `screen_call`, carries
         `screen_meta` in its `_meta`. Without upload pages, `ask_for_file` is refused."""
-        if name == tools.ASK_FOR_FILE and not self._upload_pages:
+        if name == tools.ASK_FOR_FILE and not self._hosting.upload_pages:
             # A reference made here could never get its file: no page takes it.
             return results.error(f"Refused: {NO_UPLOAD_PAGE}")
         shows = name in self._views or (name == SCREEN_CALL and arguments.get("kind") == "view")
         result = self.call(name, arguments, draws_screens)
-        if self._screen_meta is None or not shows or results.screen_of(result) is None:
+        meta = self._hosting.screen_meta
+        if meta is None or not shows or results.screen_of(result) is None:
             return result
-        return results.with_meta(result, self._screen_meta(self))
+        return results.with_meta(result, meta(self))
 
     def unlisted(self, name: str) -> types.CallToolResult | None:
         """The answer to a client's call of a tool this caller isn't listed, such as one of the
@@ -489,7 +506,7 @@ class AppServer:
         """What `Runtime.inbox_add` is told of a kind's handler, for an item a program of
         `person`'s adds, or the server's page with None: why it is held, and where the error
         of one that failed is kept for the app's owner, as any error of the app's code is."""
-        hook, keep = self._handlers_held, self._keep_error
+        hook, keep = self._hosting.handlers_held, self._hosting.keep_error
         return Handling(
             None if hook is None else partial(hook, person),
             None if keep is None else partial(keep, self.caller, INBOX_ADD),
@@ -533,8 +550,8 @@ class AppServer:
         that decides it. A server's `keep_error` gets the caller and `name` with it. The log
         has it under `error_id`, when given, or else under a new one."""
         keep = None
-        if self._keep_error is not None:
-            keep = partial(self._keep_error, self.caller, name)
+        if self._hosting.keep_error is not None:
+            keep = partial(self._hosting.keep_error, self.caller, name)
         return shown(error, text, self._owner, stand_in, error_id=error_id, keep=keep)
 
     def _failed(self, name: str) -> str:
@@ -877,12 +894,6 @@ NO_UPLOAD_PAGE = (
     "sends it from their own assistant, connected to all their apps, which shows them an "
     "upload panel and calls the action itself."
 )
-
-
-@asynccontextmanager
-async def _admit_all(name: str) -> AsyncGenerator[str | None]:
-    """Let every call through: a server given no `admit`."""
-    yield None
 
 
 def _sentence(text: str) -> str:

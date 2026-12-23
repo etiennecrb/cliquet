@@ -40,7 +40,7 @@ from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
 from cliquet.instructions import from_the_author, read_instructions
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.mcp_server import AppServer
+from cliquet.mcp_server import AppServer, Hosting
 from cliquet.results import write_answer
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app
@@ -636,7 +636,7 @@ def test_the_server_shows_the_mark_and_the_site_it_is_given(shop: Runtime) -> No
             assert info is not None
             return info.website_url, info.icons
 
-    told = AppServer(shop, STAFF, icons=icons, website_url="https://cliquet.dev")
+    told = AppServer(shop, STAFF, hosting=Hosting(icons=icons, website_url="https://cliquet.dev"))
     assert run(lambda: shown(told)) == ("https://cliquet.dev", icons)
     # A server given neither shows neither.
     assert run(lambda: shown(AppServer(shop, STAFF))) == (None, None)
@@ -1538,8 +1538,8 @@ def test_a_server_keeps_an_error_of_the_app_s_code_for_its_owner(tmp_path: Path)
         return sentence
 
     pat, sam = Caller("pat", None), Caller("sam", None)
-    member = AppServer(runtime, pat, keep_error=keep)
-    owner = AppServer(runtime, sam, keep_error=keep)
+    member = AppServer(runtime, pat, hosting=Hosting(keep_error=keep))
+    owner = AppServer(runtime, sam, hosting=Hosting(keep_error=keep))
 
     # Anyone else reads the server's sentence, in place of the local runner's.
     hidden = by_name(member, "secret", {})
@@ -1978,7 +1978,9 @@ def test_an_answer_past_1_mb_is_not_sent(tmp_path: Path, caplog: pytest.LogCaptu
         kept.append((tool, details))
         return f"Error {error_id} is kept."
 
-    served = by_name(AppServer(runtime, Caller("pat", None), keep_error=keep), "lines", {})
+    served = by_name(
+        AppServer(runtime, Caller("pat", None), hosting=Hosting(keep_error=keep)), "lines", {}
+    )
     assert re.fullmatch(re.escape(TOO_LARGE) + rf" Error {ERROR_ID} is kept\.", text(served))
     ((tool, details),) = kept
     assert tool == "lines" and details.startswith(f"{TOO_LARGE} {narrow}")
@@ -2095,7 +2097,7 @@ def test_an_app_s_own_error_is_never_unexpected(
 
 def test_a_call_runs_in_a_thread_of_the_server_s_limiter(shop: Runtime) -> None:
     limiter = anyio.CapacityLimiter(1)
-    server = AppServer(shop, OWNER, limiter=limiter)
+    server = AppServer(shop, OWNER, hosting=Hosting(limiter=limiter))
     borrowed = []
     call = server.call
 

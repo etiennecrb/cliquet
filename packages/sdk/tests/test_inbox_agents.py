@@ -15,7 +15,7 @@ from cliquet import tools
 from cliquet.errors import Denied
 from cliquet.functions import app_functions
 from cliquet.interpreter import MontyInterpreter
-from cliquet.mcp_server import AppServer
+from cliquet.mcp_server import AppServer, Hosting
 from cliquet.runtime import Executed, Handling, NotKept
 
 SECRET = "The customer's card ends in 4242"
@@ -132,7 +132,7 @@ def test_a_handler_held_leaves_its_item_waiting_with_why(desk: Desk) -> None:
         None,
     ]
     # As does the page's, for nobody's program; and a kind with no handler never asks.
-    server = AppServer(desk.rt, COLLECTOR, handlers_held=held)
+    server = AppServer(desk.rt, COLLECTOR, hosting=Hosting(handlers_held=held))
     added = server.inbox_add_from_page("status", "Solved", "", {})
     assert isinstance(added, dict) and added["handler"]["refusal"] == "Held for None."
     nobody = Handling(partial(held, "nobody"))

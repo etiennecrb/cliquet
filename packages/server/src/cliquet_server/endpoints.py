@@ -27,7 +27,7 @@ from starlette.types import Message, Receive, Scope, Send
 from cliquet import tools
 from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
-from cliquet.mcp_server import AppServer
+from cliquet.mcp_server import AppServer, Hosting
 from cliquet_server import tokens
 from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.admission import Admission, OwnerBudget, app_key
@@ -465,20 +465,22 @@ class Registry:
             live.runtime,
             caller,
             live.instructions,
-            keep_error=keep,
             agent=None if agent is None else agent.name,
-            admit=admission.admit,
-            limiter=self._apps.calls,
-            icons=app_icons(live.info, self._base_url),
-            website_url=self._website_url,
-            files=self.inputs.for_app(login, name),
-            upload_pages=self._pages,
-            interpreter=programs,
             person=who,
-            handlers_held=programs.handlers_held,
+            interpreter=programs,
             nudge=partial(self._nudge, login, name),
-            # A token limited to a group is never the owner: its bar offers no Manage.
-            screen_meta=partial(self._bar, live.info, role, who, owner=as_owner(agent)),
+            hosting=Hosting(
+                keep_error=keep,
+                admit=admission.admit,
+                limiter=self._apps.calls,
+                icons=app_icons(live.info, self._base_url),
+                website_url=self._website_url,
+                files=self.inputs.for_app(login, name),
+                upload_pages=self._pages,
+                handlers_held=programs.handlers_held,
+                # A token limited to a group is never the owner: its bar offers no Manage.
+                screen_meta=partial(self._bar, live.info, role, who, owner=as_owner(agent)),
+            ),
         )
 
     def _bar(

@@ -16,7 +16,7 @@ from cliquet.execution import Ended, Lost, Program
 from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.interpreter import MontyInterpreter
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.mcp_server import AppServer
+from cliquet.mcp_server import AppServer, Hosting
 from cliquet.programs import ABOUT, LIMITS
 from cliquet.runtime import EVERYONE, Executed, Runtime
 from cliquet.tools import ASK_FOR_FILE, EXECUTE
@@ -320,7 +320,9 @@ def test_a_program_passes_the_reference_app_ask_for_file_gave(tmp_path: Path) ->
     def program(app: Any) -> Any:
         return app.import_rows(statement="r-1")["rows"]
 
-    server = AppServer(rows, OWNER, files=store, interpreter=FunctionInterpreter(program))
+    server = AppServer(
+        rows, OWNER, interpreter=FunctionInterpreter(program), hosting=Hosting(files=store)
+    )
     asked = server.call(ASK_FOR_FILE, {"action": "import_rows"}).structured_content
     assert asked is not None and asked["reference"] == "r-1"
     store.receive("r-1", CSV.encode())
