@@ -403,7 +403,6 @@ def create_app(
     # Read as the server starts: the code it runs, not a checkout's edits made since.
     build = this_build()
     app.state.build = {"build": build.id, "built_at": build.built_at.isoformat()}
-    app.state.executor = used
     app.state.apps = apps
     app.state.registry = registry
     app.state.webhook_calls = webhook_calls

@@ -65,8 +65,10 @@ SOCKET_WAIT = 60.0
 MAX_SOCKET_PATH = 100
 # How many owners' containers are set up at once: each is a create, an install and a wait.
 SETUPS_AT_ONCE = 4
+# How long a container may take to stop before Docker kills it, in seconds.
+STOP_WAIT = 10
 # How long a call waits for its container, idle and being stopped, before it is told to come
-# back: Docker kills one that takes 10 seconds to stop.
+# back.
 HELD_FOR = 20.0
 STOPPING = "the sandbox was idle, and is being stopped: make the call again in a minute"
 # The API of Docker Engine 26, the first to mount one subfolder of a volume. An older daemon
@@ -116,11 +118,10 @@ class DockerApi:
         self,
         socket: str = "/var/run/docker.sock",
         *,
-        base_url: str = "http://docker",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._client = httpx.Client(
-            base_url=base_url,
+            base_url="http://docker",
             transport=transport or httpx.HTTPTransport(uds=socket),
             timeout=API_TIMEOUT,
         )
@@ -173,17 +174,19 @@ class DockerApi:
         if response.status_code != 304:
             self._answer(response, "POST", path)
 
-    def stop(self, container: str, *, wait: int = 10) -> None:
+    def stop(self, container: str) -> None:
         """Stop the container, or find it already stopped."""
         path = f"/containers/{container}/stop"
-        response = self._request("POST", path, params={"t": str(wait)}, timeout=wait + 30)
+        params = {"t": str(STOP_WAIT)}
+        response = self._request("POST", path, params=params, timeout=STOP_WAIT + 30)
         if response.status_code != 304:
             self._answer(response, "POST", path)
 
-    def remove(self, container: str, *, force: bool = True) -> None:
-        """Remove the container. A missing one is fine, and its volumes are never removed."""
+    def remove(self, container: str) -> None:
+        """Remove the container, running or not. A missing one is fine, and its volumes are
+        never removed."""
         path = f"/containers/{container}"
-        response = self._request("DELETE", path, params={"force": "1" if force else "0", "v": "0"})
+        response = self._request("DELETE", path, params={"force": "1", "v": "0"})
         if response.status_code != 404:
             self._answer(response, "DELETE", path)
 

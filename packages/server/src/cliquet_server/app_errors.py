@@ -95,13 +95,17 @@ def record(error: ErrorInfo) -> dict[str, Any]:
     return {**_call(error), "text": error.text}
 
 
-def described(apps: Apps, login: str, name: str, latest: int = 5) -> dict[str, Any]:
+# How many errors `builder.overview()` shows, the latest first.
+_SHOWN = 5
+
+
+def described(apps: Apps, login: str, name: str) -> dict[str, Any]:
     """What `builder.overview()` says of the app's errors: how many are kept, and the latest
     ones without their traceback, each with the id that `builder.read_error` takes."""
     now = apps.now()
     return {
         "count": apps.database.error_count(login, name, now),
-        "latest": [summary(error) for error in apps.database.errors(login, name, now, latest)],
+        "latest": [summary(error) for error in apps.database.errors(login, name, now, _SHOWN)],
         "note": f"The calls the app's code failed, the app's starts that failed, and the calls "
         f"its webhooks gave up, in the last {ERRORS_KEPT_FOR.days} days: the last "
         f"{ERRORS_KEPT} at most. builder.read_error(error) gives one whole, a call's with its "
