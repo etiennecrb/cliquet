@@ -3,7 +3,7 @@
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from cliquet.errors import report_unexpected
@@ -11,6 +11,7 @@ from cliquet.files import declares
 from cliquet.store import Moved
 from cliquet_server.apps import AppStarting, Live, UnknownApp, start_fault
 from cliquet_server.candidate import Migrated, PublishRefused, left_behind
+from cliquet_server.clock import utc_now
 from cliquet_server.db import AppInfo
 from cliquet_server.engine import AppFailed
 from cliquet_server.executor import BuildProblems, SandboxError, no_screenshots
@@ -371,7 +372,7 @@ class Publishing:
         if data is None:
             data = self.workshop.current_data(login, app, manifest)
         try:
-            checked = build.engine.check(datetime.now(UTC), data)
+            checked = build.engine.check(utc_now(), data)
         except AppFailed as error:
             return [*problems, f"An invariant failed on the current data: {error}"]
         if checked.refusal is not None:

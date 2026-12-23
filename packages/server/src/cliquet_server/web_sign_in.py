@@ -21,7 +21,7 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from functools import partial
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -31,6 +31,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.app_auth import AuthRefused, Newcomer, has_web_sign_in, person_from_claims
+from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, EmailTaken, LoginRefused, PersonInfo
 from cliquet_server.identity import MAX_LOGIN, login_problem
 from cliquet_server.oidc import Discovery, NobodyNamed, Provider, ProviderError
@@ -106,7 +107,7 @@ class WebAuth:
         self.notices = notices or Notices()
         # What finishes deleting an account a sign-in closed, as `person_from_claims` says.
         self.retire = retire
-        self._clock = clock or (lambda: datetime.now(UTC))
+        self._clock = clock or utc_now
         self._cookies = SignedCookies(settings, self._clock)
         # What sends a person their verification email again, when the settings name a call.
         self.emails = VerificationEmails.of(settings, provider, self._clock)
