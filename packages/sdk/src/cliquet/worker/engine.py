@@ -1,26 +1,15 @@
-"""The worker: runs one app's code on the files it is given.
-
-It is the SDK's engine. `Runtime` keeps the app's history in git and hands the code to
-it; the server's engine does the same work in a sandbox. A worker never checks roles.
-"""
+"""The engine: one app, loaded in this process, whose code runs on the files it is given."""
 
 import annotationlib
-import base64
-import importlib.util
 import json
-import math
-import shutil
-import sys
 import tempfile
 import threading
-import time
-import traceback
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
-from contextlib import chdir, contextmanager, suppress
-from dataclasses import fields, replace
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from contextlib import chdir, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
@@ -40,17 +29,17 @@ from cliquet.context import (
     reads_of,
 )
 from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described
-from cliquet.files import INPUTS, MIGRATION, declares, input_name
+from cliquet.files import INPUTS, declares, input_name
 from cliquet.inputs import Input
 from cliquet.limits import MAX_RESULT, size_text
-from cliquet.logs import answers_apart, log_to_stderr
 from cliquet.manifest import arguments_model, load_app, manifest_of, return_adapter
-from cliquet.outcomes import Changes, Checked, InvalidArguments, Refusal, WrongArguments
+from cliquet.outcomes import Changes, Checked, Refusal, WrongArguments
 from cliquet.screens import finish, lay_out
 from cliquet.store import write_files
-from cliquet.tools import CHECK, PUBLISH
-from cliquet.wire import MAX_TRACEBACK, NAMED_OPS, claims_of, effects_of, error_json, needs_you_of
+from cliquet.tools import CHECK
 from cliquet.words import listed, shortened
+
+from .folders import freeze, inputs_folder, names_in, read_only, remove, workspace
 
 # App functions run with their folder as the current directory, which is shared by the
 # whole process. One lock keeps two calls from changing it at the same time.
@@ -130,7 +119,7 @@ class Worker:
         """Remove the kept snapshot of the data."""
         with self._snapshot_lock:
             if self._kept is not None:
-                _remove(self._kept[1])
+                remove(self._kept[1])
                 self._kept = None
 
     # The actions
@@ -161,7 +150,7 @@ class Worker:
         ctx = ActionContext(caller, self._local(now))
 
         def run() -> Any:
-            with _inputs(given), _app_code():
+            with inputs_folder(given), _app_code():
                 value = fn(ctx, **kwargs)
             if action in self._no_result:
                 return None  # `-> None`: whatever it returns is ignored, as before results
@@ -280,7 +269,7 @@ class Worker:
         both ways. A problem both ways is told once, and one only the owner's is marked so.
 
         Raises `AppFailed` if an invariant fails."""
-        with _workspace(files) as data, _read_only(data):
+        with workspace(files) as data, read_only(data):
             refusal = self._run_invariants(Caller("cliquet", None), data, data, CHECK)
         views: list[Problem] = []
         for name, spec in self._views.items():
@@ -321,14 +310,14 @@ class Worker:
         self, caller: Caller, label: str, files: dict[str, bytes], run: Callable[[], Any]
     ) -> Changes | Refusal:
         """Run `run` on a working copy, then every invariant. What it returns is the result."""
-        with _workspace(files) as before, _workspace(files) as work:
-            with _read_only(before):
+        with workspace(files) as before, workspace(files) as work:
+            with read_only(before):
                 with _APP_CODE, chdir(work):
                     try:
                         answered = run()
                     except Refused as e:
                         return Refusal(message=e.message)
-                names = _names(work)
+                names = names_in(work)
                 extra = [name for name in names if not declares(self._files, name)]
                 if extra:
                     return Refusal(
@@ -336,7 +325,7 @@ class Worker:
                         f"{', '.join(extra)}. App(files=[...]) declares "
                         f"{listed(list(self._files))}: declare them there too, or remove them."
                     )
-                with _read_only(work):
+                with read_only(work):
                     refusal = self._run_invariants(caller, before, work, label)
             if refusal is not None:
                 return refusal
@@ -408,16 +397,16 @@ class Worker:
         """A read-only folder holding `files`, kept per `state` when it names one: until a
         read of another state, so whoever takes one holds `_APP_CODE` until it is done."""
         if state is None:
-            with _workspace(files) as root, _read_only(root):
+            with workspace(files) as root, read_only(root):
                 yield root
             return
         with self._snapshot_lock:
             if self._kept is None or self._kept[0] != state:
                 if self._kept is not None:
-                    _remove(self._kept[1])
+                    remove(self._kept[1])
                 directory = tempfile.TemporaryDirectory(prefix="cliquet-data-")
                 write_files(Path(directory.name), files)
-                _freeze(Path(directory.name))
+                freeze(Path(directory.name))
                 self._kept = (state, directory)
             root = Path(self._kept[1].name)
         yield root
@@ -470,27 +459,6 @@ def result_json(fn: Callable[..., Any], value: Any, where: str, *, bounded: bool
 
 
 @contextmanager
-def _inputs(given: Mapping[str, Input]) -> Generator[None]:
-    """The files of a call in its working copy, the current folder, in `INPUTS`, read-only:
-    removed when the block ends, before anything looks at what the call left."""
-    if not given:
-        yield
-        return
-    folder = Path(INPUTS)
-    folder.mkdir()
-    for one in given.values():
-        (folder / one.name).write_bytes(one.content)
-    _freeze(folder)
-    try:
-        yield
-    finally:
-        # The app's code may have changed what is there: whatever is left is removed.
-        with suppress(OSError):
-            _thaw(folder)
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-@contextmanager
 def _app_code() -> Generator[None]:
     """Report what the app's code raises as `AppFailed`, with it as the cause. `Refused` and
     `Denied` keep the app's own message."""
@@ -500,300 +468,3 @@ def _app_code() -> Generator[None]:
         raise
     except Exception as e:
         raise AppFailed.of(e) from e
-
-
-def _names(root: Path) -> list[str]:
-    """The name of every file under `root`, relative to it, sorted."""
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if not p.is_dir())
-
-
-def _freeze(root: Path) -> None:
-    for path in [root, *root.rglob("*")]:
-        path.chmod(0o555 if path.is_dir() else 0o444)
-
-
-def _thaw(root: Path) -> None:
-    for path in [root, *root.rglob("*")]:
-        path.chmod(0o755 if path.is_dir() else 0o644)
-
-
-def _remove(directory: tempfile.TemporaryDirectory[str]) -> None:
-    # As Python exits, it removes each such folder itself, maybe before the worker's end does.
-    with suppress(FileNotFoundError):
-        _thaw(Path(directory.name))
-    directory.cleanup()
-
-
-@contextmanager
-def _workspace(files: dict[str, bytes]) -> Generator[Path]:
-    directory = tempfile.TemporaryDirectory(prefix="cliquet-work-")
-    try:
-        root = Path(directory.name)
-        write_files(root, files)
-        yield root
-    finally:
-        _remove(directory)
-
-
-@contextmanager
-def _read_only(root: Path) -> Generator[None]:
-    _freeze(root)
-    try:
-        yield
-    finally:
-        _thaw(root)
-
-
-# The worker process: a Worker behind a pipe, one JSON object per line.
-
-_MIGRATE_ERROR = "migrate.py must define migrate()"
-
-
-class _UnknownOp(Exception):
-    def __init__(self, op: object) -> None:
-        self.op = op
-
-
-class _MissingMigration(Exception):
-    pass
-
-
-def handle(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
-    """Run one request and return its answer, without the `id`."""
-    op = request.get("op") if isinstance(request, dict) else None
-    if not isinstance(op, str):
-        return error_json("unknown", "the request names no op")
-    named = NAMED_OPS.get(op)
-    if named is not None:
-        noun, kind = named
-        name = request.get("name")
-        if not isinstance(name, str) or name not in worker.names[kind]:
-            return error_json("unknown", f"there is no {noun} named {name}")
-    try:
-        return _answer(worker, folder, request)
-    except InvalidArguments as e:
-        return error_json("invalid_arguments", str(e))
-    except Refused as e:
-        return error_json("refused", e.message)
-    except Denied as e:
-        return error_json("denied", str(e))
-    except _MissingMigration:
-        return error_json("failed", _MIGRATE_ERROR)
-    except AppFailed as e:
-        return _failed(str(e), e.kind, e.__cause__)
-    except AppError as e:
-        return _app_error(e, folder)
-    except _UnknownOp as e:
-        return error_json("unknown", f"unknown op {e.op}")
-    except Exception as e:
-        return _failed(f"{type(e).__name__}: {e}", type(e).__name__, e)
-
-
-def _allow_cpu(seconds: int) -> None:
-    """Let this process use `seconds` more of CPU, from now: past them, the system stops it.
-
-    A soft limit, which the process sets on itself: whoever started it needs no right over it.
-    """
-    try:
-        import resource
-
-        _, hard = resource.getrlimit(resource.RLIMIT_CPU)
-        soft = math.ceil(time.process_time()) + seconds
-        if hard != resource.RLIM_INFINITY:
-            soft = min(soft, hard)
-        resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
-    except ImportError, OSError, ValueError:
-        pass
-
-
-def serve(folder: Path, lines: Iterable[str], out: TextIO, cpu_seconds: int | None = None) -> None:
-    """Load the app in `folder`, then answer each request line on `out`. With `cpu_seconds`,
-    each request may use that much CPU."""
-    try:
-        worker = Worker(folder / "app.py")
-    except AppError as e:
-        _write(out, {"id": None, **_app_error(e, folder)})
-        return
-    try:
-        for line in lines:
-            if not line.strip():
-                continue
-            if cpu_seconds is not None:
-                _allow_cpu(cpu_seconds)
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError:
-                _write(out, {"id": None, **error_json("failed", "not JSON")})
-                continue
-            answer = handle(worker, folder, request)
-            _write(out, {"id": request.get("id") if isinstance(request, dict) else None, **answer})
-    finally:
-        worker.close()
-
-
-def main(argv: list[str] | None = None) -> int:
-    """`python -m cliquet.worker <folder> [cpu seconds]`: answer on the pipe, everything else
-    on stderr. With the seconds, each request may use that much CPU."""
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) not in (1, 2) or (len(args) == 2 and not args[1].isdigit()):
-        print("usage: python -m cliquet.worker <folder> [cpu seconds]", file=sys.stderr)
-        return 2
-    cpu_seconds = int(args[1]) if len(args) == 2 else None
-    with answers_apart() as out:
-        log_to_stderr(("cliquet",))
-        serve(Path(args[0]), sys.stdin, out, cpu_seconds)
-    return 0
-
-
-def _answer(worker: Worker, folder: Path, request: dict[str, Any]) -> dict[str, Any]:
-    """What the worker does for a request, by its op, as the answer's JSON. Raises what the
-    app's code raises, and `_UnknownOp`."""
-    op = request["op"]  # a string: `handle` checked it
-    if op == "manifest":
-        return {"result": worker.manifest}
-    if op == "call":
-        result = worker.run_action(
-            _caller(request),
-            _now(request),
-            request["name"],
-            request["arguments"],
-            _decode(request["files"]),
-            _inputs_of(request.get("inputs")),
-        )
-        return _change(result)
-    if op == "apply":
-        result = worker.apply(
-            _caller(request),
-            request["label"],
-            _decode(request["files"]),
-            _decode(request["result"]),
-        )
-        return _change(result)
-    if op == "migrate":
-        # The publish keeps the migration's change, so the invariants check it as the publish.
-        result = worker.edit(
-            _caller(request), PUBLISH, _decode(request["files"]), _migration(folder)
-        )
-        return _change(result)
-    if op in ("query", "view"):
-        read = worker.query_json if op == "query" else worker.view
-        result = read(
-            _caller(request),
-            _now(request),
-            request["name"],
-            request["arguments"],
-            _decode(request["files"]),
-            request.get("state"),
-            claims_of(request.get("claims")),
-            needs_you_of(request.get("needs_you")),
-            effects_of(request.get("effects")),
-            _unbuilt(request),
-        )
-        return {"result": result}
-    if op == "check":
-        checked = worker.check(_now(request), _decode(request["files"]))
-        refusal = None if checked.refusal is None else _refusal(checked.refusal)
-        views = [{"where": p.where, "message": p.message} for p in checked.views]
-        return {"result": {"refusal": refusal, "views": views}}
-    raise _UnknownOp(op)
-
-
-def _caller(request: dict[str, Any]) -> Caller:
-    """The caller a request names, from the fields this version knows: an app's worker runs
-    the SDK its lock pins, which a newer server may send more to."""
-    data = request["caller"]
-    return Caller(**{one.name: data[one.name] for one in fields(Caller) if one.name in data})
-
-
-def _now(request: dict[str, Any]) -> datetime:
-    return datetime.fromisoformat(request["now"])
-
-
-def _unbuilt(request: dict[str, Any]) -> frozenset[str]:
-    """What Cliquet didn't build for a query or a view, as the request names it: nothing when
-    it names nothing, as from a server that builds everything."""
-    return frozenset(request.get("unbuilt") or ())
-
-
-def _decode(files: dict[str, str]) -> dict[str, bytes]:
-    return {name: base64.b64decode(text) for name, text in files.items()}
-
-
-def _inputs_of(inputs: dict[str, dict[str, str]] | None) -> dict[str, Input]:
-    """The files of a call, as the request carries them: each argument's name and base64."""
-    return {
-        argument: Input(str(one["name"]), base64.b64decode(one["content"]))
-        for argument, one in (inputs or {}).items()
-    }
-
-
-def _encode(changes: dict[str, bytes | None]) -> dict[str, str | None]:
-    return {
-        name: None if content is None else base64.b64encode(content).decode()
-        for name, content in changes.items()
-    }
-
-
-def _change(result: Changes | Refusal) -> dict[str, Any]:
-    if isinstance(result, Refusal):
-        return {"refusal": _refusal(result)}
-    answer = {"changes": _encode(result.files), "result": result.result}
-    if result.keyed is not None:
-        answer["keyed"] = result.keyed
-    return answer
-
-
-def _refusal(refusal: Refusal) -> dict[str, Any]:
-    return {
-        "message": refusal.message,
-        "invariants": refusal.invariants,
-        "descriptions": refusal.descriptions,
-    }
-
-
-def _migration(folder: Path) -> Callable[[], None]:
-    path = folder / MIGRATION
-    if not path.is_file():
-        raise _MissingMigration
-    spec = importlib.util.spec_from_file_location("cliquet_migration", path)
-    if spec is None or spec.loader is None:
-        raise _MissingMigration
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    migrate = getattr(module, "migrate", None)
-    if not callable(migrate):
-        raise _MissingMigration
-    return migrate
-
-
-def _failed(
-    message: str, exception: str | None, raised: BaseException | None = None
-) -> dict[str, Any]:
-    """The answer of a call the app's code failed: `type` is the exception's, as Cliquet read
-    it from the exception, so the server never takes it from the text. With what the code
-    `raised`, `traceback` is the end of its traceback, which says where in app.py: the
-    server keeps it for the app's owner."""
-    error = {"kind": "failed", "message": message, "type": exception}
-    if raised is not None:
-        error["traceback"] = "".join(traceback.format_exception(raised))[-MAX_TRACEBACK:]
-    return {"error": error}
-
-
-def _app_error(error: AppError, folder: Path) -> dict[str, Any]:
-    """An app's problems, each with where it is in the app's folder, so the builder and the
-    engine name the line, and as one text."""
-    inside = f"{folder.resolve()}/"
-    answer = error_json("app_error", "\n".join(f"- {p.message}" for p in error.problems))
-    answer["error"]["problems"] = [
-        {"where": p.where.removeprefix(inside), "message": p.message} for p in error.problems
-    ]
-    return answer
-
-
-def _write(out: TextIO, answer: dict[str, Any]) -> None:
-    out.write(json.dumps(answer, separators=(",", ":")) + "\n")
-    out.flush()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -16,10 +16,11 @@ from cliquet.arguments import wrong_arguments
 from cliquet.context import Caller, Claim, EffectItem, NeedsYou
 from cliquet.errors import AppError, AppFailed, Refused
 from cliquet.inputs import Input
+from cliquet.manifest import return_adapter
 from cliquet.outcomes import Changes, Checked, InvalidArguments, Refusal
 from cliquet.runtime import Committed, Runtime
 from cliquet.undo import undo_files
-from cliquet.worker import Worker, return_adapter
+from cliquet.worker import Worker
 
 _names = itertools.count()
 FILES = {"log.txt": b"start\n"}
@@ -66,7 +67,7 @@ def test_a_result_that_does_not_fit_fails_the_call(tally: Worker) -> None:
 
 
 def test_a_result_over_1_mb_fails_the_call(tally: Worker, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("cliquet.worker.MAX_RESULT", 10)
+    monkeypatch.setattr("cliquet.worker.engine.MAX_RESULT", 10)
     assert tally.run_action(OWNER, NOW, "count", {}, {}) == Changes({}, 0)
     # The message says the limit: here, the one the test set.
     with pytest.raises(AppError, match="add returned a result of more than 10 bytes as JSON"):
@@ -199,7 +200,7 @@ def test_reads_of_several_states_at_once_each_see_their_own(
         def __exit__(self, *raised: object) -> None:
             running.release()
 
-    monkeypatch.setattr("cliquet.worker._APP_CODE", Asked())
+    monkeypatch.setattr("cliquet.worker.engine._APP_CODE", Asked())
     states, reads = ("one", "two", "three"), []
     with ThreadPoolExecutor() as threads:
         with running:  # the app's code runs for another call meanwhile

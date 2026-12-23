@@ -540,7 +540,7 @@ def test_a_container_ready_for_this_sdk_is_used_as_it_is(
 
 @pytest.mark.parametrize(
     ("changed", "kept"),
-    [("src/cliquet/renderer/cliquet.css", True), ("src/cliquet/worker.py", False)],
+    [("src/cliquet/renderer/cliquet.css", True), ("src/cliquet/worker/engine.py", False)],
 )
 def test_only_new_sdk_code_means_a_new_container(
     sockets: Path,

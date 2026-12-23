@@ -176,7 +176,7 @@ def test_the_archive_is_the_sdk_alone() -> None:
         "README.md",
         "LICENSE",
         "src/cliquet/__init__.py",
-        "src/cliquet/worker.py",
+        "src/cliquet/worker/pipe.py",
     } <= names
     assert "tool.uv.workspace" not in text
     assert not any(name.startswith(("server/", "tests/")) for name in names)
@@ -686,7 +686,7 @@ def test_a_new_sdk_means_a_new_sprite(database: Database) -> None:
     [
         ("src/cliquet/renderer/cliquet.css", True),
         ("src/cliquet/renderer/screen.js", True),
-        ("src/cliquet/worker.py", False),
+        ("src/cliquet/worker/engine.py", False),
         ("pyproject.toml", False),
     ],
 )
