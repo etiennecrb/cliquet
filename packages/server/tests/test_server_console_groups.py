@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 
 from cliquet_server.db import Database, PersonInfo, Right
 
-from .server_helpers import NOW, act_as, csrf_for
+from .server_helpers import NOW, act_as, csrf_for, member
 
 ISSUER = "https://example.eu.auth0.com/"
 TOKEN = re.compile(r'data-copy="(cliquet_[A-Za-z0-9_-]+)"')
@@ -277,6 +277,24 @@ def test_the_sharing_tab_shares_with_a_group_its_owner_is_in(server: Starlette) 
     assert removed.headers["location"].endswith("notice=group-share-removed")
     assert gone.status_code == 400
     assert [(one.role) for one in database.group("family").shares] == ["owner"]
+
+
+def test_removing_a_member_says_when_a_group_may_still_give_the_role(server: Starlette) -> None:
+    database = server.state.apps.database
+    ann, bob = person(database, "ann"), person(database, "bob")
+    family(database, ann)
+    database.share_with_group("etienne", "shop", "family", "staff", NOW)
+    member(database, ann, "etienne", "shop", "staff")
+    member(database, bob, "etienne", "shop", "owner")
+
+    with as_person(server, etienne(database)) as client:
+        tab = client.get("/manage/etienne/shop/sharing").text
+
+    asked = re.findall(r'data-confirm="(Remove [^"]*)"', tab)
+    assert asked == [
+        "Remove ann from Shop? They lose this role at once, unless a group gives it to them too.",
+        "Remove bob from Shop? They lose this role at once.",
+    ]
 
 
 def test_the_tokens_page_makes_a_token_for_a_group(server: Starlette) -> None:
