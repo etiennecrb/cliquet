@@ -166,8 +166,8 @@ CREATE_SERVICE = shlex.split(
     "--http-port 8080 --no-stream"
 )
 
-# The Sprite's policies. Measured on 2026-11-13: these are the
-# hosts setup and builds ask for. A denied name gets `REFUSED` from the Sprite's own resolver.
+# The Sprite's policies. Measured on 2026-11-13: these are the hosts setup and builds ask for. A
+# denied name gets `REFUSED` from the Sprite's own resolver.
 SETUP_HOSTS = (
     "pypi.org",
     "files.pythonhosted.org",

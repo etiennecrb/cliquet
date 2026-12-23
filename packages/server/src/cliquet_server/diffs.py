@@ -197,14 +197,13 @@ def read_diff(
 ) -> list[FileDiff]:
     """What a commit, named by its full id, did to each data file, as a unified diff.
 
-    At most `max_lines` lines are kept, over all the files, each cut at `MAX_LINE` bytes, and
-    with `max_chars`, only while their text, `LONG_LINE` for a line cut, and a line feed each
-    fit in it: a file's line that
-    doesn't leaves out the rest of that file. git's answer is read as it comes and never held
-    whole. A line whose end alone changed is no
-    change: from a line feed to a carriage return and a line feed or back, or the last line's
-    to none. Python's `csv` writes the second, so an app's first write of a file would show
-    its every line. A file with no other change is left out. Raises `StoreError` when git fails.
+    At most `max_lines` lines are kept, over all the files, each cut at `MAX_LINE` bytes, and with
+    `max_chars`, only while their text, `LONG_LINE` for a line cut, and a line feed each fit in
+    it: a file's line that doesn't leaves out the rest of that file. git's answer is read as it
+    comes and never held whole. A line whose end alone changed is no change: from a line feed to a
+    carriage return and a line feed or back, or the last line's to none. Python's `csv` writes the
+    second, so an app's first write of a file would show its every line. A file with no other
+    change is left out. Raises `StoreError` when git fails.
     """
     process = subprocess.Popen(
         [

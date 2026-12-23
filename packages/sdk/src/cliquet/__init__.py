@@ -1,7 +1,7 @@
 """Cliquet: apps for agents and people.
 
-An app is one module with one `App`. Its methods register actions, invariants,
-queries and views. A view returns a `Screen`. See the builder's guides.
+An app is one module with one `App`. Its methods register actions, invariants, queries and views.
+A view returns a `Screen`. See the builder's guides.
 """
 
 __version__ = "0.0.1"

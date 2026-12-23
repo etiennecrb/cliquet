@@ -52,10 +52,10 @@ _QUIET_MS = 600
 _TIMEOUT = 40.0
 # How long close() keeps trying to remove a profile that Chrome's helpers still write to.
 _CLEANUP_SECONDS = 5.0
-# What the preview page knows about the view it shows. The height is the screen's own,
-# not the window's, so a short screen gives a short picture.
-# Until the new page is there, it reads as not drawn: `Page.navigate` answers before the old
-# page is gone, and the old one, marked with `cliquetLeaving`, may hold a drawn view.
+# What the preview page knows about the view it shows. The height is the screen's own, not the
+# window's, so a short screen gives a short picture. Until the new page is there, it reads as not
+# drawn: `Page.navigate` answers before the old page is gone, and the old one, marked with
+# `cliquetLeaving`, may hold a drawn view.
 _STATE = (
     "(() => { const stage = document.getElementById('stage');"
     " if (window.cliquetLeaving || !stage) return JSON.stringify({drawn: 0});"

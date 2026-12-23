@@ -205,15 +205,12 @@ def _add_app_tools(mcp: FastMCP, listing: Listing, using: Using) -> None:
         description=(
             "List the apps the person may use: their own and those shared with them that they "
             f"accepted, each with its owner, its description, the person's roles{listed_page}, "
-            "the groups it comes through, "
-            "and for their own, whether it is published and its draft changed"
-            f"{listed_console}. An app "
-            "whose actions complete claimed work, or that has effects, gives needs_you, how many "
-            "items of what needs the person it has: tell them, and read them with "
-            "cliquet.needs_you(). Then the "
-            "shares waiting for them to accept, with only their name, owner and role, and the "
-            "groups they're invited to. It says "
-            "how to show the person the app they mean."
+            "the groups it comes through, and for their own, whether it is published and its "
+            f"draft changed{listed_console}. An app whose actions complete claimed work, or that "
+            "has effects, gives needs_you, how many items of what needs the person it has: tell "
+            "them, and read them with cliquet.needs_you(). Then the shares waiting for them to "
+            "accept, with only their name, owner and role, and the groups they're invited to. It "
+            "says how to show the person the app they mean."
         ),
     )
     async def list_apps() -> types.CallToolResult:

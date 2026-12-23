@@ -651,13 +651,12 @@ def _default(value: Any) -> str:
 _GUIDE = (
     f"A program calls the app's functions as methods of `{NAME}`, and Cliquet's built-ins, the "
     f"same in every app, as methods of `{CLIQUET}`, with their arguments by name, such as "
-    "`{example}`, or by position, in the order each function below lists them, up to its "
-    "`*` if it has one. Each answers "
-    'plain dicts and lists, as the types below say: read `answer["key"]`, never '
-    "`answer.key`; a date is its ISO text. A refusal raises "
-    "`Refused`, and a call your role may not make raises `Denied`: the program may catch "
-    "either, and `str(error)` says why. Wrong arguments raise `TypeError`. Actions change the "
-    "data; queries only read it."
+    "`{example}`, or by position, in the order each function below lists them, up to its `*` if "
+    "it has one. Each answers plain dicts and lists, as the types below say: read "
+    '`answer["key"]`, never `answer.key`; a date is its ISO text. A refusal raises `Refused`, and '
+    "a call your role may not make raises `Denied`: the program may catch either, and "
+    "`str(error)` says why. Wrong arguments raise `TypeError`. Actions change the data; queries "
+    "only read it."
 )
 _SPREAD = (
     " A function whose argument is named like a Python keyword, such as `from`, takes its "

@@ -71,17 +71,15 @@ class History:
         data, or in a `transaction`'s, so that from the version it began from it is what the
         transaction changes.
 
-        `since` names the data then (see `_then`): no data before the first commit. The
-        query runs on the data then and now, with the app's current code and the same
-        `ctx.now`. For a list,
-        `added` holds the items now that weren't there then, and `removed` the items then
-        that aren't there now, compared as JSON values; for any other answer, the new value
-        and the old one, when they differ; a list and None compare as a list and an empty
-        one. Raises `OldData` if the app's code fails (`AppFailed`) or refuses on the data
-        then, with its error as the cause, and `TooLarge` if what changed is past
-        `MAX_QUERY_ANSWER`: only that is sent, so either answer may be larger. The answer
-        names the commits it compared, `then` and `now`, for every caller, as a query's
-        version does.
+        `since` names the data then (see `_then`): no data before the first commit. The query runs
+        on the data then and now, with the app's current code and the same `ctx.now`. For a list,
+        `added` holds the items now that weren't there then, and `removed` the items then that
+        aren't there now, compared as JSON values; for any other answer, the new value and the old
+        one, when they differ; a list and None compare as a list and an empty one. Raises
+        `OldData` if the app's code fails (`AppFailed`) or refuses on the data then, with its
+        error as the cause, and `TooLarge` if what changed is past `MAX_QUERY_ANSWER`: only that
+        is sent, so either answer may be larger. The answer names the commits it compared, `then`
+        and `now`, for every caller, as a query's version does.
         """
         self.app.authorize(caller, None, "the history")
         self.check_changes(caller, query, arguments)
