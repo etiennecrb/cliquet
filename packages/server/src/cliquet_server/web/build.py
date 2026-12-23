@@ -29,13 +29,13 @@ from .common import (
     Site,
     app_identity,
     app_label,
-    content_length,
     foreign_call,
     form_expired,
     form_value,
     other_site,
     pick_view,
     readable_size,
+    states_size,
 )
 
 # The upload page: the one route whose body may pass `MAX_BODY`, up to `MAX_UPLOAD`, which the
@@ -247,18 +247,14 @@ class Upload:
             # Its body was never read: the path is the one the page was opened with.
             path = request.query_params.get("path", "data/")
             return await self._page(request, person, info, path, TOO_BIG, 413)
-        # A body without a size was counted, up to `MAX_BODY`.
-        try:
-            length = content_length(request.headers)
-        except ValueError:
-            length = None
-        if length is None:
+        if not states_size(request):
             return problem(
                 request, 411, "The upload has no size", "Send the file from the upload page."
             )
         async with request.form(max_files=1, max_fields=3) as form:
-            if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-                return form_expired(request)
+            expired = self.site.expired(request, form)
+            if expired is not None:
+                return expired
             path = form_value(form.get("path")).strip()
             file = form.get("file")
             # A form sent with no file chosen holds an empty part with no name.

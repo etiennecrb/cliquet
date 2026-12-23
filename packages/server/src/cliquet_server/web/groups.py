@@ -15,7 +15,7 @@ from cliquet_server.db import Database, PersonGroup, PersonInfo, Right, may
 from cliquet_server.endpoints import role_label
 from cliquet_server.pages import problem
 
-from .common import Site, form_expired, form_value, to_login
+from .common import Site, form_value, to_login
 
 # What an invitation says, the same whether or not the email has an account: see
 # `Database.invite_to_group`.
@@ -73,7 +73,7 @@ class GroupPages:
     async def make(self, request: Request) -> Response:
         """Make a group, which the person manages, then open its page. A refused name comes
         back as typed, with why."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -102,7 +102,7 @@ class GroupPages:
     async def accept(self, request: Request) -> Response:
         """Accept a group the person is invited to: every app shared with it reaches them, now
         and later. Then open the group, or from the home page, go home."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -118,7 +118,7 @@ class GroupPages:
 
     async def decline(self, request: Request) -> Response:
         """Decline a group the person is invited to."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -187,7 +187,7 @@ class GroupPages:
     async def _change(self, request: Request, change: _Change) -> Response:
         """Run one change to a group the person accepted, then go where it says. A refused one
         shows the group's page again with why. To anyone else, the group is missing."""
-        posted = await self._posted(request)
+        posted = await self.site.posted(request)
         if isinstance(posted, Response):
             return posted
         person, form = posted
@@ -203,17 +203,6 @@ class GroupPages:
                 request, person, place, refusal=str(error), status=400, email=email
             )
         return RedirectResponse(target, status_code=303)
-
-    async def _posted(self, request: Request) -> tuple[PersonInfo, FormData] | Response:
-        """The signed-in person and the form they sent with its token, or the answer that
-        refuses them."""
-        person = await self.auth.person(request)
-        if person is None:
-            return to_login(request)
-        form = await request.form()
-        if not self.auth.csrf_ok(request, form_value(form.get("csrf"))):
-            return form_expired(request)
-        return person, form
 
     async def _place(self, person: PersonInfo, name: str) -> PersonGroup | None:
         """The person's place in the group with this name, accepted or waiting, if any."""

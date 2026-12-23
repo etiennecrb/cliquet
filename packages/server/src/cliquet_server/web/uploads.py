@@ -21,11 +21,10 @@ from cliquet_server.parts import PartRefused
 from .build import TOO_LARGE
 from .common import (
     Site,
-    content_length,
     form_expired,
-    form_value,
     other_site,
     readable_size,
+    states_size,
     to_login,
 )
 
@@ -72,17 +71,14 @@ class FileUploads:
         person, pending = found
         if request.scope.get(TOO_LARGE):
             return await self._page(request, person, pending, TOO_BIG, status=413)
-        try:
-            length = content_length(request.headers)
-        except ValueError:
-            length = None
-        if length is None:
+        if not states_size(request):
             return problem(
                 request, 411, "The upload has no size", "Send the file from the upload page."
             )
         async with request.form(max_files=1, max_fields=2) as form:
-            if not self.site.auth.csrf_ok(request, form_value(form.get("csrf"))):
-                return form_expired(request)
+            expired = self.site.expired(request, form)
+            if expired is not None:
+                return expired
             file = form.get("file")
             # A form sent with no file chosen holds an empty part with no name.
             if not isinstance(file, UploadFile) or not file.filename or not file.size:
