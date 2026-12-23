@@ -865,21 +865,16 @@ def _effect_key(
 ) -> str | None:
     """The name in its schema of the argument an effect's `key` names, by its Python name or
     its alias, or None for one it doesn't have. It must be plain text."""
-    key, text = _schema_name(effect.key, schema, names)
-    if schema is not None and key is None:
-        message = (
-            f"key={effect.key!r} names no argument of it. Name the argument whose value names "
-            "the event, such as `decision` for `decision: str`."
-        )
-        problems.append(Problem(where, message))
-    elif key is not None and not text:
-        message = (
-            f"its key, `{effect.key}`, isn't plain text: an effect's key is its name and the "
-            "argument's value, such as tell_customer:d-7. Type it as `str`, a `Literal` or an "
-            "enum of strings, without None, or key it by another argument."
-        )
-        problems.append(Problem(where, message))
-    return key
+    unknown = (
+        f"key={effect.key!r} names no argument of it. Name the argument whose value names "
+        "the event, such as `decision` for `decision: str`."
+    )
+    not_text = (
+        f"its key, `{effect.key}`, isn't plain text: an effect's key is its name and the "
+        "argument's value, such as tell_customer:d-7. Type it as `str`, a `Literal` or an "
+        "enum of strings, without None, or key it by another argument."
+    )
+    return _text_argument(effect.key, schema, names, where, problems, unknown, not_text)
 
 
 def _effect_claimables(
@@ -1235,33 +1230,41 @@ def _key_argument(
 ) -> str | None:
     """The name in its schema of an argument that `claims` or `completes`, the `word`, names
     by its Python name or its alias, or None for one it doesn't have. It must be plain text."""
-    key, text = _schema_name(argument, schema, names)
-    if schema is not None and key is None:
-        message = (
-            f"{word}={{{argument!r}: ...}} names no argument of it. Name the argument whose "
-            "value is a key, such as `request` for `request: str`."
-        )
-        problems.append(Problem(where, message))
-    elif key is not None and not text:
-        message = (
-            f"it {word} `{argument}`, which isn't plain text: a key is its kind and the "
-            "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
-            f"enum of strings, without None, or {word.removesuffix('s')} another argument."
-        )
-        problems.append(Problem(where, message))
-    return key
+    unknown = (
+        f"{word}={{{argument!r}: ...}} names no argument of it. Name the argument whose "
+        "value is a key, such as `request` for `request: str`."
+    )
+    not_text = (
+        f"it {word} `{argument}`, which isn't plain text: a key is its kind and the "
+        "argument's value, such as request:r-12. Type it as `str`, a `Literal` or an "
+        f"enum of strings, without None, or {word.removesuffix('s')} another argument."
+    )
+    return _text_argument(argument, schema, names, where, problems, unknown, not_text)
 
 
-def _schema_name(
-    argument: object, schema: dict[str, Any] | None, names: dict[str, str]
-) -> tuple[str | None, bool]:
+def _text_argument(
+    argument: object,
+    schema: dict[str, Any] | None,
+    names: dict[str, str],
+    where: str,
+    problems: list[Problem],
+    unknown: str,
+    not_text: str,
+) -> str | None:
     """The name in its schema of the argument named `argument`, by its Python name or its
-    alias, or None for one it doesn't have; and whether it is plain text."""
-    properties, defs = (schema or {}).get("properties", {}), (schema or {}).get("$defs")
+    alias, or None for one it doesn't have, with the problem `unknown`. One that isn't plain
+    text has the problem `not_text`."""
+    if schema is None:
+        return None  # its arguments' own problem, said once
+    properties = schema.get("properties", {})
     key = None
     if isinstance(argument, str):
         key = ({name: name for name in properties} | names).get(argument)
-    return key, key is not None and is_text_schema(properties[key], defs)
+    if key is None:
+        problems.append(Problem(where, unknown))
+    elif not is_text_schema(properties[key], schema.get("$defs")):
+        problems.append(Problem(where, not_text))
+    return key
 
 
 def _declared(app: App, kind: object) -> bool:
