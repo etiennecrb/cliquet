@@ -24,17 +24,10 @@ from cliquet_server.admission import app_key
 from cliquet_server.app_bar import app_bar
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path
 from cliquet_server.db import PersonInfo, Right, may
-from cliquet_server.endpoints import (
-    NoRole,
-    NotStarted,
-    Opened,
-    Registry,
-    ShareWaiting,
-    UnknownRole,
-    Unopened,
-)
 from cliquet_server.manifest import accent, language
+from cliquet_server.opened import NoRole, NotStarted, Opened, ShareWaiting, UnknownRole, Unopened
 from cliquet_server.pages import problem, render
+from cliquet_server.registry import Registry
 from cliquet_server.roles import role_label
 from cliquet_server.sandbox_time import HANDLER_HELD
 

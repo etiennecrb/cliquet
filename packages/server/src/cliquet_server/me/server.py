@@ -28,10 +28,10 @@ from cliquet_server.callers import (
     counted_as,
     draws_screens,
 )
-from cliquet_server.endpoints import Registry
 from cliquet_server.limiter import Limits
 from cliquet_server.mark import mark_icons
 from cliquet_server.newcomers import add_newcomers
+from cliquet_server.registry import Registry
 from cliquet_server.settings import Settings
 from cliquet_server.tooling import (
     DESTROYS,

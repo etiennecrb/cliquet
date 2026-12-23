@@ -14,9 +14,9 @@ from starlette.applications import Starlette
 
 from cliquet import screenshot, views
 from cliquet.views import renderer_html
-from cliquet_server.endpoints import Registry
 from cliquet_server.me import RUN, SHOW, make_me
 from cliquet_server.me import server as me_server_module
+from cliquet_server.registry import Registry
 
 from .server_helpers import (
     app_client,

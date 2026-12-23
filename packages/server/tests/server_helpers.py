@@ -54,7 +54,6 @@ from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder
 from cliquet_server.builder.drafts import Drafts
 from cliquet_server.db import Database, PersonInfo, SandboxInfo, TokenLimit
-from cliquet_server.endpoints import Registry
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import Executor, SandboxClient, SandboxError
 from cliquet_server.executor.archive import SdkArchive
@@ -67,6 +66,7 @@ from cliquet_server.me.listing import Listing
 from cliquet_server.me.server import answered
 from cliquet_server.me.shares import Shares
 from cliquet_server.me.using import Using
+from cliquet_server.registry import Registry
 from cliquet_server.repos import AppRepo
 from cliquet_server.serving import port_taken
 from cliquet_server.settings import Settings

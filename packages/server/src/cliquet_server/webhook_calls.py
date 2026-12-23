@@ -40,8 +40,8 @@ from cliquet_server.apps import Apps
 from cliquet_server.arguments import Refusal as Refused
 from cliquet_server.arguments import chosen_role
 from cliquet_server.db import AppInfo, WebhookInfo
-from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
+from cliquet_server.opened import cant_start
 from cliquet_server.roles import role_of
 from cliquet_server.settings import Settings
 from cliquet_server.webhooks import (

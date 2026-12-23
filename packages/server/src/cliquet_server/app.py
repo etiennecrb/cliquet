@@ -28,7 +28,7 @@ from cliquet_server.clock import utc_now
 from cliquet_server.db import open_database
 from cliquet_server.embed import PATH as EMBED_PATH
 from cliquet_server.embed import EmbedApi
-from cliquet_server.endpoints import AppEndpoint, Registry, builder_gone, moved
+from cliquet_server.endpoints import AppEndpoint, builder_gone, moved
 from cliquet_server.executor import Executor, make_executor, no_screenshots
 from cliquet_server.health import Health
 from cliquet_server.limiter import Limits
@@ -36,6 +36,7 @@ from cliquet_server.me import make_me
 from cliquet_server.middleware import APP_ADDRESS, BodyLimit, LoggedPageCrashes, SecurityHeaders
 from cliquet_server.oidc import Provider
 from cliquet_server.pages import not_found, starting, verify_email
+from cliquet_server.registry import Registry
 from cliquet_server.sandbox_time import SandboxTime
 from cliquet_server.settings import Settings, is_local
 from cliquet_server.sign_in import LockedOut

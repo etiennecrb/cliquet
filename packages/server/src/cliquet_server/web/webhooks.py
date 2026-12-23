@@ -9,7 +9,7 @@ from starlette.responses import RedirectResponse, Response
 
 from cliquet_server.arguments import Refusal
 from cliquet_server.db import MAX_WEBHOOKS, AppInfo, PersonInfo, WebhookInfo
-from cliquet_server.endpoints import cant_start
+from cliquet_server.opened import cant_start
 from cliquet_server.webhook_calls import (
     CALLS_HOLD,
     SKIPPED,

@@ -17,20 +17,20 @@ from starlette.testclient import TestClient
 from cliquet.context import Caller
 from cliquet.roles import NoSuchRole
 from cliquet.runtime import Committed
-from cliquet_server import endpoints
 from cliquet_server.apps import Apps
 from cliquet_server.db import TokenLimit
-from cliquet_server.endpoints import (
+from cliquet_server.executor import BuildProblems
+from cliquet_server.me import DESCRIBE
+from cliquet_server.opened import (
     NoRole,
     NotStarted,
     NotYours,
-    Registry,
     ShareWaiting,
-    caller_role,
+    UnknownRole,
     why_not_started,
 )
-from cliquet_server.executor import BuildProblems
-from cliquet_server.me import DESCRIBE
+from cliquet_server.registry import _ENDED_FOR, IDLE_FOR, Registry
+from cliquet_server.roles import caller_role
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
@@ -303,7 +303,7 @@ def test_a_publish_is_remembered_for_a_while(
     server: Starlette, address: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Only one session a publish ended is remembered: the one opened last.
-    monkeypatch.setattr(endpoints, "_ENDED_MOST", 1)
+    monkeypatch.setattr("cliquet_server.registry._ENDED_MOST", 1)
     registry: Registry = server.state.registry
     now = [1000.0]
     registry.monotonic = lambda: now[0]
@@ -315,7 +315,7 @@ def test_a_publish_is_remembered_for_a_while(
     # Another caller never learns of the publish.
     owner = app_token(server, "owner")
     assert session_gone(in_session(address, SHOP, owner, last)) == ENDED
-    now[0] += endpoints._ENDED_FOR - 1
+    now[0] += _ENDED_FOR - 1
     assert "published again" in session_gone(in_session(address, SHOP, token, last))
     now[0] += 1
     assert session_gone(in_session(address, SHOP, token, last)) == ENDED
@@ -361,7 +361,7 @@ def test_an_idle_session_is_told_it_ended(
     session = open_session(address, SHOP, token)
     assert in_session(address, SHOP, token, session).status_code == 200
     wait()
-    now[0] += endpoints.IDLE_FOR
+    now[0] += IDLE_FOR
     # Another caller's lookup drops the entry: no publish is remembered for it.
     in_session(address, SHOP, app_token(server, "owner"), "made-up")
     assert not any(key[2:4] == ("staff", "etienne") for key in registry._servers)
@@ -381,7 +381,7 @@ def test_a_client_without_a_session_outlives_an_idle_drop(
             assert "till" in await tool_names(c)
             await anyio.to_thread.run_sync(wait)
             served = dict(registry._managers)
-            now[0] += endpoints.IDLE_FOR
+            now[0] += IDLE_FOR
             assert "till" in await tool_names(c)
             # Its lookup dropped the idle entry, and made it again.
             assert served.keys() == registry._managers.keys()
@@ -421,7 +421,7 @@ def test_an_unused_manager_is_dropped_after_a_while(
         async with registry.running():
             served = await registry.manager(*SHOP_OWNER)
             registry.left(served)
-            now[0] += endpoints.IDLE_FOR - 1
+            now[0] += IDLE_FOR - 1
             await registry.app_server(*SHOP_STAFF)
             assert registry._managers[key] is served
             now[0] += 1
@@ -444,12 +444,12 @@ def test_a_request_in_flight_keeps_its_manager(
     async def main() -> None:
         async with registry.running():
             served = await registry.manager(*SHOP_OWNER)
-            now[0] += 2 * endpoints.IDLE_FOR
+            now[0] += 2 * IDLE_FOR
             await registry.app_server(*SHOP_STAFF)
             assert registry._managers[key] is served
             # Its end is a use: the time starts again from there.
             registry.left(served)
-            now[0] += endpoints.IDLE_FOR - 1
+            now[0] += IDLE_FOR - 1
             await registry.app_server(*SHOP_STAFF)
             assert registry._managers[key] is served
             now[0] += 1
@@ -467,7 +467,7 @@ def test_an_unused_server_is_made_again(shop, apps: Apps) -> None:
         async with registry.running():
             # As the app's pages and /me make it: a server with no manager.
             server = await registry.app_server(*SHOP_OWNER)
-            now[0] += endpoints.IDLE_FOR
+            now[0] += IDLE_FOR
             await registry.app_server(*SHOP_STAFF)
             assert (*SHOP_OWNER, None) not in registry._servers
             assert await registry.app_server(*SHOP_OWNER) is not server
@@ -655,9 +655,10 @@ def test_a_failure_to_start_is_logged_once_for_a_while(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr(endpoints, "_now", lambda: clock[0])
-    monkeypatch.setattr(endpoints, "_logged_ids", {})
-    monkeypatch.setattr(endpoints, "_LOGGED_MOST", 2)
+    logged: dict[tuple[str, str, str], tuple[str, float]] = {}
+    monkeypatch.setattr("cliquet_server.opened._now", lambda: clock[0])
+    monkeypatch.setattr("cliquet_server.opened._logged_ids", logged)
+    monkeypatch.setattr("cliquet_server.opened._LOGGED_MOST", 2)
     try:
         raise BuildProblems(["app.py: KeyError: 'Sencha costs 4.20'"])
     except BuildProblems as caught:
@@ -679,8 +680,8 @@ def test_a_failure_to_start_is_logged_once_for_a_while(
     # A few failures are kept, and their texts only as hashes.
     for name in ("a", "b", "c"):
         why_not_started(error, "sam", "etienne", name, settings)
-    assert len(endpoints._logged_ids) == 2
-    assert all("Sencha" not in "".join(key) for key in endpoints._logged_ids)
+    assert len(logged) == 2
+    assert all("Sencha" not in "".join(key) for key in logged)
 
 
 def test_an_app_that_starts_blocks_no_other(shop, apps: Apps, monkeypatch) -> None:
@@ -815,10 +816,10 @@ def test_who_may_open_an_app_is_decided_in_one_place(
         with pytest.raises(NoRole) as several:
             await opened(owner, None, only=True)
         assert (several.value.role, several.value.held) == (None, ["owner", "staff"])
-        with pytest.raises(endpoints.UnknownRole) as hidden:
+        with pytest.raises(UnknownRole) as hidden:
             await opened(staff, "boss")
         assert hidden.value.listed is None and str(hidden.value) == "there is no role boss"
-        with pytest.raises(endpoints.UnknownRole) as told:
+        with pytest.raises(UnknownRole) as told:
             await opened(owner, "boss")
         assert str(told.value) == "the app has no role boss. Its roles are: owner, staff"
         # An app that can't be started says why, as the person may read it.

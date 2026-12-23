@@ -21,8 +21,8 @@ from cliquet_server.addresses import app_address
 from cliquet_server.apps import Apps, AppStarting, UnknownApp
 from cliquet_server.arguments import Refusal, chosen_role, no_app, pick_app
 from cliquet_server.db import AppInfo, MakerExpiring, PersonInfo, TokenInfo, TokenLimit
-from cliquet_server.endpoints import cant_start
 from cliquet_server.executor import SandboxError
+from cliquet_server.opened import cant_start
 from cliquet_server.roles import NO_ROLE, roles_by_app
 from cliquet_server.sign_in import verify_first
 from cliquet_server.token_words import limits_label, maker_expiring

@@ -25,7 +25,6 @@ from cliquet.limits import MAX_FILE_ARGUMENT
 from cliquet.tools import ASK_FOR_FILE
 from cliquet_server.builder.panel import file_panel_html
 from cliquet_server.builder.trying import _not_a_function
-from cliquet_server.endpoints import Registry
 from cliquet_server.inputs import LIFETIME, OPEN_REFERENCES, TOO_BIG, Pending, References
 from cliquet_server.me import (
     ASK_FILE,
@@ -38,6 +37,7 @@ from cliquet_server.me import (
 from cliquet_server.me import server as me_server_module
 from cliquet_server.me.server import answered
 from cliquet_server.parts import PART, PartRefused, Received
+from cliquet_server.registry import Registry
 from cliquet_server.web.uploads import MAX_FILE_UPLOAD
 
 from .server_helpers import (
