@@ -383,11 +383,22 @@ Your server first gets a token of its own, by OAuth's client credentials grant a
           --uusername service-account-cliquet --cclientid realm-management --rolename manage-users
         ```
 
-    3. **Set the server's settings.**
+    3. **Let the request through Caddy**, which answers `404` for all of Keycloak's admin addresses. In `docker/Caddyfile`, replace the line that starts with `@admin` with these:
 
         ```text
-        CLIQUET_VERIFICATION_EMAIL_URL=https://login.example.com/admin/realms/cliquet/users/{subject}/send-verify-email
-        CLIQUET_VERIFICATION_EMAIL_METHOD=PUT
+        @admin {
+            path /admin* /realms/master*
+            not path /admin/realms/cliquet/users/*/send-verify-email
+        }
+        ```
+
+        Then run `docker compose restart caddy`. The other admin addresses still answer `404`, and Keycloak refuses this one without a token.
+
+    4. **Set the server's settings**, under its `environment` in `compose.yaml`, as [Change a setting](compose.md#change-a-setting) shows:
+
+        ```yaml
+        CLIQUET_VERIFICATION_EMAIL_URL: https://login.example.com/admin/realms/cliquet/users/{subject}/send-verify-email
+        CLIQUET_VERIFICATION_EMAIL_METHOD: PUT
         ```
 
     </div>
