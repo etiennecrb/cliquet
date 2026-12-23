@@ -36,8 +36,9 @@ from pydantic import Field
 
 from cliquet import programs, tools, views
 from cliquet.errors import report_unexpected
+from cliquet.instructions import from_the_author
 from cliquet.json_schema import properties_of, required_of
-from cliquet.mcp_server import REFERENCE_WORKS, from_the_author
+from cliquet.mcp_server import REFERENCE_WORKS
 from cliquet.results import compact, relayed
 from cliquet.tools import (
     EXECUTE,
