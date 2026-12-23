@@ -29,9 +29,10 @@ from cliquet.execution import (
 from cliquet.functions import NAME, app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.manifest import build_manifest
+from cliquet.roles import access
 from cliquet.runtime import history_entry
 from cliquet.scaffold import local_sdk, set_sdk_source
-from cliquet.tools import BUILT_IN, CHANGES_SINCE, CLIQUET, access
+from cliquet.tools import BUILT_IN, CHANGES_SINCE, CLIQUET
 
 # Every example agents read, and every app the tests run, with the roles each has. The ledger
 # needs its own libraries: its manifest comes from its own environment.

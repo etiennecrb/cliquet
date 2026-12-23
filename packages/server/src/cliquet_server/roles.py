@@ -4,7 +4,7 @@ reads it, and the roles they hold in each app."""
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from cliquet.tools import app_role
+from cliquet.roles import app_role
 
 if TYPE_CHECKING:
     from cliquet_server.db import HeldRole

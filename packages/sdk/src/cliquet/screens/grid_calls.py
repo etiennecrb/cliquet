@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from cliquet import json_schema, tools
+from cliquet.words import listed
 
 from .checking import Checking, arguments_text
 
@@ -115,7 +116,7 @@ def _bulk_problem(
     missing = sorted(takes.required - {argument})
     if missing:
         return (
-            f"{name} needs {tools.listed(missing)} beside {argument}, the list of the rows "
+            f"{name} needs {listed(missing)} beside {argument}, the list of the rows "
             f"selected, and nothing gives {'it' if len(missing) == 1 else 'them'}: a bulk "
             f"action takes only that list. Give {missing[0]} a default, or call an action "
             "that takes the list alone."
@@ -160,13 +161,13 @@ def _args_problem(takes: _Takes, given: set[str]) -> str | None:
     unknown = sorted(given - set(takes.arguments))
     if unknown:
         return (
-            f"args gives {tools.listed(unknown)}, which {name} doesn't take. It takes "
+            f"args gives {listed(unknown)}, which {name} doesn't take. It takes "
             f"{arguments_text(takes.arguments)}."
         )
     missing = sorted(takes.required - given)
     if missing:
         return (
-            f"{name} needs {tools.listed(missing)}: give each in args, from the field of the "
+            f"{name} needs {listed(missing)}: give each in args, from the field of the "
             f'row that holds it, such as {{"{missing[0]}": "{missing[0]}"}}.'
         )
     return None
@@ -237,7 +238,7 @@ def _no_action(name: str, checking: Checking, edit: bool = False) -> str:
             f"a grid calls the actions of its own app only. {name} is one of the built-ins "
             "every app gives an agent."
         )
-    choices = tools.listed(sorted(checking.usable.actions)) or "no action"
+    choices = listed(sorted(checking.usable.actions)) or "no action"
     return f"the app has no action {name}. This role may call {choices}."
 
 
@@ -245,7 +246,7 @@ def _no_view(name: str, checking: Checking) -> str:
     """Why a grid's action can't open `name`, which no role may open as a view."""
     if name in checking.actions:
         return f'{name} is an action: call it with "call": "{name}".'
-    return f"the app has no view {name}. Its views are {tools.listed(sorted(checking.views))}."
+    return f"the app has no view {name}. Its views are {listed(sorted(checking.views))}."
 
 
 def _row_arguments_problem(

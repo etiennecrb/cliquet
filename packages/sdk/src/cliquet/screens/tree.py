@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 from typing import Any
 
 from cliquet import vocabulary
-from cliquet.errors import shortened
+from cliquet.words import shortened
 
 # A screen's size, checked before anything walks it: a sandbox may answer anything.
 MAX_DEPTH = 48

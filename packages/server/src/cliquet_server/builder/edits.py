@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-from cliquet.errors import shortened
+from cliquet.words import shortened
 
 from .errors import BuilderError
 

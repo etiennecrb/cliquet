@@ -18,7 +18,8 @@ from cliquet.host import answer_rpc, host_page
 from cliquet.inbox import WAITING
 from cliquet.limits import MAX_INBOX_CONTENT, MAX_INBOX_FILE, MAX_INBOX_FILES, MB
 from cliquet.mcp_server import AppServer
-from cliquet.tools import INBOX_PAGE, listed
+from cliquet.tools import INBOX_PAGE
+from cliquet.words import listed
 from cliquet_server.admission import app_key
 from cliquet_server.app_bar import app_bar
 from cliquet_server.app_icon import APPLE_ICON, HOME_ICONS, PNG, icon_path

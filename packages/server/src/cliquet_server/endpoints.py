@@ -28,6 +28,7 @@ from cliquet import tools
 from cliquet.context import Caller
 from cliquet.errors import new_error_id, report, shown
 from cliquet.mcp_server import AppServer, Hosting
+from cliquet.roles import NoSuchRole
 from cliquet_server import tokens
 from cliquet_server.addresses import app_address, me_address, tokens_link
 from cliquet_server.admission import Admission, OwnerBudget, app_key
@@ -150,7 +151,7 @@ def _refused(
         yield
     except UnknownApp:
         raise NotYours(f"there is no app {login}/{name}") from None
-    except tools.NoSuchRole as error:
+    except NoSuchRole as error:
         raise UnknownRole(address, None, held or [], str(error)) from None
     except SandboxError as error:
         wait = error.retry_after if isinstance(error, OverBudget) else None
@@ -615,7 +616,7 @@ class Registry:
             if named:
                 try:
                     caller_role(live.runtime.manifest, role)
-                except tools.NoSuchRole as error:
+                except NoSuchRole as error:
                     listed = str(error) if may_use else None
                     raise UnknownRole(role, roles, held, listed) from None
             if not may_use:

@@ -16,10 +16,12 @@ from typing import Annotated, Any, Literal, get_type_hints
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from pydantic import ValidationError as PydanticValidationError
 
+from cliquet.arguments import wrong_arguments
 from cliquet.execution import by_position
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text
 from cliquet.screenshot import Theme
-from cliquet.tools import MAX_APP_NAME, listed, wrong_arguments
+from cliquet.tools import MAX_APP_NAME
+from cliquet.words import listed
 from cliquet_server.apps import Apps
 from cliquet_server.arguments import Role
 from cliquet_server.limiter import Limited, Limits, logged, why_runs

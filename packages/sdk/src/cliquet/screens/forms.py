@@ -3,6 +3,7 @@
 from typing import Any
 
 from cliquet import json_schema, tools, vocabulary
+from cliquet.words import listed
 
 from .checking import Checking, arguments_text
 from .formats import json_object
@@ -160,7 +161,7 @@ def _then_result_problems(value: str, tool: str, checking: Checking) -> None:
     not_names = sorted(name for name, field in sets.items() if not isinstance(field, str))
     if not_names:
         checking.tell(
-            f"{where}: data-then-result gives {tools.listed(not_names)} something other than "
+            f"{where}: data-then-result gives {listed(not_names)} something other than "
             "the name of a field of the result. Write each as text, such as "
             '\'{"booking": "id"}\'.'
         )
@@ -179,14 +180,14 @@ def _then_result_problems(value: str, tool: str, checking: Checking) -> None:
     unknown = sorted({field for field in sets.values() if isinstance(field, str)} - fields)
     if unknown and whole:
         checking.tell(
-            f"{where}: data-then-result reads {tools.listed(unknown)}, but {tool} returns a "
+            f"{where}: data-then-result reads {listed(unknown)}, but {tool} returns a "
             f'single value, not an object of fields. Name it "{json_schema.WHOLE_RESULT}" for the '
             "whole value."
         )
     elif unknown:
-        has = tools.listed(sorted(fields)) or "no fields"
+        has = listed(sorted(fields)) or "no fields"
         checking.tell(
-            f"{where}: data-then-result reads {tools.listed(unknown)}, which {tool}'s result "
+            f"{where}: data-then-result reads {listed(unknown)}, which {tool}'s result "
             f"doesn't have. It has {has}: only its top-level fields can be read."
         )
 
@@ -207,20 +208,19 @@ def _argument_problems(
     wrong_fields = sorted(names - takes)
     if wrong_fields:
         problems.append(
-            f"{where}: the field {tools.listed(wrong_fields)} isn't an argument of {tool}, "
+            f"{where}: the field {listed(wrong_fields)} isn't an argument of {tool}, "
             f"which takes {takes_listed}. Name each field after an argument."
         )
     wrong_args = sorted(set(given) - takes)
     if wrong_args:
         problems.append(
-            f"{where}: {giving} {tools.listed(wrong_args)}, which {tool} doesn't take. It "
+            f"{where}: {giving} {listed(wrong_args)}, which {tool} doesn't take. It "
             f"takes {takes_listed}."
         )
     missing = sorted(required - names - set(given))
     if missing:
         problems.append(
-            f"{where}: {tool} needs {tools.listed(missing)}, which neither a field nor "
-            "data-args gives."
+            f"{where}: {tool} needs {listed(missing)}, which neither a field nor data-args gives."
         )
     return problems
 

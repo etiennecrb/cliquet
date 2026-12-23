@@ -12,7 +12,7 @@ from starlette.responses import RedirectResponse, Response
 
 from cliquet.errors import report_unexpected
 from cliquet.files import is_pattern, matches
-from cliquet.tools import NoSuchRole, app_role
+from cliquet.roles import NoSuchRole, app_role
 from cliquet_server import sharing
 from cliquet_server.app_errors import summary
 from cliquet_server.apps import Apps, AppStarting, Live

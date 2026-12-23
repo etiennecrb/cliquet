@@ -26,8 +26,8 @@ from cliquet.tools import (
     EFFECTS_LIMIT,
     EFFECTS_MOST,
     TAKE_CLAIM,
-    listed,
 )
+from cliquet.words import listed
 
 from .answers import second
 from .call_keys import Asking

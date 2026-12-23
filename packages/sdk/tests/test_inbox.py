@@ -19,10 +19,10 @@ from inbox_app import (
     desk_at,
 )
 
-from cliquet import tools
 from cliquet.errors import Denied, Refused, SafeError
 from cliquet.limits import MAX_INBOX_ADD, MAX_INBOX_CONTENT
 from cliquet.outcomes import InvalidArguments
+from cliquet.roles import access
 from cliquet.runtime import Handling, Refusal, inbox_files
 
 
@@ -147,8 +147,8 @@ def test_an_owner_whose_role_may_not_call_the_handler_leaves_it_to_an_agent(desk
 def test_a_handler_is_a_function_of_no_role(desk: Desk) -> None:
     manifest = desk.rt.manifest
     for role in ("owner", "collector", "intake", "account_owner", "reader"):
-        access = tools.access(manifest, role, owner=role == "owner")
-        assert "copy_status" not in access.actions
+        usable = access(manifest, role, owner=role == "owner")
+        assert "copy_status" not in usable.actions
     with pytest.raises(InvalidArguments, match="no action 'copy_status'"):
         desk.rt.call(COLLECTOR, "copy_status", {"item": {}})
 

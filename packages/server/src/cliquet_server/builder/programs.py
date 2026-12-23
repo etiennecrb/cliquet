@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, TypeAliasType, Union, get_args, get_origin
 
-from cliquet.errors import AppError, AppFailed, shortened
+from cliquet.errors import AppError, AppFailed
 from cliquet.execution import (
     CANT,
     WRONG_ARGUMENTS,
@@ -38,8 +38,9 @@ from cliquet.execution import (
 )
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text, size_text
 from cliquet.programs import printed_block
-from cliquet.tools import APP, CLIQUET, listed
+from cliquet.tools import APP, CLIQUET
 from cliquet.wire import json_length
+from cliquet.words import listed, shortened
 from cliquet_server.apps import AppStarting, SandboxStarting
 from cliquet_server.executor import Picture, SandboxError, png_height
 from cliquet_server.limiter import Limits as PersonLimits

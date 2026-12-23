@@ -12,6 +12,7 @@ from mcp_types import TextContent
 from cliquet.execution import WRONG_ARGUMENTS, Answer, Call, Raised, named_call, signatures
 from cliquet.functions import app_functions
 from cliquet.results import relayed
+from cliquet.roles import NoSuchRole, app_role
 from cliquet.runtime import PROGRAM_BUILT_INS
 from cliquet.screens import FORMAT
 from cliquet.screenshot import Theme
@@ -24,11 +25,9 @@ from cliquet.tools import (
     PREFIX,
     REQUEST_ID,
     SCREEN_CALL,
-    NoSuchRole,
-    app_role,
-    listed,
     reserved,
 )
+from cliquet.words import listed
 from cliquet_server.apps import SandboxStarting
 from cliquet_server.candidate import PublishRefused
 from cliquet_server.db import AppInfo

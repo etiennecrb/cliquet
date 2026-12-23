@@ -21,6 +21,7 @@ from cliquet.function_interpreter import FunctionInterpreter
 from cliquet.functions import app_functions
 from cliquet.interpreter import MontyInterpreter
 from cliquet.mcp_server import AppServer
+from cliquet.roles import access
 from cliquet.runtime import (
     Committed,
     Executed,
@@ -749,7 +750,7 @@ def test_what_needs_you_is_a_built_in_only_of_an_app_that_completes(office: Offi
     manifest = office.rt.manifest
 
     def names(role: str, owner: bool = False) -> list[str]:
-        usable = tools.access(manifest, role, owner=owner)
+        usable = access(manifest, role, owner=owner)
         return [
             tool.name for tool in tools.built_ins(usable) if tool.name in ("needs_you", "dismiss")
         ]
@@ -757,10 +758,10 @@ def test_what_needs_you_is_a_built_in_only_of_an_app_that_completes(office: Offi
     # A role that only reads acts on what was dropped too; only the owner dismisses.
     assert names("reader") == names("investigator") == ["needs_you"]
     assert names("owner", owner=True) == ["needs_you", "dismiss"]
-    owner = tools.access(manifest, "owner", owner=True)
+    owner = access(manifest, "owner", owner=True)
     assert '`cliquet.dismiss(key="…")`' in tools.BUILT_IN["dismiss"].instructions(owner)
     assert "completed" in app_functions(manifest, "reader").stubs
-    plain = tools.access(Uncompleting(office.rt.engine).manifest, "owner", owner=True)
+    plain = access(Uncompleting(office.rt.engine).manifest, "owner", owner=True)
     assert not [tool for tool in tools.built_ins(plain) if tool.name in ("needs_you", "dismiss")]
     functions = app_functions(Uncompleting(office.rt.engine).manifest, "owner", owner=True)
     assert "needs_you" not in functions.built_ins and "completed" not in functions.stubs

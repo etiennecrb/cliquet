@@ -1,5 +1,4 @@
-"""What a caller may use of an app: its actions, queries and views, by its manifest, and the
-built-in functions and tools, the same in every app.
+"""Cliquet's own functions and tools, the same in every app, and what it adds to an app's.
 
 `BUILT_IN` is the one table of the built-ins: for each, what it takes, who gets it, what
 answers it, and what the server's instructions say of it. A program calls each as a function
@@ -12,16 +11,16 @@ What Cliquet adds to a program, and to a view's tool, is named without a prefix:
 gives an action's or a query's beside its arguments, never among them.
 """
 
-import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Any, Final, get_args
-
-from pydantic_core.core_schema import ErrorType
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Final
 
 from cliquet import claim_rules
+from cliquet.arguments import missing_text, unknown_text, value_problem
 from cliquet.json_schema import properties_of
 from cliquet.limits import MAX_INBOX_ADD, amount_text
+from cliquet.roles import Access
+from cliquet.words import listed
 
 # What no name of an app's own may start with: what Cliquet does itself has names that do,
 # such as an undo's `app_revert` in the history.
@@ -167,120 +166,9 @@ CHANGE = "app_change"
 SAME = "This is a built-in tool, the same in every Cliquet app."
 
 
-def listed(names: list[str]) -> str:
-    """Names joined as a sentence lists them: a, b and c. No names make an empty string."""
-    if not names:
-        return ""
-    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
-
-
 def reserved(name: str) -> bool:
     """Whether a name is Cliquet's: it starts with `app_`, in any case."""
     return name.casefold().startswith(PREFIX)
-
-
-@dataclass(frozen=True)
-class Access:
-    """What a caller's role may use of the app's actions, queries and views, by name, with
-    their manifest, and the kinds of claim it may take. `claims` says whether the app declares
-    any kind, `completes` whether any of its actions completes one, so that it lists what was
-    dropped, `effects` whether any of its actions is an effect, so that it has an outbox,
-    `inbox` whether it declares a kind of item, so that it has an inbox, and `owner` whether
-    the caller is the app's owner, who may release any claim.
-
-    `adds` holds the kinds of item the caller may add to the inbox, and `handles` those it may
-    read, claim and complete, by name, with their manifest: every kind for the owner. A kind's
-    handler, which only the inbox calls, is none of the caller's actions."""
-
-    actions: dict[str, dict[str, Any]]
-    queries: dict[str, dict[str, Any]]
-    views: dict[str, dict[str, Any]]
-    kinds: dict[str, dict[str, Any]] = field(default_factory=dict)
-    claims: bool = False
-    owner: bool = False
-    completes: bool = False
-    effects: bool = False
-    inbox: bool = False
-    adds: dict[str, dict[str, Any]] = field(default_factory=dict)
-    handles: dict[str, dict[str, Any]] = field(default_factory=dict)
-
-    @property
-    def writes(self) -> bool:
-        """Whether the role may call an action, and so use transactions."""
-        return bool(self.actions)
-
-    @property
-    def releases(self) -> bool:
-        """Whether the caller may release claims: those it takes, or as the app's owner,
-        anyone's."""
-        return bool(self.kinds) or (self.claims and self.owner)
-
-
-def access(manifest: dict[str, Any], role: str | None, *, owner: bool = False) -> Access:
-    """What a caller with `role` may use of the app whose manifest this is: `owner` says the
-    caller is the app's owner."""
-
-    def usable(kind: str) -> dict[str, dict[str, Any]]:
-        return {
-            spec["name"]: spec
-            for spec in manifest.get(kind, [])
-            if spec["roles"] is None or role in spec["roles"]
-        }
-
-    # Of every action, not only the role's: a role that only reads may act on what was dropped.
-    completes = any(spec.get("completes") for spec in manifest.get("actions", []))
-    effects = any(isinstance(spec.get("effect"), dict) for spec in manifest.get("actions", []))
-    inbox = manifest.get("inbox", [])
-    # A kind's handler is called by the inbox alone, as the caller that added an item.
-    handled = handlers(manifest)
-    actions = {name: spec for name, spec in usable("actions").items() if name not in handled}
-
-    def inbox_kinds(word: str) -> dict[str, dict[str, Any]]:
-        return {kind["name"]: kind for kind in inbox if owner or role in kind[word]}
-
-    return Access(
-        actions=actions,
-        queries=usable("queries"),
-        views=usable("views"),
-        kinds=usable("claimables"),
-        claims=bool(manifest.get("claimables")),
-        owner=owner,
-        completes=completes,
-        effects=effects,
-        inbox=bool(inbox),
-        adds=inbox_kinds("add"),
-        handles=inbox_kinds("roles"),
-    )
-
-
-def handlers(manifest: Mapping[str, Any]) -> set[str]:
-    """The actions that handle a kind of item of the app's inbox, by name: only the inbox
-    calls them, so they are no caller's function."""
-    return {kind["handler"] for kind in manifest.get("inbox", []) if kind.get("handler")}
-
-
-class NoSuchRole(ValueError):
-    """A role that isn't one of the app's. The message says which roles it has."""
-
-    @property
-    def sentence(self) -> str:
-        """The message as a sentence of its own, with its capital and full stop. The role
-        names in it keep their case."""
-        text = str(self)
-        return f"{text[:1].upper()}{text[1:]}."
-
-
-def app_role(manifest: dict[str, Any], role: str | None) -> str | None:
-    """`role`, if a caller of the app whose manifest this is may act with it: one of its
-    roles, or None for an app without roles. Raises `NoSuchRole` otherwise."""
-    roles = manifest["roles"]
-    if not roles:
-        if role is not None:
-            raise NoSuchRole(f"the app has no roles, so not {role}: use - for the role")
-        return None
-    if role not in roles:
-        raise NoSuchRole(f"the app has no role {role or '-'}. Its roles are: {', '.join(roles)}")
-    return role
 
 
 @dataclass(frozen=True)
@@ -338,160 +226,13 @@ class BuiltIn:
         for key in self.required:
             # An empty string names nothing either: "commit": "" is still a missing commit.
             if arguments.get(key) in (None, ""):
-                found.append(_missing_text(key, properties[key]["description"]))
+                found.append(missing_text(key, properties[key]["description"]))
         for key, value in arguments.items():
             if key in properties and value is not None:
-                wrong = _value_problem(key, value, properties[key])
+                wrong = value_problem(key, value, properties[key])
                 if wrong is not None:
                     found.append(wrong)
         return " ".join(found) or None
-
-
-def _value_problem(key: str, value: object, schema: dict[str, Any]) -> str | None:
-    """What is wrong with one argument's value, by its schema's type and limits, if anything."""
-    kind = schema.get("type")
-    if kind == "integer":
-        low, high = schema.get("minimum"), schema.get("maximum")
-        whole = isinstance(value, int) and not isinstance(value, bool)
-        if whole and (low is None or low <= value) and (high is None or value <= high):
-            return None
-        within = f" from {low} to {high}" if low is not None and high is not None else ""
-        return f"{key} must be a whole number{within}."
-    if kind == "string" and not isinstance(value, str):
-        return f"{key} must be a string."
-    if kind == "object" and not isinstance(value, dict):
-        return f"{key} must be an object."
-    if kind == "array":
-        items = schema.get("items", {}).get("type")
-        if not isinstance(value, list):
-            return f"{key} must be a list."
-        if items == "string" and not all(isinstance(one, str) for one in value):
-            return f"{key} must be a list of strings."
-    return None
-
-
-def takes_text(takes: list[str]) -> str:
-    """The sentence that says which arguments a tool takes."""
-    return f"It takes {listed(takes) if takes else 'no arguments'}."
-
-
-def unknown_text(name: str, unknown: list[str], takes: list[str]) -> str:
-    """The sentences for arguments a tool doesn't take, and those it takes."""
-    return f"{name} doesn't take {listed(unknown)}. {takes_text(takes)}"
-
-
-def wrong_arguments(
-    name: str, errors: Sequence[Any], takes: dict[str, str | None], given: dict[str, Any]
-) -> str:
-    """What is wrong with the arguments given to an app's tool, one line per problem."""
-    # From the `errors` of a Pydantic validation error: arguments it doesn't take, first, then
-    # one missing, or a wrong value. `takes` maps each argument by its public name to the
-    # description the app gave it, which a problem with that argument repeats.
-    unknown: list[str] = []
-    lines: list[str] = []
-    for error in errors:
-        loc, kind = tuple(error["loc"]), error["type"]
-        path = _path(loc, given, kind == "missing")
-        if kind == "extra_forbidden" and len(loc) == 1:
-            unknown.append(path)
-            continue
-        if kind == "extra_forbidden":
-            line = f"{_path(loc[:-1], given, False)} doesn't take {loc[-1]}."
-        elif kind == "missing":
-            line = _missing_text(path, takes.get(path))
-        else:
-            line = _wrong_value(path, kind, error["msg"], takes.get(path))
-        if line not in lines:
-            lines.append(line)
-    if unknown:
-        lines.insert(0, unknown_text(name, unknown, list(takes)))
-    return "\n".join(lines)
-
-
-# The subject of a Pydantic message on a value, such as "Input" in "Input should be greater
-# than 0", whose place the argument's name takes. Only in Pydantic's own kinds of error: the
-# text of an app's own is the app's.
-_SUBJECT = re.compile(r"[A-Z][A-Za-z]*(?: input)? should ")
-_PYDANTIC_KINDS = frozenset(get_args(ErrorType))
-# Pydantic's kinds of error on a value past a limit, whose message says the limit in full,
-# such as "should be greater than 0": the argument's description would only repeat it.
-_LIMITS = frozenset(
-    {
-        "greater_than",
-        "greater_than_equal",
-        "less_than",
-        "less_than_equal",
-        "multiple_of",
-        "too_short",
-        "too_long",
-        "string_too_short",
-        "string_too_long",
-        "bytes_too_short",
-        "bytes_too_long",
-        "decimal_max_digits",
-        "decimal_max_places",
-        "decimal_whole_digits",
-    }
-)
-# What Pydantic puts before the text of an error raised in a validator: the app's own words.
-_RAISED = ("Value error, ", "Assertion failed, ")
-
-
-def _path(loc: tuple[Any, ...], given: Any, missing: bool) -> str:
-    """Where a problem is in the arguments `given`, by public names, such as lines[0].quantity.
-    A step of `loc` that is no key or index of what was given, such as the member of a union
-    that Pydantic names, is left out, except the last step of a `missing` key."""
-    parts: list[str] = []
-    value = given
-    for i, step in enumerate(loc):
-        last = i == len(loc) - 1
-        if isinstance(step, int) and isinstance(value, list) and -len(value) <= step < len(value):
-            parts.append(f"[{step}]")
-            value = value[step]
-        elif (
-            isinstance(step, str)
-            and isinstance(value, dict)
-            and (step in value or (last and missing))
-        ):
-            parts.append(f".{step}" if parts else step)
-            value = value.get(step)
-    return "".join(parts)
-
-
-def _wrong_value(path: str, kind: str, message: str, description: str | None) -> str:
-    """A wrong value at `path`, from Pydantic's `message` of what it should be, with the
-    argument's `description`, if the app gave one and the message doesn't say a limit."""
-    raised = next((message.removeprefix(p) for p in _RAISED if message.startswith(p)), None)
-    subject = _SUBJECT.match(message) if kind in _PYDANTIC_KINDS else None
-    if not path:
-        text = raised or message
-    elif raised is not None:
-        text = f"{path} is wrong: {raised}"
-    elif subject is not None:
-        text = f"{path} should {message[subject.end() :]}"
-    else:
-        text = f"{path} is wrong: {message}"
-    text = text.rstrip().removesuffix(".")
-    if description is None or not description.strip() or kind in _LIMITS:
-        return f"{text}."
-    return f"{text}: {_lowered(description)}"
-
-
-def _missing_text(key: str, description: str | None) -> str:
-    """The sentence for a required argument left out, with its description if it has one."""
-    if description is None or not description.strip():
-        return f"{key} is required."
-    return f"{key} is required: {_lowered(description)}"
-
-
-def _lowered(sentence: str) -> str:
-    """A description, as the end of a sentence with its full stop: "The id." becomes "the
-    id.". A first word in capitals, such as "SKU" or "I", keeps them."""
-    sentence = sentence.strip()
-    first = sentence.split(maxsplit=1)[0] if sentence else ""
-    if not (first.isupper() and (len(first) > 1 or first == "I")):
-        sentence = sentence[:1].lower() + sentence[1:]
-    return sentence if sentence.endswith((".", "!", "?")) else f"{sentence}."
 
 
 _SINCE = {
@@ -1103,6 +844,11 @@ BUILT_IN: dict[str, BuiltIn] = {
 }
 
 
+def built_ins(access: Access) -> list[BuiltIn]:
+    """The built-in tools a caller with `access` gets, in the order they are listed."""
+    return [tool for tool in BUILT_IN.values() if tool.gets(access)]
+
+
 # Some MCP clients accept a tool's full name, which starts with its server's, only up to this
 # many characters.
 MAX_FULL_NAME = 64
@@ -1150,8 +896,3 @@ def view_problems(manifest: dict[str, Any]) -> list[str]:
 # Some MCP clients accept a key in a tool's schema, such as an argument's name or a field's,
 # only up to this many characters.
 MAX_KEY = 64
-
-
-def built_ins(access: Access) -> list[BuiltIn]:
-    """The built-in tools a caller with `access` gets, in the order they are listed."""
-    return [tool for tool in BUILT_IN.values() if tool.gets(access)]

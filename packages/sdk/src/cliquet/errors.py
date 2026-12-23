@@ -82,11 +82,6 @@ def type_name(value: object) -> str | None:
     return value if isinstance(value, str) and _NAME.fullmatch(value) else None
 
 
-def shortened(text: str, limit: int) -> str:
-    """`text`, or its first characters and "...", in at most `limit` characters."""
-    return text if len(text) <= limit else text[: limit - 3] + "..."
-
-
 def with_article(kind: str) -> str:
     """An exception's type with its article: "a KeyError", "an AttributeError"."""
     return f"{'an' if kind[0] in 'AEIOUaeiou' else 'a'} {kind}"

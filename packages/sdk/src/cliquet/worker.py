@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
+from cliquet.arguments import wrong_arguments
 from cliquet.claim_rules import key_arguments
 from cliquet.context import (
     SHOWN,
@@ -38,7 +39,7 @@ from cliquet.context import (
     QueryContext,
     reads_of,
 )
-from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described, shortened
+from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, described
 from cliquet.files import INPUTS, MIGRATION, declares, input_name
 from cliquet.inputs import Input
 from cliquet.limits import MAX_RESULT, size_text
@@ -47,8 +48,9 @@ from cliquet.manifest import arguments_model, load_app, manifest_of, return_adap
 from cliquet.outcomes import Changes, Checked, InvalidArguments, Refusal, WrongArguments
 from cliquet.screens import finish, lay_out
 from cliquet.store import write_files
-from cliquet.tools import CHECK, PUBLISH, listed, wrong_arguments
+from cliquet.tools import CHECK, PUBLISH
 from cliquet.wire import MAX_TRACEBACK, NAMED_OPS, claims_of, effects_of, error_json, needs_you_of
+from cliquet.words import listed, shortened
 
 # App functions run with their folder as the current directory, which is shared by the
 # whole process. One lock keeps two calls from changing it at the same time.

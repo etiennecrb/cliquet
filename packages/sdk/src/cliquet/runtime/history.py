@@ -10,17 +10,11 @@ from cliquet.commits import REVERTS, Entry, trailer_value
 from cliquet.context import Caller, NotRead
 from cliquet.errors import AppError, AppFailed, Denied, Refused
 from cliquet.outcomes import Changes, InvalidArguments, Outcome, Refusal
+from cliquet.roles import access
 from cliquet.store import FULL_ID, NULL_ID, StoreError
-from cliquet.tools import (
-    CLIQUET,
-    DATA_VERSION,
-    EXECUTE_ACTION,
-    HISTORY,
-    REVERT_ACTION,
-    access,
-    listed,
-)
+from cliquet.tools import CLIQUET, DATA_VERSION, EXECUTE_ACTION, HISTORY, REVERT_ACTION
 from cliquet.undo import undo_files
+from cliquet.words import listed
 
 from .answers import OldData, bounded
 from .given import parse_time, sent_trailers

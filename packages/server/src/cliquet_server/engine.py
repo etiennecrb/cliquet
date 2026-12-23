@@ -10,16 +10,7 @@ from typing import Any
 
 from cliquet.claim_rules import key_arguments, validated_values_cover
 from cliquet.context import Caller, Claim, EffectItem, NeedsYou
-from cliquet.errors import (
-    AppError,
-    AppFailed,
-    Denied,
-    Problem,
-    Refused,
-    SafeError,
-    shortened,
-    type_name,
-)
+from cliquet.errors import AppError, AppFailed, Denied, Problem, Refused, SafeError, type_name
 from cliquet.files import data_name_problem, declares
 from cliquet.inputs import Input
 from cliquet.limits import MAX_DATA, MAX_RESULT, amount_text, size_text
@@ -32,6 +23,7 @@ from cliquet.wire import (
     json_length,
     needs_you_json,
 )
+from cliquet.words import shortened
 from cliquet_server.executor import (
     MAX_ERROR,
     SandboxClient,

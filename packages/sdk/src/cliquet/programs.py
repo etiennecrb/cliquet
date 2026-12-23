@@ -33,9 +33,9 @@ from cliquet.tools import (
     TRANSACTION_SCHEMA,
     UNCHANGED,
     UNCHANGED_SCHEMA,
-    listed,
 )
 from cliquet.wire import json_length
+from cliquet.words import listed
 
 CODE: Final = "code"
 READ_ONLY: Final = "read_only"

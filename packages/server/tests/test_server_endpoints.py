@@ -15,8 +15,8 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet.context import Caller
+from cliquet.roles import NoSuchRole
 from cliquet.runtime import Committed
-from cliquet.tools import NoSuchRole
 from cliquet_server import endpoints
 from cliquet_server.apps import Apps
 from cliquet_server.db import TokenLimit

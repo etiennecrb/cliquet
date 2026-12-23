@@ -13,6 +13,7 @@ from cliquet import claims as cl
 from cliquet import effects as fx
 from cliquet import tools
 from cliquet.errors import Denied
+from cliquet.roles import access
 from cliquet.runtime import Caller, count_needs_you
 
 ASKED = NOW.isoformat()
@@ -126,7 +127,7 @@ def test_the_owner_dismisses_an_effect_until_its_status_changes(office: Office) 
 
 def test_needs_you_is_a_function_of_an_app_with_an_effect(office: Office) -> None:
     def names(role: str, owner: bool = False) -> list[str]:
-        usable = tools.access(office.rt.manifest, role, owner=owner)
+        usable = access(office.rt.manifest, role, owner=owner)
         wanted = ("needs_you", "dismiss")
         return [tool.name for tool in tools.built_ins(usable) if tool.name in wanted]
 

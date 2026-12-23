@@ -14,10 +14,10 @@ from mcp import types
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
 
-from cliquet.errors import shortened
 from cliquet.mcp_server import AppServer
 from cliquet.tools import SCREEN_CALL
 from cliquet.vocabulary import LINK_SCHEMES, renderer_file
+from cliquet.words import shortened
 
 # The key of a tool result's `_meta` that holds the app's bar, which the renderer draws.
 BAR_KEY = "cliquet/bar"

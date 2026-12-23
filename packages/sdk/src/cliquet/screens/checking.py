@@ -4,6 +4,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from cliquet import icons, json_schema, tools, vocabulary
+from cliquet.roles import access, handlers
+from cliquet.words import listed
 
 # How many unknown classes of one screen get a "did you mean": the hint costs a search of every
 # class, and a screen a sandbox made up may hold thousands.
@@ -20,10 +22,10 @@ class Checking:
     def __init__(self, manifest: dict[str, Any], role: str | None, view: str) -> None:
         self.role = role
         self.view = view
-        self.usable = tools.access(manifest, role)
+        self.usable = access(manifest, role)
         self.views = {spec["name"] for spec in manifest["views"]}
         # A kind's handler is no caller's: a form naming it names an action the app lacks.
-        self.actions = {spec["name"] for spec in manifest["actions"]} - tools.handlers(manifest)
+        self.actions = {spec["name"] for spec in manifest["actions"]} - handlers(manifest)
         self.queries = {spec["name"] for spec in manifest["queries"]}
         # Each action's input schema, whichever role may call it.
         self.inputs = {spec["name"]: spec["input_schema"] for spec in manifest["actions"]}
@@ -84,7 +86,7 @@ class Checking:
                 "out only for the roles that may, with {% if %}."
             )
         else:
-            choices = tools.listed(sorted(self.usable.actions)) or "no action"
+            choices = listed(sorted(self.usable.actions)) or "no action"
             why = f"the app has no action {name}. This role may call {choices}."
         self.tell(f'data-call="{name}": {why}')
         return None
@@ -108,7 +110,7 @@ class Checking:
         else:
             self.tell(
                 f'data-view="{name}": the app has no view {name}. Its views are '
-                f"{tools.listed(sorted(self.views))}."
+                f"{listed(sorted(self.views))}."
             )
         return None
 
@@ -135,4 +137,4 @@ class Checking:
 
 def arguments_text(names: Iterable[str]) -> str:
     """The arguments a function takes, as a refusal lists them."""
-    return tools.listed(sorted(names)) or "no arguments"
+    return listed(sorted(names)) or "no arguments"

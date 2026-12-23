@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cliquet import views
 from cliquet.results import compact
-from cliquet.tools import listed
+from cliquet.words import listed
 from cliquet_server import person_tokens, sharing, webhooks
 from cliquet_server import tokens as api_tokens
 from cliquet_server.addresses import filled_tokens_link, me_address

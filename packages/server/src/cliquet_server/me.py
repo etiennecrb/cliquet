@@ -40,15 +40,8 @@ from cliquet.errors import report_unexpected
 from cliquet.instructions import from_the_author
 from cliquet.json_schema import properties_of, required_of
 from cliquet.results import compact, relayed
-from cliquet.tools import (
-    EXECUTE,
-    REMARK,
-    REQUEST_ID,
-    SCREEN_CALL,
-    TRANSACTION,
-    UNCHANGED,
-    listed,
-)
+from cliquet.tools import EXECUTE, REMARK, REQUEST_ID, SCREEN_CALL, TRANSACTION, UNCHANGED
+from cliquet.words import listed
 from cliquet_server.access_tools import add_access_tools
 from cliquet_server.admission import app_key, own_sandbox_refusal
 from cliquet_server.app_bar import BAR, app_bar

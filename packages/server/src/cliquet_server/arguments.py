@@ -18,8 +18,9 @@ from mcp_types import CallToolRequestParams
 from pydantic import Field
 from pydantic import ValidationError as PydanticValidationError
 
+from cliquet.arguments import wrong_arguments
 from cliquet.json_schema import defined, properties_of
-from cliquet.tools import listed, wrong_arguments
+from cliquet.words import listed
 from cliquet_server.roles import NO_ROLE
 
 # The app a tool acts on, the same for the person's tools and the builder's.

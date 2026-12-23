@@ -12,6 +12,7 @@ from test_runtime import NOW
 from cliquet import tools
 from cliquet.interpreter import MontyInterpreter
 from cliquet.mcp_server import AppServer
+from cliquet.roles import access
 from cliquet.runtime import count_needs_you
 
 TELL = 'app.tell_customer(decision="d-7", draft="m-12")'
@@ -59,7 +60,7 @@ def effects_only(tmp_path: Path) -> Iterator[Office]:
 def test_an_app_whose_only_effect_needs_you_lists_it(effects_only: Office) -> None:
     office = effects_only
     manifest = office.rt.manifest
-    owner = tools.access(manifest, "owner", owner=True)
+    owner = access(manifest, "owner", owner=True)
     assert not owner.completes
     names = [tool.name for tool in tools.built_ins(owner)]
     assert {"needs_you", "dismiss"} <= set(names)

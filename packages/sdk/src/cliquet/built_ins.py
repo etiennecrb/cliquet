@@ -19,6 +19,7 @@ from cliquet.functions import NAME
 from cliquet.inputs import Inputs
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
 from cliquet.outcomes import WrongArguments
+from cliquet.roles import Access
 from cliquet.runtime import NO_FILES, Committed, Handling, InvalidArguments, Runtime
 from cliquet.tools import (
     CHANGES_SINCE,
@@ -31,6 +32,7 @@ from cliquet.tools import (
     STEPS,
     TRANSACTION,
 )
+from cliquet.words import listed
 
 # A built-in tool's answer: the method its `handler` names, given the checked arguments.
 type _Handler = Callable[[dict[str, Any], str | None], types.CallToolResult]
@@ -56,7 +58,7 @@ class BuiltIns:
         self,
         runtime: Runtime,
         caller: Caller,
-        access: tools.Access,
+        access: Access,
         *,
         agent: str | None,
         files: Inputs | None,
@@ -114,7 +116,7 @@ class BuiltIns:
         if argument is None:
             raise InvalidArguments(
                 f"{action} takes no file. The actions that do: "
-                f"{tools.listed(list(self._file_arguments))}."
+                f"{listed(list(self._file_arguments))}."
             )
         if arguments.get("argument", argument) != argument:
             raise InvalidArguments(f"{action}'s file argument is {argument}, its only one.")
@@ -159,8 +161,8 @@ class BuiltIns:
     def _transaction_calls(
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
-        listed = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION])
-        return results.as_json(listed, listed)
+        calls = self.runtime.transaction_calls(self.caller, arguments[TRANSACTION])
+        return results.as_json(calls, calls)
 
     def _commit(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         t = arguments[TRANSACTION]
@@ -212,8 +214,8 @@ class BuiltIns:
         self, arguments: dict[str, Any], transaction: str | None
     ) -> types.CallToolResult:
         limit = arguments.get("limit", tools.NEEDS_YOU_LIMIT)
-        listed = self.runtime.needs_you(self.caller, limit=limit)
-        return results.as_json(listed, listed)
+        waiting = self.runtime.needs_you(self.caller, limit=limit)
+        return results.as_json(waiting, waiting)
 
     def _dismiss(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         key = arguments["key"]
@@ -250,8 +252,8 @@ class BuiltIns:
 
     def _effects(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
         limit = arguments.get("limit", tools.EFFECTS_LIMIT)
-        listed = self.runtime.effects(self.caller, arguments.get("status"), limit)
-        return results.as_json(listed, {"effects": listed})
+        effects = self.runtime.effects(self.caller, arguments.get("status"), limit)
+        return results.as_json(effects, {"effects": effects})
 
     def _inbox_add(
         self, arguments: dict[str, Any], transaction: str | None
@@ -260,14 +262,14 @@ class BuiltIns:
         return results.as_json(added, added)
 
     def _inbox(self, arguments: dict[str, Any], transaction: str | None) -> types.CallToolResult:
-        listed = self.runtime.inbox_list(
+        items = self.runtime.inbox_list(
             self.caller,
             arguments.get("kind"),
             arguments.get("status", tools.INBOX_STATUSES[0]),
             arguments.get("subject"),
             arguments.get("limit", tools.INBOX_LIMIT),
         )
-        return results.as_json(listed, {"items": listed})
+        return results.as_json(items, {"items": items})
 
     def _inbox_item(
         self, arguments: dict[str, Any], transaction: str | None

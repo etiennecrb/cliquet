@@ -13,8 +13,9 @@ from cliquet import effects as fx
 from cliquet.context import Caller, Claim
 from cliquet.errors import Denied
 from cliquet.outcomes import InvalidArguments, Refusal
-from cliquet.tools import RELEASE_CLAIM, listed
+from cliquet.tools import RELEASE_CLAIM
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
+from cliquet.words import listed
 
 from .call_keys import Claiming, Reliance
 from .effects import Effects, unclaimable_effect

@@ -59,10 +59,10 @@ from cliquet.tools import (
     ROLLBACK_TRANSACTION,
     TAKE_CLAIM,
     TRANSACTION_CALLS,
-    listed,
     reserved,
 )
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
+from cliquet.words import listed
 
 from .answers import OldData, TooLarge, bounded, claim_answer, history_entry
 from .call_keys import CallKeys

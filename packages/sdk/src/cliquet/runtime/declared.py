@@ -8,7 +8,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Self
 
-from cliquet.tools import handlers
+from cliquet.roles import handlers
 
 
 @dataclass(frozen=True)

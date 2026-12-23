@@ -5,7 +5,8 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-from cliquet import icons, tools, vocabulary
+from cliquet import icons, vocabulary
+from cliquet.words import listed
 
 from .charts import chart_problem
 from .checking import Checking
@@ -148,7 +149,7 @@ def _control_problems(node: list[Any], around: list[list[Any]], checking: Checki
     if tag == "input" and attributes.get("type", "text") not in vocabulary.INPUT_TYPES:
         checking.tell(
             f"{describe(node)}: an input of type {attributes['type']!r} isn't allowed. Use "
-            f"one of {tools.listed(sorted(vocabulary.INPUT_TYPES))}."
+            f"one of {listed(sorted(vocabulary.INPUT_TYPES))}."
         )
     # A tab or a popover's button opens something in the screen: it needs no form.
     if tag == "button" and not is_opener(node):
@@ -360,7 +361,7 @@ def _variant_problems(node: list[Any]) -> list[str]:
     instead = {"danger": " Write error.", "primary": " Leave it out: the accent is the default."}
     return [
         f'{describe(node)}: data-variant="{variant[:40]}" isn\'t a tone. It is one of '
-        f"{tools.listed(list(vocabulary.TONES))}.{instead.get(variant, '')}"
+        f"{listed(list(vocabulary.TONES))}.{instead.get(variant, '')}"
     ]
 
 

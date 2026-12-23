@@ -13,6 +13,7 @@ from test_runtime import NOW
 from cliquet import claims as cl
 from cliquet import tools
 from cliquet.errors import Denied
+from cliquet.roles import Access
 from cliquet.runtime import Caller, Committed, count_needs_you
 
 DAY = 24 * 60
@@ -164,7 +165,7 @@ def test_only_an_item_listed_is_dismissed(desk: Desk) -> None:
 def test_the_instructions_name_every_source_of_what_needs_you(
     completes: bool, effects: bool
 ) -> None:
-    access = tools.Access({}, {}, {}, completes=completes, effects=effects, inbox=True)
+    access = Access({}, {}, {}, completes=completes, effects=effects, inbox=True)
     told = tools.BUILT_IN["needs_you"].instructions(access)
     assert "the inbox items" in told
     assert ("the effects" in told) is effects

@@ -24,8 +24,8 @@ from cliquet.tools import (
     INBOX_LIMIT,
     INBOX_MOST,
     INBOX_STATUSES,
-    listed,
 )
+from cliquet.words import listed
 
 from .answers import bounded
 from .declared import completes_by_argument
