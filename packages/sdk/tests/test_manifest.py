@@ -704,6 +704,12 @@ def add(ctx: QueryContext) -> int:
     assert "two actions, queries or views are named 'add'" in problems(write_app(source))
 
 
+def test_each_invariant_has_its_own_description(write_app: WriteApp) -> None:
+    rule = VALID[VALID.index("@demo.invariant") : VALID.index("@demo.query")]
+    source = VALID.replace(rule, rule + rule.replace("def ", "def again_"))
+    assert "two invariants are described as 'Amounts are positive'" in problems(write_app(source))
+
+
 def test_requires_a_script_block_pinning_the_sdk(write_app: WriteApp) -> None:
     assert "PEP 723 block" in problems(write_app(VALID, header=""))
     header = '# /// script\n# dependencies = ["beancount"]\n# ///\n'
