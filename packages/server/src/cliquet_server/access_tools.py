@@ -380,8 +380,8 @@ def add_access_tools(
                 "where": person_tokens.where(base_url, one.limits, one.group),
                 "group": one.group,
                 "created_at": one.created_at.isoformat(),
-                "last_used_at": one.last_used_at.isoformat() if one.last_used_at else None,
-                "expires_at": one.expires_at.isoformat() if one.expires_at else None,
+                "last_used_at": _iso(one.last_used_at),
+                "expires_at": _iso(one.expires_at),
                 "expired": one.expired(now),
                 "made_by": one.made_by,
                 "current": current is not None and current.id == one.public_id,
@@ -609,11 +609,10 @@ def _made(info: TokenInfo, secret: str, where: dict[str, Any], base_url: str) ->
 def _made_data(info: TokenInfo, secret: str, where: dict[str, Any]) -> dict[str, Any]:
     """What a new token's answer holds: its name, its id, its secret, where it works and when
     it expires."""
-    expires_at = info.expires_at.isoformat() if info.expires_at else None
     return {
         "name": info.name,
         "token_id": info.public_id,
         "token": secret,
         "where": where,
-        "expires_at": expires_at,
+        "expires_at": _iso(info.expires_at),
     }
