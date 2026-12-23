@@ -26,8 +26,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 import cliquet
 from cliquet import scaffold
+from cliquet.bodies import read_body
 from cliquet.interpreter import answer_of, program_of
-from cliquet.limits import MAX_ANSWER, MAX_BODY, MAX_FILE_ARGUMENT, read_body, size_text
+from cliquet.limits import MAX_ANSWER, MAX_BODY, MAX_FILE_ARGUMENT, size_text
 from cliquet.wheels import MAX_WHEEL, sandbox_platform, sha256_problem, wheel_name_problem
 
 from .owners import OWNER_ID_HEADER, Owner, Owners

@@ -17,8 +17,9 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
+from cliquet.bodies import read_body
 from cliquet.host import answer_rpc, host_page
-from cliquet.limits import MAX_BODY, read_body
+from cliquet.limits import MAX_BODY
 from cliquet.mcp_server import AppServer
 from cliquet.screenshot import Theme
 from cliquet.store import StoreError

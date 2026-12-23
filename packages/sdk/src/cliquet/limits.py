@@ -5,9 +5,6 @@ much data it can carry back, and that decides how much a draft may hold. A limit
 nothing else stays with the code it protects.
 """
 
-from starlette.exceptions import HTTPException
-from starlette.requests import Request
-
 MB = 1 << 20
 
 
@@ -132,18 +129,3 @@ It is the limit MCP puts on a message itself, so the MCP endpoints keep theirs."
 TEST_OUTPUT = 20_000
 """The last characters of `cliquet test`'s output that are kept. The sandbox keeps no more, and the
 server cuts an answer to it again."""
-
-
-async def read_body(request: Request, limit: int) -> bytes:
-    """A request's body, of at most `limit` bytes. One that states a larger length is refused
-    with a 413 before any of it is read, and one that sends more is refused once it has."""
-    too_large = HTTPException(413, f"a request's body is at most {size_text(limit)}")
-    stated = request.headers.get("content-length")
-    if stated is not None and (not stated.isdigit() or int(stated) > limit):
-        raise too_large
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > limit:
-            raise too_large
-    return bytes(body)
