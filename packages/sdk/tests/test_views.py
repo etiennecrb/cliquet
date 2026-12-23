@@ -43,11 +43,11 @@ from cliquet.screens import (
     MAX_NODES,
     check,
     finish,
-    format_problem,
     lay_out,
     parse,
     text,
 )
+from cliquet.screens.formats import format_problem
 
 OWNER = Caller("sam", "owner")
 READER = Caller("alex", "reader")
