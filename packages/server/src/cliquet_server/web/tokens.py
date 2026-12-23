@@ -115,7 +115,7 @@ class TokenPages:
             "token": token,
             "prefix": api_tokens.PREFIX,
             "where": person_tokens.where(self.settings.base_url, info.limits, info.group),
-            "expires": readable_time(info.expires_at.isoformat()) if info.expires_at else "",
+            "expires": readable_time(info.expires_at),
         }
         return await self._tokens_page(request, person, made=made, only=only, places=places)
 
@@ -185,8 +185,8 @@ class TokenPages:
                     "id": one.id,
                     "name": one.name,
                     "public_id": one.public_id,
-                    "made": readable_time(one.created_at.isoformat()),
-                    "used": readable_time(one.last_used_at.isoformat()) if one.last_used_at else "",
+                    "made": readable_time(one.created_at),
+                    "used": readable_time(one.last_used_at),
                     **_expiry(one, now),
                     "where": person_tokens.where(self.settings.base_url, one.limits, one.group),
                     "made_by": one.made_by,
@@ -228,7 +228,7 @@ def _expiry(token: TokenInfo, now: datetime) -> dict[str, Any]:
     whether it expired or soon will."""
     at = token.expires_at
     return {
-        "expires": readable_time(at.isoformat()) if at else "",
+        "expires": readable_time(at),
         "expired": token.expired(now),
         "soon": at is not None and now < at <= now + _SOON,
     }
