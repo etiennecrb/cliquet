@@ -5,8 +5,8 @@
     staff.call(record_sale, sku="TEA-SEN", quantity=1, receipt="R-1").expect_ok()
     assert staff.query(stock)[0].quantity == 9
 
-Tests never read the app's `data/` folder. Each `given` starts a new git
-repository holding only the files it is given.
+Tests never read the app's `data/` folder. Each `given` starts a new git repository holding only
+the files it is given.
 
 An app that declares kinds of claim can show a second run refused:
 
@@ -108,8 +108,8 @@ __all__ = [
 
 TEST_ID = "test"
 
-# Every invariant that refused a change in this process, per app module file.
-# The pytest plugin uses it to fail a run where an invariant never refused.
+# Every invariant that refused a change in this process, per app module file. The pytest plugin
+# uses it to fail a run where an invariant never refused.
 refused: dict[str, set[str]] = {}
 seen: dict[str, tuple[str, list[str]]] = {}
 
@@ -334,14 +334,13 @@ class Connection:
         self.world.runtime.release_claim(self.caller, key=key)
 
     def needs_you(self, limit: int = NEEDS_YOU_LIMIT) -> dict[str, Any]:
-        """What needs this caller, as `cliquet.needs_you(limit)` answers it in a program:
-        `items`, each key a run claimed then dropped before it was completed, effect waiting,
-        failed or ambiguous, or inbox item waiting past its kind's wait, oldest first, at
-        most `limit`, itself at most 100, each with `source`, `key`, `roles`, `since` and
-        `what`; `more`, how many more there are; and `not_kept`, how many were dropped past
-        the most an app keeps. The owner sees every
-        item, and anyone else those of their roles.
-        Raises `InvalidArguments` for a limit out of range."""
+        """What needs this caller, as `cliquet.needs_you(limit)` answers it in a program: `items`,
+        each key a run claimed then dropped before it was completed, effect waiting, failed or
+        ambiguous, or inbox item waiting past its kind's wait, oldest first, at most `limit`,
+        itself at most 100, each with `source`, `key`, `roles`, `since` and `what`; `more`, how
+        many more there are; and `not_kept`, how many were dropped past the most an app keeps. The
+        owner sees every item, and anyone else those of their roles. Raises `InvalidArguments` for
+        a limit out of range."""
         self._completing()
         most = checked_limit(limit, NEEDS_YOU_MOST)
         return self.world.runtime.needs_you(self.caller, limit=most)

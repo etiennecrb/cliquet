@@ -4,13 +4,12 @@ and revoke a share, as the console's Sharing tab does, create, list and revoke A
 create, list and delete an app's webhooks, its owner's alone.
 
 Only the person decides who gets in: `tooling.ONLY_THE_PERSON` says so in the endpoint's
-instructions, and `tooling.WHEN_ASKED` in each tool that hands out or takes back access. A
-token limited to a group shares and revokes only the apps it started for the group, as
-`owned_app` finds them, and only with its own group, as `_audience` decides. A
-token made here is always limited to apps or to a group, and its secret reaches the model only
-when the caller is itself a token for everywhere, which makes it: a person who signed in makes
-it themselves, in the token panel or on the API tokens page, so the secret passes through their
-browser alone.
+instructions, and `tooling.WHEN_ASKED` in each tool that hands out or takes back access. A token
+limited to a group shares and revokes only the apps it started for the group, as `owned_app` finds
+them, and only with its own group, as `_audience` decides. A token made here is always limited to
+apps or to a group, and its secret reaches the model only when the caller is itself a token for
+everywhere, which makes it: a person who signed in makes it themselves, in the token panel or on
+the API tokens page, so the secret passes through their browser alone.
 
 A webhook's secret is shown once, in the answer that makes it, for the person to give to the
 runner: Cliquet keeps none, and derives it from its own secret key each time it calls.

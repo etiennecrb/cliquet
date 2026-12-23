@@ -473,8 +473,7 @@ def add_builder(
             return answer(noticed(text, notice))
         text = (
             f"The person now sees the view {shown['view']} of the draft, on the preview. They "
-            "can click "
-            "through it: what they change is kept in the preview, not in the live app. "
+            "can click through it: what they change is kept in the preview, not in the live app. "
             "Don't repeat what it shows."
         )
         return answer(noticed(text, notice), shown)

@@ -184,8 +184,8 @@ class BuiltIn:
     arguments: Callable[[Access], dict[str, Any]]
     required: tuple[str, ...] = ()
     gets: Callable[[Access], bool] = lambda access: True
-    # Whether it takes `transaction`, as a program and a view do: the call
-    # then reads or changes that transaction's data.
+    # Whether it takes `transaction`, as a program and a view do: the call then reads or changes
+    # that transaction's data.
     in_transaction: bool = False
     # What the server's instructions say of it, to a caller who gets it.
     instructions: Callable[[Access], str] = lambda access: ""

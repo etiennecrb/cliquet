@@ -1,9 +1,9 @@
 """The runtime: the write path, queries and the history tools for one app.
 
-Every write is a transaction. The change runs on a working copy of the data, every
-invariant runs on the result, then the runtime commits it or refuses it. The app's code
-runs in an engine: the SDK's `Worker` in this process, or the server's engine
-in a sandbox. The runtime relies on the manifest, and otherwise only calls the engine.
+Every write is a transaction. The change runs on a working copy of the data, every invariant runs
+on the result, then the runtime commits it or refuses it. The app's code runs in an engine: the
+SDK's `Worker` in this process, or the server's engine in a sandbox. The runtime relies on the
+manifest, and otherwise only calls the engine.
 """
 
 from cliquet.context import Caller

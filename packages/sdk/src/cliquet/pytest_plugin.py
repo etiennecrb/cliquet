@@ -1,7 +1,7 @@
 """Pytest plugin used by `cliquet test`: fail the run when an invariant never refused.
 
-Publishing requires that every invariant refuses at least one change in the tests,
-so a rule that can't fail is caught before it goes live.
+Publishing requires that every invariant refuses at least one change in the tests, so a rule that
+can't fail is caught before it goes live.
 """
 
 from typing import Any

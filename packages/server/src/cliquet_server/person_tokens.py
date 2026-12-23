@@ -112,14 +112,13 @@ async def create_token(
     *,
     group: str | None = None,
 ) -> tuple[TokenInfo, str]:
-    """Make a named token for the person, and return it with the token itself, shown once:
-    for everywhere with no `limits`, or limited to those, each one of their places' limits,
-    from `places` or `limit_for`, or with `group` and no `limits`, to a group they accepted.
-    It works for `days`, or for good with None. With `made_by`,
-    the public id of the token the person calls with, it is made by that token, limited,
-    goes when that one is revoked, and never outlives it, as `Database.create_token` says.
-    Raises `ValueError` with the sentence that says why not, such as for a person whose email
-    isn't verified."""
+    """Make a named token for the person, and return it with the token itself, shown once: for
+    everywhere with no `limits`, or limited to those, each one of their places' limits, from
+    `places` or `limit_for`, or with `group` and no `limits`, to a group they accepted. It works
+    for `days`, or for good with None. With `made_by`, the public id of the token the person calls
+    with, it is made by that token, limited, goes when that one is revoked, and never outlives it,
+    as `Database.create_token` says. Raises `ValueError` with the sentence that says why not, such
+    as for a person whose email isn't verified."""
     _verified(apps, person)
     try:
         make = partial(apps.database.create_token, group=group)

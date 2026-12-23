@@ -1,16 +1,15 @@
 """The embed API: how the app Cliquet is embedded in, the embedding app, makes its people's
 accounts, their groups and their tokens, on a server started with `CLIQUET_AUTH=embed`.
 
-The embedding app signs its people in itself, and nobody signs in on Cliquet's web pages. It
-holds `CLIQUET_EMBED_TOKEN`, which it sends as `Authorization: Bearer <secret>` with every
-request under `/embed/`, and which acts as anyone on the server: it makes a person's account
-by email, mints tokens that act as that person, revokes them, and deletes the account. It
-makes groups too, with no managers, chooses their members, already accepted, and shares an
-app with one for its owner. A person's errors name them by login: the embedding app knows its
-people, so what an invitation hides of an email is no secret here. Each
-token it mints is named `embed: <name>`, which no person's own token may be, so the history
-of an app says which changes it made. Everything is JSON, and every error is
-`{"error": "<what was wrong and what to do>"}`.
+The embedding app signs its people in itself, and nobody signs in on Cliquet's web pages. It holds
+`CLIQUET_EMBED_TOKEN`, which it sends as `Authorization: Bearer <secret>` with every request under
+`/embed/`, and which acts as anyone on the server: it makes a person's account by email, mints
+tokens that act as that person, revokes them, and deletes the account. It makes groups too, with
+no managers, chooses their members, already accepted, and shares an app with one for its owner. A
+person's errors name them by login: the embedding app knows its people, so what an invitation
+hides of an email is no secret here. Each token it mints is named `embed: <name>`, which no
+person's own token may be, so the history of an app says which changes it made. Everything is
+JSON, and every error is `{"error": "<what was wrong and what to do>"}`.
 
 The secret is compared in constant time, first. Then each request counts against the
 server's limits of calls: one with the right secret under `embed`, and one without it under

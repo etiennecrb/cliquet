@@ -124,12 +124,11 @@ class Programs:
         that took it is kept; else given back.
 
         The claims it takes outlive it, with its `request_id` and `agent`. Each of its calls
-        passes them, and `claims`, the ids of claims the caller took in earlier programs, each
-        of which must be the caller's own and live when a call relies on the claims it passes.
-        A run again that takes the same keys gets the same claim back. A run
-        kept as one change keeps nothing, and is refused, unless every claim its calls relied
-        on still holds their keys when it ends, and no claim it didn't take holds a key they
-        changed that nobody held.
+        passes them, and `claims`, the ids of claims the caller took in earlier programs, each of
+        which must be the caller's own and live when a call relies on the claims it passes. A run
+        again that takes the same keys gets the same claim back. A run kept as one change keeps
+        nothing, and is refused, unless every claim its calls relied on still holds their keys
+        when it ends, and no claim it didn't take holds a key they changed that nobody held.
 
         `handling` is told of the handlers of the items it adds, as `inbox_add` tells it.
         """

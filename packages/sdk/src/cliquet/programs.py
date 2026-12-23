@@ -75,19 +75,18 @@ TRANSACTION_SCHEMA_FOR_PROGRAMS: Final[dict[str, Any]] = {
 
 ABOUT: Final = (
     f"A program calls the app's functions as `{NAME}.<name>(...)`, and Cliquet's built-ins, the "
-    f"same in every app, as `{CLIQUET}.<name>(...)`: one call handles a whole "
-    "job, such as moving a week of bookings and catching each refusal, and only its answer "
-    "comes back. Its last expression is its answer, as JSON, at most "
-    f"{size_text(MAX_QUERY_ANSWER)}: return counts and short lists, not the data. What it "
-    f"prints comes back after it, up to {MAX_PRINTED:,} characters, also when it fails. Each "
-    "action it calls is checked against the app's rules as it runs. When it ends, what its "
-    f"actions changed is kept as one change, which one `{CLIQUET}.{REVERT}(...)` undoes; an "
-    "exception it doesn't catch keeps nothing. If someone changes the data while it runs, it "
-    "runs again from the start on the new data, so it must do the same on the same data. "
-    "Python as "
-    "Pydantic's Monty runs it: functions, classes, comprehensions and try/except, with the "
-    "standard modules it has, such as json, re, math, datetime, decimal and collections. It "
-    "has no files, network, environment, clock or randomness: ask the app for the date. "
+    f"same in every app, as `{CLIQUET}.<name>(...)`: one call handles a whole job, such as moving "
+    "a week of bookings and catching each refusal, and only its answer comes back. Its last "
+    f"expression is its answer, as JSON, at most {size_text(MAX_QUERY_ANSWER)}: return counts and "
+    "short lists, not the data. What it prints comes back after it, up to "
+    f"{MAX_PRINTED:,} characters, also when it fails. Each action it calls is checked against the "
+    "app's rules as it runs. When it ends, what its actions changed is kept as one change, which "
+    f"one `{CLIQUET}.{REVERT}(...)` undoes; an exception it doesn't catch keeps nothing. If "
+    "someone changes the data while it runs, it runs again from the start on the new data, so it "
+    "must do the same on the same data. Python as Pydantic's Monty runs it: functions, classes, "
+    "comprehensions and try/except, with the standard modules it has, such as json, re, math, "
+    "datetime, decimal and collections. It has no files, network, environment, clock or "
+    "randomness: ask the app for the date. "
     f"Limits: {LIMITS.seconds:g} seconds of its own time, {size_text(LIMITS.memory)} of "
     f"memory, {LIMITS.calls:,} calls, and {size_text(MAX_QUERY_ANSWER)} for each call's "
     "answer. If the call times out or the connection drops, it may still have been kept: call "
@@ -309,8 +308,8 @@ def _in_transaction(outcome: Executed, read_only: bool) -> str:
     return (
         f"Made {_calls(len(outcome.calls))} in {where}, changing {_files(outcome.files)}: "
         f"they are kept only once the transaction is committed, and "
-        f"`{CLIQUET}.{TRANSACTION_CALLS}(...)` lists "
-        f"them. It left the transaction's data at {DATA_VERSION} {outcome.version}."
+        f"`{CLIQUET}.{TRANSACTION_CALLS}(...)` lists them. It left the transaction's data at "
+        f"{DATA_VERSION} {outcome.version}."
     )
 
 

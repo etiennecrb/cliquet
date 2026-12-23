@@ -4,8 +4,8 @@ A view returns a `Screen`: an HTML template and its values. The worker lays it o
 `cliquet.screens` turns it into a checked tree, with the tools it may call, the app's accent and
 the drawings of its icons. This module serves the one renderer page that draws every screen of
 every app, and adds to a screen what only the server that shows it knows: the transaction its
-calls stay in, and how they reach the app.
-See the builder's views guide and the Screens principles in ARCHITECTURE.md.
+calls stay in, and how they reach the app. See the builder's views guide and the Screens
+principles in ARCHITECTURE.md.
 """
 
 import hashlib
@@ -160,6 +160,6 @@ def relay_calls(
 
 
 def in_transaction(screen: dict[str, Any], transaction: str) -> dict[str, Any]:
-    """A copy of a screen whose every call carries the transaction, so the
-    clicks on a screen shown in a transaction stay in it."""
+    """A copy of a screen whose every call carries the transaction, so the clicks on a screen
+    shown in a transaction stay in it."""
     return {**screen, "transaction": transaction}
