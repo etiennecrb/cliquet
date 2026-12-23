@@ -18,6 +18,7 @@ from mcp_types import CallToolRequestParams
 from pydantic import Field
 from pydantic import ValidationError as PydanticValidationError
 
+from cliquet.json_schema import defined, properties_of
 from cliquet.tools import listed, wrong_arguments
 from cliquet_server.roles import NO_ROLE
 
@@ -145,7 +146,7 @@ class PlainArguments(Middleware):
             cause = error.__cause__
             if not isinstance(cause, PydanticValidationError):
                 raise
-            properties = tool.parameters.get("properties", {})
+            properties = properties_of(tool.parameters)
             takes = {key: spec.get("description") for key, spec in properties.items()}
             errors = [
                 {**one, "type": _KINDS.get(one["type"], one["type"])}
@@ -176,10 +177,10 @@ def _from_text(given: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     """The arguments `given`, each object or array sent as its JSON text, where the tool's
     `schema` takes one and no string, parsed: anything else as it was given, for its type to
     accept or refuse."""
-    properties, defs = schema.get("properties", {}), schema.get("$defs", {})
+    properties = properties_of(schema)
     parsed = dict(given)
     for key, value in given.items():
-        kinds = _kinds(properties.get(key, {}), defs)
+        kinds = _kinds(properties.get(key), schema)
         if not isinstance(value, str) or "string" in kinds:
             continue
         try:
@@ -194,15 +195,15 @@ def _from_text(given: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     return parsed
 
 
-def _kinds(schema: Any, defs: dict[str, Any]) -> set[str]:
-    """The JSON types a schema takes, through its references and choices."""
+def _kinds(schema: Any, root: dict[str, Any]) -> set[str]:
+    """The JSON types a schema takes, through its choices and its references within `root`."""
     if not isinstance(schema, dict):
         return set()
     ref = schema.get("$ref")
     if isinstance(ref, str):
-        return _kinds(defs.get(ref.rsplit("/", 1)[-1]), defs)
+        return _kinds(defined(ref, root), root)
     kind = schema.get("type")
     found = {kind} if isinstance(kind, str) else set(kind) if isinstance(kind, list) else set()
     for one in (*schema.get("anyOf", ()), *schema.get("oneOf", ())):
-        found |= _kinds(one, defs)
+        found |= _kinds(one, root)
     return found

@@ -702,7 +702,7 @@ class AppServer:
         schema = self.takes(name)
         if schema is None:
             return text
-        takes = list(schema.get("properties", {}))
+        takes = list(json_schema.properties_of(schema))
         own = [key for key in takes if name not in self._views or key != TRANSACTION]
         first, *rest = text.split("\n")
         if first.startswith(f"{name} doesn't take "):
