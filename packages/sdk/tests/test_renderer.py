@@ -1431,6 +1431,32 @@ def test_a_form_of_pickers_lays_the_view_out_with_all_of_them(browser: Browser, 
     ]
 
 
+def test_a_date_typed_after_two_choices_overtakes_the_second_s_layout(
+    browser: Browser, host: str
+) -> None:
+    options = [["option", {}, year] for year in ("2026", "2025", "2024")]
+    select = ["select", {"class": "select", "name": "note", "id": "note", "aria-label": "Year"}]
+    pickers = ["form", {"data-view": ""}, [*select, *options], date_input("day", name="day")]
+    show_laid_out(browser, host, {"board": screen("board", [pickers])}, "board", 390)
+    browser.evaluate(f"window.holding = true; {fill('note', ['2025'])}")
+    wait_for(browser, "window.calls.length === 2")
+    browser.evaluate(fill("note", ["2024"]))
+    wait_for(browser, "window.calls.length === 3")
+
+    # The first choice's answer is dropped, while the second's layout still runs. It isn't
+    # drawn under the person's fingers either, and the date is laid out once still.
+    answer_in_turn(browser, 1)
+    browser.evaluate(f"{fill('day', ['2026-12-05'], typed=True)}; {release(2)}")
+    wait_handled(browser)
+    assert browser.evaluate(f"{DOC}.getElementById('day').value") == "2026-12-05"
+    wait_for(browser, "window.calls.length === 4")
+    assert calls_since(browser, 1) == [
+        {"note": "2025", "day": "2026-11-01"},
+        {"note": "2024", "day": "2026-11-01"},
+        {"note": "2024", "day": "2026-12-05"},
+    ]
+
+
 # The screen's chart as Chart.js draws it, in a script's `chart`, or undefined.
 FIND_CHART = f"""
   const canvas = {DOC}.querySelector('[data-chart] canvas');
