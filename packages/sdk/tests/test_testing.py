@@ -452,6 +452,22 @@ def test_tags() -> None:
     assert "every invariant refused at least once" in result.stdout
 
 
+def test_a_world_that_lives_as_long_as_python_is_closed_quietly(tmp_path: Path) -> None:
+    test = (
+        TEST_ONE_RULE.replace("add, no_secret", "add, count, no_secret")
+        + """
+
+SHARED = given(notes, {"notes.txt": "first"}, now=datetime(2026, 11, 10, tzinfo=UTC))
+
+
+def test_count() -> None:
+    assert SHARED.connect("reader").query(count) == 1
+"""
+    )
+    result = run_cliquet_test(make_app_dir(tmp_path, NOTES, test))
+    assert "2 passed" in result.stdout and result.stderr == ""
+
+
 def test_cliquet_test_reports_definition_problems(tmp_path: Path) -> None:
     source = NOTES.replace(
         '    """How many notes there are."""\n', "    import time\n    time.time()\n"
