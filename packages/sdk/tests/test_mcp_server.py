@@ -37,8 +37,9 @@ from cliquet import Caller
 from cliquet.errors import AppFailed
 from cliquet.execution import Call, Returned
 from cliquet.functions import app_functions
+from cliquet.instructions import from_the_author, read_instructions
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.mcp_server import AppServer, from_the_author, read_instructions
+from cliquet.mcp_server import AppServer
 from cliquet.results import outcome
 from cliquet.runtime import CHANGED, EVERYONE, Committed, OldData, Runtime, TooLarge
 from cliquet.scaffold import new_app

@@ -350,7 +350,8 @@ def _serve(
     refusal = runtime.check()
     if refusal is not None:
         return _broken_rules(refusal)
-    from cliquet.mcp_server import AppServer, read_instructions, serve_http, serve_stdio
+    from cliquet.instructions import read_instructions
+    from cliquet.mcp_server import AppServer, serve_http, serve_stdio
 
     instructions = read_instructions(_app_py(app_dir))
     server = AppServer(runtime, caller, instructions, interpreter=interpreter)
