@@ -55,7 +55,66 @@ NO_MONTY = (
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run one `cliquet` command, and return its exit code."""
     argv = sys.argv[1:] if argv is None else argv
+    args = _parser().parse_args(argv)
+    # Cliquet's log, such as an error's id and traceback, goes to stderr as it is written.
+    log_to_stderr(("cliquet",))
+    try:
+        match args.command:
+            case "new":
+                return _new(args.dir, args.source, args.name)
+            case "manifest":
+                return _manifest(args.app, argv)
+            case "check":
+                return _check(args.app, argv)
+            case "test":
+                return run_tests(args.app.resolve(), args.pytest_args)
+            case "serve":
+                http = (args.host, args.port) if args.http else None
+                return _serve(args.app, args.role, args.id, http, argv)
+            case "preview":
+                where = (args.host, args.port)
+                if args.piped:
+                    return _piped_preview(
+                        args.app,
+                        args.role,
+                        args.id,
+                        args.view,
+                        args.browser,
+                        args.browser_no_sandbox,
+                        args.theme,
+                        args.now,
+                        argv,
+                    )
+                shots = args.screenshot.resolve() if args.screenshot else None
+                return _preview(
+                    args.app,
+                    args.role,
+                    args.id,
+                    where,
+                    shots,
+                    args.data,
+                    args.view,
+                    args.script,
+                    args.out,
+                    args.browser,
+                    args.browser_no_sandbox,
+                    args.theme,
+                    args.now,
+                    argv,
+                )
+            case "sandbox":
+                return _sandbox(
+                    args.root, args.host, args.port, args.uds, args.launcher, args.shard
+                )
+    except (AppError, AppFailed, ScaffoldError, StoreError) as e:
+        _fail(e)
+        return 1
+    return 2
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cliquet", description="Create, check and run Cliquet apps."
     )
@@ -144,7 +203,6 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run that browser without its own sandbox, as a container without one needs",
     )
-
     preview.add_argument(
         "--piped",
         action="store_true",
@@ -174,62 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         help="the shard this sandbox is: it refuses a request that names another "
         "(CLIQUET_SANDBOX_SHARD)",
     )
-
-    args = parser.parse_args(argv)
-    # Cliquet's log, such as an error's id and traceback, goes to stderr as it is written.
-    log_to_stderr(("cliquet",))
-    try:
-        match args.command:
-            case "new":
-                return _new(args.dir, args.source, args.name)
-            case "manifest":
-                return _manifest(args.app, argv)
-            case "check":
-                return _check(args.app, argv)
-            case "test":
-                return run_tests(args.app.resolve(), args.pytest_args)
-            case "serve":
-                http = (args.host, args.port) if args.http else None
-                return _serve(args.app, args.role, args.id, http, argv)
-            case "preview":
-                where = (args.host, args.port)
-                if args.piped:
-                    return _piped_preview(
-                        args.app,
-                        args.role,
-                        args.id,
-                        args.view,
-                        args.browser,
-                        args.browser_no_sandbox,
-                        args.theme,
-                        args.now,
-                        argv,
-                    )
-                shots = args.screenshot.resolve() if args.screenshot else None
-                return _preview(
-                    args.app,
-                    args.role,
-                    args.id,
-                    where,
-                    shots,
-                    args.data,
-                    args.view,
-                    args.script,
-                    args.out,
-                    args.browser,
-                    args.browser_no_sandbox,
-                    args.theme,
-                    args.now,
-                    argv,
-                )
-            case "sandbox":
-                return _sandbox(
-                    args.root, args.host, args.port, args.uds, args.launcher, args.shard
-                )
-    except (AppError, AppFailed, ScaffoldError, StoreError) as e:
-        _fail(e)
-        return 1
-    return 2
+    return parser
 
 
 def _fail(error: Exception) -> None:
