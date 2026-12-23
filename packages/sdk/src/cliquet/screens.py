@@ -1357,58 +1357,75 @@ def _column_problem(column: object, kinds: dict[str, str]) -> str | None:
     field = column["field"]
     if not _is_name(field):
         return f"a grid's field is a name of letters, digits and _, such as paid_to, not {field!r}."
-    for key, (holds, example) in _SIDE_KEYS.items():
-        named = column.get(key)
-        if key in column and not _is_name(named):
-            return (
-                f"the column {field!r} has the {key} {named!r}: give the field of the rows that "
-                f'holds {holds}, such as "{key}": "{example}".'
-            )
+    if wrong := _side_names_problem(column, field):
+        return wrong
     if field in kinds:
         return f"two columns of a grid show the field {field!r}: give each field one column."
     header = column.get("header", field)
     if not isinstance(header, str) or not header.strip():
         return f"the column {field!r} has a header that isn't text: give it the words to show."
-    form = column.get("format", "text")
-    custom = _custom_field(form)
-    if form == "text":
-        kind = "text"
-    elif custom is not None:
-        if wrong := _custom_problem(column, field, custom):
-            return wrong
-        kind = "text"
-    elif _label_kind(form):
-        # A date column, however much of the date it shows: a month column reads its cells as
-        # the dates they are, so it sorts and filters by them.
-        kind = "date"
-    elif found := _number_format(form):
-        if wrong := _digits_problem(found, f"the column {field!r}"):
-            return wrong
-        kind = "number"
-    else:
-        return (
-            f"the column {field!r} has the format {form!r}: give text, {_NUMBER_FORMATS}, a "
-            "label's format, such as date, month:short or weekday:long, or custom: and the field "
-            "that holds the text to show, such as custom:priority."
-        )
-    total = column.get("total")
-    if total is not None:
-        if not isinstance(total, str) or total not in _TOTALS:
-            return (
-                f"the column {field!r} has the total {total!r}: give sum, avg, min, max or "
-                "count, or no total."
-            )
-        if kind not in _TOTALS[total]:
-            fits = "a number column" if total in ("sum", "avg") else "a number or date column"
-            return (
-                f"the column {field!r} holds {_HOLDS[kind]}, and only {fits} takes the total "
-                f"{total}."
-            )
-    if wrong := _tone_problem(column, field, kind):
+    kind, wrong = _column_kind(column, field)
+    if kind is None:
+        return wrong
+    if wrong := _total_problem(column, field, kind) or _tone_problem(column, field, kind):
         return wrong
     if "edit" in column and (wrong := _edit_problem(column, field)):
         return wrong
     kinds[field] = kind
+    return None
+
+
+def _side_names_problem(column: dict[str, Any], field: str) -> str | None:
+    """What is wrong with the fields a column names beside its own, for its link and its detail,
+    or None."""
+    for key, (holds, example) in _SIDE_KEYS.items():
+        if key in column and not _is_name(column[key]):
+            return (
+                f"the column {field!r} has the {key} {column[key]!r}: give the field of the rows "
+                f'that holds {holds}, such as "{key}": "{example}".'
+            )
+    return None
+
+
+def _column_kind(column: dict[str, Any], field: str) -> tuple[str | None, str | None]:
+    """The kind of a column by its format, number, date or text, or None and what is wrong with
+    the format."""
+    form = column.get("format", "text")
+    if form == "text":
+        return "text", None
+    custom = _custom_field(form)
+    if custom is not None:
+        wrong = _custom_problem(column, field, custom)
+        return (None, wrong) if wrong else ("text", None)
+    if _label_kind(form):
+        # A date column, however much of the date it shows: a month column reads its cells as
+        # the dates they are, so it sorts and filters by them.
+        return "date", None
+    if found := _number_format(form):
+        wrong = _digits_problem(found, f"the column {field!r}")
+        return (None, wrong) if wrong else ("number", None)
+    return None, (
+        f"the column {field!r} has the format {form!r}: give text, {_NUMBER_FORMATS}, a label's "
+        "format, such as date, month:short or weekday:long, or custom: and the field that holds "
+        "the text to show, such as custom:priority."
+    )
+
+
+def _total_problem(column: dict[str, Any], field: str, kind: str) -> str | None:
+    """What is wrong with the total that the footer of a column of this `kind` shows, or None."""
+    total = column.get("total")
+    if total is None:
+        return None
+    if not isinstance(total, str) or total not in _TOTALS:
+        return (
+            f"the column {field!r} has the total {total!r}: give sum, avg, min, max or count, or "
+            "no total."
+        )
+    if kind not in _TOTALS[total]:
+        fits = "a number column" if total in ("sum", "avg") else "a number or date column"
+        return (
+            f"the column {field!r} holds {_HOLDS[kind]}, and only {fits} takes the total {total}."
+        )
     return None
 
 
