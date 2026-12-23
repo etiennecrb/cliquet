@@ -176,74 +176,86 @@ def _side_fields(grid: dict[str, Any]) -> dict[str, str]:
 
 
 def _actions_problem(actions: object) -> str | None:
-    """What is wrong with the shape of a grid's actions, or None: what each calls or opens, its
-    words, its icon and the fields of the row it reads. What it names is checked with the
-    rows."""
+    """What is wrong with the shape of a grid's actions, or None. What each names is checked
+    with the rows."""
     if not isinstance(actions, list) or len(actions) > _GRID_ACTIONS:
         return (
             f"a grid's actions are a list of at most {_GRID_ACTIONS}, each "
             '{"call": "mark_paid", "label": "Paid", "args": {"invoice": "number"}}.'
         )
     for entry in actions:
-        if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "label" not in entry:
-            return (
-                'each of a grid\'s actions is {"call": "mark_paid", "label": "Paid", "args": '
-                '{"invoice": "number"}}, or "view" in place of "call" to open a view, with an '
-                'optional "icon", "when" and "confirm", and nothing else.'
-            )
-        if ("call" in entry) == ("view" in entry):
-            return (
-                f"the grid's action {entry['label']!r} needs call, the action it calls, or view, "
-                "the view it opens, and only one of them."
-            )
-        name = entry["call"] if "call" in entry else entry["view"]
-        if not _is_name(name):
-            return (
-                f"a grid's action names the action it calls or the view it opens, such as "
-                f"mark_paid, not {name!r}."
-            )
-        label = entry["label"]
-        if not isinstance(label, str) or not label.strip() or "\n" in label:
-            return (
-                f'the grid\'s action {name} needs a label: the words of its button, such as "Paid".'
-            )
-        where = f"the grid's action {label!r}"
-        if len(label) > _ACTION_LABEL:
-            return f"{where} has a label of {len(label)} characters: keep to {_ACTION_LABEL}."
-        icon = entry.get("icon")
-        if icon is not None and not (isinstance(icon, str) and icon in icons.tags()):
-            return (
-                f"{where} has the icon {str(icon)[:60]!r}, which isn't one of Cliquet's icons."
-                f"{icons.suggestion(icon)} Find one with builder.find_icons(text)."
-            )
-        args = entry.get("args", {})
-        if not _gives_fields(args):
-            return (
-                f"{where} has the args {args!r}: map each argument of {name} to the field of "
-                'the row that gives it, such as {"invoice": "number"}.'
-            )
-        when = entry.get("when")
-        if "when" in entry and not _is_name(when):
-            return (
-                f"{where} has the when {when!r}: give the field of the rows that is true where "
-                'the action shows, such as "when": "unpaid".'
-            )
-        confirm = entry.get("confirm")
-        if "confirm" in entry and "view" in entry:
-            return (
-                f"{where} opens a view, which changes nothing: only an action asks a question "
-                "before it calls. Take confirm out."
-            )
-        if "confirm" in entry and not (isinstance(confirm, str) and confirm.strip()):
-            return (
-                f"{where} has the confirm {confirm!r}: give the question it asks before it "
-                'calls, such as "Remove this film?".'
-            )
-        if isinstance(confirm, str) and len(confirm) > _CONFIRM:
-            return (
-                f"{where} asks a question of {len(confirm)} characters: keep to {_CONFIRM}, "
-                "a line or two."
-            )
+        if wrong := _action_problem(entry):
+            return wrong
+    return None
+
+
+def _action_problem(entry: object) -> str | None:
+    """What is wrong with the shape of one of a grid's actions, or None: what it calls or opens,
+    its words, its icon and the fields of the row it reads."""
+    if not isinstance(entry, dict) or set(entry) - _ACTION_KEYS or "label" not in entry:
+        return (
+            'each of a grid\'s actions is {"call": "mark_paid", "label": "Paid", "args": '
+            '{"invoice": "number"}}, or "view" in place of "call" to open a view, with an '
+            'optional "icon", "when" and "confirm", and nothing else.'
+        )
+    if ("call" in entry) == ("view" in entry):
+        return (
+            f"the grid's action {entry['label']!r} needs call, the action it calls, or view, "
+            "the view it opens, and only one of them."
+        )
+    name = entry["call"] if "call" in entry else entry["view"]
+    if not _is_name(name):
+        return (
+            f"a grid's action names the action it calls or the view it opens, such as "
+            f"mark_paid, not {name!r}."
+        )
+    label = entry["label"]
+    if not isinstance(label, str) or not label.strip() or "\n" in label:
+        return f'the grid\'s action {name} needs a label: the words of its button, such as "Paid".'
+    where = f"the grid's action {label!r}"
+    if len(label) > _ACTION_LABEL:
+        return f"{where} has a label of {len(label)} characters: keep to {_ACTION_LABEL}."
+    icon = entry.get("icon")
+    if icon is not None and not (isinstance(icon, str) and icon in icons.tags()):
+        return (
+            f"{where} has the icon {str(icon)[:60]!r}, which isn't one of Cliquet's icons."
+            f"{icons.suggestion(icon)} Find one with builder.find_icons(text)."
+        )
+    args = entry.get("args", {})
+    if not _gives_fields(args):
+        return (
+            f"{where} has the args {args!r}: map each argument of {name} to the field of "
+            'the row that gives it, such as {"invoice": "number"}.'
+        )
+    when = entry.get("when")
+    if "when" in entry and not _is_name(when):
+        return (
+            f"{where} has the when {when!r}: give the field of the rows that is true where "
+            'the action shows, such as "when": "unpaid".'
+        )
+    return _confirm_problem(entry, where)
+
+
+def _confirm_problem(entry: dict[str, Any], where: str) -> str | None:
+    """What is wrong with the question a grid's action asks before it calls, or None."""
+    if "confirm" not in entry:
+        return None
+    if "view" in entry:
+        return (
+            f"{where} opens a view, which changes nothing: only an action asks a question "
+            "before it calls. Take confirm out."
+        )
+    confirm = entry["confirm"]
+    if not (isinstance(confirm, str) and confirm.strip()):
+        return (
+            f"{where} has the confirm {confirm!r}: give the question it asks before it "
+            'calls, such as "Remove this film?".'
+        )
+    if len(confirm) > _CONFIRM:
+        return (
+            f"{where} asks a question of {len(confirm)} characters: keep to {_CONFIRM}, "
+            "a line or two."
+        )
     return None
 
 
