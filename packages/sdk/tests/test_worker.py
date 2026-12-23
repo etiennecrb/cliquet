@@ -1,6 +1,8 @@
 import itertools
 import sys
+import threading
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -171,6 +173,54 @@ def test_reads_run_on_the_files_they_are_given(worker: Worker) -> None:
     assert worker.query_json(OWNER, NOW, "lines", {}, {"log.txt": b"a\nb\n"}, "x") == ["a", "b"]
     assert worker.query_json(OWNER, NOW, "lines", {}, {"log.txt": b"a\nb\n"}, "x") == ["a", "b"]
     assert worker.query_json(OWNER, NOW, "lines", {}, {"log.txt": b"c\n"}, "y") == ["c"]
+
+
+SHOWN = """
+
+from cliquet import Screen
+
+
+@log.view(roles=["owner", "reader"])
+def page(ctx: QueryContext) -> Screen:
+    \"\"\"The log.\"\"\"
+    return Screen("<p>{{ log }}</p>", log=Path("log.txt").read_text())
+"""
+
+
+@pytest.mark.parametrize(("read", "name"), [("query_json", "lines"), ("view", "page")])
+def test_reads_of_several_states_at_once_each_see_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: str, name: str
+) -> None:
+    (tmp_path / "app.py").write_text(LOG_APP + SHOWN)
+    worker = Worker(tmp_path / "app.py", module_name=f"cliquet_worker_{next(_names)}")
+    running, asked = threading.RLock(), threading.Semaphore(0)
+
+    class Asked:
+        """The lock around the app's code, which says when a read asks for it."""
+
+        def __enter__(self) -> None:
+            asked.release()
+            running.acquire()
+
+        def __exit__(self, *raised: object) -> None:
+            running.release()
+
+    monkeypatch.setattr("cliquet.worker._APP_CODE", Asked())
+    states, reads = ("one", "two", "three"), []
+    with ThreadPoolExecutor() as threads:
+        with running:  # the app's code runs for another call meanwhile
+            for state in states:
+                files = {"log.txt": state.encode()}
+                call = getattr(worker, read)
+                reads.append(threads.submit(call, OWNER, NOW, name, {}, files, state))
+                assert asked.acquire(timeout=30)
+        seen = [str(read.result(timeout=30)) for read in reads]
+    worker.close()
+    assert [[state in one for state in states] for one in seen] == [
+        [True, False, False],
+        [False, True, False],
+        [False, False, True],
+    ]
 
 
 @skip_as_root
