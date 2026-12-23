@@ -33,6 +33,7 @@ from .server_helpers import (
     text,
     tools,
 )
+from .test_server_webhook_calls import CLERK, desk_folder
 
 HISTORY = "/manage/etienne/shop/history"
 STAFF = Caller("till", "staff")
@@ -589,6 +590,29 @@ def test_the_owner_undoes_a_change_from_its_page(server) -> None:
     assert "Nothing changed: what that change did is undone already." in again
     assert runtime.history(OWNER)[0].commit == newest.commit
     assert stranger.status_code == 404
+
+
+def test_an_undo_that_freed_an_effect_says_it_can_t_be_undone(server, tmp_path: Path) -> None:
+    server.state.apps.import_folder(desk_folder(tmp_path), "etienne", "desk")
+    runtime = server.state.apps.live("etienne", "desk").runtime
+    asked = runtime.call(CLERK, "call_back", {"ticket": "t-7"})
+    history = "/manage/etienne/desk/history"
+
+    with signed_in(server) as client:
+        undone = client.post(
+            f"{history}/{asked.commit}/undo", data={"csrf": csrf_for(server, client)}
+        ).text
+        (undo,) = runtime.store.log(limit=1)
+        again = client.post(
+            f"{history}/{undo.commit}/undo", data={"csrf": csrf_for(server, client)}
+        )
+
+    assert undo.reverts == asked.commit and undo.freed == ["call_back:t-7"]
+    assert "Undone. The undo is the newest change." in undone
+    assert "can be undone in turn" not in undone
+    assert "can&#39;t be undone itself: ask for them again instead." in undone
+    # As undoing it says.
+    assert again.status_code == 409 and "so nothing was undone" in again.text
 
 
 def test_an_undo_whose_role_a_publish_just_dropped_says_to_try_again(

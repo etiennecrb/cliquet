@@ -28,6 +28,8 @@ from .common import Site, manage_context, no_such_app, refusal_text
 _HISTORY_NOTICES = {
     "restored": "The version you chose is live again.",
     "undone": "Undone. The undo is the newest change, and can be undone in turn.",
+    "undone-freed": "Undone. The undo is the newest change. It freed the change's effects, so it "
+    "can't be undone itself: ask for them again instead.",
     "already-undone": "Nothing changed: what that change did is undone already.",
 }
 
@@ -169,7 +171,10 @@ class HistoryPages:
             said = " ".join(part.text for part in answer.content if part.type == "text")
             return await self._change_page(request, person, live, said, failed=True)
         made = (answer.structured_content or {}).get("commit")
-        notice = "undone" if made else "already-undone"
+        notice = "already-undone"
+        if made:
+            undo = await anyio.to_thread.run_sync(change_entry, live.runtime.store, made)
+            notice = "undone-freed" if undo is not None and undo.freed else "undone"
         return RedirectResponse(f"/manage/{login}/{name}/history?notice={notice}", 303)
 
 
