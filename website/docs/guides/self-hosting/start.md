@@ -116,7 +116,7 @@ It says so when no server runs. It stops only a server that `start` runs with th
 
 - **`--port`** uses another port, such as `--port 8900` when 8800 is in use. Pass the same port to `mcp`, `start` and `stop`. The commands that `start` prints and the console shows follow it.
 - **`--no-browser`**, given to `mcp` or `start`, doesn't open the console.
-- **Settings.** A `CLIQUET_` environment variable from [Settings](settings.md) wins over the server's own choices. For example, `CLIQUET_DEV_LOGIN=sam` sets your login, which you need when your user name can't be one, such as `root`. The server that `mcp` starts gets your agent's environment: add a variable to the agent's command with `--env`, such as `claude mcp add --env CLIQUET_DEV_LOGIN=sam cliquet -- …`. With no web sign-in, such as with `CLIQUET_AUTH=none`, `start` opens no console and says how the server is used instead. `mcp` signs in under the development login, so it works only with it.
+- **Settings.** A `CLIQUET_` environment variable from [Settings](settings.md) wins over the server's own choices. For example, `CLIQUET_DEV_LOGIN=sam` sets your login, which you need when your user name can't be one, such as `root`. The server that `mcp` starts gets your agent's environment: add a variable to the agent's command with `--env`, such as `claude mcp add cliquet --env CLIQUET_DEV_LOGIN=sam -- …`. With no web sign-in, such as with `CLIQUET_AUTH=none`, `start` opens no console and says how the server is used instead. `mcp` signs in under the development login, so it works only with it.
 
 ## Where the data lives
 
