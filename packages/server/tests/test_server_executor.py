@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import subprocess
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -190,6 +190,29 @@ def test_a_200_that_can_t_be_the_sandbox_s_is_said_and_looked_for() -> None:
     # What the sandbox answers when it has nothing to say.
     client.delete_app("ann", "shop")
     assert answers == [] and len(lost) == 3
+
+
+SHOP = ("ann", "shop", "0" * 16)
+
+
+@pytest.mark.parametrize(
+    ("ask", "answer", "field"),
+    [
+        (lambda client: client.put_version(*SHOP, {}), {"lock": ""}, "manifest"),
+        (lambda client: client.put_version(*SHOP, {}), {"manifest": {"files": []}}, "lock"),
+        (lambda client: client.test(*SHOP), {"output": "1 passed"}, "passed"),
+        (lambda client: client.test(*SHOP), {"passed": True, "output": None}, "output"),
+        (lambda client: client.pictures(*SHOP, None, {}), {"pictures": 3}, "pictures"),
+        (lambda client: client.pictures(*SHOP, None, {}), {"pictures": [{"view": "v"}]}, "width"),
+        (lambda client: client.script(*SHOP, None, {}, "till", []), {"calls": []}, "png"),
+    ],
+)
+def test_an_answer_without_a_field_is_the_sandbox_s_fault(
+    ask: Callable[[SandboxClient], object], answer: dict[str, Any], field: str
+) -> None:
+    client = client_for(lambda request: httpx.Response(200, json=answer))
+    with pytest.raises(SandboxFault, match=f"the sandbox answered without a valid `{field}`"):
+        ask(client)
 
 
 def test_a_client_says_when_the_sandbox_can_t_be_reached() -> None:
