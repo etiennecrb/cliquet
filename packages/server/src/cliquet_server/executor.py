@@ -26,7 +26,7 @@ import httpx
 import cliquet
 from cliquet.errors import SafeError, report
 from cliquet.files import LOCK, declared_problem
-from cliquet.limits import MAX_ANSWER, TEST_OUTPUT
+from cliquet.limits import MAX_ANSWER, MAX_VALUES, TEST_OUTPUT, too_many_values
 from cliquet.sandbox import OWNER_ID_HEADER, SHARD_HEADER
 from cliquet.scaffold import local_sdk, sdk_code_hash, sdk_files
 from cliquet.screenshot import Theme, no_browser
@@ -600,8 +600,8 @@ class SandboxClient:
         params: Mapping[str, str] | None = None,
         content: bytes | None = None,
     ) -> tuple[int, bytes]:
-        """Send one request, and read its answer up to `MAX_ANSWER` bytes, for `timeout` seconds
-        at most once it began."""
+        """Send one request, and read its answer up to `MAX_ANSWER` bytes and `MAX_VALUES`
+        values, for `timeout` seconds at most once it began."""
         if self._closed:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
         headers = dict(self._headers)
@@ -626,6 +626,8 @@ class SandboxClient:
                     raise SandboxFault(f"the sandbox answered more than {MAX_ANSWER // 2**20} MB")
                 if time.monotonic() > deadline:
                     raise httpx.ReadTimeout("the answer didn't end in time", request=request)
+            if too_many_values(body):
+                raise SandboxFault(f"the sandbox answered more than {MAX_VALUES:,} values")
             return response.status_code, bytes(body)
         finally:
             response.close()
