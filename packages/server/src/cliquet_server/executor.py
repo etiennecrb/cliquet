@@ -424,7 +424,8 @@ class SandboxClient:
             json={"only": only},
             timeout=_TEST_TIMEOUT,
         )
-        return SuiteRun(bool(answer["passed"]), str(answer["output"])[-TEST_OUTPUT:])
+        passed, output = field(answer, "passed", bool), field(answer, "output", str)
+        return SuiteRun(passed, output[-TEST_OUTPUT:])
 
     def pictures(
         self,
@@ -443,14 +444,14 @@ class SandboxClient:
             json={"role": role, "files": encoded(files), "views": views, "theme": theme},
             timeout=_PICTURE_TIMEOUT,
         )
-        pictures = answer["pictures"]
+        pictures = field(answer, "pictures", list)
         if len(pictures) > MAX_PICTURES:
             raise SandboxFault(f"the sandbox answered more than {MAX_PICTURES} pictures")
         return [
             Picture(
-                view=str(picture["view"]),
-                width=int(picture["width"]),
-                png=decoded(picture["png"], MAX_PICTURE, "a picture"),
+                view=field(picture, "view", str),
+                width=field(picture, "width", int),
+                png=decoded(field(picture, "png", str), MAX_PICTURE, "a picture"),
                 height=_height(picture.get("height")),
             )
             for picture in pictures
@@ -484,7 +485,7 @@ class SandboxClient:
         )
         error = answer.get("error")
         return Scripted(
-            png=decoded(answer["png"], MAX_PICTURE, "a picture"),
+            png=decoded(field(answer, "png", str), MAX_PICTURE, "a picture"),
             calls=_script_calls(answer.get("calls")),
             error=None if error is None else cut(str(error)),
             height=_height(answer.get("height")),
@@ -548,8 +549,8 @@ class SandboxClient:
         params: Mapping[str, str] | None = None,
         content: bytes | None = None,
     ) -> dict[str, Any]:
-        """Make one call to the sandbox, and return its answer, an object: a field it lacks is
-        left to who reads it. A call that can't reach the sandbox is made again, twice."""
+        """Make one call to the sandbox, and return its answer, an object: who reads it checks
+        its fields, with `field`. A call that can't reach the sandbox is made again, twice."""
         with self._calls():
             delay = 0.2
             for attempt in range(3):
@@ -964,10 +965,18 @@ def _answer(status: int, content: bytes) -> dict[str, Any]:
     raise SandboxError(f"the sandbox answered {status}: {text}")
 
 
-def _built(answer: Any, lock: bytes | None) -> Built:
+def field(answer: Any, name: str, kind: type = object) -> Any:
+    """A field of what a sandbox answered, which must be there and of this kind: a sandbox may
+    run another version of Cliquet, or answer anything."""
+    if not isinstance(answer, dict) or name not in answer or not isinstance(answer[name], kind):
+        raise SandboxFault(f"the sandbox answered without a valid `{name}`")
+    return answer[name]
+
+
+def _built(answer: dict[str, Any], lock: bytes | None) -> Built:
     """Check a built version's answer. `lock` is the server's own, when it locked the version."""
-    manifest = answer["manifest"]
-    declared = manifest.get("files") if isinstance(manifest, dict) else None
+    manifest = field(answer, "manifest", dict)
+    declared = manifest.get("files")
     if not isinstance(declared, list):
         raise BuildProblems(["the sandbox answered a manifest without a list of files"])
     problems = [_file_problem(name) for name in declared]
@@ -977,7 +986,7 @@ def _built(answer: Any, lock: bytes | None) -> Built:
     if problems:
         raise BuildProblems(problems)
     if lock is None:
-        lock = decoded(answer["lock"], MAX_LOCK, "the lock file", BuildProblems)
+        lock = decoded(field(answer, "lock", str), MAX_LOCK, "the lock file", BuildProblems)
     return Built(manifest, lock)
 
 

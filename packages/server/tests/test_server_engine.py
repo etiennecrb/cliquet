@@ -27,6 +27,7 @@ from cliquet_server.executor import (
     Built,
     LocalExecutor,
     SandboxClient,
+    SandboxFault,
     UnknownVersion,
 )
 from cliquet_server.repos import AppRepo
@@ -160,6 +161,19 @@ def test_check_is_decoded() -> None:
     )
     engine, _ = made([{"result": {"refusal": None, "views": []}}])
     assert engine.check(NOW, {}) == Checked(None, [])
+
+
+def test_an_answer_without_a_field_is_the_sandbox_s_fault() -> None:
+    engine, _ = made([{"result": 3}, {"changes": []}, {}, {"result": None}])
+    without = "the sandbox answered without a valid"
+    with pytest.raises(SandboxFault, match=f"{without} `changes`"):
+        engine.run_action(OWNER, NOW, "x", {}, {})
+    with pytest.raises(SandboxFault, match=f"{without} `changes`"):
+        engine.migrate(OWNER, {})
+    with pytest.raises(SandboxFault, match=f"{without} `result`"):
+        engine.query_json(OWNER, NOW, "x", {}, {}, None)
+    with pytest.raises(SandboxFault, match=f"{without} `result`"):
+        engine.check(NOW, {})
 
 
 def test_errors_keep_their_type() -> None:

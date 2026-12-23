@@ -32,7 +32,14 @@ from cliquet.wire import (
     json_length,
     needs_you_json,
 )
-from cliquet_server.executor import MAX_ERROR, SandboxClient, UnknownVersion, decoded, encoded
+from cliquet_server.executor import (
+    MAX_ERROR,
+    SandboxClient,
+    UnknownVersion,
+    decoded,
+    encoded,
+    field,
+)
 
 
 class UnknownName(SafeError):
@@ -160,7 +167,7 @@ class SandboxEngine:
                 **_shown(claims, needs_you, effects, unbuilt),
             }
         )
-        return answer["result"]
+        return field(answer, "result")
 
     def view(
         self,
@@ -189,11 +196,11 @@ class SandboxEngine:
                 **_shown(claims, needs_you, effects, unbuilt),
             }
         )
-        return answer["result"]
+        return field(answer, "result")
 
     def check(self, now: datetime, files: dict[str, bytes]) -> Checked:
         answer = self._ask({"op": "check", "now": now.isoformat(), "files": encoded(files)})
-        result = answer["result"]
+        result = field(answer, "result", dict)
         refusal = result.get("refusal")
         views = [Problem(one["where"], one["message"]) for one in result.get("views", [])]
         return Checked(None if refusal is None else _refusal(refusal), views)
@@ -276,7 +283,7 @@ def _change(
         if json_length(result) > MAX_RESULT:
             raise AppFailed(f"the sandbox answered a result of more than {size_text(MAX_RESULT)}")
     changes: dict[str, bytes | None] = {}
-    for name, content in answer["changes"].items():
+    for name, content in field(answer, "changes", dict).items():
         allowed = declares(declared, name) or (content is None and name in removable)
         if data_name_problem(name) is not None or not allowed:
             raise AppFailed(
