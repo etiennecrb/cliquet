@@ -1,4 +1,5 @@
-"""A request's body is bounded before it is read: the preview's calls and the sandbox's."""
+"""A request's body is bounded before it is read, the preview's calls and the sandbox's, and
+an answer before it is parsed."""
 
 from contextlib import closing
 from pathlib import Path
@@ -10,7 +11,7 @@ from starlette.requests import Request
 from starlette.testclient import TestClient
 from test_runtime import LOG_APP, OWNER, make_app
 
-from cliquet import preview
+from cliquet import limits, preview
 from cliquet.limits import read_body
 from cliquet.mcp_server import AppServer
 
@@ -23,6 +24,24 @@ def test_a_body_that_states_too_long_a_length_is_refused_unread() -> None:
     with pytest.raises(HTTPException) as refused:
         anyio.run(read_body, Request(scope, never), 100)
     assert refused.value.status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("most", "one_more"),
+    [
+        (b"[1,2,3,4]", b"[1,2,3,4,5]"),
+        (b"[[],[]]", b"[[],[],[]]"),
+        (b'{"a":1,"b":[2,3]}', b'{"a":1,"b":[2,{}]}'),
+        # Counted in a text too: it may be said to hold more than it does, never less.
+        (b'["one, two, three"]', b'["one, two, three, four, five"]'),
+    ],
+)
+def test_the_values_of_an_answer_are_counted_before_it_is_parsed(
+    monkeypatch: pytest.MonkeyPatch, most: bytes, one_more: bytes
+) -> None:
+    monkeypatch.setattr(limits, "MAX_VALUES", 4)
+    assert not limits.too_many_values(most)
+    assert limits.too_many_values(one_more)
 
 
 def test_a_body_that_sends_more_than_it_may_is_refused() -> None:

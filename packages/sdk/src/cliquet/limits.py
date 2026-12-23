@@ -24,8 +24,22 @@ def amount_text(size: int) -> str:
 MAX_ANSWER = 32 * MB
 """One answer of a sandbox: a worker's line of JSON, and what the sandbox sends on to the
 server. The sandbox writes it again more compactly, so it never grows on the way. The sandbox and
-the server each hold an answer whole before they parse it: this keeps one call's memory in bounds
-on the server's machine, which has 512 MB by default."""
+the server each hold an answer whole before they parse it: this and `MAX_VALUES` keep one call's
+memory in bounds on the server's machine, which has 512 MB by default."""
+
+MAX_VALUES = 2_000_000
+"""The values in one answer's lists and objects, at any depth. Parsed, an empty list takes some
+sixty bytes in place of three, so that an answer under `MAX_ANSWER` could still take 800 MB. With no
+more values than this, it takes less than 300."""
+
+
+def too_many_values(answer: bytes | bytearray) -> bool:
+    """Whether an answer in JSON holds more than `MAX_VALUES`, told before it is parsed. Its commas
+    and opening brackets are counted, those of its texts too: it may hold fewer, never more."""
+    if len(answer) <= MAX_VALUES:
+        return False
+    return sum(answer.count(mark) for mark in (b",", b"[", b"{")) > MAX_VALUES
+
 
 MAX_RESULT = MB
 """An action's result, as compact UTF-8 JSON. It goes back to the caller's agent."""

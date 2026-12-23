@@ -571,3 +571,7 @@ def test_pictures_too_large_to_answer_are_said_to_be(
         monkeypatch.setattr(sandbox, "_PREVIEW_ANSWER", 10_000)
         taken = client.post(f"/apps/sam/stock/versions/{VERSION}/pictures", json={"files": {}})
         assert taken.status_code == 200 and taken.json()["pictures"] == pictures
+        # Nor is an answer read that would take far more memory than its text.
+        monkeypatch.setattr("cliquet.limits.MAX_VALUES", 5)
+        taken = client.post(f"/apps/sam/stock/versions/{VERSION}/pictures", json={"files": {}})
+        assert taken.status_code == 500 and "too large" in taken.json()["error"]

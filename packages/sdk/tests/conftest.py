@@ -227,6 +227,12 @@ def large(ctx: QueryContext, megabytes: int) -> str:
 
 
 @limits.query()
+def many(ctx: QueryContext, values: int) -> list[list[int]]:
+    """Answer with this many empty lists: three bytes each, and twenty times that once read."""
+    return [[]] * values
+
+
+@limits.query()
 def shout(ctx: QueryContext, megabytes: int) -> str:
     """Print this many megabytes on standard error."""
     line = "y" * 1023 + "\\n"

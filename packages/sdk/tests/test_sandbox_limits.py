@@ -330,6 +330,25 @@ def test_a_large_answer_is_refused(app_folder: Path) -> None:
         pool.close()
 
 
+def test_an_answer_of_too_many_values_is_refused_before_it_is_read(app_folder: Path) -> None:
+    pool = WorkerPool()
+    try:
+        assert pool.request(app_folder, query("many", values=3), python=sys.executable) == {
+            "result": [[], [], []]
+        }
+        answer, grown = held_while(
+            lambda: pool.request(app_folder, query("many", values=3_000_000), sys.executable)
+        )
+    finally:
+        pool.close()
+    assert answer["error"] == {
+        "kind": "failed",
+        "message": "the answer was too large: more than 2,000,000 values. Return less, or "
+        "split the call.",
+    }
+    assert grown < 60 * 1024 * 1024
+
+
 def test_a_worker_s_prints_are_bounded(app_folder: Path, capfd: pytest.CaptureFixture[str]) -> None:
     pool = WorkerPool()
     try:
