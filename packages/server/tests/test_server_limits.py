@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from pathlib import Path
 
 import anyio
 import mcp_types as types
@@ -163,6 +164,16 @@ def test_the_limits_are_settings(tmp_path) -> None:
     assert given.calls_per_minute == 20
     with pytest.raises(SettingsError, match="CLIQUET_CALLS_AT_ONCE"):
         Settings.from_env({**base, "CLIQUET_CALLS_AT_ONCE": "0"})
+
+
+def test_settings_read_from_a_mapping_come_from_nowhere_else(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    given = {"CLIQUET_DATA_DIR": str(tmp_path)}
+    alone = Settings.from_env(given)
+    for name in Settings.model_fields:
+        monkeypatch.setenv(f"CLIQUET_{name.upper()}", "7")
+    assert Settings.from_env(given) == alone
 
 
 @pytest.fixture
