@@ -145,7 +145,7 @@ GLOBAL = frozenset(
     {"class", "id", "title", "role", "hidden", "lang", "dir", "data-variant", "popover"}
 )
 # The tones a `data-variant` takes, and a chart's series or a grid's column: the colours that
-# mean something, each the same on every screen.
+# mean something, each the same on every screen. They are those of tokens.css, and a grey.
 TONES = ("success", "error", "warning", "info", "neutral")
 # The elements that have no end tag.
 VOID = frozenset({"br", "hr", "input", "wbr"})

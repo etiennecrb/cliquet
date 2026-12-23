@@ -18,7 +18,6 @@ from pydantic import create_model
 from test_script import wait_for
 
 from cliquet import icons, vocabulary
-from cliquet.screens import _CHART_TONES
 from cliquet.screenshot import Browser, find_browser
 from cliquet.views import renderer_html
 
@@ -1591,20 +1590,21 @@ def test_a_category_keeps_its_colour_in_every_chart_whatever_its_tones(
                 {"name": "Extras", "values": [100, 120]},
             ],
         }
-        for tone in _CHART_TONES
+        for tone in vocabulary.TONES
     ]
     body = [["div", {"data-chart": json.dumps(chart)}] for chart in charts]
     show(browser, host, {"board": screen("board", body)}, "board")
     names = [f"'--cq-chart-{slot}'" for slot in range(1, 8)]
     names += [
-        f"'--cq-{tone}'" if tone != "neutral" else "'--cq-chart-neutral'" for tone in _CHART_TONES
+        f"'--cq-{tone}'" if tone != "neutral" else "'--cq-chart-neutral'"
+        for tone in vocabulary.TONES
     ]
     for theme in ["light", "dark"]:
         set_theme(browser, theme)
         (_, extras, _), *bars = wait_for(browser, CHART_COLOURS)
         palette = browser.evaluate(f"[{', '.join(names)}].map({PAGE_COLOUR})")
         assert extras in palette[:7]
-        for tone, colour, (toned, other) in zip(_CHART_TONES, palette[7:], bars, strict=True):
+        for tone, colour, (toned, other) in zip(vocabulary.TONES, palette[7:], bars, strict=True):
             assert (toned, other) == (colour, extras), (theme, tone)
 
 

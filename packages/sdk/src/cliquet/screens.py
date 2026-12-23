@@ -72,8 +72,6 @@ _SERIES_SHAPE = (
     'means something. A line over bars also takes "kind": "line", and "axis": "y2" to draw it '
     "against a second axis."
 )
-# What a series' colour can mean: the tones of Cliquet's tokens, in tokens.css, and a grey.
-_CHART_TONES = ("success", "error", "warning", "info", "neutral")
 # A grid's columns: a field each, shown in the charts' formats, as text or as a date.
 _GRID_KEYS = frozenset({"columns", "rows", "tools", "density", "group_by", "actions"})
 # The tools a grid can show, and how close its rows sit.
@@ -1458,10 +1456,10 @@ def _tone_problem(column: dict[str, object], field: str, kind: str) -> str | Non
                 'tone, such as {"Paid": "success", "Late": "error"}.'
             )
         for value, tone in tones.items():
-            if tone not in _CHART_TONES:
+            if tone not in vocabulary.TONES:
                 return (
                     f"the column {field!r} gives {value!r} the tone {tone!r}: give one of "
-                    f"{', '.join(_CHART_TONES)}."
+                    f"{', '.join(vocabulary.TONES)}."
                 )
     return None
 
@@ -1713,10 +1711,10 @@ def _one_series_problem(
         return None
     if kind == "donut":
         return "a donut's slices are coloured by their labels: give its series no tone."
-    if tone not in _CHART_TONES:
+    if tone not in vocabulary.TONES:
         return (
             f"the series {name!r} has the tone {tone!r}: give one of "
-            f"{', '.join(_CHART_TONES)}, or no tone to colour it by its name."
+            f"{', '.join(vocabulary.TONES)}, or no tone to colour it by its name."
         )
     if tone in tones:
         return (

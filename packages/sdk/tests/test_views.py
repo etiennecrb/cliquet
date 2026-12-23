@@ -276,7 +276,7 @@ def test_the_renderer_knows_the_tones_the_check_accepts() -> None:
     script = (RENDERER / "screen.js").read_text()
     tones = re.search(r"const TONES = new Set\(\[(.*?)\]\);", script)
     assert tones
-    assert sorted(re.findall(r'"(\w+)"', tones[1])) == sorted(screens._CHART_TONES)
+    assert sorted(re.findall(r'"(\w+)"', tones[1])) == sorted(vocabulary.TONES)
 
 
 def test_a_view_lays_out_only_what_the_caller_s_role_may_use(tmp_path: Path) -> None:
