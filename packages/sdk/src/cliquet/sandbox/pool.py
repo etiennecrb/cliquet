@@ -22,6 +22,7 @@ from typing import Any
 from cliquet.limited import CAN_LIMIT_MEMORY
 from cliquet.limits import MAX_ANSWER, MAX_DATA, MAX_VALUES, size_text, too_many_values
 from cliquet.tools import CLIQUET, TRANSACTION_CALLS
+from cliquet.wire import error_json
 
 from .processes import (
     DIRECT,
@@ -187,7 +188,7 @@ class WorkerPool:
         if "call" not in said or not isinstance(step, int):
             self._stop(warm)
             if "ended" not in said and "error" not in said:
-                return _failed("the program's process stopped without a word")
+                return error_json("failed", "the program's process stopped without a word")
             return said
         running.said = said
         return said
@@ -331,12 +332,12 @@ class WorkerPool:
                     return self._stopped(warm)
                 if answer_line is _TOO_LARGE or too_many_values(answer_line):
                     self._stop(warm)
-                    return _failed(_too_large(payload.get("op"), answer_line))
+                    return error_json("failed", _too_large(payload.get("op"), answer_line))
                 try:
                     answer = json.loads(answer_line)
                 except ValueError, RecursionError:
                     self._stop(warm)
-                    return _failed("the worker stopped")
+                    return error_json("failed", "the worker stopped")
                 if not isinstance(answer, dict):
                     continue
                 if answer.get("id") == request_id:
@@ -348,7 +349,7 @@ class WorkerPool:
     def _out_of_time(self, warm: _Warm, timeout: float) -> dict[str, Any]:
         """Stop a worker that didn't answer in time, and say so."""
         self._stop(warm)
-        return _failed(f"the call took more than {timeout:g} seconds")
+        return error_json("failed", f"the call took more than {timeout:g} seconds")
 
     def _stopped(self, warm: _Warm) -> dict[str, Any]:
         """What to say when a worker stopped during a call. The call isn't tried again.
@@ -366,23 +367,27 @@ class WorkerPool:
                     f"as it died of {_signal_name(code)}, often because it used too much memory: "
                     f"{_memory_told()}. Make it work on less data at once."
                 )
-            return _failed(
+            return error_json(
+                "failed",
                 f"it stopped before the program ended, {how} If it ran in a transaction, the "
                 "calls it made there stay in it: list them with "
                 f"`{CLIQUET}.{TRANSACTION_CALLS}(transaction=...)` before you send it again. "
-                f"Its last prints: {prints}"
+                f"Its last prints: {prints}",
             )
         if code == -signal.SIGXCPU:
-            return _failed(
-                f"the call used more than {self.cpu_seconds} seconds of CPU, and was stopped"
+            return error_json(
+                "failed",
+                f"the call used more than {self.cpu_seconds} seconds of CPU, and was stopped",
             )
         if code is not None and code < 0:
-            return _failed(
+            return error_json(
+                "failed",
                 f"the worker died of {_signal_name(code)} during the call, often because it "
-                f"used too much memory: {_memory_told()}. Its last prints: {prints}"
+                f"used too much memory: {_memory_told()}. Its last prints: {prints}",
             )
-        return _failed(
-            f"the worker stopped during the call, with code {code}. Its last prints: {prints}"
+        return error_json(
+            "failed",
+            f"the worker stopped during the call, with code {code}. Its last prints: {prints}",
         )
 
     def _explained(self, warm: _Warm, answer: dict[str, Any]) -> dict[str, Any]:
@@ -394,12 +399,13 @@ class WorkerPool:
         if error.get("type") == "MemoryError":
             # The worker may be left in a bad state: the next call starts a new one.
             self._stop(warm)
-            return _failed(
-                f"the call used too much memory: {_memory_told()}. Work on less data at once."
+            return error_json(
+                "failed",
+                f"the call used too much memory: {_memory_told()}. Work on less data at once.",
             )
         if "[Errno 27]" in message:
-            return _failed(
-                f"the call wrote a file larger than {FILE_SIZE_LIMIT >> 20} MB, the limit"
+            return error_json(
+                "failed", f"the call wrote a file larger than {FILE_SIZE_LIMIT >> 20} MB, the limit"
             )
         return answer
 
@@ -604,7 +610,3 @@ def _read_lines(stream: Any, lines: queue.Queue[bytes | None]) -> None:
                 lines.put(_TOO_LARGE)
                 return
     lines.put(None)
-
-
-def _failed(message: str) -> dict[str, Any]:
-    return {"error": {"kind": "failed", "message": message}}
