@@ -288,7 +288,7 @@ class BuiltIn:
     """A tool of every app: what it takes, and who gets it. Its answer is the MCP server's."""
 
     name: str
-    # The method of the MCP server's `AppServer` that answers it.
+    # The method of `built_ins.BuiltIns` that answers it.
     handler: str
     # What it does: its description says that, then that every app has it.
     does: str
