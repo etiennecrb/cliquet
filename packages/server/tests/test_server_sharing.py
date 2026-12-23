@@ -679,6 +679,15 @@ def test_a_share_accepted_while_it_is_revoked_is_taken_back(
     assert sharing.people(database, "etienne", "shop") == []
 
 
+def test_a_member_s_address_names_them_by_number(server) -> None:
+    # The console's own forms do: any other address is nothing of its.
+    with signed_in(server) as client:
+        answer = client.post(
+            "/manage/etienne/shop/members/sam/staff/remove", data={"csrf": csrf_for(server, client)}
+        )
+    assert answer.status_code == 404
+
+
 def test_the_overview_lists_members_by_login_and_other_shares_by_email(server) -> None:
     database = server.state.apps.database
     sam = a_member(server)

@@ -215,7 +215,7 @@ def web_routes(
             methods=["POST"],
         ),
         Route(
-            f"{manage}/members/{{person_id}}/{{role}}/remove",
+            f"{manage}/members/{{person_id:int}}/{{role}}/remove",
             console.remove_member,
             methods=["POST"],
         ),
