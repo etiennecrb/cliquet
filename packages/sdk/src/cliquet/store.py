@@ -16,10 +16,11 @@ import re
 import subprocess
 import tempfile
 import threading
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import islice, takewhile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -107,7 +108,6 @@ _PLACES = frozenset(
 # before a write packs it. The write counts them itself: git's own `gc --auto` needs thousands
 # and declines when unreachable objects, as a dropped transaction's leave, are most of them.
 PACK_AT = 1024
-_FIELD, _RECORD = "\x1f", "\x1e"
 # How a caller names a commit: its id, in full or its first 7+ characters. Anything else git
 # reads, such as `:/text` or `HEAD~2`, would let a caller search the history.
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
@@ -803,12 +803,12 @@ class GitStore:
         may be a commit's full id, as HEAD read once by the caller: git then reads no ref."""
         if not FULL_ID.fullmatch(ref) and self.head(ref) is None:
             return []
-        trailers = [
+        values = [
             trailer_format(key, separator="%x0A" if key in _REPEATED else "%x2C")
             for key in _TRAILERS
         ]
-        # The committer date: the one `at` reads.
-        fmt = "%x1e%H%x1f%cI%x1f%s%x1f" + "%x1f".join(trailers) + "%x1f"
+        # The committer date: the one `at` reads. `_logged` reads what this format writes.
+        fmt = "%x00" + "%x00".join(["%H", "%cI", "%s", *values])
         # The first commit's files too, whatever `log.showRoot` says. Each call of a kept
         # transaction is listed, but not the merge that kept it (`merge`), which changed
         # nothing of its own: so every commit, not only those of the parent the data came
@@ -830,34 +830,32 @@ class GitStore:
         # tool committed may be in bytes that aren't text.
         out = self._git_bytes(*args, "--", self.prefix).decode(errors="replace")
         entries = []
-        for record in out.split(_RECORD)[1:]:
-            fields = record.split(_FIELD)
-            commit, time, subject, action, caller, role, reverts, app, request = fields[:9]
-            transaction, remark, version, restores, agent, calls, claim = fields[9:16]
-            completed, effects, freed, names = fields[16:20]
+        for (commit, time, subject, *found), names in _logged(out, 3 + len(_TRAILERS)):
+            trailers = dict(zip(_TRAILERS, found, strict=True))
+            one = {key: value.strip() or None for key, value in trailers.items()}
             entries.append(
                 Entry(
                     commit=commit,
                     # Git 2.56 writes UTC as Z, and 2.43 as +00:00: answer in one form.
                     time=datetime.fromisoformat(time).isoformat(),
                     subject=subject,
-                    action=_action(action, reverts, version),
-                    caller=caller.strip() or None,
-                    role=role.strip() or None,
-                    reverts=reverts.strip() or None,
-                    app=app.strip() or None,
-                    request=request.strip() or None,
-                    files=[self._file(n) for n in names.lstrip("\0\n").split("\0") if n],
-                    transaction=transaction.strip() or None,
-                    remark=remark.strip() or None,
-                    version=version.strip() or None,
-                    restores=restores.strip() or None,
-                    agent=agent.strip() or None,
-                    calls=_calls(calls),
-                    claim=claim.strip() or None,
-                    completed=[key for key in completed.split("\n") if key.strip()] or None,
-                    effects=_effects(effects),
-                    freed=_freed(freed),
+                    action=_action(one),
+                    caller=one[CALLER],
+                    role=one[ROLE],
+                    reverts=one[REVERTS],
+                    app=one[CODE],
+                    request=one[REQUEST],
+                    files=[self._file(name) for name in names],
+                    transaction=one[TRANSACTION],
+                    remark=one[REMARK],
+                    version=one[VERSION],
+                    restores=one[RESTORES],
+                    agent=one[AGENT],
+                    calls=_calls(trailers[CALLS]),
+                    claim=one[CLAIM],
+                    completed=_completed(trailers[COMPLETED]),
+                    effects=_effects(trailers[EFFECT]),
+                    freed=_freed(trailers[EFFECT_FREED]),
                 )
             )
         if whose is not None:
@@ -879,13 +877,27 @@ class GitStore:
         return entries[0] if entries and entries[0].commit == full else None
 
 
-def _action(action: str, reverts: str, version: str) -> str | None:
+def _logged(out: str, fields: int) -> Iterator[tuple[list[str], list[str]]]:
+    """Each commit in the output of `GitStore.log`'s command: its `fields` fields, then the names
+    of the files it changed. A NUL ends each, which none of them can hold, whatever another tool
+    committed. An empty one comes before each commit, as no file has an empty name."""
+    pieces = iter(out.split("\0"))
+    next(pieces)
+    while found := list(islice(pieces, fields)):
+        names = list(takewhile(bool, pieces))
+        if names:
+            # Git writes a line break between the fields and the names.
+            names[0] = names[0].removeprefix("\n")
+        yield found, names
+
+
+def _action(trailers: Mapping[str, str | None]) -> str | None:
     """A commit's action. An undo reads as `REVERT_ACTION` and a publish as `PUBLISH`,
     whatever their label: only an undo has `App-Reverts`, and only a publish `App-Version`,
     which tell them from an app's own action named `revert` or `publish`."""
-    if reverts.strip():
+    if trailers[REVERTS] is not None:
         return REVERT_ACTION
-    return PUBLISH if version.strip() else action.strip() or None
+    return PUBLISH if trailers[VERSION] is not None else trailers[ACTION]
 
 
 def calls_value(calls: list[dict[str, Any]]) -> str:
@@ -943,6 +955,11 @@ def _json_lines(value: str) -> list[dict[str, Any]]:
         if isinstance(parsed, dict) and isinstance(parsed.get("key"), str):
             found.append(parsed)
     return found
+
+
+def _completed(value: str) -> list[str] | None:
+    """The keys an `App-Completed` trailer holds, or None when there are none."""
+    return [key for key in value.split("\n") if key.strip()] or None
 
 
 def _effects(value: str) -> list[dict[str, Any]] | None:
