@@ -320,6 +320,14 @@ def test_the_client_stops_at_32_mb() -> None:
     assert len(sent) <= 34
 
 
+def test_the_client_reads_no_answer_that_would_fill_the_memory() -> None:
+    # Six megabytes, which take 130 once parsed: the server's machine has 512 by default.
+    answer = b'{"result": [' + b"[]," * 2_000_000 + b"[]]}"
+    client = client_for(lambda request: httpx.Response(200, content=answer))
+    with pytest.raises(SandboxFault, match="the sandbox answered more than 2,000,000 values"):
+        client.run("ann", "shop", "v1", {"op": "query"})
+
+
 def test_an_answer_that_never_ends_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(executor_module, "time", FakeClock())
 
