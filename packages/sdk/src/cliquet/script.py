@@ -225,25 +225,16 @@ def _run_step(browser: Browser, number: int, step: dict[str, Any]) -> str | None
         time.sleep(step["wait"] / 1000)
         return None
     if "click" in step:
-        text = step["click"]
-        found = _find(browser, "click", text)
-        if found.get("error"):
-            return f"Step {number}: {found['error']}"
-        if not found.get("found"):
-            return _nothing(number, text, found.get("seen", []))
-        if found.get("disabled"):
-            return f'Step {number}: "{text}" is disabled. Fill what it needs first.'
+        found, refused = _control(browser, number, "click", step["click"])
+        if refused:
+            return refused
         browser.click(found["x"], found["y"])
         return None
     if "fill" in step:
         label, content = step["fill"], step["with"]
-        found = _find(browser, "field", label)
-        if found.get("error"):
-            return f"Step {number}: {found['error']}"
-        if not found.get("found"):
-            return _nothing(number, label, found.get("seen", []))
-        if found.get("disabled"):
-            return f'Step {number}: "{label}" is disabled. Fill what it needs first.'
+        found, refused = _control(browser, number, "field", label)
+        if refused:
+            return refused
         if found.get("select"):
             return f'Step {number}: "{label}" is a select. Choose one of its options instead.'
         browser.click(found["x"], found["y"])
@@ -263,13 +254,9 @@ def _run_step(browser: Browser, number: int, step: dict[str, Any]) -> str | None
         browser.type(content)
         return None
     label, option = step["choose"], step["option"]
-    found = _find(browser, "field", label)
-    if found.get("error"):
-        return f"Step {number}: {found['error']}"
-    if not found.get("found"):
-        return _nothing(number, label, found.get("seen", []))
-    if found.get("disabled"):
-        return f'Step {number}: "{label}" is disabled. Fill what it needs first.'
+    found, refused = _control(browser, number, "field", label)
+    if refused:
+        return refused
     if not found.get("select"):
         return f'Step {number}: "{label}" isn\'t a select. Fill it instead.'
     picked = browser.evaluate(f"({_CHOOSE})({json.dumps(option)})")
@@ -279,6 +266,21 @@ def _run_step(browser: Browser, number: int, step: dict[str, Any]) -> str | None
             f"{_quoted(found.get('options', []))}."
         )
     return None
+
+
+def _control(
+    browser: Browser, number: int, kind: str, text: str
+) -> tuple[dict[str, Any], str | None]:
+    """The control a step names, and why the step can't use it, if it can't."""
+    found = _find(browser, kind, text)
+    refused = None
+    if found.get("error"):
+        refused = f"Step {number}: {found['error']}"
+    elif not found.get("found"):
+        refused = _nothing(number, text, found.get("seen", []))
+    elif found.get("disabled"):
+        refused = f'Step {number}: "{text}" is disabled. Fill what it needs first.'
+    return found, refused
 
 
 def _find(browser: Browser, kind: str, text: str) -> dict[str, Any]:
