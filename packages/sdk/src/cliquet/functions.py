@@ -100,7 +100,8 @@ class AppFunctions:
 
     @property
     def stubs(self) -> str:
-        """Both namespaces' stubs, as a program is type-checked against them."""
+        """Both namespaces' stubs, for tests to read: a program is type-checked against each
+        namespace's own."""
         return "".join(space.stubs or "" for space in self.namespaces)
 
 

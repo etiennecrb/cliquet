@@ -121,8 +121,8 @@ class Outbox:
         return self.folder / effect / "open" / name, self.folder / effect / "closed" / name
 
     def path(self, key: str) -> Path | None:
-        """Where the state of `key` is, open or closed: where it would be written open when
-        there is none. None for a key no effect can have."""
+        """Where the state of `key` is, open or closed, for tests to look at the file: where it
+        would be written open when there is none. None for a key no effect can have."""
         paths = self._paths(key)
         if paths is None:
             return None
