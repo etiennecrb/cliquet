@@ -34,12 +34,14 @@ OWNERS = "{email} is the owner's email: the owner holds every role."
 class Held:
     """One role of an app someone holds, or that waits for them: a member, by login, or a
     share not yet accepted, by its email, whether it waits for a person or for the email's
-    first sign-in. `person_id` is the member's, or the person's a share waits for."""
+    first sign-in. `person_id` is the member's, or the person's a share waits for. `email` is a
+    member's alone: a share that waits tells nothing of the person it waits for."""
 
     who: str
     role: str
     accepted: bool
     person_id: int | None = None
+    email: str | None = None
 
 
 async def share(apps: Apps, info: AppInfo, email: str, role: str | None) -> tuple[Shared, str]:
@@ -87,7 +89,7 @@ def people(database: Database, login: str, name: str) -> list[Held]:
     """Who holds the owner's app, its members by login, then the shares not yet accepted, as
     `waiting` lists them."""
     held = [
-        Held(one.person.login, one.role, True, one.person.id)
+        Held(one.person.login, one.role, True, one.person.id, one.person.email)
         for one in database.members(login, name)
     ]
     return held + waiting(database, login, name)
