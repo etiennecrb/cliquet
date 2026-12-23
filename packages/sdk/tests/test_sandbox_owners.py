@@ -538,6 +538,95 @@ def test_the_sandbox_opens_no_file_a_preview_names(
     assert not (root / "tmp").exists()
 
 
+def a_built_version(root: Path) -> Path:
+    """The folder of a version of sam's that the sandbox takes as built, though nothing was."""
+    folder = root / "apps" / "sam" / "stock" / VERSION
+    folder.mkdir(parents=True)
+    ready = {"python": sys.executable, "sdk": sandbox._sdk_id(scaffold.sdk_folder())}
+    (folder / ".ready.json").write_text(json.dumps(ready))
+    return folder
+
+
+NO_FILES = "there is no files mapping"
+NO_THEME = 'theme must be "light" or "dark"'
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "problem"),
+    [
+        ("", {"wheels": 3}, NO_FILES),
+        ("", {"files": {"a.exe": "!", "app.py": "!"}}, "not a file of a version: a.exe"),
+        ("", {"files": {"app.py": "!"}}, "app.py is not base64"),
+        ("", {"files": {"app.py": 3}}, "app.py is not base64"),
+        ("", {"files": {}}, "there is no app.py"),
+        ("/pictures", {"views": 3, "theme": "blue"}, NO_FILES),
+        ("/pictures", {"files": {"a.txt": "!"}, "views": 3}, "a.txt is not base64"),
+        ("/pictures", {"files": {}, "views": 3, "theme": "blue"}, "views must be a list or null"),
+        ("/pictures", {"files": {}, "views": None, "theme": "blue"}, NO_THEME),
+        ("/script", {"view": 3, "steps": 3, "theme": "blue"}, NO_FILES),
+        ("/script", {"files": {"a.txt": 3}, "view": 3}, "a.txt is not base64"),
+        ("/script", {"files": {}, "steps": 3, "theme": "blue"}, "there is no view"),
+        ("/script", {"files": {}, "view": "till", "theme": "blue"}, "steps must be a list"),
+        ("/script", {"files": {}, "view": "till", "steps": [], "theme": ["dark"]}, NO_THEME),
+    ],
+)
+def test_the_first_thing_wrong_in_a_request_about_a_version_is_said(
+    tmp_path: Path, route: str, body: dict[str, Any], problem: str
+) -> None:
+    a_built_version(tmp_path / "root")
+    asked, unknown = (f"/apps/sam/stock/versions/{one}{route}" for one in (VERSION, "b" * 16))
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        method = "POST" if route else "PUT"
+        refused = client.request(method, asked, json=body)
+        assert (refused.status_code, refused.json()) == (422, {"error": problem})
+        if route:
+            missing = client.post(unknown, json=body)
+            assert (missing.status_code, missing.json()) == (404, {"error": "unknown version"})
+
+
+def test_a_preview_is_told_what_the_request_asks_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def preview(*given: Any) -> tuple[int, str, str]:
+        asked.append(given)
+        return 1, "", "no picture"
+
+    monkeypatch.setattr(sandbox, "_run_preview", preview)
+    folder = a_built_version(tmp_path / "root")
+    version = f"/apps/sam/stock/versions/{VERSION}"
+    files = {"stock.csv": "", "days/a.json": "e30="}
+    with TestClient(create_sandbox(tmp_path / "root")) as client:
+        for route, body in (
+            ("pictures", {"role": 7, "views": ["till", 8], "theme": "dark"}),
+            ("pictures", {}),
+            ("script", {"role": "staff", "view": "till", "steps": [{}], "width": 400}),
+            ("script", {"view": "till", "steps": []}),
+        ):
+            answer = client.post(f"{version}/{route}", json={"files": files, **body})
+            assert (answer.status_code, answer.json()) == (422, {"error": "no picture"})
+    piped = [str(folder), "--piped", "--theme"]
+    script = {"view": "till", "width": 400, "steps": [{}]}
+    assert [given[1:5] for given in asked] == [
+        (
+            [*piped, "dark", "--role", "7", "--view", "till", "--view", "8"],
+            folder,
+            180,
+            {"files": files},
+        ),
+        ([*piped, "light"], folder, 180, {"files": files}),
+        ([*piped, "light", "--role", "staff"], folder, 120, {"files": files, "script": script}),
+        (
+            [*piped, "light"],
+            folder,
+            120,
+            {"files": files, "script": {"view": "till", "width": 768, "steps": []}},
+        ),
+    ]
+    assert {(given[0], given[5]) for given in asked} == {(sys.executable, sandbox.DIRECT)}
+
+
 def with_threads(client: TestClient, count: int) -> None:
     """Leave the sandbox this many of the 40 threads that do what its routes ask."""
 
@@ -556,14 +645,11 @@ def test_previews_hold_up_no_other_request(tmp_path: Path, monkeypatch: pytest.M
         assert go_on.wait(30)
         return 0, '{"pictures": []}', ""
 
-    root = tmp_path / "root"
-    folder = root / "apps" / "sam" / "stock" / VERSION
-    folder.mkdir(parents=True)
-    ready = {"python": sys.executable, "sdk": sandbox._sdk_id(scaffold.sdk_folder())}
-    (folder / ".ready.json").write_text(json.dumps(ready))
+    a_built_version(tmp_path / "root")
     monkeypatch.setattr(sandbox, "_run_preview", preview)
     pictures = f"/apps/sam/stock/versions/{VERSION}/pictures"
-    with TestClient(create_sandbox(root)) as client, ThreadPoolExecutor(4) as threads:
+    app = create_sandbox(tmp_path / "root")
+    with TestClient(app) as client, ThreadPoolExecutor(4) as threads:
         with_threads(client, 2)
         try:
             asked = [threads.submit(client.post, pictures, json={"files": {}}) for _ in range(3)]
