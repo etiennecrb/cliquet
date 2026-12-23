@@ -63,7 +63,7 @@ class _Drops:
         for record in claims.ended_unswept(now):
             since = record.ended_at or record.until
             for key in record.dropped(claims.completes):
-                claimable = dr.claimable_of(key)
+                claimable = claim_rules.key_kind(key)
                 if claimable is None:
                     continue
                 item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
@@ -219,12 +219,12 @@ class WhatNeedsYou:
             raise Denied("Only the app's owner may dismiss what needs you.")
         if not isinstance(key, str):
             raise InvalidArguments("key must be the key of an item, such as investigation:r-12.")
-        if fx.effect_of(key) in self.app.declared.effects:
+        if claim_rules.key_kind(key) in self.app.declared.effects:
             return self._dismiss_effect(key)
         kind = self.items.kind_of(key)
         if kind is not None:
             return self._dismiss_item(key, kind)
-        if dr.claimable_of(key) not in self.app.declared.completes:
+        if claim_rules.key_kind(key) not in self.app.declared.completes:
             return False
         with self.app.locked() as now:
             return self._forget_dropped(key, now)

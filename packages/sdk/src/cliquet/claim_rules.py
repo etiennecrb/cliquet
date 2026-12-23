@@ -51,6 +51,13 @@ def kind_name_problem(name: object) -> str | None:
     )
 
 
+def key_kind(key: str) -> str | None:
+    """The kind a key is of, `request` for `request:r-12`, or None when its text can't name one,
+    and so a folder."""
+    kind = key.partition(":")[0]
+    return kind if KIND_NAME.fullmatch(kind) else None
+
+
 def is_wait_minutes(value: object) -> TypeIs[int]:
     """Whether an inbox kind's wait, in a manifest, is whole minutes from 0 to 30 days."""
     whole = isinstance(value, int) and not isinstance(value, bool)

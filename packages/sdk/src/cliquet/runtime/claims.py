@@ -75,7 +75,7 @@ class CallerClaims:
         wanted = self._keys(caller, keys)
         length = self._length(wanted, minutes)
         effect = next(
-            (key for key in wanted if fx.effect_of(key) in self.app.declared.effects), None
+            (key for key in wanted if claim_rules.key_kind(key) in self.app.declared.effects), None
         )
         if effect is not None and len(wanted) > 1:
             raise InvalidArguments(

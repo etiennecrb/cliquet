@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from cliquet import claim_rules
 from cliquet import claims as cl
 from cliquet import inbox as ib
 from cliquet.context import Caller
@@ -97,7 +98,7 @@ class Items:
         no such item, or it isn't due yet, which reads the same, or it is done. None for one
         waiting, and for a key of no inbox kind."""
         if self.kind_of(key) is None:
-            if key.partition(":")[0] in self.app.declared.item_kinds:
+            if claim_rules.key_kind(key) in self.app.declared.item_kinds:
                 told = "is no item of the inbox: an item's key is <kind>:i-<number>"
                 return Refusal(message=f"{key} {told}. Nothing was claimed.")
             return None
