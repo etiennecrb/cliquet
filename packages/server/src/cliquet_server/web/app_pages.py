@@ -37,8 +37,8 @@ from cliquet_server.pages import problem, render
 from cliquet_server.roles import role_label
 from cliquet_server.sandbox_time import HANDLER_HELD
 
-from .build import TOO_LARGE
 from .common import (
+    TOO_LARGE,
     Site,
     addresses,
     app_identity,

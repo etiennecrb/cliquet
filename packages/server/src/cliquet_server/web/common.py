@@ -30,6 +30,9 @@ from cliquet_server.settings import Settings
 from cliquet_server.sign_in import days_left, reminder
 from cliquet_server.web_sign_in import WebAuth
 
+# Set in the scope of an upload whose stated size is over what its page takes: `BodyLimit` hands
+# it on without its body, so that the page says the file is too big.
+TOO_LARGE = "cliquet.too_large"
 _LENGTH = re.compile(r"[0-9]{1,20}")
 # The settings' tabs, in order, by their address and label. A person whose time to verify their
 # email is over opens only the last, their account.
