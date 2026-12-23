@@ -9,12 +9,11 @@ renderer the same way. Without it, as in the builder's preview, the renderer dra
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from cliquet import tools
 from cliquet.host import BAR_KEY
 from cliquet.icons import drawings
 from cliquet.mcp_server import AppServer
 from cliquet_server.db import AppInfo, PersonInfo, Right, may
-from cliquet_server.manifest import accent, icon, label, letter, title, view_label
+from cliquet_server.manifest import accent, first_view, icon, label, letter, title, view_label
 from cliquet_server.roles import role_of
 
 # The key of a tool result's `_meta` that holds the bar.
@@ -60,7 +59,7 @@ def app_bar(
         "icon": drawn,
         "drawings": {name: drawings()[name] for name in (*MENU_ICONS, drawn) if name},
         "role": role,
-        "roles": [{"name": one, "first_view": _first_view(manifest, one)} for one in held],
+        "roles": [{"name": one, "first_view": first_view(manifest, role_of(one))} for one in held],
         "views": [
             {"name": tool.name, "label": view_label(tool.name, tool.title)} for tool in server.views
         ],
@@ -73,10 +72,3 @@ def app_bar(
         # Whether the role may add items on its inbox page, or only reads those it handles.
         "inbox_adds": bool(server.adds),
     }
-
-
-def _first_view(manifest: dict[str, Any], role: str) -> str | None:
-    """The view a role's page opens on, its first, or None for a role with none: as the
-    role's server lists its views, without starting one."""
-    views = tools.access(manifest, role_of(role)).views.values()
-    return next((view["name"] for view in views if tools.view_problem(view) is None), None)

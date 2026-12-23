@@ -1096,9 +1096,8 @@ def _no_invitation(group: str) -> str:
 def _first_view(opened: Opened) -> str:
     """The role's first view, as the app's page opens it, or the `Refusal` that says it has
     none."""
-    for tool in opened.tools.values():
-        if _use(tool) == SHOW:
-            return tool.name
+    if opened.server.views:
+        return opened.server.views[0].name
     who = f" for the role {opened.role}" if opened.role is not None else ""
     raise Refusal(f"{opened.app} has no view{who}. Answer from its queries, with {RUN}.")
 
