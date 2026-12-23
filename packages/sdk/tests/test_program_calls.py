@@ -26,7 +26,7 @@ from cliquet.execution import (
     Returned,
 )
 from cliquet.outcomes import InvalidArguments
-from cliquet.runtime import CHANGED, Committed, Runtime
+from cliquet.runtime import CHANGED, Committed, Executed, Runtime
 
 
 @dataclass
@@ -167,6 +167,35 @@ def test_a_transaction_whose_data_moved_is_refused_and_ends(desk: Desk) -> None:
     assert after.message.startswith("This program began, committed or rolled back a transaction")
     with pytest.raises(InvalidArguments):
         desk.rt.transaction_calls(INTAKE, transaction)
+
+
+def test_a_commit_that_does_nothing_leaves_the_program_its_change(desk: Desk) -> None:
+    transaction = desk.rt.begin(INTAKE)
+    desk.rt.rollback(INTAKE, transaction)
+    commit = call("cliquet.commit_transaction", transaction=transaction)
+    interpreter = Calls((commit, call("app.note", text="after")))
+    done = desk.rt.execute(INTAKE, inbox_app.PROGRAM, interpreter, person=INTAKE.id)
+    refused, _ = interpreter.answers
+    assert isinstance(refused, Raised) and refused.kind == WRONG_ARGUMENTS
+    assert "was rolled back" in refused.message
+    # Nothing took effect at once, so the program may still change the data.
+    assert isinstance(done, Executed) and done.acted == () and done.commit is not None
+
+
+def test_a_refused_commit_that_leaves_its_transaction_open_did_nothing(office: Office) -> None:
+    caller = effects_app.RUN_A
+    transaction = office.rt.begin(caller)
+    office.tell(transaction=transaction)
+    # Asked by another change meanwhile: the transaction can't be kept as it is.
+    office.tell()
+    commit = call("cliquet.commit_transaction", transaction=transaction)
+    interpreter = Calls((commit, call("cliquet.transaction_calls", transaction=transaction)))
+    done = office.rt.execute(caller, inbox_app.PROGRAM, interpreter, person=caller.id)
+    refused, calls = interpreter.answers
+    assert isinstance(refused, Raised) and refused.kind == REFUSED
+    assert "asked by another change meanwhile" in refused.message
+    assert isinstance(calls, Returned)
+    assert isinstance(done, Executed) and done.acted == ()
 
 
 def test_an_empty_transaction_leaves_no_version(desk: Desk) -> None:
