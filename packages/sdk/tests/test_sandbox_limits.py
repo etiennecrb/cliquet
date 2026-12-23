@@ -294,6 +294,27 @@ def test_why_an_app_can_t_load_is_told_however_large_its_data_is(
     assert told[1] == told[0]
 
 
+@pytest.mark.parametrize(
+    "line", ["9" * 5000, "[" * 200_000], ids=["a number too long", "lists too deep"]
+)
+def test_a_line_that_can_t_be_read_is_no_answer(app_folder: Path, line: str) -> None:
+    # Only a hostile app finds the worker's own pipe, and writes there.
+    (app_folder / "app.py").write_text(
+        f"{HEADER}import os\n\n"
+        "for pipe in range(3, 10):\n"
+        "    try:\n"
+        f"        os.write(pipe, b'{line[0]}' * {len(line)} + b'\\n')\n"
+        "    except OSError:\n"
+        "        pass\n"
+    )
+    pool = WorkerPool()
+    try:
+        answer = pool.request(app_folder, query("environment"), python=sys.executable)
+    finally:
+        pool.close()
+    assert answer == {"error": {"kind": "failed", "message": "the worker stopped"}}
+
+
 def test_a_large_answer_is_refused(app_folder: Path) -> None:
     pool = WorkerPool()
     try:
