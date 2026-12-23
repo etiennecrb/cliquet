@@ -754,19 +754,20 @@ class Apps:
     def forget(self, login: str, name: str) -> None:
         """Stop serving the app, close its runtime, and forget a start that failed."""
         with self._locks[login, name]:
-            live = self._cache.pop((login, name), None)
-            if live is not None:
-                live.runtime.close()
-            self._drop_failure(login, name)
+            self._stop_serving(login, name)
+
+    def _stop_serving(self, login: str, name: str) -> None:
+        """What `forget` does. Expects the app's lock."""
+        self._drop_failure(login, name)
+        live = self._cache.pop((login, name), None)
+        if live is not None:
+            live.runtime.close()
 
     def _replace(self, login: str, name: str, *, new_version: bool) -> Live:
         """Serve the version just published instead of the one before. For a `new_version`,
         every transaction open in the app ends, before anyone can begin one with it."""
         with self._locks[login, name]:
-            self._drop_failure(login, name)
-            old = self._cache.pop((login, name), None)
-            if old is not None:
-                old.runtime.close()
+            self._stop_serving(login, name)
             with self.busy(login):
                 live = self._start(login, name)
             if new_version:
@@ -942,10 +943,7 @@ class Apps:
             with contextlib.suppress(SandboxError), self.sandbox(login) as found:
                 client = found
         with self._locks[login, name]:
-            live = self._cache.pop((login, name), None)
-            if live is not None:
-                live.runtime.close()
-            self._drop_failure(login, name)
+            self._stop_serving(login, name)
             # Before the sandbox stops its workers: a call that fails for it is then told why.
             self.repo(login, name).delete()
             if client is not None:
