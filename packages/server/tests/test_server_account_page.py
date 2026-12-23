@@ -60,6 +60,7 @@ def test_the_account_page_lists_what_the_person_owns_and_holds(server: Starlette
     assert "kim/club" in text and "kim/choir" in text
     assert "Shared with you, waiting for you to accept it" in text
     assert "Laptop at home" in text
+    assert "your place in your groups, the shares and groups waiting for you" in text
     assert "your login, which nobody can take after you" in text
     assert "Your identity at the sign-in provider, and the server's backups, stay" in text
     # No provider is named, and no number of days.
