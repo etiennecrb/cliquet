@@ -373,6 +373,7 @@ class Me:
         self,
         person: PersonInfo,
         app: str,
+        *,
         view: str | None = None,
         role: str | None = None,
         arguments: dict[str, Any] | None = None,
@@ -381,7 +382,16 @@ class Me:
     ) -> types.CallToolResult:
         """Show one of the app's views, the role's first when none is named, as the app's page
         opens: its buttons call `SCREEN`, naming the app and the role."""
-        return await self._relay(person, SHOW, app, view, role, arguments, draws_screens, agent)
+        return await self._relay(
+            person,
+            SHOW,
+            app,
+            name=view,
+            role=role,
+            arguments=arguments,
+            draws_screens=draws_screens,
+            agent=agent,
+        )
 
     async def screen_call(
         self,
@@ -389,6 +399,7 @@ class Me:
         app: str,
         kind: str,
         name: str,
+        *,
         role: str | None = None,
         arguments: dict[str, Any] | None = None,
         draws_screens: bool = False,
@@ -403,7 +414,14 @@ class Me:
         added = {TRANSACTION: transaction, REQUEST_ID: request_id}
         given |= {key: value for key, value in added.items() if value is not None}
         return await self._relay(
-            person, SCREEN, app, SCREEN_CALL, role, given, draws_screens, agent
+            person,
+            SCREEN,
+            app,
+            name=SCREEN_CALL,
+            role=role,
+            arguments=given,
+            draws_screens=draws_screens,
+            agent=agent,
         )
 
     async def execute(
@@ -411,6 +429,7 @@ class Me:
         person: PersonInfo,
         app: str,
         code: str,
+        *,
         role: str | None = None,
         read_only: bool = False,
         request_id: str | None = None,
@@ -430,7 +449,9 @@ class Me:
             tools.CLAIMS: claims,
         }
         given |= {name: value for name, value in added.items() if value is not None}
-        return await self._relay(person, RUN, app, EXECUTE, role, given, agent=agent)
+        return await self._relay(
+            person, RUN, app, name=EXECUTE, role=role, arguments=given, agent=agent
+        )
 
     async def ask_for_app_file(
         self,
@@ -446,7 +467,7 @@ class Me:
         server with no web sign-in has none of."""
         given = {"action": action}
         result = await self._relay(
-            person, ASK_FILE, app, tools.ASK_FOR_FILE, role, given, agent=agent
+            person, ASK_FILE, app, name=tools.ASK_FOR_FILE, role=role, arguments=given, agent=agent
         )
         asked = result.structured_content
         if result.is_error or not isinstance(asked, dict):
@@ -648,6 +669,7 @@ class Me:
         person: PersonInfo,
         how: str,
         app: str,
+        *,
         name: str | None,
         role: str | None,
         arguments: dict[str, Any] | None,
@@ -920,14 +942,14 @@ def make_me(
             person(),
             app,
             code,
-            role,
-            read_only,
-            request_id,
-            remark,
-            if_unchanged_since,
-            api_token(),
-            transaction,
-            claims,
+            role=role,
+            read_only=read_only,
+            request_id=request_id,
+            remark=remark,
+            if_unchanged_since=if_unchanged_since,
+            agent=api_token(),
+            transaction=transaction,
+            claims=claims,
         )
         return await answered(RUN, called)
 
@@ -948,8 +970,15 @@ def make_me(
         role: Role = None,
         arguments: _ARGUMENTS = None,
     ) -> types.CallToolResult:
-        draws = draws_screens()
-        called = core.show_app(person(), app, view, role, arguments, draws, api_token())
+        called = core.show_app(
+            person(),
+            app,
+            view=view,
+            role=role,
+            arguments=arguments,
+            draws_screens=draws_screens(),
+            agent=api_token(),
+        )
         return await answered(SHOW, called)
 
     @mcp.tool(
@@ -971,9 +1000,17 @@ def make_me(
         # One call of a shown screen: `kind` and `name` say which of the app's actions,
         # queries and views, as the role the screen was shown as, and Cliquet's arguments go
         # beside the call's own: the transaction it was shown in, and an action's request id.
-        draws, token = draws_screens(), api_token()
         called = core.screen_call(
-            person(), app, kind, name, role, arguments, draws, token, transaction, request_id
+            person(),
+            app,
+            kind,
+            name,
+            role=role,
+            arguments=arguments,
+            draws_screens=draws_screens(),
+            agent=api_token(),
+            transaction=transaction,
+            request_id=request_id,
         )
         return await answered(SCREEN, called)
 
