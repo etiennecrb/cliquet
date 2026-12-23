@@ -836,6 +836,9 @@ def grid_problem(value: str, checking: _Checking) -> str | None:
     if wrong := _actions_problem(grid.setdefault("actions", [])):
         return wrong
     side = _side_fields(grid)
+    known = {*kinds, *side}
+    # What a call reads of a row is checked with the call, by what it takes.
+    side = {field: key for field, key in side.items() if key != "arg"}
     group = grid.get("group_by")
     if wrong := _group_problem(group, kinds):
         return wrong
@@ -859,7 +862,7 @@ def grid_problem(value: str, checking: _Checking) -> str | None:
             f'of its group, such as {{"{group}": "Income"}}, or group by a field the rows have.'
         )
     for number, row in enumerate(rows, 1):
-        if wrong := _row_problem(row, number, kinds, side, group):
+        if wrong := _row_problem(row, number, kinds, side, known, group):
             return wrong
     return _row_actions_problem(grid["actions"], rows, checking) or _row_edits_problem(
         columns, rows, checking
@@ -1459,17 +1462,22 @@ def _tone_problem(column: dict[str, object], field: str, kind: str) -> str | Non
 
 
 def _row_problem(
-    row: object, number: int, kinds: dict[str, str], side: dict[str, str], group: str | None
+    row: object,
+    number: int,
+    kinds: dict[str, str],
+    side: dict[str, str],
+    known: set[str],
+    group: str | None,
 ) -> str | None:
-    """What is wrong with the row `number` of a grid, counted from 1, or None. `side` holds the
-    fields its columns name besides their own, and `group` is the field the grid groups its
-    rows by, if any."""
+    """What is wrong with the row `number` of a grid, counted from 1, or None. `kinds` holds its
+    columns' fields and `side` those named besides, each with what it holds, `known` is every
+    field a row may have, and `group` is the field the grid groups its rows by, if any."""
     if not isinstance(row, dict):
         return (
             f"the row {number} of a grid isn't an object: give each row its cells by field, "
             'such as {"day": "2026-11-09", "amount": 12.5}.'
         )
-    unknown = set(row) - set(kinds) - set(side)
+    unknown = set(row) - known
     if group is not None:
         if wrong := _grouped_problem(row, number, group):
             return wrong
@@ -1515,11 +1523,10 @@ def _row_problem(
 def _side_problem(row: dict[str, object], number: int, side: dict[str, str]) -> str | None:
     """What is wrong with the fields of the row `number` that its grid's columns and actions
     name, or None: an address is text, a detail or a custom: column's text is text or a
-    number, and an action's when is true or false. An action's arguments are checked against
-    what it takes."""
+    number, and an action's when is true or false."""
     for field, key in side.items():
         cell = row.get(field)
-        if cell is None or key == "arg":
+        if cell is None:
             continue
         if key == "when":
             if not isinstance(cell, bool):

@@ -2252,6 +2252,15 @@ def test_a_long_text_in_place_of_an_icon_s_name_stays_quick_to_check() -> None:
     assert "isn't one of Cliquet's icons" in wrong
 
 
+def test_a_grid_whose_action_reads_many_fields_stays_quick_to_check() -> None:
+    # What an action reads is checked once for the grid, not once more for each row.
+    args = {f"a{number}": f"f{number}" for number in range(10_000)}
+    rows = [{"title": "Alien"}] * 5_000
+    with quick():
+        wrong = found(films_grid({"call": "mark", "label": "Seen", "args": args}, rows=rows))
+    assert "which mark doesn't take" in wrong
+
+
 def test_a_screen_of_wrong_icon_names_stays_quick_to_check() -> None:
     names = [f"{name}z" for name in list(icons.tags())[:40]]
     spans = "".join(f'<span data-icon="{name}"></span>' for name in names)
