@@ -248,8 +248,8 @@ def test_only_a_member_shares_their_own_published_app_with_a_group(server: Starl
     share(server, "staff")
     share(server, "staff")
     assert group(database, "family").shares == (
-        GroupShareInfo("ann", "notes", "reader", NOW),
-        GroupShareInfo("etienne", "shop", "staff", NOW),
+        GroupShareInfo("ann", "notes", "reader"),
+        GroupShareInfo("etienne", "shop", "staff"),
     )
 
 

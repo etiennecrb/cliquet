@@ -235,7 +235,7 @@ def userinfo_reads(server: Starlette) -> int:
 def test_a_newcomer_chooses_their_login_in_their_assistant(server: Starlette, where: str) -> None:
     apps, database = server.state.apps, server.state.apps.database
     apps.import_folder(APPS / "stock", "etienne", "shop")
-    database.invite("etienne", "shop", "sam@a.example", "staff", NOW)
+    database.share("etienne", "shop", "sam@a.example", "staff", NOW)
     changed = ToolsChanged()
 
     with running(server) as address:

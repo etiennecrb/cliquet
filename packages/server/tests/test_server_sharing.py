@@ -4,13 +4,14 @@ from urllib.parse import quote
 
 import anyio
 import pytest
+from sqlalchemy import select
 from starlette.testclient import TestClient
 
 from cliquet_server import sharing
 from cliquet_server.arguments import Refusal, not_held
 from cliquet_server.builder.errors import no_such_app
 from cliquet_server.builder.server import APP_STARTING
-from cliquet_server.db import PersonInfo
+from cliquet_server.db import PersonInfo, _Invitation
 
 from .server_helpers import (
     NOW,
@@ -64,7 +65,7 @@ def test_the_owner_sees_the_sharing_section(server) -> None:
     member(database, person, "etienne", "shop", "staff")
     a_member(server, "pat", "pat@example.com")
     database.share("etienne", "shop", "pat@example.com", "staff", NOW)
-    database.invite("etienne", "shop", "future@example.com", "staff", NOW)
+    database.share("etienne", "shop", "future@example.com", "staff", NOW)
 
     with signed_in(server) as client:
         text = client.get("/manage/etienne/shop/sharing").text
@@ -243,7 +244,7 @@ def test_removing_a_member_s_role_keeps_their_other_roles(server) -> None:
 
 
 def test_the_owner_removes_a_share_waiting_for_a_first_sign_in(server) -> None:
-    server.state.apps.database.invite("etienne", "shop", "future@example.com", "staff", NOW)
+    server.state.apps.database.share("etienne", "shop", "future@example.com", "staff", NOW)
     with signed_in(server) as client:
         response = remove_waiting(server, client, "future@example.com")
 
@@ -252,7 +253,7 @@ def test_the_owner_removes_a_share_waiting_for_a_first_sign_in(server) -> None:
 
 
 def test_the_owner_removes_a_share_whose_email_holds_a_slash(server) -> None:
-    server.state.apps.database.invite("etienne", "shop", "a/b@example.com", "staff", NOW)
+    server.state.apps.database.share("etienne", "shop", "a/b@example.com", "staff", NOW)
     with signed_in(server) as client:
         response = remove_waiting(server, client, "a/b@example.com")
 
@@ -297,8 +298,8 @@ def test_only_a_published_app_is_shared_as_one_of_its_roles(server) -> None:
         sharing.SHARED.format(email="future@example.com", role="staff"),
     )
     # Shared at the server's own time.
-    (invited,) = apps.database.pending_invitations("etienne", "shop")
-    assert invited.created_at == apps.now()
+    with apps.database._sessions.begin() as session:
+        assert session.scalars(select(_Invitation.created_at)).all() == [apps.now()]
 
 
 def test_csrf_is_required(server) -> None:
@@ -572,8 +573,8 @@ def test_an_agent_revokes_a_role_a_member_or_a_share_not_yet_accepted(server) ->
     member(database, sam, "etienne", "shop", "staff")
     # A new role for a member is a share they accept: it waits, by their email.
     database.share("etienne", "shop", "sam@example.com", "owner", NOW)
-    database.invite("etienne", "shop", "future@example.com", "staff", NOW)
-    database.invite("etienne", "shop", "future@example.com", "owner", NOW)
+    database.share("etienne", "shop", "future@example.com", "staff", NOW)
+    database.share("etienne", "shop", "future@example.com", "owner", NOW)
 
     answers = tools(
         server,
@@ -695,7 +696,7 @@ def test_the_overview_lists_members_by_login_and_other_shares_by_email(server) -
     database.share("etienne", "shop", "sam@example.com", "owner", NOW)
     a_member(server, "pat", "pat@example.com")
     database.share("etienne", "shop", "pat@example.com", "staff", NOW)
-    database.invite("etienne", "shop", "future@example.com", "staff", NOW)
+    database.share("etienne", "shop", "future@example.com", "staff", NOW)
 
     overview = server.state.builder.read_app_overview("etienne", "shop")
 

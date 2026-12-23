@@ -118,7 +118,7 @@ def test_a_newcomer_with_no_verified_email_chooses_a_login_and_claims_nothing(
     server: Starlette,
 ) -> None:
     apps, database = server.state.apps, server.state.apps.database
-    database.invite("etienne", "shop", "lee@example.com", "staff", NOW)
+    database.share("etienne", "shop", "lee@example.com", "staff", NOW)
     token = server.state.fake_provider.token("lee")
     with running(server) as address:
         chosen, listed, again = anyio.run(
@@ -148,7 +148,7 @@ def test_a_later_token_that_says_the_email_is_verified_claims_what_waits(
 ) -> None:
     database = server.state.apps.database
     person = lee(server)
-    database.invite("etienne", "shop", "lee@example.com", "staff", NOW)
+    database.share("etienne", "shop", "lee@example.com", "staff", NOW)
     provider = server.state.fake_provider
     verified = provider.token("lee", email="Lee@Example.com", email_verified=True)
     with running(server) as address:
@@ -164,7 +164,7 @@ def test_a_later_token_that_says_the_email_is_verified_claims_what_waits(
 def test_userinfo_is_read_again_at_most_once_an_hour(server: Starlette, clock: Clock) -> None:
     database = server.state.apps.database
     person = lee(server)
-    database.invite("etienne", "shop", "lee@example.com", "staff", NOW)
+    database.share("etienne", "shop", "lee@example.com", "staff", NOW)
     token = server.state.fake_provider.token("lee")
     with running(server) as address:
 
@@ -260,7 +260,7 @@ def test_after_the_days_to_verify_cliquet_waits_for_the_email(
 ) -> None:
     apps, database = server.state.apps, server.state.apps.database
     person = lee(server, builds=True)
-    database.invite("etienne", "shop", "lee@example.com", "staff", NOW)
+    database.share("etienne", "shop", "lee@example.com", "staff", NOW)
     # A token the operator made them, at the app's address.
     secret = database.create_token(person.id, "till", NOW, [TokenLimit("lee", "shop", "staff")])[1]
     clock.now = NOW + timedelta(days=7)

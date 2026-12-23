@@ -208,7 +208,7 @@ def test_a_group_deleted_as_its_members_are_set_is_made_again(
 ) -> None:
     family(database)
     meanwhile(lambda: database.delete_group("family"))
-    assert database.set_group_members("family", ["sam"], NOW, make=True)
+    assert database.set_group_members("family", ["sam"], NOW)
     found = database.group("family")
     assert found is not None and [one.login for one in found.members] == ["sam"]
 

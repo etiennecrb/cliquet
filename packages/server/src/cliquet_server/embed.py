@@ -366,7 +366,7 @@ class EmbedApi:
         wanted = await _body(request, _Group)
         try:
             made = await self._run(
-                self.database.set_group_members, name, wanted.members, self.apps.now(), make=True
+                self.database.set_group_members, name, wanted.members, self.apps.now()
             )
         except GroupRefused as refused:
             raise _Refused(409, str(refused)) from None
