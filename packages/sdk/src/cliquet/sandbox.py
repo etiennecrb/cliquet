@@ -67,9 +67,11 @@ from cliquet.limits import (
     MAX_BODY,
     MAX_DATA,
     MAX_FILE_ARGUMENT,
+    MAX_VALUES,
     TEST_OUTPUT,
     read_body,
     size_text,
+    too_many_values,
 )
 from cliquet.manifest import sdk_source_problem
 from cliquet.scaffold import ScaffoldError, set_sdk_source
@@ -399,28 +401,11 @@ class WorkerPool:
                     answer_line = warm.lines.get(timeout=max(deadline - time.monotonic(), 0))
                 except queue.Empty:
                     return self._out_of_time(warm, timeout)
-                if answer_line is _TOO_LARGE:
-                    self._stop(warm)
-                    if payload.get("op") == "migrate":
-                        # A migration can't be split as a call can, but a version may migrate
-                        # part of the data and leave the rest to the next one.
-                        return _failed(
-                            "the migration's answer was too large: one answer carries back at "
-                            f"most {size_text(MAX_DATA)} of changed data, and an app keeps no "
-                            "more. If the app holds more, migrate part of the files in this "
-                            "version, and the rest in the next one"
-                        )
-                    message = f"the answer was too large: more than {size_text(MAX_ANSWER)}."
-                    if payload.get("op") in ("call", "apply"):
-                        message += (
-                            " Return less or split the call, and if a data file is the cause, "
-                            f"bring it under {size_text(MAX_DATA)} in one change or remove it."
-                        )
-                    else:
-                        message += " Return less, or split the call."
-                    return _failed(message)
                 if answer_line is None:
                     return self._stopped(warm)
+                if answer_line is _TOO_LARGE or too_many_values(answer_line):
+                    self._stop(warm)
+                    return _failed(_too_large(payload.get("op"), answer_line))
                 try:
                     answer = json.loads(answer_line)
                 except ValueError, RecursionError:
@@ -897,6 +882,26 @@ def _start_program(key: Path, starter: Starter, seconds: float) -> _Warm:
     # program's idle time bound the rest.
     started = starter.start(command, memory=MEMORY_LIMIT, cpu=None, stdin=subprocess.PIPE)
     return _held(key, sys.executable, starter, started, _Running(seconds + PROGRAM_GRACE))
+
+
+def _too_large(op: Any, line: bytes) -> str:
+    """What to say of an answer to `op` that holds more than it may, in bytes or in values."""
+    if op == "migrate":
+        # A migration can't be split as a call can, but a version may migrate part of the data
+        # and leave the rest to the next one.
+        return (
+            "the migration's answer was too large: one answer carries back at most "
+            f"{size_text(MAX_DATA)} of changed data, and an app keeps no more. If the app holds "
+            "more, migrate part of the files in this version, and the rest in the next one"
+        )
+    most = size_text(MAX_ANSWER) if line is _TOO_LARGE else f"{MAX_VALUES:,} values"
+    message = f"the answer was too large: more than {most}."
+    if op in ("call", "apply"):
+        return (
+            f"{message} Return less or split the call, and if a data file is the cause, bring it "
+            f"under {size_text(MAX_DATA)} in one change or remove it."
+        )
+    return f"{message} Return less, or split the call."
 
 
 def _is_load_error(said: Any) -> bool:
@@ -1866,7 +1871,7 @@ def _run_preview(
     )
     if code is None:
         return None, "", f"the preview took more than {timeout} seconds and was stopped."
-    if len(stdout) > _PREVIEW_ANSWER:
+    if len(stdout) > _PREVIEW_ANSWER or too_many_values(stdout):
         raise _Refusal(
             500,
             f"the pictures were too large: more than {size_text(_PREVIEW_ANSWER)} in all, so "
