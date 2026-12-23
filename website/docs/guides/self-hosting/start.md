@@ -75,7 +75,7 @@ If your agent says Cliquet didn't start in time, the first download took longer 
 uvx --from "git+https://github.com/etiennecrb/cliquet#subdirectory=packages/server" cliquet-server --version
 ```
 
-The server signs in every agent on your machine as you, and keeps running when your agent stops. Each agent you connect uses the same server. The console's **Assistants** tab, in **Settings**, shows the same commands. An agent that takes a remote MCP server can also connect to `http://127.0.0.1:8800/me/mcp` directly, with any bearer token. Under the development login, the server takes any token that isn't a Cliquet token. It answers only requests for `127.0.0.1` or `localhost`, so a website can't reach it through your browser.
+The server signs in every agent on your machine as you, and keeps running when your agent stops. Each agent you connect uses the same server. The console's **Assistants** tab, in **Settings**, shows Claude Code's and Codex's commands too. An agent that takes a remote MCP server can also connect to `http://127.0.0.1:8800/me/mcp` directly, with any bearer token. Under the development login, the server takes any token that isn't a Cliquet token. It answers only requests for `127.0.0.1` or `localhost`, so a website can't reach it through your browser.
 
 ## Run the server yourself
 
