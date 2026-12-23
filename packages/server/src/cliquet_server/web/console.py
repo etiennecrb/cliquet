@@ -48,8 +48,10 @@ from .common import (
     read_apps,
     readable_size,
     readable_time,
+    role_uses,
     short_day,
     to_login,
+    tool_kinds,
     view_labels,
 )
 from .groups import NOTICES as GROUP_NOTICES
@@ -181,7 +183,7 @@ class Console:
         error_count = database.error_count(login, name, now) if latest else 0
         made_of = [
             f"{len(kind['tools'])} {kind['title'].lower()}"
-            for kind in _kinds(tool_rows(manifest, None), roles, None)
+            for kind in tool_kinds(tool_rows(manifest, None), roles, None)
         ]
         recent = latest_changes(live, person, _RECENT)
         for entry in recent:
@@ -361,7 +363,7 @@ class Console:
             {
                 "roles": roles,
                 "role": role,
-                "kinds": _kinds(tool_rows(manifest, role), roles, role),
+                "kinds": tool_kinds(tool_rows(manifest, role), roles, role),
                 "rules": rule_texts(manifest),
             }
         )
@@ -612,24 +614,12 @@ def _nothing_waits(request: Request, login: str, name: str) -> Response:
     )
 
 
-def _uses(live: Live, role: str) -> str:
-    """What a role may use, counted by kind: "3 actions, 4 queries, 3 screens"."""
-    manifest = live.runtime.manifest
-    tools = tool_rows(manifest, role_of(role))
-    uses = [
-        f"{len(kind['tools'])} {kind['title'].lower()}"
-        for kind in _kinds(tools, list(manifest["roles"]), None)
-        if kind["tools"]
-    ]
-    return ", ".join(uses) or "no tool"
-
-
 def _role_summary(live: Live, role: str, people: list[sharing.Held]) -> dict[str, Any]:
     """One role on the overview: what it may use, and who holds it."""
     held = sum(1 for one in people if one.accepted and one.role == role)
     return {
         "role": role,
-        "uses": _uses(live, role),
+        "uses": role_uses(live, role),
         "people": "you" + (f" and {held} member{'s' if held != 1 else ''}" if held else ""),
     }
 
@@ -696,28 +686,6 @@ def _files(apps: Apps, live: Live) -> dict[str, Any]:
     return {"files": files, "more_files": max(0, len(listed) - _SHOWN_FILES)}
 
 
-# The kinds of tools an app has, in the order the console shows them.
-_KINDS = [
-    ("action", "Actions", "Change the data. Each change is checked against the rules, then kept."),
-    ("query", "Queries", "Answer questions. They read the data and change nothing."),
-    ("view", "Screens", "What people see, on the app's pages and in a conversation."),
-]
-
-
-def _kinds(tools: list[dict[str, Any]], roles: list[str], role: str | None) -> list[dict[str, Any]]:
-    """The app's tools grouped by kind. A screen links to its preview, as the chosen role or
-    the first role that sees it."""
-    kinds = []
-    for kind, title, sentence in _KINDS:
-        rows = [tool for tool in tools if tool["kind"] == kind]
-        for row in rows:
-            allowed = row["roles"] or roles or [NO_ROLE]
-            first = next((one for one in roles or [NO_ROLE] if one in allowed), None)
-            row["preview_role"] = role or first
-        kinds.append({"kind": kind, "title": title, "sentence": sentence, "tools": rows})
-    return kinds
-
-
 def _sharing_context(
     database: Database,
     live: Live,
@@ -736,7 +704,8 @@ def _sharing_context(
     return {
         "csrf": auth.csrf_token(request) or "",
         "roles": [
-            {"value": role, "label": role_label(role), "uses": _uses(live, role)} for role in roles
+            {"value": role, "label": role_label(role), "uses": role_uses(live, role)}
+            for role in roles
         ],
         "people": [_person(one, base) for one in sharing.people(database, login, name)],
         # The owner shares only with a group they accepted.
