@@ -28,6 +28,7 @@ from cliquet.worker import InvalidArguments, Refusal
 
 from .answers import bounded
 from .declared import completes_by_argument
+from .given import checked_limit
 from .served import ServedApp
 
 # A file argument naming an inbox item's file that the caller can't have: it reads the same
@@ -50,7 +51,7 @@ class Items:
         for key in filter(self.kind_of, keys):
             self.app.inbox.complete(key, commit, now)
 
-    def reopen(self, reverted: str, now: datetime) -> None:
+    def reopen(self, reverted: str) -> None:
         """Put back to waiting the inbox items, of this version's kinds, that `reverted`
         completed, once a kept undo reverses it: never one another commit completed, nor one
         done with no change. Under the write lock."""
@@ -58,7 +59,7 @@ class Items:
         for key in filter(self.kind_of, [] if entry is None else entry.completed or []):
             item = self.app.inbox.load(key)
             if item is not None and item.done_commit == reverted:
-                self.app.inbox.reopen(key, now)
+                self.app.inbox.reopen(key)
 
     def check_named(self, spec: Mapping[str, Any], arguments: Mapping[str, Any]) -> None:
         """Raise `InvalidArguments` for an argument the action of `spec` claims or completes as
@@ -158,23 +159,21 @@ class Items:
         self.app.authorize(caller, None, "the inbox")
         if status not in INBOX_STATUSES:
             raise InvalidArguments(f"status must be one of {listed(list(INBOX_STATUSES))}.")
-        whole = isinstance(limit, int) and not isinstance(limit, bool)
-        if not whole or not 1 <= limit <= INBOX_MOST:
-            raise InvalidArguments(f"limit must be a whole number from 1 to {INBOX_MOST}.")
+        most = checked_limit(limit, INBOX_MOST)
         if subject is not None and not isinstance(subject, str):
             raise InvalidArguments("subject must be a string: an item's subject, exactly.")
         kinds = self.kinds(caller) if kind is None else [self.kind(caller, kind, "roles")["name"]]
         now = self.app.now()
         held = self.held(now)
         if status == ib.DONE:
-            found = self.app.inbox.listed(kinds, ib.DONE, subject, limit, now)
+            found = self.app.inbox.listed(kinds, ib.DONE, subject, most, now)
         else:
             claimed = status == "claimed"
             found = [
                 item
                 for item in self.app.inbox.waiting(kinds, now)
                 if (item.key in held) == claimed and subject in (None, item.subject)
-            ][:limit]
+            ][:most]
         return bounded(INBOX, [self._listed(item, held) for item in found])
 
     def current(self, caller: Caller, limit: int) -> tuple[list[dict[str, Any]], int]:
@@ -187,23 +186,19 @@ class Items:
         handled = set(self.kinds(caller))
         kinds = handled | set(self.kinds(caller, "add"))
         now = self.app.now()
-        holders = {
-            key: record.caller for record in self.app.claims.live(now) for key in record.keys
-        }
+        held = cl.by_key(self.app.claims.live(now))
         seen = [
             item
             for item in reversed(self.app.inbox.waiting(kinds, now))
             if item.kind in handled
             or (item.by is not None and (item.by.id, item.by.role) == (caller.id, caller.role))
         ]
-        listed = [
-            {
-                **self._listed(item, holders),
-                "claimed_by": holders.get(item.key) if item.kind in handled else None,
-            }
-            for item in seen[:limit]
-        ]
-        return listed, max(len(seen) - limit, 0)
+        found = []
+        for item in seen[:limit]:
+            claim = held.get(item.key) if item.kind in handled else None
+            by = None if claim is None else claim.caller
+            found.append({**self._listed(item, held), "claimed_by": by})
+        return found, max(len(seen) - limit, 0)
 
     def item(self, caller: Caller, key: object) -> dict[str, Any]:
         """The item of `key`, whole, as `_listed` gives it, with its text, its fields, its
@@ -264,7 +259,7 @@ class Items:
 
     def held(self, now: datetime) -> set[str]:
         """The keys a live claim holds at `now`."""
-        return {key for record in self.app.claims.live(now) for key in record.keys}
+        return set(cl.by_key(self.app.claims.live(now)))
 
     def status(self, key: str, held: Collection[str]) -> str:
         """The status of the item of `key`: waiting, claimed while a live claim of `held`

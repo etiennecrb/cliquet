@@ -277,7 +277,7 @@ class Inbox:
         self._save(replace(item, status=DONE, done_at=now, done_commit=commit, dismissed=False))
         return True
 
-    def reopen(self, key: str, now: datetime) -> bool:
+    def reopen(self, key: str) -> bool:
         """Put a closed item back to waiting, as an undo of its outcome does, and answer
         whether it was closed. An unknown key changes nothing."""
         item = self.load(key)

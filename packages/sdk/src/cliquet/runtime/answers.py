@@ -9,7 +9,7 @@ from cliquet import transactions as tx
 from cliquet.errors import SafeError
 from cliquet.execution import Failed
 from cliquet.limits import MAX_QUERY_ANSWER, size_text
-from cliquet.store import NULL_ID, Entry
+from cliquet.store import HIDDEN_FIELDS, NULL_ID, Entry
 from cliquet.tools import DATA_VERSION
 from cliquet.worker import Refusal, json_length
 
@@ -113,16 +113,13 @@ LOST_RUN = Failed(
 
 
 def history_entry(entry: Entry) -> dict[str, Any]:
-    """A change as `history` answers it. `app` is the blob id of the app.py that checked
-    it: kept in git, not useful to a caller. `claim` is there only for a change made under a
-    claim, and `completed` for one that completed keys, so an app that declares no kind of
-    claim answers as before claims were. The effects a change asked for, and those an undo
-    freed, are `cliquet.effects`' to list, never the history's."""
+    """A change as `history` answers it, without `HIDDEN_FIELDS`. `claim` is there only for a
+    change made under a claim, and `completed` for one that completed keys, so an app that
+    declares no kind of claim answers as before claims were."""
     return {
         key: value
         for key, value in asdict(entry).items()
-        if key not in ("app", "effects", "freed")
-        and not (key in ("claim", "completed") and value is None)
+        if key not in HIDDEN_FIELDS and not (key in ("claim", "completed") and value is None)
     }
 
 

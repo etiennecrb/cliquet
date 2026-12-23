@@ -142,6 +142,10 @@ class ServedApp:
             return self.store.head()
         return self.transactions.read_tip(caller.id, transaction, self.now())
 
+    def files(self, commit: str | None) -> dict[str, bytes]:
+        """The data files this version of the app declares, as `commit` holds them."""
+        return self.store.read_declared(commit, self.declared.files)
+
     def zoned(self, moment: datetime) -> str:
         """A time as an answer gives it: in the app's zone, to the second."""
         return moment.astimezone(self.zone).isoformat(timespec="seconds")

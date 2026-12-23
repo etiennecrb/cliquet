@@ -228,8 +228,7 @@ class CallerClaims:
                 record.until_time(),
                 record.taken_by(caller.id, caller.token_id),
             )
-            for record in self.app.claims.live(at)
-            for key in record.keys
+            for key, record in cl.by_key(self.app.claims.live(at)).items()
         }
 
     def reliance(
@@ -245,7 +244,7 @@ class CallerClaims:
         refused on a key that a claim it doesn't pass holds, naming the holder only to the
         app's owner, and when it is given a claim that isn't the caller's own and live."""
         keys = claiming.keys(values)
-        held = {key: record for record in live for key in record.keys}
+        held = cl.by_key(live)
         owner = self.app.is_owner(caller)
         lines = []
         passed = claiming.passed
@@ -260,7 +259,7 @@ class CallerClaims:
                 else:
                     lines.append(cl.ended_phrase(ended, now))
         taken = [key for key in keys if key in held and held[key].id not in passed]
-        lines += [cl.held_text(key, held[key], now, owner).removesuffix(".") for key in taken]
+        lines += cl.held_lines(taken, held, now, owner)
         if lines:
             then = (
                 "work on something else, or call again once it is free"
@@ -292,7 +291,7 @@ class CallerClaims:
         if not relied and not unheld:
             return None
         live = {record.id: record for record in self.app.claims.live(now)}
-        held = {key: record for record in live.values() for key in record.keys}
+        held = cl.by_key(live.values())
         owner = self.app.is_owner(caller)
         taken = [
             key
@@ -300,7 +299,7 @@ class CallerClaims:
             if key in held and held[key].id not in relied and not allowed(held[key])
         ]
         if taken:
-            lines = [cl.held_text(key, held[key], now, owner).removesuffix(".") for key in taken]
+            lines = cl.held_lines(taken, held, now, owner)
             return f"{', and '.join(lines)}, though nobody held it when the call on it was made."
         for claim, keys in relied.items():
             record = live.get(claim)
@@ -308,11 +307,7 @@ class CallerClaims:
                 continue
             ended = self.app.claims.settled(claim, now)
             lines = [f"Claim {claim} ended" if ended is None else cl.ended_phrase(ended, now)]
-            lines += [
-                cl.held_text(key, held[key], now, owner).removesuffix(".")
-                for key in keys
-                if key in held
-            ]
+            lines += cl.held_lines(keys, held, now, owner)
             return f"{', and '.join(lines)}."
         return None
 

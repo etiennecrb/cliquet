@@ -32,6 +32,7 @@ from cliquet.worker import Committed, InvalidArguments, Refusal
 from .answers import second
 from .call_keys import Asking, Marks
 from .declared import claimable_roles
+from .given import checked_limit
 from .served import ServedApp
 
 # What a change kept while another asked for one of its effects is refused with.
@@ -90,14 +91,12 @@ class Effects:
         self.app.authorize(caller, None, "effects")
         if status is not None and status not in fx.STATUSES:
             raise InvalidArguments(f"status must be one of {listed(list(fx.STATUSES))}.")
-        whole = isinstance(limit, int) and not isinstance(limit, bool)
-        if not whole or not 1 <= limit <= EFFECTS_MOST:
-            raise InvalidArguments(f"limit must be a whole number from 1 to {EFFECTS_MOST}.")
+        most = checked_limit(limit, EFFECTS_MOST)
         now = self.app.now()
         found = (
             self.details(state, now) for state in sorted(self.visible(caller), key=_newest_first)
         )
-        return [one for one in found if status is None or one["status"] == status][:limit]
+        return [one for one in found if status is None or one["status"] == status][:most]
 
     def for_view(self, caller: Caller, now: datetime | None = None) -> list[dict[str, Any]]:
         """The effects a query or a view of the caller's sees, as `details` gives them, with
@@ -111,12 +110,12 @@ class Effects:
         waiting = [state for state in states if state.status != fx.DONE]
         waiting.sort(key=lambda state: (datetime.fromisoformat(state.asked), state.key))
         done.sort(key=lambda state: (datetime.fromisoformat(state.changed), state.key))
-        listed = []
+        seen = []
         for state in waiting[:EFFECTS_MOST] + done[::-1][:EFFECTS_MOST]:
             one = self.details(state, at)
             one["since"] = _effect_began(state, one["status"], self.app.claims)
-            listed.append(one)
-        return listed
+            seen.append(one)
+        return seen
 
     def details(self, state: fx.State, now: datetime) -> dict[str, Any]:
         """An effect as `listing` lists it: as `answer` gives it, without its claim, with when it
@@ -367,12 +366,7 @@ class Effects:
         live = self.app.claims.live(now)
         if len(live) + len(keys) > claim_rules.MAX_LIVE:
             return Refusal(message=NO_ROOM)
-        held = {key: record for record in live for key in record.keys}
-        lines = [
-            cl.held_text(key, held[key], now, self.app.is_owner(caller)).removesuffix(".")
-            for key in keys
-            if key in held
-        ]
+        lines = cl.held_lines(keys, cl.by_key(live), now, self.app.is_owner(caller))
         if lines:
             return Refusal(
                 message=f"{', and '.join(lines)}. Nothing was kept: an effect is claimed as it "

@@ -60,7 +60,7 @@ class Reads:
     ) -> Any:
         """Run a query the caller may use on the data at `state`, as `query_json` does, with
         the live claims."""
-        files = self.app.store.read_declared(state, self.app.declared.files)
+        files = self.app.files(state)
         now = self.app.now()
         shown = self.shown(caller, now, query, "queries")
         data = self.app.engine.query_json(caller, now, query, arguments, files, state, **shown)
@@ -154,14 +154,14 @@ class Reads:
     def _data(self, caller: Caller, transaction: str | None) -> tuple[str | None, dict[str, bytes]]:
         """The commit a read sees, and the data files there: HEAD's, or the transaction's."""
         state = self.app.state(caller, transaction)
-        return state, self.app.store.read_declared(state, self.app.declared.files)
+        return state, self.app.files(state)
 
     def check_views(self) -> list[Problem]:
         """Lay out every view on the current data, once for each role that may open it."""
-        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
+        files = self.app.files(self.app.store.head())
         return self.app.engine.check(self.app.now(), files).views
 
     def check(self) -> Refusal | None:
         """Run every invariant on the current data. Returns the refusal, if any."""
-        files = self.app.store.read_declared(self.app.store.head(), self.app.declared.files)
+        files = self.app.files(self.app.store.head())
         return self.app.engine.check(self.app.now(), files).refusal
