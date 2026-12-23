@@ -21,8 +21,8 @@ from cliquet.screens import FORMAT
 from cliquet_server import executor as executor_module
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, docs
+from cliquet_server.builder.edits import NO_NEW
 from cliquet_server.builder.errors import no_such_app
-from cliquet_server.builder.files import NO_NEW
 from cliquet_server.builder.programs import (
     MAX_CLICKED_RESULT,
     NAME,

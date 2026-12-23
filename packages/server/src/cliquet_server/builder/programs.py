@@ -46,8 +46,8 @@ from cliquet_server.limiter import Limits as PersonLimits
 from cliquet_server.sandbox_time import OverBudget
 
 from .core import Builder
+from .edits import Edit
 from .errors import BuilderError, no_such_app
-from .files import Edit
 from .steps import STEPS, WrongArguments, admit, admit_try
 from .trying import ViewTried, cut_note, in_theme, is_screen, picture_name
 
