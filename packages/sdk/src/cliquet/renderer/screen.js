@@ -528,7 +528,7 @@
     if (!info.typed.has(field)) return sendPickers(form);
     // The date being typed overtakes the form's layout still running, which would draw an
     // older date under the person's fingers.
-    if (busy.has(form) && info.ticket === state.ticket) dropLayout();
+    if (state.next && info.ticket === state.ticket) dropLayout();
     // A layout of another view, or of other arguments, that replaced the form is the screen
     // now. One of the same, such as a refresh, kept the typed date in its own field: send it.
     const shown = JSON.stringify([state.screen.view, state.screen.arguments]);
