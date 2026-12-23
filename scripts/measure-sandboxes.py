@@ -44,7 +44,7 @@ import threading
 import time
 import traceback
 from collections.abc import AsyncGenerator, Generator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
@@ -428,12 +428,11 @@ class _Entered:
 
 @dataclass(frozen=True)
 class Answer:
-    """A tool's answer: whether it succeeded, its text, its structured content, its pictures,
-    and how long it took from the first try, with how many tries."""
+    """A tool's answer: whether it succeeded, its text, its pictures, and how long it took from
+    the first try, with how many tries."""
 
     ok: bool
     text: str
-    data: Any
     pictures: int
     seconds: float = 0.0
     tries: int = 1
@@ -482,7 +481,7 @@ class Run:
             raise Failed(f"{what}: {tool} didn't answer in {wait:.0f} s") from None
         texts = [part.text for part in result.content if isinstance(part, types.TextContent)]
         pictures = sum(isinstance(part, types.ImageContent) for part in result.content)
-        return Answer(not result.is_error, "\n".join(texts), result.structured_content, pictures)
+        return Answer(not result.is_error, "\n".join(texts), pictures)
 
     async def until(
         self, person: Person, tool: str, arguments: dict[str, Any], what: str, *, fatal: bool = True
@@ -502,7 +501,7 @@ class Run:
             if answer.ok or AGAIN not in answer.text.lower():
                 if not answer.ok and fatal:
                     raise Failed(f"{what} was refused: {answer.text}")
-                return Answer(answer.ok, answer.text, answer.data, answer.pictures, seconds, tries)
+                return replace(answer, seconds=seconds, tries=tries)
             print(f"{what}: told to call again after {seconds:.1f} s")
             if time.monotonic() > deadline:
                 raise Failed(
