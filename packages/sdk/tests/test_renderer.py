@@ -4964,6 +4964,88 @@ def test_charts_have_smooth_lines_rounded_stacks_and_a_donut_total(
     assert result["written"][-2:] == ["1,300", "Food"]
 
 
+# What each chart of the screen shows while the pointer is on its second label, which finds
+# the line over bars first: its tooltip's title, lines and their colours; its legend's items,
+# with their fill and their edge, and whether it shows; and the solid colour each series, or
+# each slice of a donut, is drawn in.
+POINTED = f"""(() => {{
+  const charts = [...{DOC}.querySelectorAll('[data-chart] canvas')]
+    .map((canvas) => frame.contentWindow.Chart.getChart(canvas));
+  if (charts.length !== 4 || !charts.every(Boolean)) return null;
+  return charts.map((chart) => {{
+    const active = chart.data.datasets.map((_, datasetIndex) => ({{datasetIndex, index: 1}}));
+    chart.tooltip.setActiveElements(active.reverse(), {{x: 50, y: 50}});
+    chart.update();
+    return {{
+      title: chart.tooltip.title,
+      lines: chart.tooltip.body.map((item) => item.lines[0]),
+      dots: chart.tooltip.labelColors.map((colour) => colour.backgroundColor),
+      legend: chart.legend.legendItems.map((i) => [i.text, i.fillStyle, i.strokeStyle]),
+      shown: chart.legend.options.display,
+      drawn: chart.data.datasets.flatMap((d) =>
+        typeof d.backgroundColor === 'function' ? d.borderColor : d.backgroundColor),
+    }};
+  }});
+}})()"""
+
+
+def test_a_chart_s_tooltip_and_legend_name_what_it_draws_in_its_colour(
+    browser: Browser, host: str
+) -> None:
+    def chart(kind: str, *series: dict[str, Any], **more: Any) -> list[Any]:
+        spec = {"kind": kind, "labels": ["Jun", "Jul"], "series": series, **more}
+        return ["div", {"data-chart": json.dumps(spec)}]
+
+    margin = {"name": "Margin", "values": [0.31, 0.28], "kind": "line", "axis": "y2"}
+    food, rent = {"name": "Food", "values": [400, 500]}, {"name": "Rent", "values": [900, 80]}
+    charts = [
+        chart("bar", food, margin, y={"format": "currency:EUR"}, y2={"format": "percent"}),
+        chart("area", food, rent),
+        chart("donut", {"name": "Spent", "values": [1, 2.5]}, format="currency:EUR"),
+        chart("bar", food),
+    ]
+    show(browser, host, {"board": screen("board", charts)}, "board")
+    bars, areas, donut, alone = wait_for(browser, POINTED)
+    # In the series' order, though the line is drawn last, each number in its axis's format.
+    assert (bars["title"], bars["lines"]) == (["Jul"], [" Food: €500.00", " Margin: 28%"])
+    assert (areas["title"], areas["lines"]) == (["Jul"], [" Food: 500", " Rent: 80"])
+    for drawn in (bars, areas):
+        assert drawn["dots"] == drawn["drawn"] and len(set(drawn["dots"])) == 2
+    legend = [item[:2] for item in bars["legend"]]
+    assert legend == [["Food", bars["drawn"][0]], ["Margin", bars["drawn"][1]]]
+    # An area fades, but its item of the legend is solid to its edge.
+    first, second = areas["drawn"]
+    assert areas["legend"] == [["Food", first, first], ["Rent", second, second]]
+    # A donut's line and its legend name the slices, so its tooltip has no title.
+    assert (donut["title"], donut["lines"]) == ([], [" Jul: €2.50"])
+    assert donut["dots"] == [donut["drawn"][1]]
+    legend = [item[:2] for item in donut["legend"]]
+    assert legend == [["Jun", donut["drawn"][0]], ["Jul", donut["drawn"][1]]]
+    # A series alone needs no legend.
+    assert [drawn["shown"] for drawn in (bars, areas, donut, alone)] == [True, True, True, False]
+
+
+def test_a_click_on_a_donut_s_legend_shows_its_slice_alone(browser: Browser, host: str) -> None:
+    labels = ["Food", "Rent", "Tea"]
+    series = [{"name": "Spent", "values": [1, 2, 3]}]
+    chart = {"kind": "donut", "labels": labels, "series": series}
+    show(
+        browser,
+        host,
+        {"board": screen("board", [["div", {"data-chart": json.dumps(chart)}]])},
+        "board",
+    )
+    clicks = f"""(() => {{{FIND_CHART}
+      if (!chart) return null;
+      return [1, 1].map((at) => {{
+        const item = chart.legend.legendItems[at];
+        chart.options.plugins.legend.onClick({{native: {{}}}}, item, chart.legend);
+        return [0, 1, 2].map((i) => chart.getDataVisibility(i));
+      }});
+    }})()"""
+    assert wait_for(browser, clicks) == [[False, True, False], [True, True, True]]
+
+
 # ---------------------------------------------------------------- The app's bar
 
 BAR = f"{DOC}.querySelector('.s-appbar')"
