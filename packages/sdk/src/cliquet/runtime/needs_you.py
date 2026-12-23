@@ -5,10 +5,10 @@ items left waiting.
 the same from an app's files and its manifest alone, so they start nothing.
 """
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,67 @@ _DROPPED_HOW = {
 }
 
 
+class _Drops:
+    """What claims dropped by `now`: the items the app keeps, and those of the claims that ended
+    but aren't swept yet, as the next sweep keeps them. It writes nothing."""
+
+    def __init__(self, claims: cl.Claims, now: datetime) -> None:
+        self._kept = claims.dropped
+        # What the next sweep keeps, a key kept already included, and the claimable of each key
+        # it only counts, past the most an app keeps.
+        self._pending: list[dr.Item] = []
+        self._counted: list[str] = []
+        total = self._kept.total()
+        new: set[str] = set()
+        for record in claims.ended_unswept(now):
+            since = record.ended_at or record.until
+            for key in record.dropped(claims.completes):
+                claimable = dr.claimable_of(key)
+                if claimable is None:
+                    continue
+                item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
+                if key in new or self._kept.has(key):
+                    self._pending.append(item)
+                elif total >= claim_rules.MAX_DROPPED:
+                    self._counted.append(claimable)
+                else:
+                    total += 1
+                    new.add(key)
+                    self._pending.append(item)
+        self._pending_keys = {item.key for item in self._pending}
+
+    def has(self, key: str) -> bool:
+        """Whether a claim dropped `key`."""
+        return key in self._pending_keys or self._kept.has(key)
+
+    def items(self, shown: set[str]) -> list[dr.Item]:
+        """The items of the `shown` claimables, one for each key, with the earlier of its times.
+        Those past the most an app keeps have no key, and aren't in it."""
+        found = {item.key: item for item in self._kept.items(shown)}
+        for item in self._pending:
+            kept = found.get(item.key)
+            if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
+                found[item.key] = item
+        return list(found.values())
+
+    def not_kept(self, shown: set[str]) -> int:
+        """How many items of the `shown` claimables were dropped past the most an app keeps."""
+        counts = self._kept.not_kept()
+        return sum(counts.get(name, 0) for name in shown) + sum(
+            1 for name in self._counted if name in shown
+        )
+
+    def count(self, shown: set[str]) -> int:
+        """How many items of the `shown` claimables were dropped, with those not kept, opening
+        none of them."""
+        new = {
+            item.key
+            for item in self._pending
+            if item.claimable in shown and not self._kept.has(item.key)
+        }
+        return self._kept.count(shown) + len(new) + self.not_kept(shown)
+
+
 class WhatNeedsYou:
     """What needs the callers of one app."""
 
@@ -71,31 +132,22 @@ class WhatNeedsYou:
         self.app.authorize(caller, None, "what needs you")
         at = now or self.app.now()
         shown = self._claimables(caller)
-        pending, counted = _unswept_drops(self.app.claims, at)
-        found = _dropped_items(self.app.claims.dropped, shown, pending)
-        dropped = ((item.since_time(), item.key, item) for item in found.values())
-        effects = (
-            (effect_since(state, status, self.app.claims), state.key, (state, status))
-            for state, status in self._effects_needing(caller, at)
-        )
-        # An item a claim dropped is listed once, as dropped.
-        waiting = (
-            (item.since, item.key, item)
-            for item in self._items_needing(caller, at, _dropped(self.app.claims, at))
-        )
-        items = sorted([*dropped, *effects, *waiting], key=lambda item: item[:2])
+        drops = _Drops(self.app.claims, at)
+        # Each with since when and its key, which put it in order, and what lists it.
+        found: list[tuple[datetime, str, Callable[[], dict[str, Any]]]] = []
+        for item in drops.items(shown):
+            found.append((item.since_time(), item.key, partial(self._dropped_entry, item)))
+        for state, status in self._effects_needing(caller, at):
+            since = effect_since(state, status, self.app.claims)
+            found.append((since, state.key, partial(self._effect_entry, state, status, since)))
+        for waiting in self._items_needing(caller, at, drops):
+            found.append((waiting.since, waiting.key, partial(self._item_entry, waiting)))
+        found.sort(key=lambda one: one[:2])
         limit = max(1, min(limit, NEEDS_YOU_MOST))
         return {
-            "items": [
-                self._dropped_entry(item)
-                if isinstance(item, dr.Item)
-                else self._item_entry(item)
-                if isinstance(item, ib.Item)
-                else self._effect_entry(*item, since)
-                for since, _, item in items[:limit]
-            ],
-            "more": max(0, len(items) - limit),
-            "not_kept": _not_kept(self.app.claims, shown, counted),
+            "items": [entry() for _, _, entry in found[:limit]],
+            "more": max(0, len(found) - limit),
+            "not_kept": drops.not_kept(shown),
         }
 
     def count(self, caller: Caller, now: datetime | None = None) -> int:
@@ -103,20 +155,18 @@ class WhatNeedsYou:
         them. It takes no lock and writes nothing."""
         self.app.authorize(caller, None, "what needs you")
         at = now or self.app.now()
-        effects = len(self._effects_needing(caller, at))
-        items = len(self._items_needing(caller, at, _dropped(self.app.claims, at)))
-        return _count(self.app.claims, self._claimables(caller), at) + effects + items
+        drops = _Drops(self.app.claims, at)
+        effects = self._effects_needing(caller, at)
+        items = self._items_needing(caller, at, drops)
+        return drops.count(self._claimables(caller)) + len(effects) + len(items)
 
-    def _items_needing(
-        self, caller: Caller, now: datetime, dropped: Callable[[str], bool]
-    ) -> list[ib.Item]:
+    def _items_needing(self, caller: Caller, now: datetime, drops: _Drops) -> list[ib.Item]:
         """The inbox items that need the caller at `now`, of the kinds their role handles, or
-        any for the owner (`_needing_items`), but those `dropped` lists, which a claim
-        dropped."""
+        any for the owner (`_needing_items`), but those of `drops`, listed as dropped."""
         if not self.app.declared.item_kinds:
             return []
         kinds = {name: self.app.declared.item_kinds[name] for name in self.items.kinds(caller)}
-        return _needing_items(self.app.inbox, kinds, self.app.claims, now, dropped)
+        return _needing_items(self.app.inbox, kinds, self.app.claims, now, drops)
 
     def _item_entry(self, item: ib.Item) -> dict[str, Any]:
         """An inbox item as `listing` lists it: `since` it began to wait, in the app's own zone,
@@ -140,8 +190,7 @@ class WhatNeedsYou:
     def _effect_entry(self, state: fx.State, status: str, since: datetime) -> dict[str, Any]:
         """An effect as `listing` lists it, `since` its status began: its times in the app's own
         zone, as a query's `ctx.now`."""
-        when = since.astimezone(self.app.zone).isoformat(timespec="seconds")
-        key = state.key
+        when, key = self.app.zoned(since), state.key
         what = {
             fx.WAITING: f"{key} was asked for at {when}, and nobody performs it: claim it with "
             f"{CLIQUET}.{TAKE_CLAIM}, perform it, then report it, or undo the change that "
@@ -152,9 +201,7 @@ class WhatNeedsYou:
             f"out: check whether it was performed, then report it with "
             f'{CLIQUET}.{EFFECT_DONE}(key="{key}") or {CLIQUET}.{EFFECT_FAILED}(key="{key}").',
         }[status]
-        roles = claimable_roles(
-            self.app.declared.claimables, state.effect, self.app.manifest["roles"]
-        )
+        roles = self._roles(state.effect)
         return {"source": "effect", "key": key, "roles": roles, "since": when, "what": what}
 
     def dismiss(self, caller: Caller, key: object) -> bool:
@@ -173,33 +220,46 @@ class WhatNeedsYou:
         if not isinstance(key, str):
             raise InvalidArguments("key must be the key of an item, such as investigation:r-12.")
         if fx.effect_of(key) in self.app.declared.effects:
-            with self.app.locked() as now:
-                state = self.app.outbox.load(key)
-                if state is None or not needing_effects([state], self.app.claims.holds, now):
-                    return False
-                state.dismissed = True
-                self.app.outbox.save(state)
-                return True
-        spec = self.items.kind_of(key)
-        if spec is not None:
-            with self.app.locked() as now:
-                self.app.claims.sweep(now)
-                dropped = self.app.claims.dropped.remove(key, dismissed=True)
-                # An item what needs you lists now, or whose dropped key it listed, which
-                # would list it again once its wait has passed.
-                kind = {**spec, "wait_minutes": 0} if dropped else spec
-                kinds = {spec["name"]: kind}
-                listed = _needing_items(
-                    self.app.inbox, kinds, self.app.claims, now, lambda _: False
-                )
-                needing = any(item.key == key for item in listed)
-                return (needing and self.app.inbox.dismiss(key)) or dropped
+            return self._dismiss_effect(key)
+        kind = self.items.kind_of(key)
+        if kind is not None:
+            return self._dismiss_item(key, kind)
         if dr.claimable_of(key) not in self.app.declared.completes:
             return False
         with self.app.locked() as now:
-            # A claim that ended but isn't swept would drop it again.
-            self.app.claims.sweep(now)
-            return self.app.claims.dropped.remove(key, dismissed=True)
+            return self._forget_dropped(key, now)
+
+    def _dismiss_effect(self, key: str) -> bool:
+        """Hide the effect of `key` until its status changes, and answer whether it was listed."""
+        with self.app.locked() as now:
+            state = self.app.outbox.load(key)
+            if state is None or not needing_effects([state], self.app.claims.holds, now):
+                return False
+            state.dismissed = True
+            self.app.outbox.save(state)
+            return True
+
+    def _dismiss_item(self, key: str, kind: Mapping[str, Any]) -> bool:
+        """Hide the inbox item of `key`, of `kind`, until it is claimed or its status changes,
+        and forget the key a claim dropped of it. Answers whether either was listed."""
+        with self.app.locked() as now:
+            dropped = self._forget_dropped(key, now)
+            # An item listed now, or whose dropped key was, which would be listed again once
+            # its wait has passed.
+            kinds = {kind["name"]: _at_once(kind) if dropped else kind}
+            needing = _needing_items(self.app.inbox, kinds, self.app.claims, now)
+            hidden = any(item.key == key for item in needing) and self.app.inbox.dismiss(key)
+            return hidden or dropped
+
+    def _forget_dropped(self, key: str, now: datetime) -> bool:
+        """Forget the key a claim dropped, under the write lock, and answer whether one had."""
+        # A claim that ended but isn't swept would drop it again.
+        self.app.claims.sweep(now)
+        return self.app.claims.dropped.remove(key, dismissed=True)
+
+    def _roles(self, claimable: str) -> list[str]:
+        """The roles that may claim a key of this claimable."""
+        return claimable_roles(self.app.declared.claimables, claimable, self.app.manifest["roles"])
 
     def _claimables(self, caller: Caller) -> set[str]:
         """The claimables whose dropped items the caller sees (`shown_claimables`)."""
@@ -215,15 +275,12 @@ class WhatNeedsYou:
     def _dropped_entry(self, item: dr.Item) -> dict[str, Any]:
         """A dropped item as `listing` lists it: its times in the app's own zone, as a query's
         `ctx.now`."""
-        when = item.since_time().astimezone(self.app.zone).isoformat(timespec="seconds")
+        when = self.app.zoned(item.since_time())
         how = _DROPPED_HOW.get(item.how, "its claim ended")
-        roles = claimable_roles(
-            self.app.declared.claimables, item.claimable, self.app.manifest["roles"]
-        )
         return {
             "source": "claim",
             "key": item.key,
-            "roles": roles,
+            "roles": self._roles(item.claimable),
             "since": when,
             "what": f"{item.key} was dropped at {when}, when {how}, before it was completed: "
             "claim it again, or complete it.",
@@ -309,13 +366,11 @@ def count_needs_you(
     if app is None:
         return None
     every = owner or not manifest["roles"]
-    claims = app.claims
+    drops = _Drops(app.claims, now)
     effects = app.needing_effects(every, roles, now)
     # An inbox item is seen by its kind's roles.
-    items = _needing_items(
-        ib.Inbox(git_dir), app.handled(every, roles), claims, now, _dropped(claims, now)
-    )
-    return _count(claims, app.shown(every, roles), now) + len(effects) + len(items)
+    items = _needing_items(ib.Inbox(git_dir), app.handled(every, roles), app.claims, now, drops)
+    return drops.count(app.shown(every, roles)) + len(effects) + len(items)
 
 
 def role_work(
@@ -342,16 +397,22 @@ def role_work(
         return frozenset()
     every = role is None and not manifest["roles"]
     roles = [role]
-    claims = app.claims
     # Work from its first minute, not past its kind's wait as what needs you lists it.
-    kinds = {name: {**spec, "wait_minutes": 0} for name, spec in app.handled(every, roles).items()}
-    items = _needing_items(ib.Inbox(git_dir), kinds, claims, now, lambda _: False)
+    kinds = {name: _at_once(kind) for name, kind in app.handled(every, roles).items()}
+    items = _needing_items(ib.Inbox(git_dir), kinds, app.claims, now)
     effects = app.needing_effects(every, roles, now)
-    pending = _unswept_drops(claims, now)[0]
-    dropped = _dropped_items(claims.dropped, app.shown(every, roles), pending)
-    held = {key for record in claims.live(now) for key in record.keys}
-    keys = {item.key for item in items} | {state.key for state, _ in effects} | set(dropped)
-    return frozenset(keys - held)
+    dropped = _Drops(app.claims, now).items(app.shown(every, roles))
+    keys = {
+        *(item.key for item in items),
+        *(state.key for state, _ in effects),
+        *(item.key for item in dropped),
+    }
+    return frozenset(keys - cl.by_key(app.claims.live(now)).keys())
+
+
+def _at_once(kind: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A kind of inbox item whose items need someone as soon as they wait."""
+    return {**kind, "wait_minutes": 0}
 
 
 def _needing_items(
@@ -359,81 +420,18 @@ def _needing_items(
     kinds: Mapping[str, Mapping[str, Any]],
     claims: cl.Claims,
     now: datetime,
-    dropped: Callable[[str], bool],
+    drops: _Drops | None = None,
 ) -> list[ib.Item]:
     """The items of `kinds`, by name with their spec, that need someone at `now`: due,
     waiting longer than their kind's wait, held by no live claim, not dismissed, and not
-    among those `dropped` lists, which a claim dropped and needs you lists as such."""
-    held = {key for record in claims.live(now) for key in record.keys}
+    among `drops`: an item a claim dropped is listed once, as dropped."""
+    held = cl.by_key(claims.live(now))
     return [
         item
-        for name, spec in kinds.items()
+        for name, kind in kinds.items()
         for item in inbox.waiting([name], now)
-        if item.since <= now - timedelta(minutes=spec["wait_minutes"])
+        if item.since <= now - timedelta(minutes=kind["wait_minutes"])
         and item.key not in held
         and not item.dismissed
-        and not dropped(item.key)
+        and not (drops is not None and drops.has(item.key))
     ]
-
-
-def _dropped(claims: cl.Claims, now: datetime) -> Callable[[str], bool]:
-    """Whether a key is among the items claims dropped at `now`, kept or not swept yet."""
-    pending = {item.key for item in _unswept_drops(claims, now)[0]}
-    return lambda key: key in pending or claims.dropped.has(key)
-
-
-def _count(claims: cl.Claims, shown: set[str], now: datetime) -> int:
-    """How many items of the `shown` claimables need someone at `now`, with those not kept,
-    opening none of them."""
-    store = claims.dropped
-    pending, counted = _unswept_drops(claims, now)
-    new = {item.key for item in pending if item.claimable in shown and not store.has(item.key)}
-    return store.count(shown) + len(new) + _not_kept(claims, shown, counted)
-
-
-def _dropped_items(
-    store: dr.Dropped, shown: set[str], pending: Iterable[dr.Item]
-) -> dict[str, dr.Item]:
-    """The items of the `shown` claimables that claims dropped, by key: those `store` keeps,
-    and those `pending`, which the next sweep keeps (`_unswept_drops`), each with the earlier
-    of its two times. Those past the most an app keeps have no key, and aren't in it."""
-    found = {item.key: item for item in store.items(shown)}
-    for item in pending:
-        kept = found.get(item.key)
-        if item.claimable in shown and (kept is None or item.since_time() < kept.since_time()):
-            found[item.key] = item
-    return found
-
-
-def _unswept_drops(claims: cl.Claims, now: datetime) -> tuple[list[dr.Item], list[str]]:
-    """What the claims that ended by `now` but aren't swept yet drop, as the next sweep keeps
-    it: the items it keeps, a key kept already included, and the claimable of each it only
-    counts, past the most an app keeps."""
-    store = claims.dropped
-    total = store.total()
-    new: set[str] = set()
-    kept: list[dr.Item] = []
-    counted: list[str] = []
-    for record in claims.ended_unswept(now):
-        since = record.ended_at or record.until
-        for key in record.dropped(claims.completes):
-            claimable = dr.claimable_of(key)
-            if claimable is None:
-                continue
-            item = dr.Item(key, claimable, record.ended or cl.EXPIRED, since)
-            if key in new or store.has(key):
-                kept.append(item)
-            elif total >= claim_rules.MAX_DROPPED:
-                counted.append(claimable)
-            else:
-                total += 1
-                new.add(key)
-                kept.append(item)
-    return kept, counted
-
-
-def _not_kept(claims: cl.Claims, shown: set[str], counted: list[str]) -> int:
-    """How many items of the `shown` claimables were dropped and not kept, with those the
-    next sweep only counts."""
-    counts = claims.dropped.not_kept()
-    return sum(counts.get(name, 0) for name in shown) + sum(1 for name in counted if name in shown)
