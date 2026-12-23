@@ -2991,8 +2991,7 @@
     search.value = grid.search;
     const searched = () => {
       grid.search = search.value;
-      grid.page = 0;
-      renderGrid(grid);
+      renderFirstPage(grid);
     };
     search.addEventListener("input", searched);
     parts.unsearch = pageButton("ghost small icon s-grid-unsearch", "", () => {
@@ -3209,97 +3208,106 @@
 
   // The panel of a grid's filters, behind its Filters button: one for each column that has one.
   function filterPanel(grid, columns) {
+    const { parts } = grid;
     const panel = make("div", "s-grid-panel");
     panel.id = `${grid.id}-filters`;
     panel.setAttribute("role", "group");
     panel.setAttribute("aria-label", words.filters);
     const fields = make("div", "s-grid-fields");
-    grid.parts.inputs = new Map(); // a column's index -> the panel's fields of its filter
-    const changed = () => {
-      grid.page = 0;
-      renderGrid(grid);
-    };
+    parts.inputs = new Map(); // a column's index -> the panel's fields of its filter
     for (const column of columns) {
-      const fieldset = make("fieldset");
-      fieldset.append(make("legend", "", column.header));
-      const at = column.index;
-      const inputs = [];
-      grid.parts.inputs.set(at, inputs);
-      if (column.filter.kind === "values") {
-        const chosen = grid.filters.get(at) || new Set();
-        grid.filters.set(at, chosen);
-        const choices = make("div", "s-grid-choices");
-        for (const value of column.filter.values) {
-          const box = make("input");
-          box.type = "checkbox";
-          box.checked = chosen.has(value);
-          box.addEventListener("change", () => {
-            if (box.checked) chosen.add(value);
-            else chosen.delete(value);
-            changed();
-          });
-          const label = make("label", "s-grid-choice");
-          label.append(box, value);
-          choices.append(label);
-          inputs.push(box);
-        }
-        fieldset.append(choices);
-      } else if (column.filter.kind === "range") {
-        const range = grid.filters.get(at) || { from: "", to: "" };
-        grid.filters.set(at, range);
-        const bounds = make("div", "layout-stack layout-gap-2");
-        const { low, high } = column.filter;
-        const ends = [["from", words.from, low], ["to", words.to, high]];
-        for (const [end, word, shown] of ends) {
-          const input = make("input");
-          input.type = column.kind === "date" ? "date" : "number";
-          if (column.number?.duration) {
-            // A duration is typed in whole minutes, from the minute its least value is in to
-            // the one its most reaches: 95 min.
-            input.step = "any";
-            const minutes = (end === "from" ? Math.floor : Math.ceil)(shown / 60);
-            input.placeholder = `${minutes} ${words.units.minute}`;
-          } else if (column.kind === "number") {
-            input.step = "any";
-            // A percent reads as people write it, without a float's last digits: 7, not
-            // 7.000000000000001.
-            const percent = column.number.percent;
-            input.placeholder = String(percent ? Number((shown * 100).toPrecision(12)) : shown);
-          } else {
-            input.min = column.filter.low;
-            input.max = column.filter.high;
-          }
-          input.value = range[end];
-          input.addEventListener("input", () => {
-            range[end] = input.value;
-            changed();
-          });
-          const label = make("label", "s-grid-bound");
-          label.append(make("span", "", word), input);
-          bounds.append(label);
-          inputs.push(input);
-        }
-        fieldset.append(bounds);
-      } else {
-        const input = make("input");
-        input.type = "text";
-        input.value = grid.filters.get(at) || "";
-        input.addEventListener("input", () => {
-          grid.filters.set(at, input.value);
-          changed();
-        });
-        const label = make("label", "s-grid-bound");
-        label.append(make("span", "", words.contains), input);
-        fieldset.append(label);
-        inputs.push(input);
-      }
+      const { kind } = column.filter;
+      const fieldset = make("fieldset", "", make("legend", "", column.header));
+      if (kind === "values") fieldset.append(valuesFilter(grid, column));
+      else if (kind === "range") fieldset.append(rangeFilter(grid, column));
+      else fieldset.append(containsFilter(grid, column));
+      parts.inputs.set(column.index, fieldset.querySelectorAll("input"));
       fields.append(fieldset);
     }
-    grid.parts.clear = pageButton("ghost small", words.clear, () => clearGrid(grid));
-    const actions = make("div", "layout-row layout-end");
-    actions.append(grid.parts.clear);
+    parts.clear = pageButton("ghost small", words.clear, () => clearGrid(grid));
+    const actions = make("div", "layout-row layout-end", parts.clear);
     panel.append(fields, actions);
     return panel;
+  }
+
+  // A filter by a column's values, to tick.
+  function valuesFilter(grid, column) {
+    const chosen = grid.filters.get(column.index) || new Set();
+    grid.filters.set(column.index, chosen);
+    const choices = make("div", "s-grid-choices");
+    for (const value of column.filter.values) {
+      const box = make("input");
+      box.type = "checkbox";
+      box.checked = chosen.has(value);
+      box.addEventListener("change", () => {
+        if (box.checked) chosen.add(value);
+        else chosen.delete(value);
+        renderFirstPage(grid);
+      });
+      const label = make("label", "s-grid-choice");
+      label.append(box, value);
+      choices.append(label);
+    }
+    return choices;
+  }
+
+  // A filter from one value to another, for numbers and dates.
+  function rangeFilter(grid, column) {
+    const range = grid.filters.get(column.index) || { from: "", to: "" };
+    grid.filters.set(column.index, range);
+    const bounds = make("div", "layout-stack layout-gap-2");
+    for (const [end, word] of [["from", words.from], ["to", words.to]]) {
+      const input = boundInput(column, end);
+      input.value = range[end];
+      input.addEventListener("input", () => {
+        range[end] = input.value;
+        renderFirstPage(grid);
+      });
+      const label = make("label", "s-grid-bound");
+      label.append(make("span", "", word), input);
+      bounds.append(label);
+    }
+    return bounds;
+  }
+
+  // The field of one end of a range, "from" or "to", which hints at the column's least value or
+  // its most.
+  function boundInput({ kind, number, filter }, end) {
+    const input = make("input");
+    if (kind === "date") {
+      input.type = "date";
+      input.min = filter.low;
+      input.max = filter.high;
+      return input;
+    }
+    input.type = "number";
+    input.step = "any";
+    const shown = end === "from" ? filter.low : filter.high;
+    if (number.duration) {
+      // A duration is typed in whole minutes, from the minute its least value is in to the one
+      // its most reaches: 95 min.
+      const minutes = (end === "from" ? Math.floor : Math.ceil)(shown / 60);
+      input.placeholder = `${minutes} ${words.units.minute}`;
+    } else {
+      // A percent reads as people write it, without a float's last digits: 7, not
+      // 7.000000000000001.
+      input.placeholder = String(number.percent ? Number((shown * 100).toPrecision(12)) : shown);
+    }
+    return input;
+  }
+
+  // A filter by what a column's text contains.
+  function containsFilter(grid, column) {
+    const input = make("input");
+    input.type = "text";
+    input.value = grid.filters.get(column.index) || "";
+    input.addEventListener("input", () => {
+      grid.filters.set(column.index, input.value);
+      renderFirstPage(grid);
+    });
+    const label = make("label", "s-grid-bound");
+    label.append(make("span", "", words.contains), input);
+    return label;
   }
 
   // Sort a grid by a column: ascending, then descending, then as the view sent it.
@@ -3308,8 +3316,7 @@
     if (!sort || sort.column !== column) grid.sort = { column, direction: "ascending" };
     else if (sort.direction === "ascending") grid.sort = { column, direction: "descending" };
     else grid.sort = null;
-    grid.page = 0;
-    renderGrid(grid);
+    renderFirstPage(grid);
   }
 
   // Clear a grid's search and filters.
@@ -3317,8 +3324,7 @@
     grid.search = "";
     if (grid.parts.search) grid.parts.search.value = "";
     for (const at of grid.filters.keys()) clearFilter(grid, at);
-    grid.page = 0;
-    renderGrid(grid);
+    renderFirstPage(grid);
   }
 
   // Clear one column's filter, and its fields in the panel. The panel's fields hold on to the
@@ -3373,8 +3379,7 @@
   function filterChip(grid, { at, text }, place) {
     const chip = pageButton("small s-grid-chip", make("span", "", text), () => {
       clearFilter(grid, at);
-      grid.page = 0;
-      renderGrid(grid);
+      renderFirstPage(grid);
       const left = grid.parts.chips.children;
       (left[Math.min(place, left.length - 1)] || grid.parts.toggle).focus();
     });
@@ -3900,6 +3905,12 @@
     if (title.length > LONG_TEXT) th.setAttribute("title", title);
     tr.append(th);
     return tr;
+  }
+
+  // Draw a grid from its first page, once its sort, its search or a filter changed.
+  function renderFirstPage(grid) {
+    grid.page = 0;
+    renderGrid(grid);
   }
 
   // Draw a grid's rows as its sort, search, filters and page say, with its totals and its
