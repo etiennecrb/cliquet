@@ -2259,6 +2259,23 @@ def test_a_wide_grid_scrolls_sideways_with_its_first_column_pinned(
     assert all(after == before - 150 for before, after in moved)
 
 
+def test_a_grid_in_the_tab_a_person_chose_keeps_its_scroll(browser: Browser, host: str) -> None:
+    form = ["form", {"data-view": ""}, ["button", {"class": "outline"}, "Refresh"]]
+    tabs = json.loads(json.dumps(TABS))
+    tabs[2] = ["div", {"role": "tabpanel"}, ["div", {"data-grid": json.dumps(expenses_grid(42))}]]
+    show(browser, host, {"board": screen("board", [form, *tabs])}, "board", 390)
+    wait_for(browser, f"!!({GRID} && {GRID}.querySelector('tbody tr'))")
+    browser.evaluate(f"{DOC}.getElementById('b').click()")
+    box = f"{GRID}.querySelector('.s-grid-scroll')"
+    browser.evaluate(f"{box}.scrollTop = 120")
+    wait_for(browser, f"{box}.scrollTop === 120")
+    # The layout selects the first tab, which hides the grid until the person's own shows again.
+    browser.evaluate(f"window.left = {GRID}")
+    submit(browser, "form")
+    wait_for(browser, f"{GRID} !== window.left")
+    assert browser.evaluate(f"[{box}.offsetHeight > 0, {box}.scrollTop]") == [True, 120]
+
+
 def test_a_long_grid_keeps_its_header_and_totals_in_sight(browser: Browser, host: str) -> None:
     form = ["form", {"data-view": ""}, ["button", {"class": "outline"}, "Refresh"]]
     body = [form, ["div", {"data-grid": json.dumps(expenses_grid(42))}]]
