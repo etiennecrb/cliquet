@@ -1093,7 +1093,6 @@ def test_a_real_container_runs_an_app(
     # This test needs the sandbox's own answers, not the fakes.
     fake_waits.real = True
     prefix = f"cliquet-test-{secrets.token_hex(4)}-"
-    name = f"{prefix}etienne"
     # A unix socket's path is short: a test's own folder is too long for one.
     sockets = Path(tempfile.mkdtemp(prefix="cliquet-sockets-"))
     api = DockerApi()
@@ -1138,11 +1137,7 @@ def test_a_real_container_runs_an_app(
         assert not reached["result"]["pypi"].startswith("answered")
     finally:
         try:
-            subprocess.run(["docker", "rm", "--force", name], capture_output=True)
-            subprocess.run(
-                ["docker", "volume", "rm", "--force", f"{prefix}etienne-root"],
-                capture_output=True,
-            )
+            executor.destroy("etienne")
         finally:
             executor.close()
             shutil.rmtree(sockets, ignore_errors=True)
