@@ -556,6 +556,22 @@ def test_the_log_reads_past_a_name_that_isn_t_text(store: GitStore) -> None:
     ]
 
 
+def test_the_log_reads_what_holds_a_separator_of_its_own(store: GitStore) -> None:
+    """Another tool may have written any character but NUL, which git refuses, in a subject, a
+    trailer or a name."""
+    odd = "a\x1eb\x1fc"
+    text = f"By {odd}\n\nApp-Caller: pat {odd}\n"
+    store.commit(store.head(), {f"{odd}.md": b"one\n", "log.txt": b"one\n"}, text, "pat", NOW)
+    store.commit(store.head(), {"log.txt": b"two\n"}, message("two"), "test", NOW)
+
+    after, by_hand, before = store.log()
+
+    assert (after.action, after.files) == ("two", ["log.txt"])
+    assert (by_hand.subject, by_hand.action, by_hand.caller) == (f"By {odd}", None, f"pat {odd}")
+    assert by_hand.files == [f"{odd}.md", "log.txt"]
+    assert before.files == ["log.txt"]
+
+
 def test_the_commit_just_before_a_time(tmp_path: Path) -> None:
     """A commit dated in the second asked about counts as made since: its date has no finer
     part, so it may have been made after."""
