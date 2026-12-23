@@ -246,51 +246,23 @@ class Me:
             if info.published_at is None and info.login != person.login:
                 continue
             key = (info.login, info.name)
-            row = await self._row(person, info, held.get(key, []), group is None)
+            # An app a group's token only uses was made elsewhere: nothing of its draft is said.
+            draft = group is None or key in builds
+            row = await self._row(person, info, held.get(key, []), owns=group is None, draft=draft)
             if through.get(key):
                 row["groups"] = through[key]
             if group is not None and info.published_at is not None and key not in held:
                 # Started for the group, and published, but the group doesn't have it yet:
                 # said unless the row has a problem already, such as a start that failed.
                 row.setdefault("problem", not_shared_yet(info.name, group, published=True))
-            if group is not None and key not in builds:
-                # An app it only uses, made elsewhere: nothing of its draft is said.
-                row.pop("published", None)
-                row.pop("changed", None)
             rows.append(row)
         waiting: list[dict[str, Any]] = []
         if group is None:
             waiting = await anyio.to_thread.run_sync(_waiting_for, database, person)
-        data = {"apps": rows, "waiting": waiting}
-        if not self.pages:
-            # No console, and no app's page: a view is all there is to show.
-            shows = (
-                f"Show the person the app they mean with {SHOW}."
-                if draws_screens
-                else f"This server has no web pages: {SHOW} says what an app's view shows, and "
-                f"you answer the person with {RUN}."
-            )
-        elif group is not None:
-            # The console shows all the person's apps: none but the group's reach this token.
-            shows = (
-                f"Show the person the app they mean with {SHOW}."
-                if draws_screens
-                else "Each app's page is a web page the person uses: open the page of the app "
-                f"they mean. {OPEN_PAGE}"
-            )
-        elif draws_screens:
+        data: dict[str, Any] = {"apps": rows, "waiting": waiting}
+        if self.pages and group is None:
             data["console"] = f"{self.base_url}/"
-            shows = (
-                f"Show the person the app they mean with {SHOW}. The console, which shows all "
-                f"their apps, is a web page: open it when they ask what they have. {OPEN_PAGE}"
-            )
-        else:
-            data["console"] = f"{self.base_url}/"
-            shows = (
-                "Each app's page, and the console, which shows them all, are web pages the "
-                "person uses: open the page of the app they mean, or the console when they "
-                f"asked what they have. {OPEN_PAGE}"
-            )
+        shows = self._shows(draws_screens, group)
         lead = f"Call {DESCRIBE} on an app before you use it. {shows}"
         if waiting:
             lead += (
@@ -298,6 +270,35 @@ class Me:
                 f"{ACCEPT} or {DECLINE} only if they ask you to."
             )
         return answer(f"{lead}\n\n{compact(data)}", data)
+
+    def _shows(self, draws_screens: bool, group: str | None) -> str:
+        """How to show the person one of the apps `list_apps` gives, as the host and the server
+        can: its view, its page, or the console, for every app of theirs. With `group`, the one
+        a token is limited to, no console: it shows all their apps, and none but the group's
+        reach this token."""
+        if draws_screens and (group is not None or not self.pages):
+            return f"Show the person the app they mean with {SHOW}."
+        if not self.pages:
+            # No console, and no app's page: a view is all there is to show.
+            return (
+                f"This server has no web pages: {SHOW} says what an app's view shows, and "
+                f"you answer the person with {RUN}."
+            )
+        if group is not None:
+            return (
+                "Each app's page is a web page the person uses: open the page of the app "
+                f"they mean. {OPEN_PAGE}"
+            )
+        if draws_screens:
+            return (
+                f"Show the person the app they mean with {SHOW}. The console, which shows all "
+                f"their apps, is a web page: open it when they ask what they have. {OPEN_PAGE}"
+            )
+        return (
+            "Each app's page, and the console, which shows them all, are web pages the "
+            "person uses: open the page of the app they mean, or the console when they "
+            f"asked what they have. {OPEN_PAGE}"
+        )
 
     async def describe_app(
         self, person: PersonInfo, app: str, role: str | None = None, agent: ApiToken | None = None
@@ -466,7 +467,7 @@ class Me:
         )
         return answer(text, {"app": app, **asked})
 
-    def upload_app_file(
+    async def upload_app_file(
         self,
         person: PersonInfo,
         reference: str,
@@ -477,10 +478,9 @@ class Me:
         upload: str | None = None,
     ) -> types.CallToolResult:
         """Take one part of the file the panel sends for the person's reference."""
+        receive = partial(self.registry.inputs.receive_part, person.login, reference)
         try:
-            got = self.registry.inputs.receive_part(
-                person.login, reference, name, size, offset, data, upload
-            )
+            got = await anyio.to_thread.run_sync(receive, name, size, offset, data, upload)
         except PartRefused as refused:
             raise Refusal(str(refused)) from None
         if not isinstance(got, Pending):
@@ -574,10 +574,11 @@ class Me:
         return pick_app(app, names, _nothing_waits(app.strip()))
 
     async def _row(
-        self, person: PersonInfo, info: AppInfo, member: list[str], owns: bool = True
+        self, person: PersonInfo, info: AppInfo, member: list[str], *, owns: bool, draft: bool
     ) -> dict[str, Any]:
         """One of the person's apps, with the roles they hold: `member`, as `Database.roles`
-        reads them, for an app they don't own, or don't hold as its owner, unless `owns`."""
+        reads them, for an app they don't own, or don't hold as its owner, unless `owns`. With
+        `draft`, one of their own says whether it is published and its draft changed."""
         row: dict[str, Any] = {
             "app": f"{info.login}/{info.name}",
             "owner": info.login,
@@ -588,8 +589,9 @@ class Me:
         if self.pages and info.published_at is not None:
             row["page"] = f"{self.base_url}/apps/{info.login}/{info.name}"
         if info.login == person.login:
-            row["published"] = info.published_at is not None
-            if self.builder is not None:
+            if draft:
+                row["published"] = info.published_at is not None
+            if draft and self.builder is not None:
                 changed = self.builder.workshop.changed
                 row["changed"] = await anyio.to_thread.run_sync(changed, info.login, info)
             if info.published_at is None:
@@ -1040,14 +1042,8 @@ def make_me(
             # A server with no web sign-in gives no link: the panel is the only way in.
             instead = f" Give the person the link from {ASK_FILE} instead." if core.pages else ""
             return _error(f"{UPLOAD_FILE} is for the panel {ASK_FILE} shows.{instead}")
-
-        async def take() -> types.CallToolResult:
-            call = partial(
-                core.upload_app_file, person(), reference, name, size, offset, data, upload
-            )
-            return await anyio.to_thread.run_sync(call)
-
-        return await answered(UPLOAD_FILE, take())
+        called = core.upload_app_file(person(), reference, name, size, offset, data, upload)
+        return await answered(UPLOAD_FILE, called)
 
     @mcp.resource(
         file_panel_uri(),
