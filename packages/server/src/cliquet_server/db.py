@@ -1707,15 +1707,13 @@ class Database:
             return True
 
     def leave_group(self, person_id: int, name: str) -> bool:
-        """Take the person out of the group, accepted or waiting, as `_leave` says. False when
+        """Take the person out of the group, accepted or waiting, as `_quit_group` says. False when
         they weren't in it."""
         with self._sessions.begin() as session:
             member = _membership_of(session, person_id, name)
             if member is None:
                 return False
-            group = session.get_one(_Group, member.group_id)
-            _leave(session, member)
-            _settle(session, group)
+            _quit_group(session, member)
             return True
 
     def remove_from_group(self, name: str, who: str, *, by: int | None) -> bool:
@@ -2859,9 +2857,7 @@ def _close(session: Session, person: _Person, now: datetime) -> Forgotten:
     for member in session.scalars(
         select(_GroupMember).where(_GroupMember.person_id == person.id)
     ).all():
-        group = session.get_one(_Group, member.group_id)
-        _leave(session, member)
-        _settle(session, group)
+        _quit_group(session, member)
     _drop_access(session, select(_App.id).where(_App.owner_id == person.id))
     person.issuer = person.subject = person.email = None
     person.rights = "[]"
@@ -3353,6 +3349,13 @@ def _claim_groups(session: Session, person_id: int, email: str) -> None:
                 )
             )
         session.flush()
+
+
+def _quit_group(session: Session, member: _GroupMember) -> None:
+    """Take a person out of a group, as `_leave` says, then settle it, as `_settle` does."""
+    group = session.get_one(_Group, member.group_id)
+    _leave(session, member)
+    _settle(session, group)
 
 
 def _leave(session: Session, member: _GroupMember) -> None:
