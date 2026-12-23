@@ -64,7 +64,7 @@ Deleting your account removes everything you own on Cliquet, and every access yo
 
 2. **Check what goes.**
 
-    The lists under **Your apps** and **What you use** show everything the deletion removes.
+    The lists under **Your apps** and **What you use** show the apps, shares and tokens that go. You also leave your [groups](../sharing.md#groups), which aren't listed.
 
 3. **Type your login, and click Delete my account.**
 
@@ -81,7 +81,7 @@ Cliquet signs you out and shows **Your account is deleted**. From that moment, n
 | Every app you own, published or draft, with its data, history, preview, errors and webhooks | Your login: nobody else can take it, since it appears in apps' history |
 | Your apps' code in the sandbox | Your login in the history of other people's apps you changed, which is never rewritten |
 | Your API tokens | Your login in the errors other people's apps kept from your calls, for up to 30 days |
-| Your access to apps shared with you, and the shares waiting for you | Your identity at the sign-in service, and the server's backups, for a while |
+| Your access to apps shared with you, your place in your groups, and the shares and group invitations waiting for you | Your identity at the sign-in service, and the server's backups, for a while |
 | The shares of your apps: those people lose access | |
 | Your email, and the link between your account and your sign-in | |
 
