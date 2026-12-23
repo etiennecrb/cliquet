@@ -39,7 +39,7 @@ from cliquet.execution import (
 from cliquet.limits import MAX_QUERY_ANSWER, amount_text, size_text
 from cliquet.programs import printed_block
 from cliquet.tools import APP, CLIQUET, listed
-from cliquet.worker import json_length
+from cliquet.wire import json_length
 from cliquet_server.apps import AppStarting, SandboxStarting
 from cliquet_server.executor import Picture, SandboxError, png_height
 from cliquet_server.limiter import Limits as PersonLimits

@@ -27,8 +27,8 @@ from cliquet import effects as fx
 from cliquet import tools
 from cliquet.errors import Denied, Refused
 from cliquet.mcp_server import AppServer
+from cliquet.outcomes import InvalidArguments
 from cliquet.runtime import Committed, Executed, NotKept, Refusal
-from cliquet.worker import InvalidArguments
 
 
 @pytest.fixture

@@ -35,7 +35,7 @@ from cliquet.tools import (
     UNCHANGED_SCHEMA,
     listed,
 )
-from cliquet.worker import json_length
+from cliquet.wire import json_length
 
 CODE: Final = "code"
 READ_ONLY: Final = "read_only"

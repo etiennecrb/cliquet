@@ -12,8 +12,8 @@ from test_runtime import NOW
 
 from cliquet import claims as cl
 from cliquet.errors import Denied
+from cliquet.outcomes import InvalidArguments
 from cliquet.runtime import Committed, Executed, NotKept, Refusal
-from cliquet.worker import InvalidArguments
 
 TICKET = "ticket:i-1"
 OPEN = {"item": "i-1", "ticket": "4471", "customer": "Acme", "summary": "Link expired"}

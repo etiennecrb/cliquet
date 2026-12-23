@@ -17,6 +17,7 @@ from cliquet.context import Caller
 from cliquet.errors import Refused
 from cliquet.inputs import Input, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, data_problem, file_too_big
+from cliquet.outcomes import Changes, Committed, InvalidArguments, Outcome, Refusal
 from cliquet.store import (
     ACTION,
     AGENT,
@@ -37,7 +38,6 @@ from cliquet.store import (
     trailer_value,
 )
 from cliquet.tools import CHANGE, REQUEST_ID
-from cliquet.worker import Changes, Committed, InvalidArguments, Outcome, Refusal
 
 from .answers import CHANGED, data_version
 from .call_keys import CallKeys, Marks, Reliance

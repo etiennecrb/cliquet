@@ -17,9 +17,10 @@ from cliquet.context import Caller, Claim
 from cliquet.errors import Problem
 from cliquet.execution import Answer, Call, Interpreter, Program
 from cliquet.inputs import Inputs, Upload
+from cliquet.outcomes import Engine, Outcome, Refusal
 from cliquet.store import Entry, GitStore
 from cliquet.tools import CHANGE, EFFECTS_LIMIT, INBOX_LIMIT, INBOX_STATUSES, NEEDS_YOU_LIMIT
-from cliquet.worker import Engine, Outcome, Refusal, Worker
+from cliquet.worker import Worker
 
 from .answers import Executed, NotKept
 from .arrivals import Handling

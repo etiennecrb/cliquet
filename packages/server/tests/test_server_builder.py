@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 
 from cliquet.files import Kind
 from cliquet.limits import MAX_QUERY_ANSWER
-from cliquet.worker import json_length
+from cliquet.wire import json_length
 from cliquet_server.app import create_app
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder, BuilderError

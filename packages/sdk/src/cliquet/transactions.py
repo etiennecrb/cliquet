@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeIs
 
+from cliquet.outcomes import Committed, InvalidArguments, Outcome, Refusal
 from cliquet.store import (
     ACTION,
     CALLER,
@@ -28,7 +29,6 @@ from cliquet.store import (
     write_atomically,
 )
 from cliquet.tools import COMMIT_ACTION, DATA_VERSION
-from cliquet.worker import Committed, InvalidArguments, Outcome, Refusal
 
 # A transaction is dropped this long after its last change.
 IDLE = timedelta(hours=1)

@@ -15,17 +15,11 @@ from test_runtime import LOG_APP, NOW, OWNER, TALLY, skip_as_root
 from cliquet.context import Caller, Claim, EffectItem, NeedsYou
 from cliquet.errors import AppError, AppFailed, Refused
 from cliquet.inputs import Input
+from cliquet.outcomes import Changes, Checked, InvalidArguments, Refusal
 from cliquet.runtime import Committed, Runtime
 from cliquet.tools import wrong_arguments
-from cliquet.worker import (
-    Changes,
-    Checked,
-    InvalidArguments,
-    Refusal,
-    Worker,
-    return_adapter,
-    undo_files,
-)
+from cliquet.undo import undo_files
+from cliquet.worker import Worker, return_adapter
 
 _names = itertools.count()
 FILES = {"log.txt": b"start\n"}

@@ -15,8 +15,9 @@ from test_runtime import LOG_APP, NOW, git, make_app
 from cliquet import Caller
 from cliquet import claims as cl
 from cliquet.errors import AppFailed, Denied
+from cliquet.outcomes import Changes
 from cliquet.runtime import Committed, InvalidArguments, Refusal
-from cliquet.worker import Changes, Worker, handle
+from cliquet.worker import Worker, handle
 
 COMMITMENTS = (
     HEADER

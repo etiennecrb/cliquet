@@ -12,7 +12,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from cliquet.context import Caller
-from cliquet.worker import Committed
+from cliquet.outcomes import Committed
 from cliquet_server.accounts import Accounts
 from cliquet_server.apps import Apps
 from cliquet_server.builder import Builder

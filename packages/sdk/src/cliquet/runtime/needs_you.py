@@ -20,6 +20,7 @@ from cliquet import inbox as ib
 from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import Denied
+from cliquet.outcomes import InvalidArguments
 from cliquet.store import GitStore
 from cliquet.tools import (
     CLIQUET,
@@ -30,7 +31,6 @@ from cliquet.tools import (
     NEEDS_YOU_MOST,
     TAKE_CLAIM,
 )
-from cliquet.worker import InvalidArguments
 
 from .declared import claimable_roles, completed_claimables, effect_key, shown_claimables
 from .effects import Effects, effect_since, needing_effects

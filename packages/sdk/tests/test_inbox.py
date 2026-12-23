@@ -22,8 +22,8 @@ from inbox_app import (
 from cliquet import tools
 from cliquet.errors import Denied, Refused, SafeError
 from cliquet.limits import MAX_INBOX_ADD, MAX_INBOX_CONTENT
+from cliquet.outcomes import InvalidArguments
 from cliquet.runtime import Handling, Refusal, inbox_files
-from cliquet.worker import InvalidArguments
 
 
 @pytest.fixture

@@ -8,6 +8,7 @@ from typing import Any
 
 from cliquet.context import Caller, NotRead
 from cliquet.errors import AppError, AppFailed, Denied, Refused
+from cliquet.outcomes import Changes, InvalidArguments, Outcome, Refusal
 from cliquet.store import FULL_ID, NULL_ID, REVERTS, Entry, StoreError, trailer_value
 from cliquet.tools import (
     CLIQUET,
@@ -18,7 +19,7 @@ from cliquet.tools import (
     access,
     listed,
 )
-from cliquet.worker import Changes, InvalidArguments, Outcome, Refusal, undo_files
+from cliquet.undo import undo_files
 
 from .answers import OldData, bounded
 from .given import parse_time, sent_trailers

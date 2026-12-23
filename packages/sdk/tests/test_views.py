@@ -34,6 +34,7 @@ from cliquet import Caller, Screen, icons, screens, views, vocabulary
 from cliquet.errors import AppError, Denied
 from cliquet.host import host_page
 from cliquet.mcp_server import AppServer
+from cliquet.outcomes import WrongArguments
 from cliquet.preview import preview_app
 from cliquet.runtime import EVERYONE, Everyone, Runtime
 from cliquet.screens import (
@@ -46,7 +47,6 @@ from cliquet.screens import (
     text,
 )
 from cliquet.tools import fits, result_fields
-from cliquet.worker import WrongArguments
 
 OWNER = Caller("sam", "owner")
 READER = Caller("alex", "reader")

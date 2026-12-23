@@ -9,8 +9,8 @@ from cliquet.context import Caller
 from cliquet.errors import Refused
 from cliquet.inputs import Input, Inputs, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, file_too_big
+from cliquet.outcomes import Committed
 from cliquet.tools import INBOX_FILE
-from cliquet.worker import Committed
 
 from .arrivals import Handling
 from .call_keys import Marks

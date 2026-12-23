@@ -12,7 +12,7 @@ from cliquet.context import Caller
 from cliquet.errors import AppFailed
 from cliquet.files import LOCK, declares
 from cliquet.limits import data_problem
-from cliquet.worker import Refusal
+from cliquet.outcomes import Refusal
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.repos import AppRepo, CantRestore, changed
 

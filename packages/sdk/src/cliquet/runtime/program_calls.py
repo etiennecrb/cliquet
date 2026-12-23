@@ -25,6 +25,7 @@ from cliquet.execution import (
     signatures,
 )
 from cliquet.functions import app_functions
+from cliquet.outcomes import Changes, Committed, InvalidArguments, Refusal
 from cliquet.store import GitFailed, StoreError
 from cliquet.tools import (
     APP,
@@ -62,7 +63,6 @@ from cliquet.tools import (
     reserved,
 )
 from cliquet.tools import TRANSACTION as TRANSACTION_ARGUMENT
-from cliquet.worker import Changes, Committed, InvalidArguments, Refusal
 
 from .answers import OldData, TooLarge, bounded, claim_answer, history_entry
 from .call_keys import CallKeys

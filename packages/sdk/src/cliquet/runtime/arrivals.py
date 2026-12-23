@@ -22,8 +22,8 @@ from cliquet.errors import (
     with_article,
 )
 from cliquet.limits import MAX_INBOX_ADD, amount_text
+from cliquet.outcomes import Changes, InvalidArguments, Refusal
 from cliquet.tools import INBOX_ADD
-from cliquet.worker import Changes, InvalidArguments, Refusal
 
 from .answers import refusal_text
 from .call_keys import CallKeys, Completing

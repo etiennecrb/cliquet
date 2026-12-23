@@ -17,6 +17,7 @@ from cliquet import transactions as tx
 from cliquet.context import Caller
 from cliquet.errors import Denied, Refused
 from cliquet.limits import size_text
+from cliquet.outcomes import Committed, InvalidArguments, Refusal
 from cliquet.store import Entry
 from cliquet.tools import (
     CLIQUET,
@@ -27,7 +28,6 @@ from cliquet.tools import (
     TAKE_CLAIM,
     listed,
 )
-from cliquet.worker import Committed, InvalidArguments, Refusal
 
 from .answers import second
 from .call_keys import Asking, Marks

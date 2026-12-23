@@ -49,6 +49,7 @@ from cliquet.execution import Interpreter, Lost, Program
 from cliquet.functions import NAME, app_functions
 from cliquet.inputs import Inputs, Upload
 from cliquet.limits import MAX_FILE_ARGUMENT, size_text
+from cliquet.outcomes import WrongArguments
 from cliquet.runtime import (
     A_REFERENCE,
     NO_FILES,
@@ -85,7 +86,6 @@ from cliquet.tools import (
     UNCHANGED,
 )
 from cliquet.transactions import NoSuchTransaction, TransactionEnded
-from cliquet.worker import WrongArguments
 
 _log = logging.getLogger(__name__)
 
