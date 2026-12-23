@@ -1,7 +1,7 @@
 {% set base = "/manage/" ~ login ~ "/" ~ name %}
 {% set statuses = {
-  "member": ("Member", "badge-soft badge-success", "They lose this role at once."),
-  "waiting": ("Hasn't accepted", "badge-soft badge-warning", "Their share is cancelled."),
+  "member": ("Member", "badge-soft badge-success"),
+  "waiting": ("Hasn't accepted", "badge-soft badge-warning"),
 } %}
 <section id="sharing" class="stack-lg">
   {% if sharing.notice %}
@@ -102,7 +102,7 @@
       {% if sharing.people %}
       <ul class="list" id="people">
         {% for person in sharing.people %}
-        {% set status, badge, outcome = statuses[person.status] %}
+        {% set status, badge = statuses[person.status] %}
         <li class="list-row">
           <div class="list-col-grow row-text">
             <span>{{ person.who }}</span>
@@ -112,7 +112,7 @@
             <span class="badge badge-ghost">{{ person.role }}</span>
             <span class="badge {{ badge }}">{{ status }}</span>
             <form method="post" action="{{ person.remove }}" hx-post="{{ person.remove }}" hx-target="#sharing" hx-swap="outerHTML"
-                  data-confirm="Remove {{ person.who }} from {{ title }}? {{ outcome }}">
+                  data-confirm="Remove {{ person.who }} from {{ title }}? {{ person.outcome }}">
               <input type="hidden" name="csrf" value="{{ sharing.csrf }}">
               <button class="btn btn-sm row-button" type="submit">Remove<span class="sr-only"> {{ person.who }}</span></button>
             </form>

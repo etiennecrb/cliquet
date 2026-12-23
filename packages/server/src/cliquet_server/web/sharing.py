@@ -187,13 +187,15 @@ def _sharing_context(
     base = f"/manage/{login}/{name}"
     if notice is None:
         notice = _SHARING_NOTICES.get(request.query_params.get("notice") or "", "")
+    group_shares = sharing.group_shares(database, login, name)
+    given = {role for _, role in group_shares}
     return {
         "csrf": auth.csrf_token(request) or "",
         "roles": [
             {"value": role, "label": role_label(role), "uses": role_uses(live, role)}
             for role in roles
         ],
-        "people": [_person(one, base) for one in sharing.people(database, login, name)],
+        "people": [_person(one, base, given) for one in sharing.people(database, login, name)],
         # The owner shares only with a group they accepted.
         "groups": [one.name for one in database.groups(owner.id) if one.accepted],
         "group_shares": [
@@ -202,26 +204,31 @@ def _sharing_context(
                 "role": role_label(role),
                 "remove": f"{base}/groups/{group}/{role}/remove",
             }
-            for group, role in sharing.group_shares(database, login, name)
+            for group, role in group_shares
         ],
         "notice": notice[:300],
     }
 
 
-def _person(held: sharing.Held, base: str) -> dict[str, Any]:
+def _person(held: sharing.Held, base: str, given: set[str]) -> dict[str, Any]:
     """One row of the Sharing tab's people: who holds the app, or whom it waits for, and the
-    address of the form that removes them, under `base`, the app's page. A share not yet
-    accepted shows only its email, whether or not that email has an account."""
+    form that removes them: its address, under `base`, the app's page, and what it does, when
+    groups give the roles in `given`. A share not yet accepted shows only its email, whether or
+    not that email has an account."""
     if held.accepted:
         status, kept = "member", f"members/{held.person_id}"
+        otherwise = ", unless a group gives it to them too" if held.role in given else ""
+        outcome = f"They lose this role at once{otherwise}."
     else:
         status, kept = "waiting", f"shares/{quote(held.who, safe='')}"
+        outcome = "Their share is cancelled."
     return {
         "who": held.who,
         "email": held.email or "",
         "role": role_label(held.role),
         "status": status,
         "remove": f"{base}/{kept}/{held.role}/remove",
+        "outcome": outcome,
     }
 
 
