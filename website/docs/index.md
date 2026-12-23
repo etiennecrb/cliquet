@@ -7,7 +7,7 @@ description: "Sign in, connect your AI assistant to Cliquet, and build your firs
 
 Sign in, connect your AI assistant, and ask it for your first app. It takes a few minutes.
 
-Cliquet gives you and your agents an app: a tracker, a dashboard or a whole workflow. Your assistant builds the app from your data, such as a spreadsheet, with the rules that data must follow. Then you, your team and your agents use it: every change is checked against the rules, whoever makes it, and any change can be undone.
+Cliquet gives you and your agents an app for a process, such as a tracker or a dashboard. Your assistant builds the app from your data, such as a spreadsheet, with the rules that data must follow. Then you, your team and your agents use it: every change is checked against the rules, whoever makes it, and any change can be undone.
 
 <picture class="cq-diagram"><source media="(max-width: 40em)" srcset="/docs/assets/diagrams/how-it-works-tall.svg"><img src="/docs/assets/diagrams/how-it-works.svg" alt="You describe what you need to your assistant. It builds and uses your Cliquet app, which keeps your data, its rules and its screens. Your team uses the screens."></picture>
 
