@@ -1,5 +1,6 @@
 """An app starts in the background: a request waits for it a little, then says it is starting."""
 
+import contextlib
 import threading
 import time
 import traceback
@@ -8,6 +9,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -17,6 +19,8 @@ from fastmcp import Client as BuilderClient
 from sqlalchemy.exc import OperationalError
 from starlette.applications import Starlette
 from starlette.requests import Request
+from starlette.responses import HTMLResponse
+from starlette.routing import Route
 from starlette.testclient import TestClient
 
 import cliquet_server.apps as apps_module
@@ -25,16 +29,18 @@ from cliquet_server.apps import Apps, AppStarting, Live, SandboxStarting, Unknow
 from cliquet_server.builder import Builder
 from cliquet_server.builder.steps import STEPS
 from cliquet_server.db import SandboxInfo
-from cliquet_server.executor import BuildProblems, SandboxAway, SandboxError
+from cliquet_server.executor import BuildProblems, LocalExecutor, SandboxAway, SandboxError
 from cliquet_server.me import DESCRIBE, LIST
 from cliquet_server.pages import starting
 from cliquet_server.settings import Settings
 
 from .server_helpers import (
+    APPS,
     NOW,
     Watched,
     a_shop_member,
     app_token,
+    auth0_provider,
     blocked_build,
     call,
     example_code,
@@ -42,9 +48,11 @@ from .server_helpers import (
     me_server,
     member,
     needs_browser,
+    oidc_server,
     one_unexpected,
     published_before_roles_were_kept,
     rpc_refusal,
+    running,
     signed_in,
     text,
     unexpected,
@@ -754,6 +762,45 @@ def test_the_starting_page_opens_the_app_once_it_started(
         assert browser.evaluate("location.pathname") == "/apps/etienne/shop/staff"
     finally:
         browser.close()
+
+
+@pytest.mark.browser
+@needs_browser
+def test_the_starting_page_goes_to_sign_in_once_the_session_ended(
+    tmp_path: Path, executor: LocalExecutor, monkeypatch
+) -> None:
+    signing_in: list[str] = []
+
+    def authorize(request: Request) -> HTMLResponse:
+        signing_in.append(request.url.path)
+        return HTMLResponse("<title>Sign in</title>")
+
+    path = find_browser()
+    assert path is not None
+    # The provider has an address of its own, whose pages a script of Cliquet's can't read.
+    with running(Starlette(routes=[Route("/authorize", authorize)])) as provider:
+        fake = auth0_provider(authorization_endpoint=f"{provider}/authorize")
+        server = oidc_server(tmp_path, executor, fake)
+        apps: Apps = server.state.apps
+        apps.import_folder(APPS / "stock", "etienne", "shop", email="etienne@example.com")
+        etienne = apps.database.person_by_login("etienne")
+        assert etienne is not None
+        cookie = server.state.web_auth.session_cookie(etienne)
+        apps.page_wait = 0
+        apps.forget("etienne", "shop")
+        with (
+            running(server) as address,
+            contextlib.closing(Browser(path)) as browser,
+            blocked_build(apps, "shop", monkeypatch),
+        ):
+            browser.visit(f"{address}/favicon.svg", 390)
+            browser.evaluate(f"document.cookie = 'session={cookie}; path=/'")
+            browser.visit(f"{address}/apps/etienne/shop/owner", 390)
+            assert browser.evaluate("document.title") == "The app is starting - cliquet.dev"
+            # The person signs out in another tab: this one goes to the provider, once.
+            browser.evaluate("document.cookie = 'session=; path=/; max-age=0'")
+            wait_for(browser, "document.title === 'Sign in'")
+    assert signing_in == ["/authorize"]
 
 
 def test_a_forget_doesnt_wait_for_a_start_waiting_for_its_sandbox(
