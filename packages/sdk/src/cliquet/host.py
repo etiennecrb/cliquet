@@ -350,7 +350,9 @@ async function answer(message) {
     // follows it in its address and its history, whose Back shows it again.
     const view = params?.structuredContent?.view;
     const given = params?.structuredContent?.arguments;
-    if (bar && typeof view === "string") tellPage({cliquet: "view", view, arguments: given});
+    if (bar && typeof view === "string") {
+      tellPage({cliquet: "view", view, arguments: plainArguments(given) ?? {}});
+    }
     return {};
   }
   if (method === "ui/message") return {};  // An assistant would act on it. The preview logs it.
@@ -369,8 +371,8 @@ window.addEventListener("message", (event) => {
     send({jsonrpc: "2.0", method: "cliquet/notifications/show-view", params});
   }
 });
-// A copy of a view's arguments the page around sent: a plain JSON object of at most 10 KB,
-// or null.
+// A copy of a view's arguments, as the page around sent them or is told them: a plain JSON
+// object of at most 10 KB, or null.
 function plainArguments(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   try {
