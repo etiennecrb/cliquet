@@ -133,7 +133,6 @@ def versions(repo: AppRepo, limit: int) -> list[dict[str, Any]]:
         rows.append(
             {
                 "commit": one.commit,
-                "short": one.commit[:7],
                 "when": readable_time(one.time),
                 "caller": one.login,
                 "note": one.note,

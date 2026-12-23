@@ -19,10 +19,10 @@
 </header>
 {%- endmacro %}
 
-{% macro copy_field(id, address, label, size="") -%}
+{% macro copy_field(id, address, label) -%}
 <div class="join copy-field">
   <code class="join-item address" id="{{ id }}" aria-label="{{ label }}">{{ address }}</code>
-  <button class="btn join-item{% if size == 'sm' %} btn-sm{% endif %}" type="button" data-copy="{{ address }}" aria-controls="{{ id }}">Copy</button>
+  <button class="btn join-item" type="button" data-copy="{{ address }}" aria-controls="{{ id }}">Copy</button>
 </div>
 {%- endmacro %}
 

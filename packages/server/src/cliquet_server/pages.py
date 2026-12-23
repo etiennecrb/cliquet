@@ -8,7 +8,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.templating import Jinja2Templates
 
-from cliquet_server import __version__
 from cliquet_server.app_auth import has_web_sign_in, how_used
 from cliquet_server.endpoints import rpc_error
 from cliquet_server.icons import icon_svg
@@ -35,8 +34,7 @@ cast(dict[str, Any], TEMPLATES.env.globals)["icon"] = icon_svg
 
 def render(request: Request, name: str, context: dict[str, Any]) -> Response:
     """Render one of the server's templates."""
-    defaults = {"version": __version__}
-    return TEMPLATES.TemplateResponse(request, name, {**defaults, **context})
+    return TEMPLATES.TemplateResponse(request, name, context)
 
 
 def problem(
@@ -53,13 +51,14 @@ def problem(
     label, or none. With `signed_in`, the session's form token, it links to the person's
     account too, and signs them out. `template` may extend `problem.html`."""
     href, label = action or (None, None)
-    context = {"version": __version__, "title": title, "sentence": sentence}
-    return TEMPLATES.TemplateResponse(
-        request,
-        template,
-        {**context, "action_href": href, "action_label": label, "signed_in": signed_in},
-        status_code=status,
-    )
+    context = {
+        "title": title,
+        "sentence": sentence,
+        "action_href": href,
+        "action_label": label,
+        "signed_in": signed_in,
+    }
+    return TEMPLATES.TemplateResponse(request, template, context, status_code=status)
 
 
 # The calls that answer JSON: an app's MCP endpoint, its screens' calls, each role's web app
