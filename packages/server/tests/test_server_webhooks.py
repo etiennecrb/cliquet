@@ -397,6 +397,9 @@ def test_the_runner_s_retry_after_is_kept_as_seconds_or_as_a_time() -> None:
         # Any longer is as long: no number of thousands of digits is read.
         ("9" * 10, 10**9),
         ("9" * 5000, 10**9),
+        # Nor is a date no clock can hold: it says nothing.
+        ("Mon, 01 Jan 2027 00:00:00 +99999999999999", None),
+        (f"Mon, 01 Jan {'9' * 20} 00:00:00 GMT", None),
     ):
 
         def handler(request: httpx.Request, value: str = value) -> httpx.Response:

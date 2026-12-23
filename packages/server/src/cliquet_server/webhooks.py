@@ -297,6 +297,6 @@ def _retry_after(value: str | None) -> int | datetime | None:
         return int(value) if len(value) < len(str(_LONGEST_WAIT)) else _LONGEST_WAIT
     try:
         at = email.utils.parsedate_to_datetime(value)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         return None
     return at.replace(tzinfo=UTC) if at.tzinfo is None else at
