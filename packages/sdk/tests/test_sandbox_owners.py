@@ -181,19 +181,19 @@ def test_removing_an_owner_goes_through_the_launcher(tmp_path: Path) -> None:
 def test_a_request_that_found_an_owner_before_their_removal_starts_nothing(
     tmp_path: Path,
 ) -> None:
-    owners = sandbox._Owners(stand_in(tmp_path), "sdk")
+    owners = sandbox.Owners(stand_in(tmp_path), "sdk")
     found = owners.of("7", "sam")
     pool = WorkerPool()
     owners.remove("7", "sam", pool)
     # Its start would have the launcher make their user and folder again.
-    with pytest.raises(sandbox._Refusal) as refused:
+    with pytest.raises(sandbox.Refusal) as refused:
         found.starter.start([sys.executable, "-c", "pass"], memory=None, cpu=None)
     assert refused.value.status == 409
     assert refused.value.error == (
         "owner 7 was removed from this sandbox while the request waited, and nothing was "
         "started. Make the call again if the owner is still meant to be here."
     )
-    with pytest.raises(sandbox._Refusal):
+    with pytest.raises(sandbox.Refusal):
         pool.request(tmp_path, {"op": "manifest"}, sys.executable, found.starter)
     assert asked(tmp_path) == ["open 7", "remove 7"]
     # A request that comes after the removal opens them again, and starts.
@@ -421,7 +421,7 @@ def test_a_start_gets_its_limits_and_its_folder(tmp_path: Path, launched: bool) 
         "print(json.dumps([os.getcwd(), *soft, sys.stdin.read()]))"
     )
     starter = Launched(stand_in(tmp_path), "7") if launched else sandbox.DIRECT
-    ended, out, _ = sandbox._run_limited(
+    ended, out, _ = sandbox.run_limited(
         [sys.executable, "-c", code],
         tmp_path,
         30,
@@ -508,7 +508,7 @@ def test_the_sandbox_opens_no_file_a_preview_names(
     ready = {
         "manifest": {},
         "python": sys.executable,
-        "sdk": sandbox._sdk_id(scaffold.sdk_folder()),
+        "sdk": sandbox.sdk_id(scaffold.sdk_folder()),
     }
     (folder / ".ready.json").write_text(json.dumps(ready))
     secret = tmp_path / "till-768.png"
@@ -519,7 +519,7 @@ def test_the_sandbox_opens_no_file_a_preview_names(
         return 0, said[0], b""
 
     monkeypatch.setattr(sandbox, "find_browser", lambda: None)
-    monkeypatch.setattr(sandbox, "_run_limited", run)
+    monkeypatch.setattr(sandbox, "run_limited", run)
     with TestClient(create_sandbox(root)) as client:
         named = client.post(f"/apps/sam/stock/versions/{VERSION}/pictures", json={"files": {}})
         assert (named.status_code, named.json()) == (200, {"pictures": []})
@@ -542,7 +542,7 @@ def a_built_version(root: Path) -> Path:
     """The folder of a version of sam's that the sandbox takes as built, though nothing was."""
     folder = root / "apps" / "sam" / "stock" / VERSION
     folder.mkdir(parents=True)
-    ready = {"python": sys.executable, "sdk": sandbox._sdk_id(scaffold.sdk_folder())}
+    ready = {"python": sys.executable, "sdk": sandbox.sdk_id(scaffold.sdk_folder())}
     (folder / ".ready.json").write_text(json.dumps(ready))
     return folder
 
@@ -697,7 +697,7 @@ def test_pictures_too_large_to_answer_are_said_to_be(
     answer = json.dumps({"pictures": pictures})
     preview.write_text(f"#!{sys.executable} -IS\nimport sys\nsys.stdout.write({answer!r})\n")
     preview.chmod(0o755)
-    ready = {"manifest": {}, "python": str(preview), "sdk": sandbox._sdk_id(scaffold.sdk_folder())}
+    ready = {"manifest": {}, "python": str(preview), "sdk": sandbox.sdk_id(scaffold.sdk_folder())}
     (folder / ".ready.json").write_text(json.dumps(ready))
     monkeypatch.setattr(sandbox, "find_browser", lambda: None)
     monkeypatch.setattr(sandbox, "_PREVIEW_ANSWER", 1000)

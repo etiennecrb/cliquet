@@ -86,7 +86,7 @@ from cliquet.wheels import (
     wheel_name_problem,
 )
 
-_log = logging.getLogger(__name__)
+_log = logging.getLogger("cliquet.sandbox")
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _VERSION = re.compile(r"^[0-9a-f]{16}$")
 _IDS = itertools.count(1)
@@ -211,7 +211,7 @@ class WorkerPool:
         and answer what its process said first: its first call, or how it ended. A program
         that ended is forgotten. Under the key of one that is starting, or that runs, it starts
         nothing and answers what that one said, as the server sends a start again when it lost
-        the first answer. Raises `_Refusal` when its owner, or the sandbox, runs as many
+        the first answer. Raises `Refusal` when its owner, or the sandbox, runs as many
         processes as it may and none is a worker to stop."""
         self._expire()
         with self._lock:
@@ -221,7 +221,7 @@ class WorkerPool:
             if before is None:
                 victims = self._make_room(starter.owner, program=True)
                 if victims is None:
-                    raise _Refusal(
+                    raise Refusal(
                         429,
                         "this sandbox runs as many programs at once as it may: wait for one to "
                         "end, then run this one again.",
@@ -247,7 +247,7 @@ class WorkerPool:
         """Hand the program under `key` the answer to its call number `step`, and answer what
         it said next. None when no program waits under `key`. The answer to the call before is
         answered again, as the server sends the same answer again when it lost the first; any
-        other step is refused with `_Refusal`."""
+        other step is refused with `Refusal`."""
         self._expire()
         with self._lock:
             warm = self._workers.get(key)
@@ -259,7 +259,7 @@ class WorkerPool:
             if step == waits_on - 1:
                 return running.said
             if step != waits_on:
-                raise _Refusal(
+                raise Refusal(
                     409,
                     f"the program waits for the answer to its call {waits_on}, not {step}: "
                     "send that one",
@@ -521,7 +521,7 @@ class WorkerPool:
             _retire(warm)
 
 
-class _Tail:
+class Tail:
     """The last bytes of a process's output, never more than `size`, read as they come in a
     thread of its own. The thread closes the output, and nothing else does: closed from another
     one, it would lose what isn't read yet, or wait for all that hold the other end."""
@@ -564,7 +564,7 @@ class _Warm:
     owner: str | None
     started: Started
     lines: queue.Queue[bytes | None]
-    prints: _Tail
+    prints: Tail
     lock: threading.Lock
     used: float
     # What a program's process holds besides; None for a version's worker.
@@ -746,7 +746,7 @@ DIRECT = Direct()
 STOP_SECONDS = 10
 """How long the launcher has to end a start once it is told to."""
 # All the launcher is started with: nothing of the sandbox's own environment, its token least.
-_LAUNCHER_ENVIRONMENT = {"PATH": ROOT_PATH}
+LAUNCHER_ENVIRONMENT = {"PATH": ROOT_PATH}
 
 
 class _Entered(Started):
@@ -823,7 +823,7 @@ class Launched(Starter):
         limiting = [command[0], "-I", "-S", limited.__file__, *limits, str(FILE_SIZE_LIMIT)]
         with self._lock:
             if self.removed:
-                raise _Refusal(
+                raise Refusal(
                     409,
                     f"owner {self.owner} was removed from this sandbox while the request "
                     "waited, and nothing was started. Make the call again if the owner is "
@@ -835,7 +835,7 @@ class Launched(Starter):
                 stdin=stdin,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT if merged else subprocess.PIPE,
-                env=_LAUNCHER_ENVIRONMENT,
+                env=LAUNCHER_ENVIRONMENT,
                 # A session of its own: `sudo` relays a signal only from outside its process
                 # group.
                 start_new_session=True,
@@ -868,7 +868,7 @@ def _held(
     lines: queue.Queue[bytes | None] = queue.Queue()
     assert process.stdout is not None and process.stderr is not None
     threading.Thread(target=_read_lines, args=(process.stdout, lines), daemon=True).start()
-    prints = _Tail(process.stderr, PRINTS_KEPT)
+    prints = Tail(process.stderr, PRINTS_KEPT)
     used = time.monotonic()
     return _Warm(
         key, python, starter.owner, started, lines, prints, threading.Lock(), used, program
@@ -901,7 +901,7 @@ def _start_program(key: Path, starter: Starter, seconds: float) -> _Warm:
     """Start the process of one program, which waits for it on its standard input."""
     binary = monty_binary()
     if binary is None:
-        raise _Refusal(
+        raise Refusal(
             500,
             "this sandbox can't run programs: install the SDK with its interpreter extra, "
             "cliquet-sdk[interpreter], in the sandbox's environment",
@@ -1022,7 +1022,7 @@ def _terminate(process: subprocess.Popen[Any]) -> None:
     process.wait()
 
 
-def _run_limited(
+def run_limited(
     command: list[str],
     cwd: Path,
     timeout: float,
@@ -1046,8 +1046,8 @@ def _run_limited(
         stdin=subprocess.DEVNULL if given is None else subprocess.PIPE,
         merged=merged,
     )
-    out = _Tail(started.process.stdout, keep)
-    err = None if merged else _Tail(started.process.stderr, keep)
+    out = Tail(started.process.stdout, keep)
+    err = None if merged else Tail(started.process.stderr, keep)
     deadline = time.monotonic() + timeout
     try:
         if given is not None:
@@ -1072,7 +1072,7 @@ request for another."""
 
 
 @dataclass(frozen=True)
-class _Owner:
+class Owner:
     """An owner as a request names them: where their versions are kept, how their app code is
     started, and, behind a launcher, the login their folder was made for."""
 
@@ -1081,7 +1081,7 @@ class _Owner:
     made_for: str | None = None
 
 
-class _Refusal(Exception):
+class Refusal(Exception):
     """A request the sandbox refuses, with the status and the error it answers."""
 
     def __init__(self, status: int, error: str) -> None:
@@ -1090,14 +1090,14 @@ class _Refusal(Exception):
         self.error = error
 
 
-class _Owners:
+class Owners:
     """The owners of a sandbox that starts app code through the launcher: each has a Unix
     user and a folder of their own, both named by the owner's ID, which the launcher makes."""
 
     def __init__(self, launcher: list[str], built_for: str) -> None:
         self.launcher = launcher
         self.built_for = built_for
-        self._open: dict[str, _Owner] = {}
+        self._open: dict[str, Owner] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._lock = threading.Lock()
 
@@ -1113,13 +1113,13 @@ class _Owners:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
-                env=_LAUNCHER_ENVIRONMENT,
+                env=LAUNCHER_ENVIRONMENT,
                 timeout=300,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise _Refusal(500, self._broken(verb, owner_id, str(error))) from error
+            raise Refusal(500, self._broken(verb, owner_id, str(error))) from error
         if done.returncode != 0:
-            raise _Refusal(500, self._broken(verb, owner_id, done.stderr.strip()[-500:]))
+            raise Refusal(500, self._broken(verb, owner_id, done.stderr.strip()[-500:]))
         return done.stdout.strip()
 
     def _broken(self, verb: str, owner_id: str, said: str) -> str:
@@ -1129,7 +1129,7 @@ class _Owners:
             "ran, and that the sandbox's user may run it with sudo."
         )
 
-    def known(self, owner_id: str | None, login: str) -> _Owner | None:
+    def known(self, owner_id: str | None, login: str) -> Owner | None:
         """The owner a request names, if this process opened them already, else None: `of`
         opens them. Refused as `of` refuses."""
         owner_id = _checked_id(owner_id)
@@ -1138,7 +1138,7 @@ class _Owners:
             _refuse_if_not_theirs(owner_id, owner, login)
         return owner
 
-    def of(self, owner_id: str | None, login: str) -> _Owner:
+    def of(self, owner_id: str | None, login: str) -> Owner:
         """The owner a request names by `owner_id` and `login`, made on their first request.
 
         Refused when the ID is missing or isn't one, or when the ID's folder was made for
@@ -1154,7 +1154,7 @@ class _Owners:
                     write_atomically(owner.folder / _MADE_FOR, f"{login}\n".encode())
                     owner = replace(owner, made_for=login)
                 # The first request of this process for the owner: as at the sandbox's start.
-                _forget_builds(owner.folder.glob("*/*/.ready.json"), self.built_for)
+                forget_builds(owner.folder.glob("*/*/.ready.json"), self.built_for)
                 self._open[owner_id] = owner
         _refuse_if_not_theirs(owner_id, owner, login)
         return owner
@@ -1174,12 +1174,12 @@ class _Owners:
             pool.stop_under(owner.folder)
             self._ask("remove", owner_id)
 
-    def _opened(self, owner_id: str) -> _Owner:
+    def _opened(self, owner_id: str) -> Owner:
         """Owner `owner_id` as the launcher opens them: their user and folder made if need be,
         and the login the folder was made for, if any."""
         folder = Path(self._ask("open", owner_id))
         starter = Launched(self.launcher, owner_id, self._lock_for(owner_id))
-        return _Owner(folder, starter, _made_for(folder))
+        return Owner(folder, starter, _made_for(folder))
 
 
 def _checked_id(owner_id: str | None) -> str:
@@ -1187,7 +1187,7 @@ def _checked_id(owner_id: str | None) -> str:
     missing or isn't one."""
     problem = owner_id_problem(owner_id or "")
     if owner_id is None or problem is not None:
-        raise _Refusal(
+        raise Refusal(
             400,
             "this sandbox runs each owner's apps as a user of their own, so every request that "
             f"names an owner needs the owner's numeric ID in the {OWNER_ID_HEADER} header: "
@@ -1207,11 +1207,11 @@ def _made_for(folder: Path) -> str | None:
         return None
 
 
-def _refuse_if_not_theirs(owner_id: str, owner: _Owner, login: str) -> None:
+def _refuse_if_not_theirs(owner_id: str, owner: Owner, login: str) -> None:
     """Refuse a request for `login` that names `owner_id`, whose folder was made for another
     login."""
     if owner.made_for not in (None, login):
-        raise _Refusal(
+        raise Refusal(
             409,
             f"this sandbox made owner {owner_id}'s folder for the login {owner.made_for}, not "
             f"{login}, and did nothing. An ID names one person for good: send each owner's own "
@@ -1246,15 +1246,15 @@ def create_sandbox(
         sdk_path = scaffold.sdk_folder()
     if pool is None:
         pool = WorkerPool()
-    built_for = _sdk_id(sdk_path)
-    owners = None if launcher is None else _Owners(launcher, built_for)
+    built_for = sdk_id(sdk_path)
+    owners = None if launcher is None else Owners(launcher, built_for)
     if owners is None:
-        _forget_builds((root / "apps").glob("*/*/*/.ready.json"), built_for)
+        forget_builds((root / "apps").glob("*/*/*/.ready.json"), built_for)
     elif sdk_path is not None:
         # An owner's worker can't write the SDK's bytecode beside its code: it is written now.
         code = sdk_path / "src"
         compileall.compile_dir(code if code.is_dir() else sdk_path, quiet=2)
-    building = _Building(sdk_path, built_for, pool, _WheelStore(root / "wheels"))
+    building = Building(sdk_path, built_for, pool, WheelStore(root / "wheels"))
     service = _Service(root, pool, owners, building, shard)
 
     @asynccontextmanager
@@ -1271,7 +1271,7 @@ def create_sandbox(
             *([Middleware(_Shard, shard=shard)] if shard is not None else []),
             gzipped_answers(),
         ],
-        exception_handlers={_Refusal: _refused},
+        exception_handlers={Refusal: _refused},
         lifespan=lifespan,
     )
     app.state.pool = pool
@@ -1285,8 +1285,8 @@ class _Service:
         self,
         root: Path,
         pool: WorkerPool,
-        owners: _Owners | None,
-        building: _Building,
+        owners: Owners | None,
+        building: Building,
         shard: str | None,
     ) -> None:
         self.root = root
@@ -1307,17 +1307,17 @@ class _Service:
     def routes(self) -> list[Route]:
         """Every route of the sandbox."""
         version = "/apps/{login}/{app}/versions/{version}"
-        put = self._on_version(partial(_put, self.building, self._lock_for))
-        run = self._on_version(partial(_run, self.pool))
-        pictures = self._on_version(partial(_pictures, self._turns), self._previewing)
-        script = self._on_version(partial(_script, self._turns), self._previewing)
+        put = self._on_version(partial(put_version, self.building, self._lock_for))
+        run = self._on_version(partial(run_call, self.pool))
+        pictures = self._on_version(partial(take_pictures, self._turns), self._previewing)
+        script = self._on_version(partial(run_script, self._turns), self._previewing)
         execution = "/people/{login}/executions/{execution}"
         return [
             Route("/health", self.health),
             Route("/wheels/{name}", self.put_wheel, methods=["PUT"]),
             Route(version, put, methods=["PUT"]),
             Route(f"{version}/run", run, methods=["POST"]),
-            Route(f"{version}/test", self._on_version(_test), methods=["POST"]),
+            Route(f"{version}/test", self._on_version(run_tests), methods=["POST"]),
             Route(f"{version}/pictures", pictures, methods=["POST"]),
             Route(f"{version}/script", script, methods=["POST"]),
             Route("/apps/{login}/{app}", self.delete_app, methods=["DELETE"]),
@@ -1367,7 +1367,7 @@ class _Service:
         """Remove an app: its workers and all its versions."""
         login, app_name, _ = _route(request)
         if not _known(login, app_name):
-            raise _Refusal(404, "not found")
+            raise Refusal(404, "not found")
         owner = await self._owner_of(request)
         await anyio.to_thread.run_sync(_delete, self.pool, owner.folder / app_name)
         return _Answer({})
@@ -1376,7 +1376,7 @@ class _Service:
         """Remove an owner, with all that the sandbox keeps of them."""
         login = request.path_params["login"]
         if not _NAME.fullmatch(login):
-            raise _Refusal(404, "not found")
+            raise Refusal(404, "not found")
         if self.owners is None:
             await anyio.to_thread.run_sync(_delete, self.pool, self.root / "apps" / login)
         else:
@@ -1392,11 +1392,11 @@ class _Service:
         try:
             seconds = program_of(sent).limits.seconds
         except ValueError as error:
-            raise _Refusal(422, f"not a program: {error}") from None
+            raise Refusal(422, f"not a program: {error}") from None
         # Under an id that the server made, a start is safe to send again.
         execution = body.get("id", secrets.token_hex(16))
         if not isinstance(execution, str) or not _PROGRAM_ID.fullmatch(execution):
-            raise _Refusal(422, "a program's id is 32 hexadecimal digits, in lower case")
+            raise Refusal(422, "a program's id is 32 hexadecimal digits, in lower case")
         key = _program_key(owner, execution)
         said = await anyio.to_thread.run_sync(
             self.pool.start_program, key, owner.starter, sent, seconds
@@ -1412,12 +1412,12 @@ class _Service:
         try:
             answer_of(body.get("answer"))
         except ValueError as error:
-            raise _Refusal(422, f"not an answer: {error}") from None
+            raise Refusal(422, f"not an answer: {error}") from None
         if not isinstance(step, int) or isinstance(step, bool):
-            raise _Refusal(422, "an answer names the step it answers, a number")
+            raise Refusal(422, "an answer names the step it answers, a number")
         said = await anyio.to_thread.run_sync(self.pool.answer_program, key, step, body["answer"])
         if said is None:
-            raise _Refusal(404, _UNKNOWN_PROGRAM)
+            raise Refusal(404, _UNKNOWN_PROGRAM)
         return _program_said(key.name, said)
 
     async def stop_program(self, request: Request) -> _Answer:
@@ -1425,24 +1425,24 @@ class _Service:
         owner = await self._person_of(request)
         key = _program_key(owner, request.path_params["execution"])
         if not await anyio.to_thread.run_sync(self.pool.stop_program, key):
-            raise _Refusal(404, _UNKNOWN_PROGRAM)
+            raise Refusal(404, _UNKNOWN_PROGRAM)
         return _Answer({})
 
     # What the routes share
 
-    async def _owner_of(self, request: Request) -> _Owner:
+    async def _owner_of(self, request: Request) -> Owner:
         """Whose app the request is about: in a thread only when the launcher must open them."""
         login = request.path_params["login"]
         if self.owners is None:
-            return _Owner(self.root / "apps" / login, DIRECT)
+            return Owner(self.root / "apps" / login, DIRECT)
         owner_id = request.headers.get(OWNER_ID_HEADER)
         known = self.owners.known(owner_id, login)
         return known or await anyio.to_thread.run_sync(self.owners.of, owner_id, login)
 
-    async def _person_of(self, request: Request) -> _Owner:
+    async def _person_of(self, request: Request) -> Owner:
         """The person a request about programs names: an owner, as the sandbox keeps them."""
         if not _NAME.fullmatch(request.path_params["login"]):
-            raise _Refusal(404, "not found")
+            raise Refusal(404, "not found")
         return await self._owner_of(request)
 
     def _on_version(
@@ -1454,11 +1454,11 @@ class _Service:
         async def handle(request: Request) -> _Answer:
             login, app_name, version = _route(request)
             if not _known(login, app_name) or not _VERSION.fullmatch(version):
-                raise _Refusal(404, "not found")
+                raise Refusal(404, "not found")
             owner = await self._owner_of(request)
             body = await _body(request)
             if body is None:
-                raise _Refusal(422, "not JSON")
+                raise Refusal(422, "not JSON")
             folder = owner.folder / app_name / version
             answer, status = await anyio.to_thread.run_sync(
                 work, owner.starter, folder, body, limiter=threads
@@ -1473,7 +1473,7 @@ class _Service:
 
 
 async def _refused(request: Request, refusal: Exception) -> _Answer:
-    assert isinstance(refusal, _Refusal)
+    assert isinstance(refusal, Refusal)
     return _Answer({"error": refusal.error}, status_code=refusal.status)
 
 
@@ -1581,7 +1581,7 @@ async def _body(request: Request) -> dict[str, Any] | None:
 # Putting a version
 
 
-class _WheelStore:
+class WheelStore:
     """The wheels the server sent, by file name, each checked against its hash once."""
 
     def __init__(self, folder: Path) -> None:
@@ -1630,23 +1630,25 @@ def _wanted(body: dict[str, Any]) -> tuple[list[tuple[str, str]] | None, str | N
 
 
 @dataclass(frozen=True)
-class _Building:
+class Building:
     """What every build of a version takes: the SDK and its hash, the pool whose worker reads
     the manifest, and the wheels the server sent."""
 
     sdk: Path | None
     built_for: str
     pool: WorkerPool
-    wheels: _WheelStore
+    wheels: WheelStore
 
 
-def _put(
-    building: _Building,
+def put_version(
+    building: Building,
     lock_for: Callable[[Path], threading.Lock],
     starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
+    """Build a version from its files and the wheels it needs, unless it was, and answer its
+    manifest and its lock."""
     version = folder.name
     with lock_for(folder):
         files = body.get("files")
@@ -1656,7 +1658,7 @@ def _put(
         for name, text in files.items():
             if not isinstance(name, str) or kind_of(name) not in VERSION_KINDS:
                 return {"error": f"not a file of a version: {name}"}, 422
-            bundle[name] = _unbase64(name, text)
+            bundle[name] = unbase64(name, text)
         if "app.py" not in bundle:
             return {"error": "there is no app.py"}, 422
         found = version_id(bundle)
@@ -1665,16 +1667,16 @@ def _put(
         return _build(building, starter, folder, bundle, body)
 
 
-def _unbase64(name: str, text: Any) -> bytes:
+def unbase64(name: str, text: Any) -> bytes:
     """A file's content, which every request carries in base64."""
     try:
         return base64.b64decode(text, validate=True)
     except binascii.Error, ValueError, TypeError:
-        raise _Refusal(422, f"{name} is not base64") from None
+        raise Refusal(422, f"{name} is not base64") from None
 
 
 def _build(
-    building: _Building,
+    building: Building,
     starter: Starter,
     folder: Path,
     bundle: dict[str, bytes],
@@ -1789,7 +1791,7 @@ def _compile(python: str, *where: str, seconds: int = 60) -> None:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=seconds,
-            env=_LAUNCHER_ENVIRONMENT,
+            env=LAUNCHER_ENVIRONMENT,
             preexec_fn=partial(limit, MEMORY_LIMIT, seconds, FILE_SIZE_LIMIT),
         )
 
@@ -1837,12 +1839,12 @@ def _uv_problem(command: list[str], what: str) -> str | None:
     return None if done.returncode == 0 else f"uv can't {what}: {done.stderr.strip()}"
 
 
-def _sdk_id(sdk: Path | None) -> str:
+def sdk_id(sdk: Path | None) -> str:
     """A hash of the SDK's code: what a version's environment and manifest were made with."""
     return "" if sdk is None else scaffold.sdk_code_hash(sdk)
 
 
-def _forget_builds(builds: Iterable[Path], built_for: str) -> None:
+def forget_builds(builds: Iterable[Path], built_for: str) -> None:
     """Forget the versions built with another SDK, each by its `.ready.json` in `builds`, so
     the server puts them again.
 
@@ -1869,11 +1871,11 @@ def _ready(folder: Path) -> dict[str, Any] | None:
     return ready if Path(ready["python"]).is_file() else None
 
 
-def _built(folder: Path) -> dict[str, Any]:
+def built_version(folder: Path) -> dict[str, Any]:
     """What `.ready.json` says of a version, refused as unknown when it isn't built here."""
     ready = _ready(folder)
     if ready is None:
-        raise _Refusal(404, "unknown version")
+        raise Refusal(404, "unknown version")
     return ready
 
 
@@ -1882,21 +1884,23 @@ def _lock_text(folder: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode() if path.is_file() else ""
 
 
-def _run(
+def run_call(
     pool: WorkerPool, starter: Starter, folder: Path, body: dict[str, Any]
 ) -> tuple[dict[str, Any], int]:
-    python = _built(folder)["python"]
+    """Ask a version's warm worker one thing, and answer what it says."""
+    python = built_version(folder)["python"]
     return pool.request(folder, body, python=python, starter=starter), 200
 
 
-def _test(starter: Starter, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
-    python = _built(folder)["python"]
+def run_tests(starter: Starter, folder: Path, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Run a version's own tests, and answer whether they pass, with the end of their output."""
+    python = built_version(folder)["python"]
     command = [python, "-c", _IN_APP, "test", str(folder), "-q", "--color=no"]
     only = body.get("only")
     if only is not None:
         command += ["-k", str(only)]
     # Four bytes per character at most: the last characters are all kept.
-    code, output, _ = _run_limited(
+    code, output, _ = run_limited(
         command, folder, TEST_SECONDS, MEMORY_LIMIT, TEST_OUTPUT * 4, True, starter
     )
     if code is None:
@@ -1911,12 +1915,12 @@ def _test(starter: Starter, folder: Path, body: dict[str, Any]) -> tuple[dict[st
 def _check_data(files: Any) -> None:
     """Refuse the `files` of a preview unless they are data files, in base64, by name."""
     if not isinstance(files, dict):
-        raise _Refusal(422, "there is no files mapping")
+        raise Refusal(422, "there is no files mapping")
     for name, text in files.items():
         problem = data_name_problem(name) if isinstance(name, str) else "it isn't a string"
         if problem is not None:
-            raise _Refusal(422, f"not a data file: {problem}")
-        _unbase64(name, text)
+            raise Refusal(422, f"not a data file: {problem}")
+        unbase64(name, text)
 
 
 def _preview_arguments(folder: Path, body: dict[str, Any]) -> list[str]:
@@ -1924,7 +1928,7 @@ def _preview_arguments(folder: Path, body: dict[str, Any]) -> list[str]:
     theme and the role a request asks for."""
     theme, role = body.get("theme", "light"), body.get("role")
     if theme not in THEMES:
-        raise _Refusal(422, 'theme must be "light" or "dark"')
+        raise Refusal(422, 'theme must be "light" or "dark"')
     arguments = [str(folder), "--piped", "--theme", theme]
     return arguments if role is None else [*arguments, "--role", str(role)]
 
@@ -1965,13 +1969,13 @@ def _run_preview(
     # Chromium reserves far more address space than it uses: the Sprite's limit covers it.
     sent = json.dumps(given or {}).encode()
     # One byte more than an answer may hold is kept, to know when it held more.
-    code, stdout, stderr = _run_limited(
+    code, stdout, stderr = run_limited(
         command, cwd, timeout, None, _PREVIEW_ANSWER + 1, False, starter, sent
     )
     if code is None:
         return None, "", f"the preview took more than {timeout} seconds and was stopped."
     if len(stdout) > _PREVIEW_ANSWER or too_many_values(stdout):
-        raise _Refusal(
+        raise Refusal(
             500,
             f"the pictures were too large: more than {size_text(_PREVIEW_ANSWER)} in all, so "
             "none was kept. Take pictures of fewer views at once, or of a shorter view.",
@@ -1988,13 +1992,14 @@ def _preview_answer(stdout: str) -> dict[str, Any]:
     return answer if isinstance(answer, dict) else {}
 
 
-def _pictures(
+def take_pictures(
     semaphore: threading.Semaphore,
     starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    python = _built(folder)["python"]
+    """Take a picture of each view of a version, or of the views asked for, on the data given."""
+    python = built_version(folder)["python"]
     _check_data(body.get("files"))
     views = body.get("views")
     if views is not None and not isinstance(views, list):
@@ -2025,13 +2030,15 @@ def _pictures(
         return {"pictures": found}, 200
 
 
-def _script(
+def run_script(
     semaphore: threading.Semaphore,
     starter: Starter,
     folder: Path,
     body: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    python = _built(folder)["python"]
+    """Run a script's steps on one view of a version, on the data given, and answer the calls it
+    made and a picture of the view at the end."""
+    python = built_version(folder)["python"]
     _check_data(body.get("files"))
     view = body.get("view")
     if not isinstance(view, str):
@@ -2071,10 +2078,10 @@ _PROGRAM_ID = re.compile(r"^[0-9a-f]{32}$")
 _UNKNOWN_PROGRAM = "unknown program"
 
 
-def _program_key(owner: _Owner, execution: str) -> Path:
+def _program_key(owner: Owner, execution: str) -> Path:
     """Where a person's program is kept in the pool, refused as unknown when its id isn't one."""
     if not _PROGRAM_ID.fullmatch(execution):
-        raise _Refusal(404, _UNKNOWN_PROGRAM)
+        raise Refusal(404, _UNKNOWN_PROGRAM)
     return owner.folder / _PROGRAMS / execution
 
 
