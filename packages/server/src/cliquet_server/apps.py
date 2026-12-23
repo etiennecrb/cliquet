@@ -11,7 +11,7 @@ from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ from cliquet.scaffold import set_sdk_source
 from cliquet.store import Moved
 from cliquet.tools import MAX_APP_NAME, view_problems
 from cliquet.worker import Refusal
+from cliquet_server.clock import utc_now
 from cliquet_server.db import APP_NAME, AppExists, AppInfo, Database, PersonInfo, Right
 from cliquet_server.engine import SandboxEngine
 from cliquet_server.executor import BuildProblems, Executor, SandboxClient, SandboxError
@@ -144,7 +145,7 @@ class Apps:
         self.settings = settings
         self.database = database
         self.executor = executor
-        self._clock = clock or (lambda: datetime.now(UTC))
+        self._clock = clock or utc_now
         self.meter = meter
         # What every surface tells a person once, as they come next, such as a sign-in's news.
         self.notices = Notices()

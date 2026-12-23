@@ -18,6 +18,7 @@ import httpx
 from cliquet.errors import report
 from cliquet.store import write_atomically
 from cliquet.wheels import Wheels, default_cache
+from cliquet_server.clock import utc_now
 from cliquet_server.db import Database, SandboxInfo
 from cliquet_server.executor import (
     ExecResult,
@@ -28,6 +29,7 @@ from cliquet_server.executor import (
     SandboxFault,
     SdkArchive,
     Traffic,
+    new_sandbox_token,
     owned,
     save_or_destroy,
     wait_until_healthy,
@@ -341,7 +343,7 @@ class DockerExecutor:
         self._sockets_volume = sockets_volume
         self._image = image
         self._prefix = prefix
-        self._clock = clock or (lambda: datetime.now(UTC))
+        self._clock = clock or utc_now
         self._wheels = wheels or Wheels(default_cache(), sdk=sdk_root)
         # Each owner's, held while their container is made, started or removed.
         self._locks: KeyedLocks[str, threading.Lock] = KeyedLocks(threading.Lock)
@@ -450,7 +452,7 @@ class DockerExecutor:
                     raise
                 except SandboxError:
                     pass  # the container can't come back: it is made anew below
-            token = info.token if info is not None and info.token else secrets.token_hex(24)
+            token = info.token if info is not None and info.token else new_sandbox_token()
             # This setup's marker: a container made again must wait for its own setup.
             setup = secrets.token_hex(8)
             # The container writes its socket here as its own user, and reads the SDK from it:

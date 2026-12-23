@@ -5,7 +5,7 @@ import functools
 import logging
 import threading
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import anyio
@@ -27,6 +27,7 @@ from cliquet_server.apps import Apps, AppStarting
 from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
 from cliquet_server.callers import EndpointAuth, RefuseTokens
+from cliquet_server.clock import utc_now
 from cliquet_server.db import open_database
 from cliquet_server.embed import PATH as EMBED_PATH
 from cliquet_server.embed import EmbedApi
@@ -288,7 +289,7 @@ def create_app(
     made_executor = executor is None
     used = make_executor(settings, database) if executor is None else executor
     # Each owner's sandbox time this month, read back from the database, while a budget holds it.
-    meter = SandboxTime.of(settings, database, clock or (lambda: datetime.now(UTC)))
+    meter = SandboxTime.of(settings, database, clock or utc_now)
     apps = Apps(settings, database, used, clock=clock, meter=meter)
     # An error kept for an owner goes after 30 days, in an app that fails no more too.
     database.drop_old_errors(apps.now())

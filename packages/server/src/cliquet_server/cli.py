@@ -15,7 +15,6 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -40,6 +39,7 @@ from cliquet_server.apps import Apps, PublishRefused
 from cliquet_server.bridge import Server, answered_build, bridge, health
 from cliquet_server.build import this_build
 from cliquet_server.builder import Builder, builder_enabled
+from cliquet_server.clock import utc_now
 from cliquet_server.db import AppExists, Forgotten, Right, open_database
 from cliquet_server.executor import BuildProblems, SandboxError, make_executor
 from cliquet_server.identity import login_problem, name_login
@@ -248,7 +248,7 @@ def _forget_sandbox(login: str) -> int:
                 "using it."
             )
             return 0
-        shard = database.forget_shard(login, datetime.now(UTC))
+        shard = database.forget_shard(login, utc_now())
     finally:
         database.close()
     if shard is None:
