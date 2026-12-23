@@ -29,7 +29,6 @@ from cliquet_server.db import (
     AppInfo,
     Database,
     ErrorInfo,
-    GroupShareInfo,
     PersonInfo,
     Right,
     TokenInfo,
@@ -359,7 +358,7 @@ class Console:
         roles = list(manifest["roles"])
         login, name = live.info.login, live.info.name
         database = self.apps.database
-        members = database.members(login, name)
+        people = sharing.people(database, login, name)
         now = self.apps.now()
         latest = database.errors(login, name, now, limit=1)
         error_count = database.error_count(login, name, now) if latest else 0
@@ -383,11 +382,11 @@ class Console:
                 },
                 "error_count": error_count,
                 "made_of": ", ".join(made_of),
-                "users": _users(database, live, person, members, now),
+                "users": _users(database, live, person, people, now),
                 "rules": manifest["invariants"][:_SHOWN_RULES],
                 "rule_count": len(manifest["invariants"]),
                 **_files(self.apps, live),
-                "roles": [_role_summary(live, role, members) for role in roles or [NO_ROLE]],
+                "roles": [_role_summary(live, role, people) for role in roles or [NO_ROLE]],
             }
         )
         context.update(addresses(self.site, live))
@@ -1094,9 +1093,9 @@ def _uses(live: Live, role: str) -> str:
     return ", ".join(uses) or "no tool"
 
 
-def _role_summary(live: Live, role: str, members: list[Any]) -> dict[str, Any]:
+def _role_summary(live: Live, role: str, people: list[sharing.Held]) -> dict[str, Any]:
     """One role on the overview: what it may use, and who holds it."""
-    held = sum(1 for member in members if member.role == role)
+    held = sum(1 for one in people if one.accepted and one.role == role)
     return {
         "role": role,
         "uses": _uses(live, role),
@@ -1105,19 +1104,16 @@ def _role_summary(live: Live, role: str, members: list[Any]) -> dict[str, Any]:
 
 
 def _users(
-    database: Database, live: Live, owner: PersonInfo, members: list[Any], now: datetime
+    database: Database, live: Live, owner: PersonInfo, sharers: list[sharing.Held], now: datetime
 ) -> dict[str, Any]:
-    """Who uses the app, as the overview lists them: its owner, then each person the Sharing
-    tab lists, a member or a share not yet accepted, at most `_SHOWN_PEOPLE` of them in all,
-    with how many more there are, each once with their roles; and the owner's own tokens made
-    for the app alone, at most `_SHOWN_TOKENS`, with how many more."""
+    """Who uses the app, as the overview lists them: its owner, then each of the `sharers` the
+    Sharing tab lists, a member or a share not yet accepted, at most `_SHOWN_PEOPLE` of them in
+    all, with how many more there are, each once with their roles; and the owner's own tokens
+    made for the app alone, at most `_SHOWN_TOKENS`, with how many more."""
     login, name = live.info.login, live.info.name
     held: dict[tuple[str, bool], list[str]] = {(owner.login, False): ["owner"]}
-    for who, role, waiting in [
-        *((one.person.login, one.role, False) for one in members),
-        *((one.who, one.role, True) for one in sharing.waiting(database, login, name)),
-    ]:
-        held.setdefault((who, waiting), []).append(role_label(role))
+    for one in sharers:
+        held.setdefault((one.who, not one.accepted), []).append(role_label(one.role))
     people = [
         {"who": who, "role": ", ".join(roles), "waiting": waiting}
         for (who, waiting), roles in held.items()
@@ -1204,30 +1200,6 @@ def _sharing_context(
     roles = list(live.runtime.manifest["roles"]) or [NO_ROLE]
     login, name = live.info.login, live.info.name
     base = f"/manage/{login}/{name}"
-    # Only a member who accepted a group shares with it, so the owner's groups hold every share.
-    groups = [one.name for one in database.groups(owner.id) if one.accepted]
-    group_shares = [
-        {
-            "group": group,
-            "role": role_label(share.role),
-            "remove": f"{base}/groups/{group}/{share.role}/remove",
-        }
-        for group in groups
-        for share in _shares_of(database, group)
-        if (share.login, share.name) == (login, name)
-    ]
-    # Each person who holds the app, or whom it waits for, and the form that removes them.
-    people = [
-        _person(m.person.login, m.person.email, m.role, "member", f"members/{m.person.id}/{m.role}")
-        for m in database.members(login, name)
-    ]
-    # A share not yet accepted shows only its email, whether or not that email has an account.
-    people += [
-        _person(w.who, None, w.role, "waiting", f"shares/{quote(w.who, safe='')}/{w.role}")
-        for w in sharing.waiting(database, login, name)
-    ]
-    for person in people:
-        person["remove"] = f"{base}/{person['remove']}/remove"
     if notice is None:
         notice = _SHARING_NOTICES.get(request.query_params.get("notice") or "", "")
     return {
@@ -1235,28 +1207,35 @@ def _sharing_context(
         "roles": [
             {"value": role, "label": role_label(role), "uses": _uses(live, role)} for role in roles
         ],
-        "people": people,
-        "groups": groups,
-        "group_shares": group_shares,
+        "people": [_person(one, base) for one in sharing.people(database, login, name)],
+        # The owner shares only with a group they accepted.
+        "groups": [one.name for one in database.groups(owner.id) if one.accepted],
+        "group_shares": [
+            {
+                "group": group,
+                "role": role_label(role),
+                "remove": f"{base}/groups/{group}/{role}/remove",
+            }
+            for group, role in sharing.group_shares(database, login, name)
+        ],
         "notice": notice[:300],
     }
 
 
-def _shares_of(database: Database, group: str) -> tuple[GroupShareInfo, ...]:
-    """The apps shared with a group, or none once it is gone."""
-    info = database.group(group)
-    return () if info is None else info.shares
-
-
-def _person(who: str, email: str | None, role: str, status: str, remove: str) -> dict[str, Any]:
-    """One row of the Sharing tab's people: who, where they stand, and their remove form's
-    path under the app's page."""
+def _person(held: sharing.Held, base: str) -> dict[str, Any]:
+    """One row of the Sharing tab's people: who holds the app, or whom it waits for, and the
+    address of the form that removes them, under `base`, the app's page. A share not yet
+    accepted shows only its email, whether or not that email has an account."""
+    if held.accepted:
+        status, kept = "member", f"members/{held.person_id}"
+    else:
+        status, kept = "waiting", f"shares/{quote(held.who, safe='')}"
     return {
-        "who": who,
-        "email": email or "",
-        "role": role_label(role),
+        "who": held.who,
+        "email": held.email or "",
+        "role": role_label(held.role),
         "status": status,
-        "remove": remove,
+        "remove": f"{base}/{kept}/{held.role}/remove",
     }
 
 
