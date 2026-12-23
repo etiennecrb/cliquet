@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -24,6 +26,7 @@ from cliquet.execution import (
 from cliquet.interpreter import call_json, ended_json
 from cliquet_server.executor import (
     LocalExecutor,
+    SandboxAway,
     SandboxClient,
     SandboxError,
     SandboxFault,
@@ -242,6 +245,55 @@ def test_a_program_whose_answer_failed_is_stopped_in_the_sandbox(
         ("POST", "/people/sam/executions/p1"),
         ("DELETE", "/people/sam/executions/p1"),
     ]
+
+
+def named(request: httpx.Request) -> str:
+    """The id a program's start names it by, one the sandbox takes."""
+    execution = json.loads(gzip.decompress(request.content))["id"]
+    assert re.fullmatch("[0-9a-f]{32}", execution)
+    return execution
+
+
+def test_a_start_sent_again_names_the_same_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    started: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        started.append(named(request))
+        if len(started) == 1:
+            # The sandbox started it, and its answer was lost on the way.
+            raise httpx.ReadError("the connection was reset")
+        return httpx.Response(200, json={"id": "p1", "ended": ended_json(Finished("done"))})
+
+    assert faked(handler).run("sam", program(), office) == Finished("done")
+    assert len(started) == 2 and len(set(started)) == 1
+    # Another program is another one.
+    faked(handler).run("sam", program(), office)
+    assert len(set(started)) == 2
+
+
+@pytest.mark.parametrize(
+    ("failure", "tries"), [(httpx.ReadTimeout("slow"), 1), (httpx.ReadError("reset"), 3)]
+)
+def test_a_start_given_up_is_stopped_in_the_sandbox(
+    monkeypatch: pytest.MonkeyPatch, failure: httpx.TransportError, tries: int
+) -> None:
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    started: list[str] = []
+    stopped: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "DELETE":
+            stopped.append(request.url.path)
+            return httpx.Response(404, json={"error": "unknown program"})
+        started.append(named(request))
+        raise failure
+
+    with pytest.raises(SandboxAway):
+        faked(handler).run("sam", program(), office)
+    # It may wait at its first call there, holding one of its person's places.
+    assert len(started) == tries
+    assert stopped == [f"/people/sam/executions/{started[0]}"]
 
 
 def test_what_an_answer_raises_goes_on_as_it_is() -> None:
