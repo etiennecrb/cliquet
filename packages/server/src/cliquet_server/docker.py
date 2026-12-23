@@ -193,44 +193,55 @@ class DockerExecutor:
                 _log.warning("sandbox %s: not swept at boot: %s", name, error)
 
     def _set_up(self, owner: str) -> SandboxClient:
-        """The owner's client, from its container ready for this SDK or made anew. Expects the
+        """The owner's client, from their container: the one that is there when it is as this
+        server would make it, started again if it was stopped, or else a new one. Expects the
         owner's lock, so that one container is made once."""
         wanted = self._sdk.hash()
         info = self._database.sandbox(owner)
-        name = self._spec.name(owner)
         socket = self._socket(owner)
         problem = socket_path_problem(socket)
         if problem is not None:
             raise SandboxFault(problem)
+        try:
+            found = self._api.inspect(self._spec.name(owner))
+        except SandboxError as error:
+            raise self._failure(None, error) from error
+        if info is not None and found is not None and self._spec.as_made(info, found, wanted):
+            state = found.get("State") or {}
+            if state.get("Running") is True:
+                client = self._clients.get(owner) or self._client(socket, info.token, owner)
+                return self._keep(owner, client)
+            if state.get("Status") == "exited" and info.token:
+                try:
+                    return self._wake(owner, info, socket)
+                except OwnerGone:
+                    raise
+                except SandboxError:
+                    pass  # the container can't come back: it is made anew
+        return self._make(owner, info, socket, wanted)
+
+    def _wake(self, owner: str, info: SandboxInfo, socket: Path) -> SandboxClient:
+        """Start a container that was set up and stopped, and wait for its service."""
+        started = time.monotonic()
+        self._api.start(info.name)
+        self._wait_until_it_answers(socket, info.token, owner)
+        client = self._clients.get(owner) or self._client(socket, info.token, owner)
+        woken = SandboxInfo(owner, info.name, str(socket), info.token, info.sdk, self._clock())
+        self._save(woken, client)
+        _log.info("sandbox %s: awake in %.1f s", info.name, time.monotonic() - started)
+        return self._keep(owner, client)
+
+    def _make(
+        self, owner: str, info: SandboxInfo | None, socket: Path, wanted: str
+    ) -> SandboxClient:
+        """Make the owner's container, in place of any that is there and of the one their row,
+        `info`, names, and set it up with the SDK whose hash is `wanted`. One that didn't set
+        up is removed. Expects the owner's lock."""
+        name = self._spec.name(owner)
+        token = info.token if info is not None and info.token else new_sandbox_token()
         container: str | None = None
         try:
-            found = self._api.inspect(name)
-            if info is not None and found is not None and self._spec.as_made(info, found, wanted):
-                state = found.get("State") or {}
-                if state.get("Running") is True:
-                    client = self._clients.get(owner) or self._client(socket, info.token, owner)
-                    self._clients[owner] = client
-                    self._note_used(owner)
-                    return client
-                if state.get("Status") == "exited" and info.token:
-                    try:
-                        return self._wake(owner, info, socket)
-                    except OwnerGone:
-                        raise
-                    except SandboxError:
-                        pass  # the container can't come back: it is made anew below
-            token = info.token if info is not None and info.token else new_sandbox_token()
-            # This setup's marker: a container made again must wait for its own setup.
-            setup = secrets.token_hex(8)
-            # The container writes its socket here as its own user, and reads the SDK from it:
-            # the folder and the socket must be open to every user, since the two may differ.
-            socket.parent.mkdir(parents=True, exist_ok=True)
-            socket.parent.chmod(0o777)
-            # Not `write_bytes`: a path app code can write must not be followed when it is a link.
-            # Readable by all: the container's user, not the server's, unpacks it.
-            write_atomically(socket.parent / "sdk.tar.gz", self._sdk.archive(), mode=0o644)
-            # A socket left by the container before: the new sandbox can't bind it.
-            socket.unlink(missing_ok=True)
+            self._share_sdk(socket)
             if info is not None and info.name != name:
                 # A container named for another prefix, as on Sprites: it serves nobody now.
                 self._api.remove(info.name)
@@ -241,6 +252,8 @@ class DockerExecutor:
                     self._api.create_volume(
                         volume, labels={"cliquet.sandbox": "1", "cliquet.owner": owner}
                     )
+                # This setup's marker: a container made again must wait for its own setup.
+                setup = secrets.token_hex(8)
                 container = self._api.create(
                     name,
                     image=self._image,
@@ -250,16 +263,13 @@ class DockerExecutor:
                     subpath=self._spec.sockets_volume is not None,
                 )
                 self._api.start(container)
-                made = self._api.exec(container, ["sh", "-c", SETUP])
-                if made.code != 0:
+                ran = self._api.exec(container, ["sh", "-c", SETUP])
+                if ran.code != 0:
                     raise SandboxFault(
-                        f"setting up the sandbox failed: {(made.stdout + made.stderr)[-2000:]}"
+                        f"setting up the sandbox failed: {(ran.stdout + ran.stderr)[-2000:]}"
                     )
                 wait_for_socket(socket)
                 self._wait_until_it_answers(socket, token, owner)
-                client = self._client(socket, token, owner)
-        except OwnerGone:
-            raise
         except SandboxError as error:
             failure = self._failure(container, error)
             if container is not None:
@@ -267,23 +277,26 @@ class DockerExecutor:
                 with contextlib.suppress(SandboxError):
                     self._api.remove(container)
             raise failure from error
-        made = SandboxInfo(owner, name, str(socket), token, wanted, self._clock())
-        self._save(made, client)
-        self._clients[owner] = client
-        self._note_used(owner)
-        return client
+        client = self._client(socket, token, owner)
+        self._save(SandboxInfo(owner, name, str(socket), token, wanted, self._clock()), client)
+        return self._keep(owner, client)
 
-    def _wake(self, owner: str, info: SandboxInfo, socket: Path) -> SandboxClient:
-        """Start a container that was set up and stopped, and wait for its service."""
-        started = time.monotonic()
-        self._api.start(info.name)
-        self._wait_until_it_answers(socket, info.token, owner)
-        client = self._clients.get(owner) or self._client(socket, info.token, owner)
-        woken = SandboxInfo(owner, info.name, str(socket), info.token, info.sdk, self._clock())
-        self._save(woken, client)
+    def _share_sdk(self, socket: Path) -> None:
+        """Put the SDK in the folder of the container's socket, where its setup reads it, and
+        make room for the socket. The container's own user reads and writes there, and may not
+        be the server's: the folder is open to every user."""
+        socket.parent.mkdir(parents=True, exist_ok=True)
+        socket.parent.chmod(0o777)
+        # Not `write_bytes`: a path app code can write must not be followed when it is a link.
+        # Readable by all: the container's user, not the server's, unpacks it.
+        write_atomically(socket.parent / "sdk.tar.gz", self._sdk.archive(), mode=0o644)
+        # A socket left by the container before: the new sandbox can't bind it.
+        socket.unlink(missing_ok=True)
+
+    def _keep(self, owner: str, client: SandboxClient) -> SandboxClient:
+        """Keep `client` as the owner's, and that it was just used."""
         self._clients[owner] = client
         self._note_used(owner)
-        _log.info("sandbox %s: awake in %.1f s", info.name, time.monotonic() - started)
         return client
 
     def _wait_until_it_answers(self, socket: Path, token: str, owner: str) -> None:
