@@ -467,7 +467,7 @@ def test_an_app_published_before_the_registry_kept_its_accent_gets_it_when_it_st
     server,
 ) -> None:
     apps = server.state.apps
-    apps.database.set_look("etienne", "shop", None, None, None)
+    apps.database.keep_shown("etienne", "shop", "", accent=None, icon=None, title=None)
     apps.forget("etienne", "shop")
     before = apps.database.app("etienne", "shop")
 
