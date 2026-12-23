@@ -22,13 +22,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from cliquet_server import cli, db
-from cliquet_server.app import LocalHosts, create_app
+from cliquet_server.app import create_app
 from cliquet_server.bridge import Server, bridge
 from cliquet_server.build import this_build
 from cliquet_server.builder.server import INSTRUCTIONS as BUILDER_INSTRUCTIONS
 from cliquet_server.cli import main
 from cliquet_server.executor import LocalExecutor, SandboxAway
 from cliquet_server.me import INSTRUCTIONS as ME_INSTRUCTIONS
+from cliquet_server.middleware import LocalHosts
 from cliquet_server.migrations import DatabaseRefused
 from cliquet_server.settings import Settings
 
