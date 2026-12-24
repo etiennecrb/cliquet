@@ -327,6 +327,80 @@ def test_a_timeout_is_not_tried_again() -> None:
     assert "more than 30 seconds" in str(error.value)
 
 
+def test_files_that_a_proxy_lost_are_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A Sprite's sandbox is behind a proxy, which answers 502 when it loses it for a moment."""
+    wheel = Wheel("one-1.0-py3-none-any.whl", "https://files.pythonhosted.org/o.whl", "0" * 64, 1)
+    (tmp_path / wheel.name).write_bytes(b"a wheel")
+
+    class One(Wheels):
+        def lock(self, files: Any, python: str, platform_: str) -> Locked:
+            return Locked(b"lock", (wheel,))
+
+        def path(self, wheel: Wheel) -> Path:
+            return tmp_path / wheel.name
+
+    waits: list[float] = []
+    monkeypatch.setattr(client_module.time, "sleep", waits.append)
+    answers = [
+        httpx.Response(200, json={"ok": True, "python": "3.14", "platform": "p"}),
+        httpx.Response(502, text="Bad Gateway"),
+        httpx.Response(409, json={"missing": [wheel.name]}),
+        httpx.Response(502, text="Bad Gateway"),
+        httpx.Response(502, text="Bad Gateway"),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"manifest": {"files": []}, "lock": ""}),
+    ]
+    asked: list[tuple[str, bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.path, request.content))
+        return answers.pop(0)
+
+    lost: list[str] = []
+    client = client_for(handler, wheels=One(default_cache()), lost=lambda: lost.append("lost"))
+    built = client.put_version("s", "shop", "0" * 16, {"app.py": b"code"})
+    assert built == Built({"files": []}, b"lock") and answers == []
+    version, package = f"/apps/s/shop/versions/{'0' * 16}", f"/wheels/{wheel.name}"
+    assert [path for path, _ in asked] == ["/health", *[version] * 2, *[package] * 3, version]
+    # The same files each time, after longer waits.
+    assert len({content for path, content in asked if path == version}) == 1
+    assert {content for path, content in asked if path == package} == {b"a wheel"}
+    assert waits == [1.0, 1.0, 4.0]
+    # The operator reads of each, and the sandbox, which answered in the end, isn't looked for.
+    said = [record.message for record in caplog.records if record.levelname == "WARNING"]
+    assert said == [
+        f"PUT {version} was answered 502, and is sent again in 1 s",
+        f"PUT {package} was answered 502, and is sent again in 1 s",
+        f"PUT {package} was answered 502, and is sent again in 4 s",
+    ]
+    assert lost == []
+
+
+def test_files_lost_three_times_fail_and_a_call_of_an_app_is_sent_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client_module.time, "sleep", lambda seconds: None)
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.method)
+        return httpx.Response(502, text="Bad Gateway")
+
+    lost: list[str] = []
+    client = client_for(handler, lost=lambda: lost.append("lost"))
+    with pytest.raises(SandboxError, match="the sandbox answered 502: Bad Gateway"):
+        client.put_version("s", "shop", "0" * 16, {})
+    # It is looked for once, when the call gives up.
+    assert asked == ["PUT"] * 3 and lost == ["lost"]
+    asked.clear()
+    # A call of an app isn't made again: it may have run.
+    with pytest.raises(SandboxError, match="the sandbox answered 502: Bad Gateway"):
+        client.run("s", "shop", "0" * 16, {"op": "query"})
+    assert asked == ["POST"] and lost == ["lost"] * 2
+
+
 def test_the_client_stops_at_32_mb() -> None:
     assert MAX_ANSWER == 32 * 1024 * 1024
     sent: list[int] = []

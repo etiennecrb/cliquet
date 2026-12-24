@@ -36,6 +36,7 @@ from .answers import (
     screen_height,
     script_calls,
 )
+from .common import wait_to_resend
 from .errors import (
     BuildProblems,
     CaptureFailed,
@@ -381,7 +382,8 @@ class SandboxClient:
         content: bytes | None = None,
     ) -> dict[str, Any]:
         """Make one call to the sandbox, and return its answer, an object: who reads it checks
-        its fields, with `field`. A call that can't reach the sandbox is made again, twice."""
+        its fields, with `field`. A call that can't reach the sandbox is made again, twice, and
+        so is a `PUT`, which sends files, when a proxy on the way answers that it couldn't."""
         with self._calls():
             delay = 0.2
             for attempt in range(3):
@@ -406,6 +408,8 @@ class SandboxClient:
                         ) from error
                     time.sleep(delay)
                     delay = 1.0
+                    continue
+                if method == "PUT" and wait_to_resend(status, attempt, f"{method} {path}"):
                     continue
                 try:
                     return answered(status, body)
