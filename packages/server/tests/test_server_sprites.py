@@ -153,6 +153,46 @@ def test_a_missing_sprite_is_none() -> None:
     api.close()
 
 
+def test_a_file_that_sprites_lost_is_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sprites answered 502 to the first file sent to a new Sprite, which it had just made."""
+    waits: list[float] = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    statuses = [502, 502, 200]
+    asked: list[tuple[str, bytes]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.params["path"], request.content))
+        return httpx.Response(statuses.pop(0))
+
+    api = SpritesApi("the-token", transport=httpx.MockTransport(handler))
+    api.write("s", "/home/sprite/x", b"bytes")
+    assert asked == [("/home/sprite/x", b"bytes")] * 3 and waits == [1.0, 4.0]
+    # The third time, it is Sprites' failure.
+    statuses += [502, 502, 502]
+    with pytest.raises(SandboxError, match="Sprites answered 502 to PUT /v1/sprites/s/fs/write"):
+        api.write("s", "/home/sprite/x", b"bytes")
+    # As at once for any other, and for a refusal.
+    statuses += [500]
+    with pytest.raises(SandboxError, match="Sprites answered 500 to PUT"):
+        api.write("s", "/home/sprite/x", b"bytes")
+    assert statuses == [] and len(asked) == 7
+    api.close()
+
+
+def test_a_command_that_sprites_lost_is_not_run_again() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(502)
+
+    api = SpritesApi("the-token", transport=httpx.MockTransport(handler))
+    with pytest.raises(SandboxError, match="Sprites answered 502 to POST /v1/sprites/s/exec"):
+        api.exec("s", ["bash", "setup.sh"])
+    assert asked == ["/v1/sprites/s/exec"]
+    api.close()
+
+
 def test_a_page_in_place_of_sprites_answer_is_its_failure() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, html="<h1>Back soon</h1>")

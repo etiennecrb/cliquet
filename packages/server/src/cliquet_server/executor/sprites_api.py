@@ -5,13 +5,14 @@ What Sprites refuses raises `SandboxError`, a `SandboxAway` when it can't be rea
 """
 
 from collections.abc import Mapping
+from itertools import count
 from typing import Any
 
 import httpx
 
 from cliquet.errors import report
 
-from .common import ExecResult, call_of
+from .common import ExecResult, call_of, wait_to_resend
 from .errors import SandboxAway, SandboxError
 
 POLICY_KINDS = ("network", "resources")
@@ -87,9 +88,13 @@ class SpritesApi:
         return parse_exec(response.content)
 
     def write(self, name: str, path: str, content: bytes) -> None:
-        """Write a file in the Sprite."""
+        """Write a file in the Sprite, sent again if Sprites loses it on the way."""
         target = f"/v1/sprites/{name}/fs/write"
-        self._check(self._request("PUT", target, params={"path": path}, content=content))
+        for tried in count():
+            response = self._request("PUT", target, params={"path": path}, content=content)
+            if not wait_to_resend(response.status_code, tried, call_of(response)):
+                self._check(response)
+                return
 
     def set_policy(self, name: str, kind: str, body: dict[str, Any]) -> None:
         """Set one of the Sprite's policies: `network` or `resources`."""
