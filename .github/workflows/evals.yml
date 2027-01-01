@@ -67,7 +67,7 @@ jobs:
           for case in $CASES; do args+=(--case "$case"); done
           uv run --frozen --group evals python -m evals.run "${args[@]}"
           cat out/summary.md >>"$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: evals
